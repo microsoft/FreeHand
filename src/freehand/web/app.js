@@ -2514,7 +2514,13 @@ function drawModel() {
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
   const next = (view.state ? view.state.pending : view.next) || {};
-  const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
+  let model = next.model || from.model || "";
+  // a model picked while another provider was current is not this connection's to use
+  if (!view.state && next.model && from.model && next.model !== from.model
+      && Array.isArray(view.models) && !view.models.includes(next.model)) {
+    model = from.model;
+  }
+  const effort = next.reasoning_effort || from.reasoning_effort;
   chip.replaceChildren(modelName(model, modelLabel(model)));
   if (effort) chip.append(el("span", "effort", effortName(effort)));
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
@@ -4111,7 +4117,12 @@ function prefetchModels() {
   return view.modelsLoading;
 }
 
-const modelNow = () => (view.state ? view.state.pending?.model || view.state.model : nextModel().model);
+const modelNow = () => {
+  if (view.state) return view.state.pending?.model || view.state.model;
+  const next = view.next?.model, fallback = view.overview?.model || "";
+  if (next && next !== fallback && Array.isArray(view.models) && !view.models.includes(next)) return fallback;
+  return next || fallback;
+};
 
 const chooseModel = guard(async (picked) => {
   closeMenus();
@@ -4171,17 +4182,35 @@ function pickModelAndEffort() {
     });
   };
   const draw = () => {
-    const typed = search.value.trim(), q = typed.toLowerCase(), now = modelNow();
+    const typed = search.value.trim(), q = typed.toLowerCase();
+    const defaultModel = view.overview?.model || "";
+    // A session keeps its own connection: only models that connection serves are offered. A gateway's list already
+    // includes every vendor it routes, so it is not narrowed.
+    const anchor = view.session ? (view.state?.model || "") : defaultModel;
+    const pool = new Set([...(view.models || []), anchor].filter(Boolean));
+    const allowed = (name) => !pool.size || pool.has(name);
+    const now = !view.session && view.next?.model && !pool.has(view.next.model) && defaultModel
+      ? defaultModel : modelNow();
     const matches = (name) => `${name} ${modelLabel(name)}`.toLowerCase().includes(q);
     list.replaceChildren();
+    if (view.session && Array.isArray(view.models) && view.models.length && view.state?.model
+        && !view.models.includes(view.state.model)) {
+      list.append(el("p", "empty",
+        "This conversation's model is not offered by its connection. Pick one from the list."));
+    }
     if (!view.models) {
       list.append(el("p", "empty", view.modelsError || "Loading models…"));
-      shown = [...new Set([...favorites, ...recall("freehand.recentModels", [])])].filter(matches);
+      shown = [...new Set([...favorites, ...recall("freehand.recentModels", [])].filter(allowed))].filter(matches);
+      if (anchor && !shown.includes(anchor)) shown.unshift(anchor);
       if (typed && !shown.length) shown.push(typed);
     } else {
+      if (!view.session && view.next?.model && !pool.has(view.next.model) && defaultModel) {
+        chooseNext("model", defaultModel);       // a pick made while another provider was current: drop it
+      }
       // where the service names none (a gateway without /models), the model in use is still there to see
-      shown = [...new Set([...favorites, ...recall("freehand.recentModels", []), ...view.models,
-                           ...(now && !view.models.length ? [now] : [])])].filter(matches);
+      shown = [...new Set([...favorites, ...recall("freehand.recentModels", []), ...view.models].filter(allowed))]
+        .filter(matches);
+      if (anchor && !shown.includes(anchor)) shown.unshift(anchor);
       // a name the service does not list can still be used, as the terminal's /model takes it
       if (typed && !shown.length) shown.push(typed);
     }

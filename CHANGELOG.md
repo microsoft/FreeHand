@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A running conversation now only offers models its own connection serves, so a recent model from another provider can no longer be set on it (which sent e.g. a Claude model to DeepSeek).
+- The model picker no longer offers recent or favorite models from other providers without their connection, and it keeps the active connection's default model visible.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
