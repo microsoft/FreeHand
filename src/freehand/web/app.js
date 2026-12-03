@@ -2509,6 +2509,31 @@ function modelName(name, text) {
   return span;
 }
 
+// All saved connections and, for each, the models it serves: the no-session picker shows every provider, grouped.
+let providerModels = null;                       // Map id -> { name, models, active }
+let providerAsking = null;
+function askProviderModels(onready) {
+  if (providerModels) { if (onready) onready(); return; }
+  if (!providerAsking) {
+    providerAsking = api("/api/workbench/connections").then(async (data) => {
+      const items = data.items || [];
+      const map = new Map();
+      await Promise.all(items.map(async (p) => {
+        let models = [];
+        try {
+          const got = await api("/api/workbench/connection-models", { id: p.id });
+          models = got.models || [];
+        } catch { models = []; }
+        map.set(p.id, { name: p.name, models, active: p.id === data.active });
+      }));
+      providerModels = map;
+      return map;
+    }).finally(() => { providerAsking = null; });
+  }
+  providerAsking.then((m) => { if (onready) onready(m); }).catch(() => {});
+}
+const refreshProviderModels = () => { providerModels = null; providerAsking = null; };
+
 function drawModel() {
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
@@ -4181,7 +4206,74 @@ function pickModelAndEffort() {
     if (i === at) b.scrollIntoView({ block: "nearest" });
     });
   };
+  const chooseProviderModel = guard(async (id, name, label) => {
+    closeMenus();
+    input.focus();
+    await api("/api/workbench/connection", { id, operation: "activate" });
+    refreshProviderModels();
+    await loadOverview();
+    view.models = null; view.modelsError = null; prefetchModels();
+    chooseNext("model", name);
+    toast(`model: ${name} (${label})`);
+    askProviderModels(() => {});
+  });
+
+  const drawProviderList = () => {
+    const typed = search.value.trim(), q = typed.toLowerCase();
+    const matches = (name) => `${name} ${modelLabel(name)}`.toLowerCase().includes(q);
+    list.replaceChildren();
+    shown = [];
+    const recent = recall("freehand.recentModels", []);
+    const currentModel = modelNow();
+    const sections = [];
+    const entries = [...(providerModels?.entries() || [])].sort((a, b) => Number(b[1].active) - Number(a[1].active));
+    for (const [id, prov] of entries) {
+      const names = prov.models.filter(matches);
+      if (names.length) sections.push([prov.name + (prov.active ? " · default" : ""), names, id]);
+    }
+    // Favorites and Recent only when one of the providers serves them: they never leak across providers silently.
+    const known = new Set([...providerModels.values()].flatMap((p) => p.models));
+    const extra = [...new Set([...favorites, ...recent].filter((n) => known.has(n) && matches(n)))];
+    if (extra.length) sections.unshift(["Favorites / Recent", extra, null]);
+    if (typed && !sections.some(([, names]) => names.includes(typed))) sections.push(["Other", [typed], null]);
+    if (!sections.length) {
+      list.append(el("p", "empty", "No models found. Add a connection in Settings → Models."));
+      return;
+    }
+    let i = 0;
+    for (const [heading, names, pid] of sections) {
+      list.append(el("h3", "model-heading", heading));
+      for (const name of names) {
+        const button = el("button", name === currentModel ? "current" : "");
+        button.type = "button";
+        button.tabIndex = -1;
+        button.setAttribute("role", "option");
+        button.setAttribute("aria-selected", String(name === currentModel));
+        button.append(modelName(name, modelLabel(name)));
+        if (name === currentModel) button.append(icon("check"));
+        if (pid) button.append(el("span", "source", providerModels.get(pid)?.name || ""));
+        const starred = favorites.has(name);
+        const star = el("span", starred ? "star on" : "star");
+        star.title = `${starred ? "Remove from favorites" : "Add to favorites"} (${MOD}D)`;
+        star.append(icon("star"));
+        button.append(star);
+        button.addEventListener("click", (event) => {
+          if (event.target.closest(".star")) toggleFavorite(name);
+          else if (pid) chooseProviderModel(pid, name, providerModels.get(pid)?.name || "");
+          else chooseModel(name);
+        });
+        button.addEventListener("pointermove", () => { if (at !== i) { at = i; mark(); } });
+        shown.push(name);
+        i += 1;
+        list.append(button);
+      }
+    }
+    at = Math.max(shown.indexOf(currentModel), shown.length ? 0 : -1);
+    mark();
+  };
+
   const draw = () => {
+    if (!view.session && providerModels) { drawProviderList(); return; }
     const typed = search.value.trim(), q = typed.toLowerCase();
     const defaultModel = view.overview?.model || "";
     // A session keeps its own connection: only models that connection serves are offered. A gateway's list already
@@ -4249,6 +4341,7 @@ function pickModelAndEffort() {
     at = q ? (shown.length ? 0 : -1) : Math.max(shown.indexOf(now), shown.length ? 0 : -1);
     mark();
   };
+  if (!view.session) askProviderModels(() => { if (pop.isConnected) draw(); });
   search.addEventListener("input", draw);
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
