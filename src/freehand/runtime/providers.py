@@ -614,10 +614,11 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
 
 # ----------------------------------------------------------------------------------------------------------------- #
 _INTERLEAVED_HOSTS = ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai",
-                      "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com")
+                      "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com",
+                      "xiaomimimo.com")
 _INTERLEAVED_RE = re.compile(
     r"^(?:deepseek-(?:reasoner|r\d|v3\.2|v[4-9]|flash)|kimi-k[2-9]|glm-(?:4\.[5-9]|[5-9])|"
-    r"minimax-m[2-9]|qwen[3-9]|qwq)", re.I)
+    r"minimax-m[2-9]|qwen[3-9]|qwq|mimo-)", re.I)
 _MISTRAL_MODELS = ("mistral", "codestral", "devstral", "ministral", "pixtral")
 
 
@@ -636,8 +637,8 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
                    or bool(_INTERLEAVED_RE.match(slug))
                    or any(isinstance(i, dict) and i.get("reasoning_details") for i in items))
     fill_empty = (any(host.endswith(h) for h in ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com",
-                                                 "bigmodel.cn", "z.ai"))
-                  or bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)", slug)))
+                                                 "bigmodel.cn", "z.ai", "xiaomimimo.com"))
+                  or bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-|mimo-)", slug)))
     if setting in (True, "on", "true", "always"):
         return True, fill_empty
     if setting in (False, "off", "false", "never"):
@@ -692,6 +693,8 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
             return {"reasoning_effort": "none" if off else eff}
         return {}
+    if host.endswith("xiaomimimo.com") or slug.startswith("mimo-"):
+        return {"thinking": {"type": "disabled" if off else "enabled"}}
     if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
         if off:
             return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}

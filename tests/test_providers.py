@@ -443,6 +443,22 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["context_window"] == 1048576
 
 
+def test_xiaomi_mimo_preset_configure_chat_session_and_saves_key(tmp_path, monkeypatch, capsys):
+    import io
+    import sys
+    from freehand import cli
+    monkeypatch.delenv("MIMO_API_KEY", raising=False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("mimo-secret-key\n"))
+    assert cli.main(["login", "xiaomi-mimo"]) == 0
+    assert "New sessions use Xiaomi MiMo" in capsys.readouterr().out
+    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    assert cfg["provider"] == "openai-chat"
+    assert cfg["api_base"] == "https://api.xiaomimimo.com/v1"
+    assert cfg["api_key_env"] == "MIMO_API_KEY"
+    assert cfg["model"] == "mimo-v2.6-pro"
+    assert cfg["context_window"] == 1048576
+
+
 def test_vendor_request_fields_and_thinking_switches():
     p = providers.Chat()
 
@@ -491,6 +507,10 @@ def test_vendor_request_fields_and_thinking_switches():
     assert gem4c["reasoning_effort"] == "xhigh"
     mis4 = p.body(Stub("https://api.mistral.ai/v1", "mistral-large-4", "medium"))
     assert mis4["reasoning_effort"] == "medium"
+    mimo = p.body(Stub("https://api.xiaomimimo.com/v1", "mimo-v2.6-pro", "high"))
+    assert mimo["thinking"] == {"type": "enabled"} and mimo["messages"][2]["reasoning_content"] == ""
+    mimo_off = p.body(Stub("https://token-plan-cn.xiaomimimo.com/v1", "mimo-v2.6-flash", "none"))
+    assert mimo_off["thinking"] == {"type": "disabled"}
     groq_oss = p.body(Stub("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", "low"))
     assert groq_oss["reasoning_effort"] == "low"
     assert providers.takes_system("claude-fable-5-2") is True

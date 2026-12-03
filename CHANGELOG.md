@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Xiaomi MiMo as a built-in OpenAI-compatible provider preset (pay-as-you-go and CN Token Plan), with saved API-key login and reasoning/tool-call handling for `mimo-v2.6-*` models.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
