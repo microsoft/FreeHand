@@ -24,10 +24,18 @@ def test_requests_stream_and_share_one_prompt_cache_key(tmp_path):
     finally:
         srv.close()
     keys = {r["prompt_cache_key"] for r in srv.requests}
+    expected_id = str(uuid.UUID(meta(h)["session_id"]))
     assert all(r["stream"] is True for r in srv.requests)
-    assert keys == {meta(h)["session_id"]} and meta(h)["auth"] == "none"
-    affinity = {{k.lower(): v for k, v in hd.items()}.get("session_id") for hd in srv.headers}   # names are case-insensitive
-    assert affinity == {str(uuid.UUID(meta(h)["session_id"]))}
+    assert keys == {expected_id} and meta(h)["auth"] == "none"
+    affinity = {{k.lower(): v for k, v in hd.items()}.get("session_id") for hd in srv.headers}
+    assert affinity == {expected_id}
+
+
+def test_session_uuid_formats_hex_and_keeps_custom_strings():
+    from freehand.runtime import providers
+
+    assert providers._session_uuid("00000000000040008000000000000001") == "00000000-0000-4000-8000-000000000001"
+    assert providers._session_uuid("non-uuid-key") == "non-uuid-key"
 
 
 def test_stream_off_and_cache_key_off_send_plain_requests(tmp_path):

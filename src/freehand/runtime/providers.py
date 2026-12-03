@@ -201,6 +201,15 @@ def _text(parts: Any) -> str:
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
+def _session_uuid(session_id: Any) -> str:
+    """Canonical hyphenated UUID for session affinity headers and prompt_cache_key."""
+    s = str(session_id or "")
+    try:
+        return str(uuid.UUID(s))
+    except ValueError:
+        return s
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
@@ -315,7 +324,7 @@ class Responses:
         if cfg.get("reasoning_summary"):
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
         if cfg.get("prompt_cache_key", True):
-            body["prompt_cache_key"] = agent.meta["session_id"]
+            body["prompt_cache_key"] = _session_uuid(agent.meta["session_id"])
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])
         return body
@@ -329,7 +338,7 @@ class Responses:
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
-            headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
+            headers["session_id"] = _session_uuid(agent.meta["session_id"])
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
