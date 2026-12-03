@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The model picker no longer offers recent or favorite models from other providers without their connection, and it keeps the active connection's default model visible.
+
 ### Added
 - Xiaomi MiMo (pay-as-you-go and CN Token Plan) and AWS Bedrock (OpenAI-compatible) as built-in provider presets, with saved API-key login and reasoning/tool-call handling for `mimo-v2.6-*` models.
 - A custom `api_key_header` setting for OpenAI-compatible connections, so services that expect `api-key` (or another header) can be used without `Authorization: Bearer`.
