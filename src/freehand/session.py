@@ -322,7 +322,7 @@ def models_cache() -> dict[str, Any]:
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
     if provider == providers.ANTHROPIC:
-        client = providers.anthropic_client(token, api_base, max_retries=1, timeout=15)
+        client = providers.anthropic_client(token, api_base, max_retries=1, timeout=5)
         models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                    "visibility": "list"} for m in client.models.list()]
     else:

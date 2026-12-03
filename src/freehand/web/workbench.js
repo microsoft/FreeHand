@@ -1336,13 +1336,6 @@
         rows.push(sub(tr("Model", "模型"), modelDetail, picker, custom));
         if (p.credential?.ready && listed === undefined) {
           lists.set(p.id, undefined);
-          const timer = setTimeout(() => {
-            if (lists.get(p.id) === undefined && active(body) && modelsView.open === p.id) {
-              modelsView.errors[p.id] = tr("Still loading the model list… check the endpoint, key and network.",
-                "模型列表仍在加载…请检查端点、密钥和网络。");
-              draw();
-            }
-          }, 15000);
           post("connection-models", { id: p.id })
             .then((got) => got, (err) => {
               modelsView.errors[p.id] = err?.message
@@ -1351,7 +1344,6 @@
               return null;
             })
             .then(guard(async (got) => {
-              clearTimeout(timer);
               const models = got?.models || null;
               if (models?.length) {
                 delete modelsView.errors[p.id];
