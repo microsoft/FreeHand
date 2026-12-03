@@ -7,6 +7,7 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Model discovery for custom endpoints now uses a short timeout, and the connection editor shows a loading state, the real error and a slow-loading notice instead of a silent empty list.
 - The model picker no longer offers recent or favorite models from other providers without their connection, and it keeps the active connection's default model visible.
 
 ### Added
