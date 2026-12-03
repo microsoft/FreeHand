@@ -531,9 +531,16 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #dock > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 #dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px; max-width: none;
                 background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
-#notice { margin-bottom: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--hair));
-          color: var(--amber); background: var(--raised); border-radius: 10px; white-space: pre-wrap;
-          font-size: 13px; }
+#notice, .dialog-notice { margin-bottom: 8px; padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--hair));
+  color: var(--amber); background: var(--raised); border-radius: 10px; white-space: pre-wrap; font-size: 13px; }
+.dialog-notice { display: flex; align-items: center; gap: 8px; margin-bottom: 16px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .08); }
+.dialog-notice[hidden] { display: none; }
+.dialog-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dialog-notice > .btn { flex: none; margin-left: 0 !important; }
+.dialog-notice > .close { flex: none; color: inherit; }
+dialog.settings .dialog-notice { position: sticky; top: 0; z-index: 4; margin-bottom: 20px; }
 #composer { position: relative; background: var(--raised); border-radius: 16px; padding: 14px 10px 8px 16px;
   box-shadow: 0 3px 14px rgba(0, 0, 0, .035); border: 1px solid var(--hair); container-type: inline-size;
   transition: border-color .15s; }
@@ -1088,7 +1095,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 #popup.menu { animation: rise-in var(--swift) var(--ease); }
 .timeline-preview { animation: pop-in var(--swift) var(--ease); transform-origin: left center; }
 #findbar { animation: rise-in var(--swift) var(--ease); }
-#notice { animation: rise-in var(--swift) var(--ease); }
+#notice, .dialog-notice { animation: rise-in var(--swift) var(--ease); }
 #latest { animation: latest-in var(--swift) var(--ease); }
 @keyframes latest-in { from { opacity: 0; transform: translateX(-50%) translateY(6px); } }
 

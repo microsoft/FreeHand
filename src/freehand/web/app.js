@@ -201,15 +201,45 @@ function recordDiag(where, detail) {
   if (view.diag.length > 30) view.diag.shift();
 }
 
-function notice(text, { copyDiag = false } = {}) {
-  const box = $("notice");
+function clearNoticeBox(box) {
+  if (!box) return;
   box.replaceChildren();
-  if (!text) { box.hidden = true; return; }
+  box.hidden = true;
+}
+
+function clearDialogNotice(root = null) {
+  if (root) clearNoticeBox(root.querySelector(".dialog-notice"));
+  else document.querySelectorAll("dialog .dialog-notice").forEach(clearNoticeBox);
+}
+
+// Show notices inside the active modal dialog when one is open; #notice in #dock is hidden behind modal backdrops.
+function dialogNoticeBox(create = false) {
+  const activeDialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+  if (!activeDialog) return null;
+  const host = activeDialog.querySelector(".settings-page") || activeDialog;
+  let box = host.querySelector(":scope > .dialog-notice");
+  if (!box && create) {
+    box = el("div", "dialog-notice");
+    box.setAttribute("role", "alert");
+    box.hidden = true;
+    host.prepend(box);
+  }
+  return box;
+}
+
+function notice(text, { copyDiag = false } = {}) {
+  if (!text) { clearNoticeBox($("notice")); clearDialogNotice(); return; }
+  const activeDialog = [...document.querySelectorAll("dialog[open]")].at(-1);
+  const box = activeDialog ? dialogNoticeBox(true) : $("notice");
+  box.replaceChildren();
   box.append(el("span", "", text));
   const close = el("button", "icon close", "✕");
   close.type = "button";
   close.setAttribute("aria-label", "Dismiss");
-  close.addEventListener("click", () => { notice(""); input.focus(); });
+  close.addEventListener("click", () => {
+    clearNoticeBox(box);
+    if (activeDialog?.open) activeDialog.focus(); else input.focus();
+  });
   if (copyDiag && view.diag.length) {
     const btn = el("button", "btn", "Copy diagnostics");
     btn.type = "button";
@@ -227,6 +257,7 @@ function notice(text, { copyDiag = false } = {}) {
 
 const guard = (fn, scoped = false) => async (...args) => {
   const load = sessionLoad;
+  if (args[0] instanceof Event) clearDialogNotice();
   try {
     return await fn(...args);
   } catch (err) {
@@ -479,6 +510,7 @@ function openDialog(build, cls = "") {
       cleanOutside();
       dialog.removeEventListener("close", closed);
       if (dialogResolve === done) dialogResolve = null;
+      clearDialogNotice(dialog);
       document.querySelectorAll("dialog.stacked[open]").forEach(box => box.close());
       if (dialog.open) dialog.close();
       resolve(value);
@@ -5251,13 +5283,17 @@ async function openSettings(tab = null, adding = null) {
       const button = el("button", "", label);
       button.type = "button";
       button.dataset.tab = id;
-      button.addEventListener("click", () => { tab = id; confirming = null; page.scrollTop = 0; draw(); });
+      button.addEventListener("click", () => {
+        tab = id; confirming = null; page.scrollTop = 0; clearDialogNotice(box); draw();
+      });
       nav.append(button);
       const option = el("option", "", label);
       option.value = id;
       select.append(option);
     }
-    select.addEventListener("change", () => { tab = select.value; confirming = null; page.scrollTop = 0; draw(); });
+    select.addEventListener("change", () => {
+      tab = select.value; confirming = null; page.scrollTop = 0; clearDialogNotice(box); draw();
+    });
     shell.append(nav, page);
     box.append(select, shell, close);
     draw();

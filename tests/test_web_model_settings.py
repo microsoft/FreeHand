@@ -34,6 +34,12 @@ def save(page):
               ".find(b => b.textContent === 'Save').click()")
 
 
+def dialog_notice(page, text):
+    page.wait_for(f"(() => {{ const n = document.querySelector('#dialog .dialog-notice'); "
+                  f"return Boolean(n && !n.hidden && n.textContent.includes({json.dumps(text)})); }})()")
+    assert page.eval("$('notice').hidden")
+
+
 def loaded(page):
     page.wait_for("!window.savingModelInput?.isConnected && [...document.querySelectorAll('.toast')]"
                   ".some(n => n.textContent.includes('Defaults saved')) "
@@ -148,14 +154,14 @@ def test_invalid_json_and_failed_save_preserve_draft_and_do_not_change_settings(
     fill(chrome_page, "API key", "draft-fixture-key")
     fill(chrome_page, "Extra request parameters (JSON)", '[1,2]')
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('must be a JSON object')")
+    dialog_notice(chrome_page, "must be a JSON object")
     assert session.read_settings() == before and not auth.Store().api_keys()
     assert chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').value") == "unsaved-model"
     assert chrome_page.eval("document.querySelector('[aria-label=\"API key\"]').value") == "draft-fixture-key"
     fill(chrome_page, "Extra request parameters (JSON)", '{}')
     fill(chrome_page, "Endpoint", "https://user:password@example.invalid/v1")
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('Invalid endpoint URL')")
+    dialog_notice(chrome_page, "Invalid endpoint URL")
     assert session.read_settings() == before and not auth.Store().api_keys()
     assert chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').value") == "unsaved-model"
 
@@ -205,7 +211,7 @@ def test_empty_model_and_effort_restore_defaults_and_custom_chatgpt_auth_is_reje
     fill(chrome_page, "Authentication", "chatgpt")
     fill(chrome_page, "Endpoint", "https://example.invalid/v1")
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('only for the official')")
+    dialog_notice(chrome_page, "only for the official")
     assert session.read_settings() == before
 
 
@@ -221,7 +227,7 @@ def test_model_discovery_failure_keeps_custom_input_and_mobile_layout_fits(clien
     fill(chrome_page, "Default model", "my-model")
     chrome_page.eval("[...document.querySelectorAll('[data-section=models] button')]"
                      ".find(b => b.textContent === 'Load models').click()")
-    chrome_page.wait_for("$('notice').textContent.includes('may not support model discovery')")
+    dialog_notice(chrome_page, "may not support model discovery")
     assert chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').value") == "my-model"
     chrome_page.eval("document.querySelector('[data-section=models] details').open=true")
     chrome_page.set_viewport(390, 844)
@@ -236,7 +242,7 @@ def test_model_discovery_failure_keeps_custom_input_and_mobile_layout_fits(clien
         for width, height, size in [(390, 844, "mobile"), (1440, 1000, "desktop")]:
             chrome_page.set_viewport(width, height)
             for theme in ("light", "dark"):
-                chrome_page.eval(f"applyTheme('{theme}'); $('notice').replaceChildren(); "
+                chrome_page.eval(f"applyTheme('{theme}'); notice(''); "
                                  "document.querySelector('.settings-page').scrollTop=0")
                 image = chrome_page.call("Page.captureScreenshot", {"format": "png"})
                 (folder / f"models-{size}-{theme}.png").write_bytes(base64.b64decode(image["data"]))
@@ -282,11 +288,11 @@ def test_key_save_failure_is_explicit_and_unlocks_form_without_losing_key(client
                      "if (path === '/api/workbench/connection') throw new Error('fixture write failed'); "
                      "return originalApi(path, body); }")
     save(chrome_page)
-    chrome_page.wait_for("$('notice').textContent.includes('fixture write failed')")
+    dialog_notice(chrome_page, "fixture write failed")
     assert session.read_settings().get("model") != "saved-model" and not auth.Store().api_keys()
     assert chrome_page.eval("document.querySelector('[aria-label=\"API key\"]').value") == "unsaved-fixture-key"
     assert not chrome_page.eval("document.querySelector('[aria-label=\"Default model\"]').disabled")
-    assert "unsaved-fixture-key" not in chrome_page.eval("$('notice').textContent")
+    assert "unsaved-fixture-key" not in chrome_page.eval("document.querySelector('#dialog .dialog-notice').textContent")
 
 
 def test_advanced_can_load_new_connection_models_immediately_after_saving(client, chrome_page, monkeypatch):
@@ -532,4 +538,81 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert chrome_page.eval("document.querySelector('.connection-row.selected').dataset.connection") == created["id"]
     assert chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"API key\"]').placeholder") \
         == "Leave empty to keep the saved key"
+    assert not chrome_page.exceptions
+
+
+def test_custom_openai_chat_saved_nondefault_guides_model_choice_and_shows_errors_in_dialog(
+    client, chrome_page, monkeypatch
+):
+    def unavailable(cfg):
+        raise LookupError("Fixture endpoint does not list models")
+
+    monkeypatch.setattr(ui, "models_now", unavailable)
+    monkeypatch.setattr(ui, "list_models", ui.models_now)
+    auth.Store().set_api_key("OPENAI_API_KEY", "fake-openai")
+    start(chrome_page, client, wb.create(client))
+    chrome_page.eval("void openSettings('account', 'custom')")
+    chrome_page.wait_for("Boolean(document.querySelector('[data-section=models] [aria-label=Address]'))")
+    fill(chrome_page, "Name", "My Gateway")
+    fill(chrome_page, "Address", "http://localhost:9000/v1")
+    chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"Use for new conversations\"]')"
+                     ".click()")
+    click(chrome_page, "Add connection")
+    chrome_page.wait_for("Boolean([...document.querySelectorAll('#dialog .model-conn')]"
+                         ".find(r => r.querySelector('b')?.textContent === 'My Gateway'))")
+    assert session.read_settings()["active_connection"] == "current"
+    row_expr = ("([...document.querySelectorAll('#dialog .model-conn')]"
+                ".find(r => r.querySelector('b')?.textContent === 'My Gateway'))")
+    # Never claim a "Service default" when openai-chat has no protocol default model.
+    assert chrome_page.eval(f"{row_expr}.querySelector('.svc-detail').textContent") == "No model chosen"
+    chrome_page.wait_for("document.querySelector('[data-section=models] select[aria-label=Model]')?.options[0]"
+                         "?.textContent === 'Choose a model…'")
+    assert "Service default" not in chrome_page.eval("document.querySelector('#dialog .pane').textContent")
+    # Making it default without a model keeps the prompt inside #dialog and reveals the Model ID field.
+    chrome_page.eval(f"{row_expr}.querySelector('button').click()")
+    dialog_notice(chrome_page, "Choose a default model")
+    chrome_page.wait_for("!document.querySelector('[data-section=models] [aria-label=\"Model ID\"]')?.hidden")
+    assert chrome_page.eval("document.activeElement === document.querySelector('[aria-label=\"Model ID\"]')")
+    chrome_page.eval("(() => { const i = document.querySelector('[aria-label=\"Model ID\"]'); "
+                     "i.value = 'custom-coder'; "
+                     "i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); })()")
+    chrome_page.wait_for(f"Boolean({row_expr}?.querySelector('.svc-default'))")
+    assert chrome_page.eval("document.querySelector('#dialog .dialog-notice').hidden")
+    assert session.read_settings()["model"] == "custom-coder"
+    assert not chrome_page.exceptions
+
+
+def test_custom_openai_chat_nondefault_picks_discovered_model_and_advanced_shows_dialog_error(
+    client, chrome_page, monkeypatch
+):
+    monkeypatch.setattr(ui, "models_now", lambda cfg: ["alpha-chat", "beta-chat"])
+    monkeypatch.setattr(ui, "list_models", ui.models_now)
+    auth.Store().set_api_key("OPENAI_API_KEY", "fake-openai")
+    status, created = wb.post(client, "connection", name="NoModel",
+                              config={"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                                      "auth": "none"})
+    assert status == 200
+    start(chrome_page, client, wb.create(client))
+    # Simple view: clicking Make default on an unexpanded openai-chat connection auto-discovers and activates.
+    cid = created["id"]
+    chrome_page.eval("void openSettings('account')")
+    chrome_page.wait_for(f"Boolean(document.querySelector('[data-connection={json.dumps(cid)}]'))")
+    row = f"document.querySelector('[data-connection={json.dumps(cid)}]')"
+    assert chrome_page.eval(f"{row}.querySelector('.svc-detail').textContent") == "No model chosen"
+    chrome_page.eval(f"{row}.querySelector('button').click()")
+    chrome_page.wait_for(f"Boolean({row}?.querySelector('.svc-default'))")
+    assert session.read_settings()["model"] == "alpha-chat"
+    # Advanced view: activating an openai-chat connection with no model shows the error inside #dialog (and in zh).
+    status, second = wb.post(client, "connection", name="EmptyChat",
+                             config={"provider": "openai-chat", "api_base": "http://localhost:9002/v1",
+                                     "auth": "none"})
+    assert status == 200
+    cid2 = second["id"]
+    chrome_page.eval("freehandLanguage('zh'); void openSettings('account', 'advanced')")
+    second_row = f"document.querySelector('[data-connection={json.dumps(cid2)}]')"
+    chrome_page.wait_for(f"Boolean({second_row})")
+    assert chrome_page.eval(f"{second_row}.querySelector('.svc-detail').textContent") == "未选择模型"
+    chrome_page.eval(f"{second_row}.querySelector('button').click()")
+    dialog_notice(chrome_page, "将此连接设为新会话默认前，请先选择一个默认模型。")
+    assert chrome_page.eval("document.activeElement === document.querySelector('.model-row input')")
     assert not chrome_page.exceptions

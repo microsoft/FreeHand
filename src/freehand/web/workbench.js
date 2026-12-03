@@ -1137,6 +1137,8 @@
         if (active(body)) draw();
       };
       const lists = new Map();                    // connection -> the models its service lists, once asked
+      const needsModel = tr("Choose a default model before using this connection for new conversations.",
+        "将此连接设为新会话默认前，请先选择一个默认模型。");
       const draw = () => {
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
@@ -1181,8 +1183,9 @@
         line.setAttribute("aria-expanded", String(open));
         const [tone, said] = state(p), what = el("div", "what"), sub = el("span", "svc-line");
         what.append(el("b", "raw", p.name));
-        const shown = el("span", "svc-detail", nameOf(modelOf(p)));
-        shown.title = modelOf(p);
+        const modelId = modelOf(p);
+        const shown = el("span", "svc-detail", modelId ? nameOf(modelId) : tr("No model chosen", "未选择模型"));
+        shown.title = modelId;
         sub.append(shown, el("span", `state ${tone}`, said));
         what.append(sub);
         line.append(mark(p), what);
@@ -1193,6 +1196,16 @@
           line.append(badge);
         } else {
           const use = button(tr("Make default", "设为默认"), async () => {
+            if (!modelOf(p)) {
+              modelsView.pendingDefault = p.id;
+              modelsView.open = p.id;
+              modelsView.replacing = false;
+              const listed = lists.get(p.id);
+              draw();
+              if (!p.credential?.ready || listed !== undefined) notice(needsModel);
+              return;
+            }
+            modelsView.pendingDefault = null;
             await post("connection", { id: p.id, operation: "activate" });
             await loadOverview();
             data = await request("connections");
@@ -1264,10 +1277,10 @@
           const names = [...new Set([currentModel, ...(listed || [])].filter(Boolean))];
           picker.replaceChildren();
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
-            picker.append(o); };
+            picker.append(o); return o; };
           const fallback = p.default_model ? nameOf(p.default_model) : "";
-          option("", fallback ? tr(`Service default (${fallback})`, `服务默认（${fallback}）`)
-            : tr("Service default", "服务默认"));
+          if (fallback) option("", tr(`Service default (${fallback})`, `服务默认（${fallback}）`));
+          else if (!currentModel) option("", tr("Choose a model…", "选择模型…")).disabled = true;
           names.forEach((n) => option(n, nameOf(n)));
           option("\u0000other", tr("Other model…", "其他模型…"));
           picker.value = currentModel;
@@ -1276,11 +1289,20 @@
         const custom = textBox(currentModel, "text", tr("Model ID", "模型 ID"));
         custom.setAttribute("aria-label", tr("Model ID", "模型 ID"));
         custom.hidden = true;
+        const waitingModel = modelsView.pendingDefault === p.id && !currentModel;
+        if (waitingModel && listed === null) {
+          picker.value = "\u0000other";
+          custom.hidden = false;
+          setTimeout(() => custom.isConnected && custom.focus());
+        } else if (waitingModel && listed?.length) {
+          setTimeout(() => picker.isConnected && picker.focus());
+        }
         const choose = async (model) => {
           await save(p, { model });
           if (model && modelsView.pendingDefault === p.id) {
             modelsView.pendingDefault = null;
             await post("connection", { id: p.id, operation: "activate" });
+            clearDialogNotice();
             await loadOverview();
             if (!view.session) { view.models = null; drawModel(); }
             data = await request("connections");
@@ -1293,25 +1315,40 @@
           if (picker.value === "\u0000other") { custom.hidden = false; custom.focus(); return; }
           await choose(picker.value || null);
         }));
-        custom.addEventListener("change", guard(async () => {
-          if (custom.value.trim() === currentModel) return;
-          await choose(custom.value.trim() || null);
-        }));
-        const modelDetail = modelsView.pendingDefault === p.id && !listed
-          ? tr("Choose a model to start using this connection.", "选择一个模型后即可开始使用这个连接。")
+        let submitted = currentModel;
+        const submitCustom = guard(async () => {
+          const next = custom.value.trim();
+          if (next === submitted) return;
+          submitted = next;
+          try { await choose(next || null); } catch (err) { submitted = currentModel; throw err; }
+        });
+        custom.addEventListener("change", submitCustom);
+        custom.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); submitCustom(event); }
+        });
+        const modelDetail = waitingModel
+          ? (!p.credential?.ready ? tr("Add a key and choose a model to make this the default.",
+              "填写密钥并选择模型后即可设为默认。")
+            : listed === undefined ? tr("Loading the models this service offers…", "正在读取这个服务提供的模型…")
+            : listed === null ? tr("This service did not list its models; enter a model ID to make it the default.",
+              "这个服务没有返回模型列表，请手动填写模型 ID 以设为默认。")
+            : tr("Choose a model to make this the default.", "选择一个模型即可将其设为默认。"))
           : !p.credential?.ready ? tr("The list appears once the key works.", "密钥可用后会列出可选模型。")
           : listed === undefined ? tr("Loading the models this service offers…", "正在读取这个服务提供的模型…")
             : listed === null ? tr("This service did not list its models; choose Other model to type one.",
               "这个服务没有返回模型列表，可选“其他模型…”手动填写。") : tr("Pick one, or choose Other model to type one.",
               "选择一个，或选“其他模型…”手动填写。");
         rows.push(sub(tr("Model", "模型"), modelDetail, picker, custom));
-        if (p.credential?.ready && listed === undefined) {
+        if (p.credential?.ready && !lists.has(p.id)) {
           lists.set(p.id, undefined);
           post("connection-models", { id: p.id }).then((got) => got.models, () => null).then(guard(async (models) => {
             lists.set(p.id, models && models.length ? models : null);
             // waiting to be the default with no model yet: the first it lists, which the person can change here
             if (models?.length && modelsView.pendingDefault === p.id && !p.config.model) await choose(models[0]);
-            else if (active(body) && modelsView.open === p.id) draw();
+            else if (active(body) && modelsView.open === p.id) {
+              draw();
+              if (modelsView.pendingDefault === p.id && !p.config.model) notice(needsModel);
+            }
           }));
         }
         // effort in three steps, with the model's own default first
@@ -1530,7 +1567,7 @@
         const source = p.credential?.source, signs = p.config.auth === "chatgpt";
         const said = { environment: tr("Key from environment", "密钥来自环境变量"), saved: tr("Key saved", "密钥已保存"),
           "sign-in": tr("Signed in", "已登录"), none: tr("No key needed", "无需密钥") }[source];
-        return [p.config.model || p.default_model || tr("Service default", "服务默认"),
+        return [p.config.model || p.default_model || tr("No model chosen", "未选择模型"),
           said || (signs ? tr("Sign in below", "请在下方登录") : tr("Needs a key", "需要密钥")), !said];
       };
       // a connection's mark: its service's brand, or for a gateway or a custom endpoint the brand of its model
@@ -1577,6 +1614,10 @@
           } else if (p.id) {
             const makeDefault = button(tr("Make default", "设为默认"), async () => {
               if (dirty) throw new Error(tr("Save or cancel your changes first.", "请先保存或取消修改。"));
+              if (!p.config.model && !p.default_model) {
+                if (p.id !== selected.id) await redraw(p);
+                body.querySelector(".model-row input")?.focus();
+              }
               await post("connection", { id: p.id, operation: "activate" });
               await loadOverview();
               await reload(p.id);
@@ -1690,15 +1731,21 @@
       const showSignIn = () => { signInHint.hidden = authentication.value !== "chatgpt"; };
       authentication.addEventListener("change", showSignIn);
       showSignIn();
-      const model = entry("model", profile ? tr("Model", "模型") : tr("Default model", "默认模型"),
-        profile ? tr("Any model ID the service offers; empty uses its default.",
+      const modelDetail = (prov) => data.defaults?.models?.[prov]
+        ? (profile ? tr("Any model ID the service offers; empty uses its default.",
           "服务支持的任意模型 ID；留空使用服务默认值。")
           : tr("Exact model ID. Custom IDs are welcome; empty uses the service default.",
-            "填写完整模型 ID，也支持自定义模型；留空使用服务默认值。"), data.defaults?.models?.[provider.value] || "");
+            "填写完整模型 ID，也支持自定义模型；留空使用服务默认值。"))
+        : tr("Required before using this connection for new conversations; this protocol has no default model.",
+          "此协议没有默认模型；用于新会话前请填写模型 ID。");
+      const model = entry("model", profile ? tr("Model", "模型") : tr("Default model", "默认模型"),
+        modelDetail(provider.value), data.defaults?.models?.[provider.value] || "");
       model.classList.add("model-row");
       fields.model.setAttribute("aria-label", tr("Default model", "默认模型"));
+      const modelHint = model.querySelector(".what span");
       provider.addEventListener("change", () => {
         fields.model.placeholder = data.defaults?.models?.[provider.value] || "";
+        if (modelHint) modelHint.textContent = modelDetail(provider.value);
       });
       const effort = entry("reasoning_effort", tr("Reasoning effort", "推理强度"),
         tr("A level your model supports, such as low, medium or high.",

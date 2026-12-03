@@ -441,6 +441,8 @@
     "Your gateway": "你的网关", "Protocol, endpoint and limits": "协议、地址与限制",
     "New conversations use this service": "新会话使用这个服务",
     "New conversations will use this service": "新会话将使用这个服务",
+    "Choose a default model before using this connection for new conversations.":
+      "将此连接设为新会话默认前，请先选择一个默认模型。",
     "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
     "Pick another service below with Make default. Conversations already open keep the one they started with.":
       "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
