@@ -19,6 +19,8 @@ All notable changes to Freehand are recorded here. The format follows
 ### Fixed
 - Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
 - Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
+- Copilot tool turns no longer intermittently fail in the terminal after a successful response when the SDK's
+  one-turn limit notification arrives before Freehand finishes handing off the tools.
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,

@@ -75,6 +75,7 @@ class Turn:
         self.refusal = False
         self.reasoning = False
         self.active = False
+        self.complete = False
 
     def event(self, event: Any) -> None:
         event = event if isinstance(event, dict) else event.to_dict()
@@ -109,6 +110,9 @@ class Turn:
             self.finish = data.get("finishReason") or ""
             self.refusal = bool(data.get("contentFilterTriggered")) or self.finish == "content_filter"
         elif kind == "session.error":
+            # The deliberate one-turn SDK limit is the handoff to Freehand, not a failed model response.
+            if data.get("errorType") == "max_tool_turns" and self.complete:
+                return
             status = data.get("statusCode") or 400
             # Service exceptions can contain headers, URLs or tokens. Only a fixed explanation crosses the pipe.
             self.error = CopilotError("Copilot could not complete the request. Check the selected model, "
@@ -119,6 +123,7 @@ class Turn:
         if self.messages and self.usage is not None:
             last = self.messages[-1]
             if (last.get("chunkIndex") or 0) + 1 >= (last.get("chunkCount") or 1):
+                self.complete = True
                 self.done.set()
 
     def result(self, model: str) -> dict:
