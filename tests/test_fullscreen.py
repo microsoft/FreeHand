@@ -8,6 +8,7 @@ import pytest
 from fakes import FakeResponses, say
 from freehand import session
 from pty_driver import Pty, environment
+from repl_driver import wait_until
 
 
 @pytest.fixture
@@ -43,6 +44,63 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     # what was said stays in the scrollback, written out once the alternate screen is gone
     after = re.sub(r"\x1b\[[0-9;?]*[@-~]", "", started.raw.rsplit("\x1b[?1049l", 1)[-1])
     assert "› hi" in after and "hello hello" in after and after.index("hello") < after.index("Session saved")
+
+
+def osc_title(title: str) -> str:
+    """
+    Return the raw title sequence sent by prompt_toolkit.
+    """
+    return f"\x1b]2;{title}\x07"
+
+
+def test_terminal_title_on_resume(tmp_path, isolated_home):
+    """
+    Show the saved name with control characters stripped.
+    """
+    d = session.create(tmp_path, interactive=True)
+    session.set_title(d, "Проект: \x1b[31mпроверка\x1b[0m\x9c")
+    term = Pty(["--resume", d.name], tmp_path, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+
+    try:
+        wait_until(lambda: osc_title("Проект: проверка") in term.raw, what="the saved title")
+    finally:
+        term.close()
+
+
+def test_terminal_title_follows_session_changes(started):
+    """
+    Update the title on /rename, replace it on /new, and clear it on exit.
+    """
+    started.wait_for("Ask anything")
+    started.send("/rename Новое имя\r")
+    wait_until(lambda: osc_title("Новое имя") in started.raw, what="the renamed title")
+
+    # The first session also started as Freehand. Look for the title after the rename.
+    renamed_at = started.raw.find(osc_title("Новое имя"))
+    started.send("/new\r")
+    wait_until(lambda: started.raw.rfind(osc_title("Freehand")) > renamed_at, what="the new session title")
+
+    started.send("\x04")
+    assert started.wait_exit() == 0
+    assert osc_title("") in started.raw
+
+
+def test_terminal_title_updates_after_the_first_reply(tmp_path, isolated_home):
+    """
+    Show the model-generated session name.
+    """
+    session.set_trust(tmp_path, True)
+    srv = FakeResponses([[say("The answer")], [say("A short session title")]])
+    session.save_setting("api_base", srv.url)
+    term = Pty([], tmp_path, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+
+    try:
+        term.wait_for("Ask anything")
+        term.send("hello\r")
+        wait_until(lambda: osc_title("A short session title") in term.raw, what="the generated title")
+    finally:
+        term.close()
+        srv.close()
 
 
 def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):
