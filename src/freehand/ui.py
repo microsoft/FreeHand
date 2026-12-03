@@ -42,6 +42,7 @@ from freehand import __version__, brand, cli, export, hooks, inputs, meter, sess
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotError, Snapshots
+from freehand.terminal_status import TerminalStatus
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -1216,6 +1217,7 @@ class Interactive:
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
+        self.terminal_status = TerminalStatus()
         self.busy = False
         self.stopping = False
         self.quit_requested = False
@@ -1578,6 +1580,7 @@ class Interactive:
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         try:
+            self.terminal_status.open(sys.stdout)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -1586,6 +1589,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.terminal_status.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1797,6 +1801,7 @@ class Interactive:
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
+        self.terminal_status.start_turn()
 
         def work() -> None:
             try:
@@ -1818,6 +1823,7 @@ class Interactive:
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
+                    self.terminal_status.finish_turn()
                     self.busy = False
                 self.refresh()
 
@@ -1888,6 +1894,7 @@ class Interactive:
 
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
+        self.terminal_status.remember_reply(None)
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
 
@@ -1968,7 +1975,11 @@ class Interactive:
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
             self.renderer.notice(f"The context is {100 * self.agent.meta['last_context_tokens'] / window:.0f}% full. "
                                  "The model sees this too and can trim its transcript; /context lets you do it.", "warn")
-        return status in ("replied", "done")
+        if status not in ("replied", "done"):
+            return False
+
+        self.terminal_status.remember_reply(summary)
+        return True
 
     # ---- commands --------------------------------------------------------------------------------------------------- #
     def set_session_config(self, key: str, value: Any) -> None:
