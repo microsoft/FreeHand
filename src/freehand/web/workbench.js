@@ -1813,6 +1813,8 @@
       fields.model.setAttribute("aria-label", tr("Default model", "默认模型"));
       provider.addEventListener("change", () => {
         fields.model.placeholder = data.defaults?.models?.[provider.value] || "";
+        // The protocol decides whether catalog limits apply; re-fill or empty boxes that are not manual.
+        void refreshLimits();
       });
       const effort = entry("reasoning_effort", tr("Reasoning effort", "推理强度"),
         tr("A level your model supports, such as low, medium or high.",
@@ -1896,7 +1898,8 @@
         clearTimeout(limitsTimer);
         const revision = ++limitsRevision, id = fields.model.value.trim();
         let info = metadata.get(id), failed = false;
-        if (id && !info) {
+        // Copilot refuses max_output_tokens in every request, so no catalog suggestion may pin one in its editor.
+        if (provider.value !== "copilot" && id && !info) {
           try {
             info = (await request("model-metadata", { model: id }, null)).metadata || {};
             metadata.set(id, info);
@@ -1907,7 +1910,9 @@
         let found = false, filled = false;
         for (const name of ["context_window", "max_output_tokens"]) {
           // An empty explicit model override inherits the connection; do not silently pin a catalog value.
-          const suggested = saved[name] ? saved[name].value : (!removedModelLimits.has(id) && info?.[name]);
+          // Copilot gets no catalog suggestion, only an existing per-model override may fill the box.
+          const suggested = saved[name] ? saved[name].value
+            : (provider.value !== "copilot" && !removedModelLimits.has(id) && info?.[name]);
           found ||= Boolean(suggested);
           // Even an intentionally cleared field must survive a late lookup or a subsequent model pick.
           if (manualLimits.has(name)) continue;
@@ -1927,6 +1932,9 @@
           : Object.keys(saved).length && !manualLimits.size ? tr(
             "This model inherits connection defaults. Empty output uses the runtime default.",
             "此模型沿用连接默认限额，输出上限留空时使用运行时默认值。")
+          : provider.value === "copilot" ? tr(
+            "This service keeps its own limits. Your entries are kept; empty fields use its defaults.",
+            "此服务使用其自身限额；手动填写值会被保留，留空则使用服务默认值。")
           : found ? tr("Your manual limits are kept. You can also set limits for individual models below.",
             "已保留手动限额，也可在下方为单个模型设置限额。")
           : failed ? tr("Could not read the local catalog. You can still enter limits manually.",
