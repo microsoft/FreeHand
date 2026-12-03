@@ -41,12 +41,13 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
+                 "service_tier",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question",
                  "context_window", "max_output_tokens", "model_options")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "service_tier", "context_window",
                      "max_output_tokens", "model_options")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.

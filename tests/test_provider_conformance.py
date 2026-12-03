@@ -128,6 +128,16 @@ def test_responses_preserves_the_selected_effort(effort, model):
     assert body["reasoning"]["effort"] == effort
 
 
+def test_responses_sends_service_tier_only_when_it_is_set():
+    agent = _dummy_agent("gpt-6.2-sol")
+    assert "service_tier" not in providers.Responses().body(agent, False)
+    agent.cfg["service_tier"] = "priority"
+    assert providers.Responses().body(agent, False)["service_tier"] == "priority"
+    # An explicit tier goes out on the sign-in route too: only the implicit "auto" is known rejected
+    # there; a service answers a tier it does not offer with its own error.
+    assert providers.Responses().body(agent, True)["service_tier"] == "priority"
+
+
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
 @pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2",
                                    "gw-claude-opus-5-5"])
