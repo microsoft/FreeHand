@@ -15,6 +15,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
+- Azure OpenAI as a service preset in Settings → Models: enter the resource address, the deployment name and an API
+  key to connect a deployment through the Responses API (#96).
 
 ### Fixed
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of

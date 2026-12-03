@@ -1186,12 +1186,15 @@
       if (!active(body)) return;
       body.classList.add("models-simple");
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
-        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
-        ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
+        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio", "azure-openai"]
+          .includes(p.id)),
+        ...["azure-openai", "ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id))
+          .filter(Boolean)];
       // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
       // the endpoint left beside it
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
-        || data.presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config.api_base || "")
+        || data.presets.find((x) => x.id !== "custom" && x.id !== "azure-openai"
+          && (x.config.api_base || "") === (p.config.api_base || "")
           && x.config.provider === p.config.provider
           && (x.config.auth === "chatgpt") === (p.config.auth === "chatgpt"));
       const mark = (p) => {
@@ -1451,7 +1454,9 @@
             tile.dataset.service = preset.id;
             const hint = preset.id === "copilot" ? tr("Your Copilot subscription, official SDK", "Copilot 订阅，官方 SDK")
               : preset.id === "chatgpt" ? tr("Your ChatGPT plan, no key", "用 ChatGPT 订阅，无需密钥")
-              : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
+              : preset.id === "azure-openai"
+                ? tr("Your Azure resource's address and key", "Azure 资源地址与密钥")
+                : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
                 : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口") : tr("API key", "API 密钥");
             const words = el("span", "words");
             words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
@@ -1489,6 +1494,19 @@
             });
           speaks.querySelectorAll("button").forEach((b, i) => { b.dataset.value = ["openai-chat", "anthropic"][i]; });
           rows.push(card(tr("Speaks", "接口类型"), "", speaks));
+        } else if (preset.id === "azure-openai") {
+          fieldsOf.api_base = textBox("", "url", "https://YOUR-RESOURCE.openai.azure.com/openai/v1");
+          fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
+          rows.push(card(tr("Address", "地址"), tr("Your resource's endpoint, ending in /openai/v1 (added "
+            + "automatically when missing). .openai.azure.com and .services.ai.azure.com hosts are accepted.",
+            "资源的端点，以 /openai/v1 结尾（缺失时自动补上）；.openai.azure.com "
+            + "与 .services.ai.azure.com 两种地址均可。"),
+            fieldsOf.api_base));
+          fieldsOf.model = textBox("", "text", tr("e.g. gpt-6.1-sol", "例如：gpt-6.1-sol"));
+          fieldsOf.model.setAttribute("aria-label", tr("Deployment", "部署"));
+          rows.push(card(tr("Deployment", "部署"), tr("The deployment name chosen in Azure, which may "
+            + "differ from the model's name.", "在 Azure 中创建的部署名，可能与模型名称不同。"),
+            fieldsOf.model));
         } else if (config.auth === "none") {
           fieldsOf.api_base = textBox(config.api_base || "", "url", "http://localhost…");
           fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
@@ -1518,10 +1536,26 @@
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
+          if (preset.id === "azure-openai") {
+            if (!config.api_base) throw new Error(tr("Enter the resource's address.", "请填写资源地址。"));
+            // the portal shows the host alone; the requests need the /openai/v1 path on it
+            let parsed = null;
+            try { parsed = new URL(config.api_base); } catch { /* the backend reports an unusable URL */ }
+            if (parsed && parsed.pathname === "/") config.api_base = config.api_base.replace(/\/+$/, "")
+              + "/openai/v1";
+            else if (parsed && !parsed.pathname.replace(/\/+$/, "").endsWith("/openai/v1")) {
+              throw new Error(tr("The address ends in /openai/v1, e.g. "
+                + "https://YOUR-RESOURCE.openai.azure.com/openai/v1.",
+                "地址应以 /openai/v1 结尾，例如 https://YOUR-RESOURCE.openai.azure.com/openai/v1。"));
+            }
+          }
+          if (preset.id === "azure-openai" && !config.model) throw new Error(tr("Enter the deployment name.",
+            "请填写部署名称。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
-          // a connection to this service that never worked (a new install's own) is finished, not doubled
-          const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
-            && !p.credential?.ready);
+          // a connection to this service that never worked (a new install's own) is finished, not doubled;
+          // an Azure connection is per resource, so another resource is a new connection, not an edit
+          const unfinished = preset.id !== "custom" && preset.id !== "azure-openai"
+            && data.items.find((p) => serviceOf(p)?.id === preset.id && !p.credential?.ready);
           // a local server or a custom endpoint has no model anyone could name in advance: it is saved first, and
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
