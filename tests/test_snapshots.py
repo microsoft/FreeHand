@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import re
-
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import Snapshots
+from freehand.snapshots import SnapshotError, Snapshots
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -218,3 +220,153 @@ def test_a_session_from_before_the_shared_store_keeps_its_own(tmp_path):
     (work / "a.txt").write_text("a2")
     snaps.undo()
     assert (work / "a.txt").read_text() == "a1"
+
+
+def _make_git_repo(path: Path, message: str = "init") -> str:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-q")
+    (path / "tracked.txt").write_text("v1\n")
+    git(path, "add", "-A")
+    git(path, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", message)
+    return git(path, "rev-parse", "HEAD").strip()
+
+
+def _finish_turn(snaps: Snapshots, commit: str) -> None:
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+
+
+def test_undo_refuses_when_restore_would_remove_nested_git_repository(tmp_path):
+    work, sess = tmp_path / "work", tmp_path / "session"
+    work.mkdir()
+    sess.mkdir()
+    (work / "outer.txt").write_text("outer v1\n")
+    _make_git_repo(work / "inner")
+    snaps = Snapshots(sess, work)
+    commit = snaps.checkpoint("turn 1")
+    assert commit
+
+    (work / "outer.txt").write_text("outer v2\n")
+    (work / "inner" / "tracked.txt").write_text("v2\n")
+    git(work / "inner", "add", "-A")
+    git(work / "inner", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+        "commit", "-qm", "inner v2")
+    head_v2 = git(work / "inner", "rev-parse", "HEAD").strip()
+    (work / "inner" / "draft.txt").write_text("untracked\n")
+    _finish_turn(snaps, commit)
+
+    with pytest.raises(SnapshotError, match=r"inner"):
+        snaps.undo(require_end=True)
+    assert (work / "outer.txt").read_text() == "outer v2\n"
+    assert (work / "inner" / ".git" / "HEAD").exists()
+    assert git(work / "inner", "rev-parse", "HEAD").strip() == head_v2
+    assert (work / "inner" / "tracked.txt").read_text() == "v2\n"
+    assert (work / "inner" / "draft.txt").read_text() == "untracked\n"
+    assert [e["commit"] for e in snaps.entries()] == [commit]
+
+    with pytest.raises(SnapshotError, match=r"inner"):
+        snaps.preview_restore_to(commit)
+    with pytest.raises(SnapshotError, match=r"inner"):
+        snaps.restore_paths(commit, ["outer.txt", "inner"])
+    assert (work / "outer.txt").read_text() == "outer v2\n"
+
+    # Selecting only the ordinary file still works and leaves the nested repository intact.
+    assert snaps.restore_paths(commit, ["outer.txt"]) == [("M", "outer.txt")]
+    assert (work / "outer.txt").read_text() == "outer v1\n"
+    assert git(work / "inner", "rev-parse", "HEAD").strip() == head_v2
+    assert (work / "inner" / "draft.txt").read_text() == "untracked\n"
+
+
+def test_undo_succeeds_for_ordinary_files_alongside_nested_git_repository(tmp_path):
+    work, sess = tmp_path / "work", tmp_path / "session"
+    work.mkdir()
+    sess.mkdir()
+    (work / "outer.txt").write_text("outer v1\n")
+    head_v1 = _make_git_repo(work / "inner")
+    snaps = Snapshots(sess, work)
+    commit = snaps.checkpoint("turn 1")
+    assert commit
+
+    (work / "outer.txt").write_text("outer v2\n")
+    (work / "inner" / "draft.txt").write_text("untracked\n")
+    _finish_turn(snaps, commit)
+
+    _, done = snaps.undo(require_end=True)
+    assert done == [("M", "outer.txt")]
+    assert (work / "outer.txt").read_text() == "outer v1\n"
+    assert (work / "inner" / ".git" / "HEAD").exists()
+    assert git(work / "inner", "rev-parse", "HEAD").strip() == head_v1
+    assert (work / "inner" / "tracked.txt").read_text() == "v1\n"
+    assert (work / "inner" / "draft.txt").read_text() == "untracked\n"
+    assert snaps.entries() == []
+
+
+def test_undo_blocks_added_deleted_worktree_and_buried_nested_repositories(tmp_path):
+    # 1. Nested repository added during the turn.
+    work1, sess1 = tmp_path / "w1", tmp_path / "s1"
+    work1.mkdir()
+    sess1.mkdir()
+    (work1 / "outer.txt").write_text("v1\n")
+    snaps1 = Snapshots(sess1, work1)
+    c1 = snaps1.checkpoint("add repo")
+    assert c1
+    (work1 / "outer.txt").write_text("v2\n")
+    _make_git_repo(work1 / "new_repo")
+    _finish_turn(snaps1, c1)
+    with pytest.raises(SnapshotError, match=r"new_repo"):
+        snaps1.undo(require_end=True)
+    assert (work1 / "outer.txt").read_text() == "v2\n"
+    assert (work1 / "new_repo" / ".git" / "HEAD").exists()
+    assert len(snaps1.entries()) == 1
+
+    # 2. Ordinary file replaced by a directory tree containing a nested repository.
+    work2, sess2 = tmp_path / "w2", tmp_path / "s2"
+    work2.mkdir()
+    sess2.mkdir()
+    (work2 / "foo").write_text("file\n")
+    snaps2 = Snapshots(sess2, work2)
+    c2 = snaps2.checkpoint("replace file")
+    assert c2
+    (work2 / "foo").unlink()
+    _make_git_repo(work2 / "foo" / "deep" / "inner")
+    _finish_turn(snaps2, c2)
+    with pytest.raises(SnapshotError, match=r"foo/deep/inner"):
+        snaps2.undo(require_end=True)
+    assert (work2 / "foo" / "deep" / "inner" / ".git" / "HEAD").exists()
+    assert len(snaps2.entries()) == 1
+
+    # 3. Linked git worktree (.git is a file rather than a directory) advanced during the turn.
+    main_repo = tmp_path / "main_repo"
+    _make_git_repo(main_repo)
+    work3, sess3 = tmp_path / "w3", tmp_path / "s3"
+    work3.mkdir()
+    sess3.mkdir()
+    git(main_repo, "worktree", "add", "-q", "-b", "wt", str(work3 / "wt_inner"))
+    assert (work3 / "wt_inner" / ".git").is_file()
+    snaps3 = Snapshots(sess3, work3)
+    c3 = snaps3.checkpoint("worktree")
+    assert c3
+    (work3 / "wt_inner" / "tracked.txt").write_text("v2\n")
+    git(work3 / "wt_inner", "add", "-A")
+    git(work3 / "wt_inner", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+        "commit", "-qm", "wt v2")
+    _finish_turn(snaps3, c3)
+    with pytest.raises(SnapshotError, match=r"wt_inner"):
+        snaps3.undo(require_end=True)
+    assert (work3 / "wt_inner" / ".git").is_file()
+    assert (work3 / "wt_inner" / "tracked.txt").read_text() == "v2\n"
+    assert len(snaps3.entries()) == 1
+
+    # 4. Nested repository deleted during the turn (gitlink in checkpoint cannot be reconstructed).
+    work4, sess4 = tmp_path / "w4", tmp_path / "s4"
+    work4.mkdir()
+    sess4.mkdir()
+    _make_git_repo(work4 / "inner")
+    snaps4 = Snapshots(sess4, work4)
+    c4 = snaps4.checkpoint("delete repo")
+    assert c4
+    shutil.rmtree(work4 / "inner")
+    _finish_turn(snaps4, c4)
+    with pytest.raises(SnapshotError, match=r"inner"):
+        snaps4.undo(require_end=True)
+    assert not (work4 / "inner").exists()
+    assert len(snaps4.entries()) == 1

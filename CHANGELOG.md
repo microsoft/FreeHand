@@ -15,6 +15,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 
 ### Fixed
+- `/undo`, rewind, and selective file restore check the full restore plan before touching disk and stop without
+  dropping the checkpoint if restoring would remove or replace an independent nested Git repository, while still
+  restoring ordinary files elsewhere in the workspace (#59).
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,

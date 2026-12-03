@@ -292,6 +292,7 @@ class Snapshots:
             safe = self.safe_changes(entries[at:])
             if safe is None:
                 raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
+            self._check_nested_repos(commit, safe)
             paths = {path for _, path in safe}
             return [file for file in self.diff(commit, max_chars=0)["files"] if file["path"] in paths]
 
@@ -318,10 +319,43 @@ class Snapshots:
         with self._locked():
             return self._restore(commit)
 
+    def _check_nested_repos(self, commit: str, changes: list[tuple[str, str]]) -> None:
+        """Refuse to restore a plan that would delete or replace an independent Git repository."""
+        if not changes:
+            return
+        nested: set[str] = set()
+        for _, path in changes:
+            target = self.workdir / path
+            # rmtree only runs on real directories; symlinks are unlinked without touching their target.
+            if not target.is_symlink() and target.is_dir():
+                for dirpath, dirnames, filenames in os.walk(target, followlinks=False):
+                    if ".git" in dirnames or ".git" in filenames:
+                        nested.add(Path(dirpath).relative_to(self.workdir).as_posix())
+                        dirnames[:] = []
+        existing = [path for status, path in changes if status != "A"]
+        for i in range(0, len(existing), 200):
+            # A gitlink (160000) in the checkpoint only stores a commit SHA; checkout cannot rebuild its repo.
+            out = self._git("ls-tree", "-r", "-z", commit, "--", *existing[i:i + 200])
+            for entry in out.split("\0"):
+                if not entry:
+                    continue
+                meta, _, entry_path = entry.partition("\t")
+                if meta.startswith("160000 ") and entry_path:
+                    nested.add(entry_path)
+        if nested:
+            affected = sorted(nested)
+            shown = ", ".join(affected[:10]) + (f" and {len(affected) - 10} more" if len(affected) > 10 else "")
+            noun = "a nested Git repository" if len(affected) == 1 else "nested Git repositories"
+            raise SnapshotError(
+                f"Restoring would remove or replace {noun}: {shown}. "
+                "Nothing was restored and the checkpoint was kept. Restore individual files instead."
+            )
+
     def _restore(self, commit: str, changes: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
         import shutil
         if changes is None:
             changes = self.changes_since(commit)
+        self._check_nested_repos(commit, changes)
         to_checkout: list[str] = []
         for status, path in changes:
             target = self.workdir / path
