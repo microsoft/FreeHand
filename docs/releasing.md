@@ -57,7 +57,7 @@ npm run test:build-deps
 
 - CLI and web: macOS and Linux, including Linux under WSL2. Native Windows: **coming soon**.
 - Desktop: macOS Apple Silicon/Intel and Linux x64; the release matrix uses native macOS runners and Ubuntu 24.04.
-  Linux outputs are AppImage and deb. Other Linux distributions, Linux ARM64 desktop packages and WSL2 desktop GUI
+  Linux outputs are AppImage, deb and rpm. Other Linux distributions, Linux ARM64 desktop packages and WSL2 desktop GUI
   builds are not covered by this matrix. Native Windows desktop: **coming soon**.
 
 A configured workflow is not evidence that a signed installer has shipped. See

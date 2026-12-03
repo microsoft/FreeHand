@@ -75,8 +75,8 @@ from a red badge alone:
   disabling assertions or endlessly increasing waits.
 - A failed npm audit is a dependency issue. Do not omit build dependencies or run `npm audit fix --force` blindly.
 - A green shared CI followed by a red publishing job is a **release** failure. PyPI `invalid-publisher` requires the
-  maintainer to configure the matching trusted publisher/environment in PyPI. Linux deb packaging requires valid
-  package homepage and maintainer metadata. Neither is fixed by rerunning the test suite.
+  maintainer to configure the matching trusted publisher/environment in PyPI. Linux deb and rpm packaging require
+  valid package homepage and maintainer metadata. Neither is fixed by rerunning the test suite.
 
 Compare actual job and queue timings after rollout before promising a wall-clock target. The workflow reduces
 repeated work and splits browser tests; runner availability and the slowest shard still determine elapsed time.

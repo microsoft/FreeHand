@@ -28,7 +28,7 @@ These actions use the shared local server API, so they also work in `freehand we
 ## Supported platforms
 
 Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
-macOS runners and Ubuntu 24.04; Linux packaging produces AppImage and deb files. Other Linux distributions and
+macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and rpm files. Other Linux distributions and
 Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
 The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
 release target. Signed macOS installers and a public update feed are not published yet.
@@ -66,7 +66,7 @@ team signature. A click on the card opens its session.
 ## Build installers
 
 ```bash
-npm run dist       # dmg and zip on macOS, AppImage and deb on Linux, in desktop/dist/
+npm run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, in desktop/dist/
 ```
 
 `build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same

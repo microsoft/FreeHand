@@ -93,5 +93,6 @@ jobs:
             desktop/dist/*.zip
             desktop/dist/*.AppImage
             desktop/dist/*.deb
+            desktop/dist/*.rpm
             desktop/dist/*.yml
             desktop/dist/*.blockmap

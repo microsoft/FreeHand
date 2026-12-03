@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Linux desktop builds also publish an RPM package (x86_64) alongside the AppImage and deb, for `dnf` installs.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

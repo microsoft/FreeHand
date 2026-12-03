@@ -37,16 +37,22 @@ async function validateLinuxPackageMetadata() {
   const { AppInfo } = builderRequire("./appInfo");
   const FpmTarget = builderRequire("./targets/FpmTarget").default;
   const info = { metadata: config, config: config.build };
-  const target = Object.create(FpmTarget.prototype);
-  target.packager = { info, appInfo: new AppInfo(info) };
-  target.options = config.build.linux;
-  // Exercise the same metadata gate as deb packaging before downloading or building an installer.
-  assert.deepEqual(await target.checkOptions(), {
-    name: config.name,
-    maintainer: config.author,
-    vendor: config.author,
-    url: "https://github.com/microsoft/FreeHand",
-  });
+  // The workflow uploads every fpm artifact, so each of them must be a configured target whose
+  // metadata gate passes before an installer is downloaded or built.
+  for (const name of ["deb", "rpm"]) {
+    assert.ok(config.build.linux.target.includes(name), `Missing configured Linux target: ${name}`);
+    const target = Object.create(FpmTarget.prototype);
+    target.name = name;
+    target.packager = { info, appInfo: new AppInfo(info) };
+    target.options = config.build.linux;
+    // Exercise the same metadata gate as this target's packaging before downloading or building an installer.
+    assert.deepEqual(await target.checkOptions(), {
+      name: config.name,
+      maintainer: config.author,
+      vendor: config.author,
+      url: "https://github.com/microsoft/FreeHand",
+    });
+  }
 }
 validateLinuxPackageMetadata().then(() => {
   console.log("Desktop build dependency contracts passed.");

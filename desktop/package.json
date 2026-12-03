@@ -50,7 +50,8 @@
       "maintainer": "Microsoft Corporation",
       "target": [
         "AppImage",
-        "deb"
+        "deb",
+        "rpm"
       ]
     },
     "extraResources": [
