@@ -306,13 +306,7 @@ class Responses:
         body = self.body(agent, kind == "chatgpt")
         headers = {"Content-Type": "application/json"}
         if token:
-            header = str(agent.cfg.get("api_key_header") or "Authorization: Bearer").strip()
-            if header.lower() == "authorization: bearer":
-                headers["Authorization"] = f"Bearer {token}"
-            elif header.lower() == "authorization":
-                headers["Authorization"] = token
-            else:
-                headers[header] = token
+            headers["Authorization"] = f"Bearer {token}"
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
