@@ -15,6 +15,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
+- On the new-session page the model picker groups the other connections' models under their connection
+  names; picking one makes that connection the default and uses the model for the new conversation, as Settings'
+  "Make default" does. Existing conversations keep their own connection's picker (#46).
 
 ### Fixed
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
