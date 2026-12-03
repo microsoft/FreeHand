@@ -7,6 +7,7 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Bundled models.dev metadata: choosing a model for a custom connection pre-fills its context window and max output, and unknown context windows fall back to it.
 - The model picker in a new conversation now groups the models of every saved connection by provider; picking one activates its connection.
 
 ### Fixed
