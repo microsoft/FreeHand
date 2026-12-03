@@ -141,6 +141,7 @@ class Turn:
             output["tool_calls"] = calls
         if self.reasoning:
             self.emit({"event": "response.reasoning_summary_part.done", "data": {}})
+        self.emit({"event": "response.output_item.done", "data": {}})
         self.emit({"event": "response.completed", "data": {}})
         return {"output": output, "usage": self.usage or {}, "model": model,
                 "status": "incomplete" if self.finish in ("length", "max_tokens") else "completed",
@@ -169,7 +170,10 @@ async def call(client: Any, sdk: Any, request: dict, emit: Callable[[dict], Any]
                          for t in request["tools"]],
                          "available_tools": [f"custom:{t['name']}" for t in request["tools"]]})
     if request.get("effort"):
-        params.setdefault("inference", {})["reasoning_effort"] = request["effort"]
+        model = next((m for m in await client.list_models() if m.id == request["model"]), None)
+        supports = model.capabilities.supports if model is not None else None
+        if supports is not None and supports.reasoning_effort:
+            params.setdefault("inference", {})["reasoning_effort"] = request["effort"]
     session = await client.create_session(**params)
     unsubscribe = session.on(turn.event)
     try:

@@ -140,6 +140,7 @@ def test_stream_accumulates_tool_calls_and_usage_without_executing_them():
         assert json.loads(result["output"]["tool_calls"][0]["function"]["arguments"])["command"] == "pwd"
         assert result["usage"]["input_tokens_details"]["cached_tokens"] == 4
         assert emitted[-1]["event"] == "response.completed"
+        assert emitted[-2]["event"] == "response.output_item.done"
     asyncio.run(run())
 
 
@@ -162,7 +163,8 @@ class Wire:
         return data
 
 
-def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch):
+@pytest.mark.parametrize("supports_reasoning", [None, False, True])
+def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch, supports_reasoning):
     monkeypatch.setitem(sys.modules, "copilot.tools", NS(Tool=Wire))
     async def run():
         imported, created, cleanup = [], [], []
@@ -184,19 +186,24 @@ def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch):
             return lambda: cleanup.append("unsubscribe")
         async def policy():
             return {"failClosed": False, "managedKeys": [], "bypassPermissionsDisabled": False}
+        async def models():
+            supports = None if supports_reasoning is None else NS(reasoning_effort=supports_reasoning)
+            return [NS(id="test", capabilities=NS(supports=supports))]
         async def create(**kwargs):
             created.append(kwargs)
             return NS(session_id="disposable", on=on, abort=abort,
                       rpc=NS(history=NS(import_conversation=import_history), send_messages=send,
                              managed_settings=NS(get=policy)))
-        request = {"prompt": "unchanged prompt", "model": "test", "items": [{"role": "user", "content": "hello"}],
+        request = {"prompt": "unchanged prompt", "model": "test", "effort": "low",
+                   "items": [{"role": "user", "content": "hello"}],
                    "tools": [{"name": "bash", "description": "unchanged description",
                               "parameters": {"type": "object"}}]}
-        result = await copilot_bridge.call(NS(create_session=create, delete_session=delete),
+        result = await copilot_bridge.call(NS(create_session=create, delete_session=delete, list_models=models),
                                           NS(SessionHistoryImportConversationRequest=Wire, SendMessagesRequest=Wire),
                                           request, lambda msg: None)
         assert result["output"]["tool_calls"][0]["id"] == "c"
         params = created[0]
+        assert params.get("inference") == ({"reasoning_effort": "low"} if supports_reasoning else None)
         assert params["system_message"] == {"mode": "replace", "content": request["prompt"]}
         assert params["tools"]["available_tools"] == ["custom:bash"]
         tool = params["tools"]["definitions"][0]

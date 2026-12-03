@@ -17,6 +17,8 @@ All notable changes to Freehand are recorded here. The format follows
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
 ### Fixed
+- Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
+- Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
