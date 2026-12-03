@@ -7,6 +7,9 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- A Xiaomi MiMo service preset (`freehand login xiaomi-mimo`) with thinking switches, reasoning round-trips for
+  multi-turn tool use and MiMo's output-limit field; Token Plan accounts (separate keys, per-region clusters) can use
+  a Custom compatible service with the address shown on their Token Plan page (#95).
 - Experimental GitHub Copilot sign-in and model support through the optional official SDK, with device-code login
   in the terminal and browser, while Freehand retains its tool loop and editable transcript (#36).
 - Custom connections pre-fill model limits from an offline, bundled models.dev catalog when choosing or typing a
