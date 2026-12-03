@@ -904,7 +904,7 @@ class Chat:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
+        if agent.cfg.get("prompt_cache_key", True):
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
@@ -1359,10 +1359,13 @@ class Anthropic:
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
         wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
+        stream_kwargs = dict(wire)
+        if agent.cfg.get("prompt_cache_key", True):
+            stream_kwargs["extra_headers"] = {"x-session-id": str(uuid.UUID(agent.meta["session_id"]))}
         try:
             with _SocketTracker(agent) as tracker:
                 _hook_httpx_sockets(client, tracker)
-                with client.beta.messages.stream(**wire) as stream:
+                with client.beta.messages.stream(**stream_kwargs) as stream:
                     agent._response_started = True
                     agent._resp = stream
                     try:

@@ -682,3 +682,45 @@ def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
     finally:
         release.set()
         listener.close()
+
+
+def test_anthropic_sends_x_session_id_unless_cache_key_disabled(tmp_path, monkeypatch):
+    import uuid
+
+    srv_on = FakeAnthropic([[tool_use("bash", 1, command="true")], [text("done")]])
+    try:
+        h = anthropic_session(tmp_path / "on", srv_on.url, monkeypatch)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv_on.close()
+    expected = str(uuid.UUID(meta(h)["session_id"]))
+    assert [hd.get("x-session-id") for hd in srv_on.headers] == [expected, expected]
+
+    srv_off = FakeAnthropic([[text("done")]])
+    try:
+        h_off = anthropic_session(tmp_path / "off", srv_off.url, monkeypatch, prompt_cache_key=False)
+        assert load_runtime(h_off).Agent(h_off).run() == 0
+    finally:
+        srv_off.close()
+    assert "x-session-id" not in srv_off.headers[0]
+
+
+def test_chat_sends_x_session_id_for_non_openrouter_gateways(tmp_path):
+    import uuid
+
+    srv_on = FakeChat([{"tool_calls": [("bash", {"command": "true"})]}, {"content": "done"}])
+    try:
+        h = chat_session(tmp_path / "on", srv_on.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv_on.close()
+    expected = str(uuid.UUID(meta(h)["session_id"]))
+    assert [hd.get("x-session-id") for hd in srv_on.headers] == [expected, expected]
+
+    srv_off = FakeChat([{"content": "done"}])
+    try:
+        h_off = chat_session(tmp_path / "off", srv_off.url, prompt_cache_key=False)
+        assert load_runtime(h_off).Agent(h_off).run() == 0
+    finally:
+        srv_off.close()
+    assert "x-session-id" not in srv_off.headers[0]
