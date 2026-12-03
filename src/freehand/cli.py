@@ -315,7 +315,9 @@ def cmd_models(args: argparse.Namespace) -> int:
         return 1
     try:
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
-            token = auth.Store().access_token(timeout=5)
+            # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
+            # leaves a retired token behind and the next refresh signs the person out.
+            token = auth.Store().access_token()
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
