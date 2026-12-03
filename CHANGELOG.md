@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Saving a connection now checks its endpoint and key right away and says how many models were found, instead of showing “Ready” on a broken key.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

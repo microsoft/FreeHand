@@ -1130,11 +1130,23 @@
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready", "可以使用")]
         : signs(p) ? ["warn", tr("Needs you to sign in", "需要登录")] : ["warn", tr("Needs an API key", "需要 API 密钥")];
       const save = async (p, change, key = null) => {
-        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+        const id = p.id;
+        await post("connection", { id, name: p.name, config: { ...p.config, ...change }, key });
         await loadOverview();
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
+        // Check the endpoint and key right away, so "saved" never means "it works".
+        post("connection-models", { id }).then((got) => {
+          lists.set(id, got.models && got.models.length ? got.models : null);
+          toast(got.models && got.models.length
+            ? tr(`Saved. ${got.models.length} models found.`, `已保存，检测到 ${got.models.length} 个模型。`)
+            : tr("Saved, but this service listed no models.", "已保存，但该服务未返回模型列表。"));
+        }, (err) => {
+          toast(tr("Saved, but the model list could not be loaded.", "已保存，但模型列表无法加载：")
+            + (err?.message || ""));
+        });
+        if (active(body) && modelsView.open === id) draw();
       };
       const lists = new Map();                    // connection -> the models its service lists, once asked
       const draw = () => {
