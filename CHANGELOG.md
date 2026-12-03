@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- AWS Bedrock (OpenAI-compatible) as a built-in provider preset, with saved API-key login.
+- A custom `api_key_header` setting for OpenAI-compatible connections, so services that expect `api-key` (or another header) can be used without `Authorization: Bearer`.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

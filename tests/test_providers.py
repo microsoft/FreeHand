@@ -443,6 +443,33 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["context_window"] == 1048576
 
 
+def test_aws_bedrock_preset_configure_chat_session_and_saves_key(tmp_path, monkeypatch, capsys):
+    import io
+    import sys
+    from freehand import cli
+    monkeypatch.delenv("AWS_BEDROCK_API_KEY", raising=False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("bedrock-key\n"))
+    assert cli.main(["login", "aws-bedrock"]) == 0
+    assert "New sessions use AWS Bedrock" in capsys.readouterr().out
+    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    assert cfg["provider"] == "openai-chat"
+    assert cfg["api_base"] == "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+    assert cfg["api_key_env"] == "AWS_BEDROCK_API_KEY"
+    assert cfg["model"] == "us.anthropic.claude-sonnet-5-5"
+
+
+def test_chat_custom_api_key_header(tmp_path, monkeypatch):
+    monkeypatch.setenv("FH_CHAT_KEY", "sk-custom")
+    srv = FakeChat([{"content": "hi"}])
+    try:
+        h = chat_session(tmp_path, srv.url, api_key_env="FH_CHAT_KEY", api_key_header="api-key")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert srv.headers[0]["api-key"] == "sk-custom"
+    assert "authorization" not in srv.headers[0]
+
+
 def test_vendor_request_fields_and_thinking_switches():
     p = providers.Chat()
 

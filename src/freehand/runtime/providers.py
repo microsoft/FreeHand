@@ -884,7 +884,13 @@ class Chat:
                                                              "https://openrouter.ai/api/v1"}}))
         headers = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
+            header = str(agent.cfg.get("api_key_header") or "Authorization: Bearer").strip()
+            if header.lower() == "authorization: bearer":
+                headers["Authorization"] = f"Bearer {token}"
+            elif header.lower() == "authorization":
+                headers["Authorization"] = token
+            else:
+                headers[header] = token
         if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
