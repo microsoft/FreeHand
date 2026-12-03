@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The model picker in a new conversation now groups the models of every saved connection by provider; picking one activates its connection.
+
 ### Fixed
 - Saving a connection now checks its endpoint and key right away and says how many models were found, instead of showing “Ready” on a broken key.
 - The desktop app now says when a previous version's service is kept alive for a running turn, and replaces it automatically once idle.
