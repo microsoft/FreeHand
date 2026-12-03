@@ -218,7 +218,10 @@ def models(request: dict, cwd: Path) -> dict:
     if gw:
         cfg.update(session.gateway_route(str(config.get("model") or session.DEFAULT_MODEL), gw))
     try:
-        return {"models": ui.list_models(cfg), "current": cfg.get("model")}
+        from freehand import modelmetadata
+        models = ui.list_models(cfg)
+        meta = {slug: (modelmetadata.lookup(slug) or {}) for slug in models}
+        return {"models": models, "current": cfg.get("model"), "meta": meta}
     except Exception:
         # Third-party errors may include request headers or URLs containing secrets.
         require(False, "Could not load models. Check the endpoint, credentials and network. "

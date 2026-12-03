@@ -1138,6 +1138,7 @@
         if (active(body)) draw();
       };
       const lists = new Map();                    // connection -> the models its service lists, once asked
+      const metas = new Map();                    // connection -> bundled models.dev metadata per model
       const draw = () => {
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
@@ -1287,7 +1288,11 @@
         custom.setAttribute("aria-label", tr("Model ID", "模型 ID"));
         custom.hidden = true;
         const choose = async (model) => {
-          await save(p, { model });
+          const meta = model ? metas.get(p.id)?.[model] || {} : {};
+          const change = { model };
+          if (meta.context_window && !p.config.context_window) change.context_window = meta.context_window;
+          if (meta.max_output_tokens && !p.config.max_output_tokens) change.max_output_tokens = meta.max_output_tokens;
+          await save(p, change);
           if (model && modelsView.pendingDefault === p.id) {
             modelsView.pendingDefault = null;
             await post("connection", { id: p.id, operation: "activate" });
@@ -1319,14 +1324,18 @@
         if (p.credential?.ready && listed === undefined) {
           lists.set(p.id, undefined);
           post("connection-models", { id: p.id })
-            .then((got) => got.models, (err) => {
+            .then((got) => got, (err) => {
               modelsView.errors[p.id] = err?.message
                 || tr("Could not load models. Check the endpoint, credentials and network.",
                       "无法加载模型。请检查端点、凭据和网络。");
               return null;
             })
-            .then(guard(async (models) => {
-              if (models?.length) delete modelsView.errors[p.id];
+            .then(guard(async (got) => {
+              const models = got?.models || null;
+              if (models?.length) {
+                delete modelsView.errors[p.id];
+                if (got.meta) metas.set(p.id, got.meta);
+              }
               lists.set(p.id, models && models.length ? models : null);
               // waiting to be the default with no model yet: the first it lists, which the person can change here
               if (models?.length && modelsView.pendingDefault === p.id && !p.config.model) await choose(models[0]);

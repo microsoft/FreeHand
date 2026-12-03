@@ -9,6 +9,9 @@ All notable changes to Freehand are recorded here. The format follows
 ### Fixed
 - Model discovery for custom endpoints now fails fast (5 s) and the connection editor shows a loading state and the real error instead of a silent empty list.
 
+### Added
+- Bundled models.dev metadata: choosing a model for a custom connection pre-fills its context window and max output, and unknown context windows fall back to it.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

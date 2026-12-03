@@ -386,10 +386,12 @@ def models_stale() -> bool:
 
 
 def context_window(model: str) -> int | None:
+    from freehand import modelmetadata
     cached = (models_cache().get("models") or {}).get(model) or {}
     bm = base_model(model)
     return (cached.get("context_window") or CONTEXT_WINDOWS.get(model)
-            or CONTEXT_WINDOWS.get(bm) or CONTEXT_WINDOWS.get(bm.lower()))
+            or CONTEXT_WINDOWS.get(bm) or CONTEXT_WINDOWS.get(bm.lower())
+            or (modelmetadata.lookup(model) or {}).get("context_window"))
 
 
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
