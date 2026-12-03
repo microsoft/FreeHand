@@ -142,6 +142,7 @@
   }
   // where Models is: a connection open, adding one, or one's advanced settings; forgotten when Settings opens
   const modelsView = {};
+  modelsView.errors = {};
   let settingsHost = null, settingsKey = "";
   // A page of the settings window, drawn into *host*; open() of the same page later draws it there again.
   async function render(key, host, options = {}) {
@@ -1263,6 +1264,15 @@
         const fillPicker = () => {
           const names = [...new Set([currentModel, ...(listed || [])].filter(Boolean))];
           picker.replaceChildren();
+          if (p.credential?.ready && listed === undefined) {
+            const o = el("option", "", tr("Loading models…", "正在读取模型…"));
+            o.disabled = true;
+            picker.append(o);
+            picker.disabled = true;
+            picker.value = currentModel;
+            return;
+          }
+          picker.disabled = false;
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
             picker.append(o); };
           const fallback = p.default_model ? nameOf(p.default_model) : "";
@@ -1301,18 +1311,27 @@
           ? tr("Choose a model to start using this connection.", "选择一个模型后即可开始使用这个连接。")
           : !p.credential?.ready ? tr("The list appears once the key works.", "密钥可用后会列出可选模型。")
           : listed === undefined ? tr("Loading the models this service offers…", "正在读取这个服务提供的模型…")
-            : listed === null ? tr("This service did not list its models; choose Other model to type one.",
-              "这个服务没有返回模型列表，可选“其他模型…”手动填写。") : tr("Pick one, or choose Other model to type one.",
+            : listed === null ? (modelsView.errors[p.id]
+              || tr("This service did not list its models; choose Other model to type one.",
+                    "这个服务没有返回模型列表，可选“其他模型…”手动填写。")) : tr("Pick one, or choose Other model to type one.",
               "选择一个，或选“其他模型…”手动填写。");
         rows.push(sub(tr("Model", "模型"), modelDetail, picker, custom));
         if (p.credential?.ready && listed === undefined) {
           lists.set(p.id, undefined);
-          post("connection-models", { id: p.id }).then((got) => got.models, () => null).then(guard(async (models) => {
-            lists.set(p.id, models && models.length ? models : null);
-            // waiting to be the default with no model yet: the first it lists, which the person can change here
-            if (models?.length && modelsView.pendingDefault === p.id && !p.config.model) await choose(models[0]);
-            else if (active(body) && modelsView.open === p.id) draw();
-          }));
+          post("connection-models", { id: p.id })
+            .then((got) => got.models, (err) => {
+              modelsView.errors[p.id] = err?.message
+                || tr("Could not load models. Check the endpoint, credentials and network.",
+                      "无法加载模型。请检查端点、凭据和网络。");
+              return null;
+            })
+            .then(guard(async (models) => {
+              if (models?.length) delete modelsView.errors[p.id];
+              lists.set(p.id, models && models.length ? models : null);
+              // waiting to be the default with no model yet: the first it lists, which the person can change here
+              if (models?.length && modelsView.pendingDefault === p.id && !p.config.model) await choose(models[0]);
+              else if (active(body) && modelsView.open === p.id) draw();
+            }));
         }
         // effort in three steps, with the model's own default first
         const efforts = [["", tr("Default", "默认")], ["low", tr("Low", "低")], ["medium", tr("Medium", "中")],

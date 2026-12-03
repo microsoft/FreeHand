@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Model discovery for custom endpoints now fails fast (5 s) and the connection editor shows a loading state and the real error instead of a silent empty list.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
