@@ -16,6 +16,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Google Vertex AI is a service preset: `freehand login vertex` reaches Gemini and `freehand login vertex-claude`
   reaches Claude in the project named (`--project`, or `GOOGLE_CLOUD_PROJECT`), signed with the Google Cloud sign-in
   (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
+- Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
+- An optional `service_tier` setting for the `openai-responses` provider: forwarded on every request when set
+  (e.g. `priority` or `flex`), omitted when unset, and kept off the ChatGPT sign-in route, which rejects the field.
 
 ### Changed
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
