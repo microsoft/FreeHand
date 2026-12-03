@@ -1716,14 +1716,14 @@ class Agent:
                     continue
                 if exc.status == 400 and UNPAIRED.search(exc.body) and self.repair_tool_pairs():
                     continue
-                if (((exc.status == 400 and re.search(r"image|vision|multimodal", exc.body, re.I))
+                if (((exc.status in (400, 422) and re.search(r"image|vision|multimodal", exc.body, re.I))
                      or (exc.status == 200 and image_input_error(exc.body)))
                         and self.provider.strip_images(self.items)):
                     # A rejected image part poisons every later request, including crash resumes: drop the attachments
                     # and keep going rather than losing the run.
                     # strip_images already leaves the existing rejection marker in place of each image.
-                    if exc.status == 400:
-                        self.append_note("[harness] the API rejected an attached image (HTTP 400), so every "
+                    if exc.status in (400, 422):
+                        self.append_note(f"[harness] the API rejected an attached image (HTTP {exc.status}), so every "
                                          "image attached so far was removed from your transcript. Inspect such "
                                          "files with bash before viewing them. Error: " + exc.body[:1000])
                     self.journal("image_strip", error=exc.body[:1000])

@@ -21,6 +21,7 @@ Standard library only, except the Anthropic provider, which imports the official
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
 import json
@@ -35,6 +36,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
@@ -171,6 +173,37 @@ def _data_url(url: str) -> tuple[str, str] | None:
         return None
     head, data = url[5:].split(";base64,", 1)
     return head, data
+
+
+def _image_mime(data: bytes) -> str:
+    """The MIME of a png/jpeg/gif/webp payload, or "" (sniffed, not taken from the extension: a file that is an HTML
+    error page or a truncated download would be rejected for the whole request)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _read_image_source(block: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """The API image block for one written as {"type": "image", "path": "..."}. The prompt names the block type
+    so a model may write a local path; it is converted when the request is sent, because one such block poisons every
+    later call (gateways reject the whole body with 400/422 "missing field source").
+    Returns (block, "") or (None, why it could not be used)."""
+    path = str(block.get("path") or "")
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        return None, f"image {path} could not be read ({exc.strerror or exc})"
+    media = _image_mime(data)
+    if not media:
+        return None, f"image {path} is not a png, jpeg, gif or webp file"
+    return {"type": "image", "source": {"type": "base64", "media_type": media,
+                                        "data": base64.b64encode(data).decode("ascii")}}, ""
 
 
 def _text(parts: Any) -> str:
@@ -1235,6 +1268,42 @@ class Anthropic:
             out.append(m)
         return out
 
+    @staticmethod
+    def _materialize_block(b: Any) -> tuple[Any, bool]:
+        if isinstance(b, dict) and b.get("type") == "image" and not (
+                isinstance(b.get("source"), dict) and b["source"].get("type")):
+            block, why = _read_image_source(b) if b.get("path") else (None, "an image block without a source")
+            return block or {"type": "text", "text": f"[harness] {why}; nothing was sent for it"}, True
+        if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list):
+            nested: list[Any] = []
+            changed = False
+            for sub in b["content"]:
+                nb, ch = Anthropic._materialize_block(sub)
+                nested.append(nb)
+                changed = changed or ch
+            if changed:
+                return {**b, "content": nested}, True
+        return b, False
+
+    @staticmethod
+    def _materialize_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Image blocks written with a file path (or with no usable source) become base64 source blocks, or a text
+        note the model can read. Only the copy sent is changed; transcript.json keeps what the model wrote."""
+        out = []
+        for m in messages:
+            content = m.get("content")
+            if not isinstance(content, list):
+                out.append(m)
+                continue
+            blocks: list[Any] = []
+            changed = False
+            for b in content:
+                nb, ch = Anthropic._materialize_block(b)
+                blocks.append(nb)
+                changed = changed or ch
+            out.append({**m, "content": blocks} if changed else m)
+        return out
+
     def tools(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # Streamed requests: tool inputs (patches can be long) stream as generated; they are validated before running.
         return [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"],
@@ -1245,7 +1314,7 @@ class Anthropic:
         model = cfg["model"]
         old = claude_name(model).startswith(NO_ADAPTIVE_THINKING)
         max_tokens = int(cfg.get("max_output_tokens") or (64000 if old else MAX_TOKENS))
-        messages = self.sendable(agent.items)
+        messages = self._materialize_images(self.sendable(agent.items))
         system = takes_system(model)
         # A system message must precede an assistant message or end the list. One that does not (the person's next
         # message, or an item the model appended to its transcript, follows it), and every one on a model that takes

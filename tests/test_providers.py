@@ -682,3 +682,50 @@ def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
     finally:
         release.set()
         listener.close()
+
+
+def test_anthropic_materialize_images_path_and_fallbacks(tmp_path):
+    p = providers.Anthropic()
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    png_file = tmp_path / "sample.png"
+    png_file.write_bytes(png_bytes)
+
+    bad_file = tmp_path / "not_an_image.png"
+    bad_file.write_text("<html>error</html>")
+
+    missing_file = tmp_path / "missing.png"
+
+    valid_source = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "path": str(png_file)},
+                {"type": "image", "path": str(bad_file)},
+                {"type": "image", "path": str(missing_file)},
+                {"type": "image"},
+                valid_source,
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "call_1",
+                    "content": [{"type": "image", "path": str(png_file)}],
+                },
+            ],
+        }
+    ]
+    out = p._materialize_images(messages)
+    # Original transcript items are not mutated
+    assert messages[0]["content"][0] == {"type": "image", "path": str(png_file)}
+
+    blocks = out[0]["content"]
+    assert blocks[0]["type"] == "image"
+    assert blocks[0]["source"]["type"] == "base64"
+    assert blocks[0]["source"]["media_type"] == "image/png"
+    assert blocks[0]["source"]["data"] == __import__("base64").b64encode(png_bytes).decode("ascii")
+
+    assert blocks[1]["type"] == "text" and "not a png, jpeg, gif or webp file" in blocks[1]["text"]
+    assert blocks[2]["type"] == "text" and "could not be read" in blocks[2]["text"]
+    assert blocks[3]["type"] == "text" and "without a source" in blocks[3]["text"]
+    assert blocks[4] == valid_source
+    assert blocks[5]["type"] == "tool_result"
+    assert blocks[5]["content"][0]["source"]["media_type"] == "image/png"
