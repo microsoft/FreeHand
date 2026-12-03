@@ -109,11 +109,25 @@
   const post = async (name, data = {}, sid = view.session) => {
     const result = await api(`/api/workbench/${name}`, { session: sid, ...data });
     // Saving stays independent of the network, whichever editor submitted the connection.
+    // A saved or removed key changes every connection sharing its effective variable (the provider default when
+    // the config names none; reported per item as credential.variable): drop their cached checks before the saved
+    // connection's own re-check below replaces its entry.
+    if ((name === "connection" && (data.key || data.remove_key)) || name === "endpoint-key") {
+      const profiles = await request("connections").catch(() => null);
+      if (profiles) {
+        const saved = profiles.items.find((p) => p.id === result.id);
+        const env = name === "endpoint-key" ? data.name : saved?.credential?.variable;
+        if (env) for (const p of profiles.items) {
+          if (p.credential?.variable === env) connectionChecks.delete(p.id);
+        }
+      }
+    }
     if (name === "connection" && result.check_required) checkConnection(result.id, sid, true);
     if (name === "connection" && data.operation === "delete") connectionChecks.delete(data.id);
     return result;
   };
   const connectionChecks = new Map();
+  const chatgptSignedIn = new Map();   // per ChatGPT connection, whether its credential was signed in when last drawn
   const updateConnectionChecks = () => document.querySelectorAll("[data-connection-check]")
     .forEach((node) => node.updateCheck());
   const discoveryMessage = (error) => {
@@ -1215,6 +1229,14 @@
         if (active(body)) draw();
       };
       const draw = () => {
+        // A ChatGPT sign-in or sign-out completed elsewhere (another window, the terminal) shows up here as a
+        // changed credential: that connection's cached check is from the old sign-in and must not linger.
+        for (const p of data.items) {
+          if (p.config.auth !== "chatgpt") continue;
+          const signed = Boolean(p.credential?.ready);
+          if (chatgptSignedIn.has(p.id) && chatgptSignedIn.get(p.id) !== signed) connectionChecks.delete(p.id);
+          chatgptSignedIn.set(p.id, signed);
+        }
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
@@ -2036,7 +2058,10 @@
           toast(tr("Save this connection before loading models.", "请先保存连接，再加载模型列表。"));
           return;
         }
-        const got = profile ? await checkConnection(profile.id, view.session) : await api(withCwd("/api/models"));
+        const cached = profile ? connectionChecks.get(profile.id) : null;
+        // #76 reuses a fresh, successful check from the save; only a failure (or no check yet) asks again.
+        const got = profile ? await checkConnection(profile.id, view.session, !cached || Boolean(cached.error))
+          : await api(withCwd("/api/models"));
         if (!active(body) || saving || connectionState() !== connection) return;
         if (got.error) throw got.error;
         for (const [id, info] of Object.entries(got.metadata || {})) metadata.set(id, info);
