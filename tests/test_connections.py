@@ -307,3 +307,66 @@ def test_saved_model_list_is_validated(client):
         with _pytest.raises(WorkbenchError):
             connections.mutate({"operation": "save", "name": "Bad", "config": {
                 "provider": "openai-chat", "api_base": "https://api.example.com/v1", "models": bad}})
+
+
+def test_old_connection_still_discovers_online(client, monkeypatch):
+    """A connection saved without "models" must keep working exactly as before."""
+    from test_connections import add
+    cid = add(client, "Old", {"provider": "openai-chat", "api_base": "https://old.example/v1", "model": "old-1"})
+    cfg = connections.materialize(session.read_settings())["connections"][cid]["config"]
+    assert "models" not in cfg                       # nothing invented behind the person's back
+    monkeypatch.setattr(ui, "list_models", lambda c: ["old-1", "old-2"])
+    got = connections.models({"id": cid}, client.hub.cwd)
+    assert got["models"] == ["old-1", "old-2"] and got["saved"] is False
+
+def test_kept_list_never_touches_network_even_when_empty(client, monkeypatch):
+    """An explicit empty list means "fetch when I ask", not "discover for me"."""
+    from test_connections import add
+    cid = add(client, "Empty", {"provider": "openai-chat", "api_base": "https://e.example/v1", "models": []})
+    def boom(c): raise AssertionError("must not fetch")
+    monkeypatch.setattr(ui, "list_models", boom)
+    got = connections.models({"id": cid}, client.hub.cwd)
+    assert got["models"] == [] and got["saved"] is True
+
+def test_models_field_is_independent_per_connection(client):
+    from test_connections import add
+    a = add(client, "A", {"provider": "openai-chat", "api_base": "https://a/v1", "model": "m1", "models": ["m1"]})
+    b = add(client, "B", {"provider": "openai-chat", "api_base": "https://b/v1", "model": "m2", "models": ["m2", "m3"]})
+    data = connections.materialize(session.read_settings())["connections"]
+    assert data[a]["config"]["models"] == ["m1"]
+    assert data[b]["config"]["models"] == ["m2", "m3"]
+    assert connections.saved_models(a) == ["m1"] and connections.saved_models(b) == ["m2", "m3"]
+
+def test_same_model_id_in_two_connections_stays_separate(client):
+    from test_connections import add
+    a = add(client, "A", {"provider": "openai-chat", "api_base": "https://a/v1", "model": "shared", "models": ["shared"]})
+    b = add(client, "B", {"provider": "openai-chat", "api_base": "https://b/v1", "model": "shared", "models": ["shared"]})
+    assert connections.saved_models(a) == connections.saved_models(b) == ["shared"]
+    # deleting one must not touch the other's kept list
+    connections.mutate({"operation": "delete", "id": b, "confirm": True})
+    assert connections.saved_models(a) == ["shared"]
+
+
+def test_a_running_conversation_can_move_to_another_connection(client):
+    """The picker offers every connection; a pick inside a conversation moves that conversation."""
+    from freehand import connections as conns
+    from test_workbench import create
+    conns.mutate({"operation": "save", "name": "Alpha", "default": True, "config": {
+        "provider": "openai-chat", "api_base": "https://alpha.example/v1", "model": "alpha-model",
+        "models": ["alpha-model"]}})
+    b = conns.mutate({"operation": "save", "name": "Beta", "config": {
+        "provider": "openai-chat", "api_base": "https://beta.example/v1", "model": "beta-model",
+        "models": ["beta-model"]}})
+    sid = create(client)
+    c = client.hub.controller(sid)
+    assert c.agent.cfg["api_base"] == "https://alpha.example/v1"
+    status, data = client.request(f"/api/sessions/{sid}/config", {"key": "connection", "value": b["id"]})
+    assert status == 200, data
+    cfg = c.agent.cfg
+    assert (cfg["connection_id"], cfg["api_base"], cfg["model"]) == (b["id"], "https://beta.example/v1", "beta-model")
+    # the saved session config follows, so reopening the conversation keeps the new connection
+    assert json.loads((c.dir / "config.json").read_text())["api_base"] == "https://beta.example/v1"
+    # and an unknown connection is refused without touching the session
+    status, _ = client.request(f"/api/sessions/{sid}/config", {"key": "connection", "value": "nope"})
+    assert status == 409
+    assert c.agent.cfg["api_base"] == "https://beta.example/v1"

@@ -4209,11 +4209,17 @@ function pickModelAndEffort() {
   const chooseProviderModel = guard(async (id, name, label) => {
     closeMenus();
     input.focus();
-    await api("/api/workbench/connection", { id, operation: "activate" });
+    if (view.session) {
+      // a running conversation moves to that connection, keeping its transcript
+      setState((await api(at("config"), { key: "connection", value: id })).state);
+      if (view.state?.model !== name) toast(`That connection uses ${view.state?.model || name}`);
+    } else {
+      await api("/api/workbench/connection", { id, operation: "activate" });
+      await loadOverview();
+      chooseNext("model", name);
+    }
     refreshProviderModels();
-    await loadOverview();
     view.models = null; view.modelsError = null; prefetchModels();
-    chooseNext("model", name);
     toast(`model: ${name} (${label})`);
     askProviderModels(() => {});
   });
@@ -4259,8 +4265,7 @@ function pickModelAndEffort() {
         button.setAttribute("aria-selected", String(current));
         button.append(modelName(name, modelLabel(name)));
         if (current) button.append(icon("check"));
-        if (pid) button.append(el("span", "source", current ? tr("in use", "使用中")
-          : providerModels.get(pid)?.name || ""));
+        if (pid) button.append(el("span", "source", current ? "in use" : providerModels.get(pid)?.name || ""));
         const starred = favorites.has(name);
         const star = el("span", starred ? "star on" : "star");
         star.title = `${starred ? "Remove from favorites" : "Add to favorites"} (${MOD}D)`;
@@ -4282,7 +4287,13 @@ function pickModelAndEffort() {
   };
 
   const draw = () => {
-    if (!view.session && providerModels) { drawProviderList(); return; }
+    // Every connection's models are offered, in a session too: switching provider from the picker is the point.
+    // The active connection's group comes first and holds the checked row.
+    if (providerModels && providerModels.size) {
+      drawProviderList();
+      // a running session keeps its own connection: a pick from another group switches it, and says so
+      return;
+    }
     const typed = search.value.trim(), q = typed.toLowerCase();
     const defaultModel = view.overview?.model || "";
     // A session keeps its own connection: only models that connection serves are offered. A gateway's list already
@@ -4350,7 +4361,6 @@ function pickModelAndEffort() {
     at = q ? (shown.length ? 0 : -1) : Math.max(shown.indexOf(now), shown.length ? 0 : -1);
     mark();
   };
-  if (!view.session) askProviderModels(() => { if (pop.isConnected) draw(); });
   search.addEventListener("input", draw);
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
@@ -4384,6 +4394,9 @@ function pickModelAndEffort() {
   pop.append(search, list, efforts);
   draw();
   document.body.append(pop);
+  // every connection's models are needed for the grouped list, in a session too; the popover is in the document
+  // by now, so the redraw when they arrive lands where the person is looking
+  askProviderModels(() => { if (pop.isConnected) { draw(); place(); } });
   const place = () => {
     const box = anchor.getBoundingClientRect();
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;

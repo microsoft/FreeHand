@@ -1053,6 +1053,47 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
+    def _switch_connection(self, cid: str) -> None:
+        """Move this session to another saved connection: another provider, endpoint and key. The transcript is
+        converted, exactly as a /model pick that changes the API; when it cannot be, the session is left alone."""
+        from freehand import connections
+        data = connections.materialize(session.read_settings())
+        conn = (data.get("connections") or {}).get(cid)
+        if not conn:
+            raise ControlError("Connection not found.")
+        config = {k: v for k, v in (conn.get("config") or {}).items()
+                  if k in session.CONNECTION_SETTINGS and k != "models"}
+        model = str(config.get("model") or "")
+        if not model:
+            raise ControlError("Choose a model for that connection first.")
+        cfg = session.new_config(self.cwd, interactive=True, overrides={**config, "model": model})
+        provider = cfg["provider"]
+        changes = {k: cfg.get(k) for k in ("provider", "api_base", "auth", "api_key_env", "api_key_header",
+                                           "api_version", "request_extra", "context_window", "max_output_tokens")}
+        changes.update(model=model, reasoning_effort=cfg.get("reasoning_effort"), connection_id=cid)
+        try:
+            # the API changes when the provider does, and the transcript is converted only then
+            if provider != self.agent.provider.name:
+                self.agent.switch_api(model, provider, api_base=cfg.get("api_base"), auth=cfg.get("auth"),
+                                      api_key_env=cfg.get("api_key_env"),
+                                      api_key_header=cfg.get("api_key_header"),
+                                      api_version=cfg.get("api_version"))
+        except ValueError as exc:
+            raise ControlError(f"{exc}") from None
+        # between turns the switch applies now; while the model works it waits, like a /model pick does,
+        # and apply_pending replays it through configure("connection", ...)
+        with self.lock:
+            if self.busy:
+                self.pending["connection"] = cid
+                return
+            for key, value in changes.items():
+                self.agent.cfg[key] = value
+        cfg_file = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        cfg_file.update(changes)
+        (self.dir / "config.json").write_text(json.dumps(cfg_file, indent=1) + "\n", encoding="utf-8")
+        self.mine()
+        session.save_session_setting(self.agent.cfg, "model", model)
+
     def configure(self, key: str, value: Any) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway."""
@@ -1067,7 +1108,7 @@ class Controller:
                 value = validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
-        elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
+        elif key not in ("model", "reasoning_effort", "connection") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
             if self.busy:
@@ -1075,6 +1116,8 @@ class Controller:
                 return
         self.suggestions.cancel()
         changes: dict[str, Any] = {key: value}
+        if key == "connection":
+            return self._switch_connection(str(value))
         if key == "model":
             gw = self.agent.cfg.get("gateway")
             route = session.gateway_route(value, gw) if gw else None

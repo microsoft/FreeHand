@@ -142,7 +142,6 @@
   }
   // where Models is: a connection open, adding one, or one's advanced settings; forgotten when Settings opens
   const modelsView = {};
-  modelsView.errors = {};
   let settingsHost = null, settingsKey = "";
   // A page of the settings window, drawn into *host*; open() of the same page later draws it there again.
   async function render(key, host, options = {}) {
@@ -1223,7 +1222,7 @@
         line.append(chevron);
         const toggleOpen = (event) => {
           if (event.target.closest("button")) return;
-          modelsView.open = open ? null : p.id; modelsView.replacing = false; draw();
+          modelsView.open = open ? null : p.id; modelsView.replacing = false; modelsView.fetch = null; draw();
         };
         line.addEventListener("click", toggleOpen);
         line.addEventListener("keydown", (event) => {
@@ -1278,7 +1277,8 @@
         const picker = select([], "");
         picker.setAttribute("aria-label", tr("Model", "模型"));
         const fillPicker = () => {
-          const names = [...new Set([currentModel, ...savedModels].filter(Boolean))];
+          const typed = custom.value.trim();
+          const names = [...new Set([currentModel, ...savedModels, typed].filter(Boolean))];
           picker.replaceChildren();
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
             picker.append(o); };
@@ -1316,10 +1316,15 @@
           if (picker.value === "\u0000other") { custom.hidden = false; custom.focus(); return; }
           await choose(picker.value || null);
         }));
-        custom.addEventListener("change", guard(async () => {
+        const commitCustom = guard(async () => {
           if (custom.value.trim() === currentModel) return;
           await choose(custom.value.trim() || null);
-        }));
+        });
+        custom.addEventListener("change", commitCustom);
+        custom.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); commitCustom(); }
+          else if (event.key === "Escape") { custom.hidden = true; custom.value = currentModel; fillPicker(); }
+        });
         const modelDetail = modelsView.pendingDefault === p.id && !savedModels.length
           ? tr("Choose a model to start using this connection.", "选择一个模型后即可开始使用这个连接。")
           : savedModels.length
@@ -1377,26 +1382,39 @@
               const box = el("input");
               box.type = "checkbox";
               box.checked = fetched.selected.has(m);
-              box.addEventListener("change", () => { box.checked ? fetched.selected.add(m)
-                : fetched.selected.delete(m); draw(); });
+              // ticking a box only updates the counts: redrawing here would rebuild the list on every click
+              // and take the keyboard focus and the scroll position with it
+              box.addEventListener("change", () => {
+                box.checked ? fetched.selected.add(m) : fetched.selected.delete(m);
+                paint();
+              });
               row.append(box, el("span", "", nameOf(m)));
               if (savedModels.includes(m)) row.append(el("small", "sub", tr("saved", "已保存")));
               list.append(row);
             }
             panel.append(list);
             const bar = el("div", "model-fetch-bar");
-            bar.append(
-              button(tr("All", "全选"), () => { fetched.models.forEach((m) => fetched.selected.add(m)); draw(); },
-                     "quiet-btn"),
-              button(tr("None", "清空"), () => { fetched.selected.clear(); draw(); }, "quiet-btn"),
-              button(tr(`Save ${fetched.selected.size} models`, `保存所选（${fetched.selected.size}）`),
-                guard(async () => {
-                  const keep = fetched.models.filter((m) => fetched.selected.has(m));
-                  modelsView.fetch = null;
-                  await save(p, { models: keep });
-                  toast(tr(`${keep.length} models saved on this connection`, `已保存 ${keep.length} 个模型到此连接`));
-                })),
-              button(tr("Cancel", "取消"), () => { modelsView.fetch = null; draw(); }, "quiet-btn"));
+            const all = () => { fetched.models.forEach((m) => fetched.selected.add(m)); paint(); };
+            const none = () => { fetched.selected.clear(); paint(); };
+            const apply = button(tr("Save models", "保存模型"), guard(async () => {
+              const keep = fetched.models.filter((m) => fetched.selected.has(m));
+              modelsView.fetch = null;
+              await save(p, { models: keep });
+              toast(tr(`${keep.length} models saved on this connection`, `已保存 ${keep.length} 个模型到此连接`));
+            }));
+            const paint = () => {
+              list.querySelectorAll("input[type=checkbox]").forEach((box, at) => {
+                box.checked = fetched.selected.has(fetched.models[at]);
+              });
+              apply.textContent = fetched.selected.size
+                ? tr(`Save ${fetched.selected.size} models`, `保存所选（${fetched.selected.size}）`)
+                : tr("Save models", "保存模型");
+              // an empty list would replace the saved one with nothing, which is never what a tick meant
+              apply.disabled = fetched.selected.size === 0;
+            };
+            bar.append(button(tr("All", "全选"), all, "quiet-btn"), button(tr("None", "清空"), none, "quiet-btn"),
+                       apply, button(tr("Cancel", "取消"), () => { modelsView.fetch = null; draw(); }, "quiet-btn"));
+            paint();
             panel.append(bar);
           }
           rows.push(panel);
