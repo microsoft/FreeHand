@@ -11,7 +11,7 @@ from freehand import session
 from pty_driver import Pty, environment
 
 
-STATUS = re.compile(r"\x1b]7501;state=(\w+)(?::msg=([A-Za-z0-9+/=]+))?\x1b\\")
+STATUS = re.compile(r"\x1b]7501;state=(\w+):app=freehand(?::msg=([A-Za-z0-9+/=]+))?\x1b\\")
 
 
 @pytest.fixture

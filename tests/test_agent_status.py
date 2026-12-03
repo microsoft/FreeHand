@@ -28,6 +28,6 @@ def test_only_final_reply_is_reported_and_nothing_is_sent_after_close():
     status.finish_turn()
 
     assert output.getvalue().split("\x1b\\") == [
-        "\x1b]7501;state=idle", "\x1b]7501;state=working", "\x1b]7501;state=done:msg=bGFzdA==",
-        "\x1b]7501;state=clear", "",
+        "\x1b]7501;state=idle:app=freehand", "\x1b]7501;state=working:app=freehand",
+        "\x1b]7501;state=done:app=freehand:msg=bGFzdA==", "\x1b]7501;state=clear:app=freehand", "",
     ]

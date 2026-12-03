@@ -49,7 +49,7 @@ class TerminalStatus:
         preview = _encode_preview(reply)
         message = f":msg={preview}" if preview else ""
         with contextlib.suppress(OSError):
-            self._output.write(f"\x1b]7501;state={state}{message}\x1b\\")
+            self._output.write(f"\x1b]7501;state={state}:app=freehand{message}\x1b\\")
             self._output.flush()
 
 
