@@ -144,6 +144,29 @@ def test_custom_connection_key_gateway_and_extra_parameters_round_trip(client, c
     assert session.read_settings()["gateway"] == gateway
 
 
+def test_saving_a_connection_edits_and_preserves_its_service_tier(client, chrome_page):
+    start(chrome_page, client, wb.create(client))
+    open_models(chrome_page)
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    fill(chrome_page, "Processing tier", "priority")
+    save(chrome_page)
+    loaded(chrome_page)
+    assert session.read_settings()["service_tier"] == "priority"
+    # Saving an unrelated change from the same editor keeps the tier, and clearing the field clears it.
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Processing tier\"]').value") == "priority"
+    fill(chrome_page, "Reasoning effort", "low")
+    save(chrome_page)
+    loaded(chrome_page)
+    settings = session.read_settings()
+    assert settings["service_tier"] == "priority" and settings["reasoning_effort"] == "low"
+    chrome_page.eval("document.querySelector('[data-section=models] details').open = true")
+    fill(chrome_page, "Processing tier", "")
+    save(chrome_page)
+    loaded(chrome_page)
+    assert "service_tier" not in session.read_settings()
+
+
 def test_invalid_json_and_failed_save_preserve_draft_and_do_not_change_settings(client, chrome_page):
     start(chrome_page, client, wb.create(client))
     open_models(chrome_page)

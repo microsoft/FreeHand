@@ -18,7 +18,8 @@ All notable changes to Freehand are recorded here. The format follows
   (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - An optional `service_tier` setting for the `openai-responses` provider: forwarded on every request when set
-  (e.g. `priority` or `flex`), omitted when unset, and kept off the ChatGPT sign-in route, which rejects the field.
+  (e.g. `priority` or `flex`, including with a ChatGPT sign-in) and omitted when unset — a service rejects a tier
+  it does not offer. The connection editor exposes the field, so saving it no longer clears a configured tier.
 
 ### Changed
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
