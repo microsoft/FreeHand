@@ -468,6 +468,12 @@ def test_azure_chat_url_shapes():
     assert providers._chat_url("https://api.openai.com/v1", "gpt", None) == "https://api.openai.com/v1/chat/completions"
 
 
+def test_azure_classic_path_requires_api_version():
+    from freehand.runtime.providers import HTTPStatusError
+    with pytest.raises(HTTPStatusError):
+        providers._chat_url("https://r.openai.azure.com/openai", "dep", None)
+
+
 def test_azure_chat_defaults_to_api_key_header_and_appends_api_version(tmp_path, monkeypatch):
     monkeypatch.setenv("FH_AZURE_KEY", "az-key")
     srv = FakeChat([{"content": "hi"}])

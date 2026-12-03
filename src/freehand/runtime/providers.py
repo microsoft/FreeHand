@@ -641,8 +641,14 @@ def _chat_url(api_base: Any, model: Any, api_version: Any) -> str:
     if "/deployments/" in base or re.search(r"/(openai/)?v1/?$", base):
         url = base + "/chat/completions"
     elif base.endswith("/openai"):
+        if not api_version:
+            raise HTTPStatusError(400, json.dumps({"error": {"message":
+                "Azure OpenAI deployment paths need api_version, e.g. 2024-12-01-preview."}}))
         url = f"{base}/deployments/{urllib.parse.quote(str(model or ''), safe='')}/chat/completions"
     else:
+        if not api_version:
+            raise HTTPStatusError(400, json.dumps({"error": {"message":
+                "Azure OpenAI deployment paths need api_version, e.g. 2024-12-01-preview."}}))
         url = f"{base}/openai/deployments/{urllib.parse.quote(str(model or ''), safe='')}/chat/completions"
     if api_version:
         url += ("&" if "?" in url else "?") + "api-version=" + str(api_version)
