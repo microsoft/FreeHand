@@ -628,6 +628,32 @@ def _chat_target(api_base: Any, model: Any) -> tuple[str, str, str]:
     return host, raw, slug
 
 
+def _chat_url(api_base: Any, model: Any, api_version: Any) -> str:
+    """The Chat Completions URL. Azure OpenAI has two shapes: the v1 compatible path
+    (`{resource}.openai.azure.com/openai/v1/chat/completions`, no api-version required) and the
+    deployment path (`{resource}.openai.azure.com/openai/deployments/{model}/chat/completions?api-version=...`)."""
+    base = str(api_base or "").rstrip("/")
+    host = (urllib.parse.urlparse(base).hostname or "").lower()
+    azure = bool(api_version) or host.endswith(("openai.azure.com", "services.ai.azure.com", "cognitiveservices.azure.com"))
+    if not azure:
+        return base + "/chat/completions"
+    if "/deployments/" in base or re.search(r"/(openai/)?v1/?$", base):
+        url = base + "/chat/completions"
+    elif base.endswith("/openai"):
+        if not api_version:
+            raise HTTPStatusError(400, json.dumps({"error": {"message":
+                "Azure OpenAI deployment paths need api_version, e.g. 2024-12-01-preview."}}))
+        url = f"{base}/deployments/{urllib.parse.quote(str(model or ''), safe='')}/chat/completions"
+    else:
+        if not api_version:
+            raise HTTPStatusError(400, json.dumps({"error": {"message":
+                "Azure OpenAI deployment paths need api_version, e.g. 2024-12-01-preview."}}))
+        url = f"{base}/openai/deployments/{urllib.parse.quote(str(model or ''), safe='')}/chat/completions"
+    if api_version:
+        url += ("&" if "?" in url else "?") + "api-version=" + str(api_version)
+    return url
+
+
 def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[str, Any]]) -> tuple[bool, bool]:
     """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax and Qwen expect earlier
     `reasoning_content` back during tool-call turns (DeepSeek and Kimi reject a missing field with HTTP 400); OpenRouter
@@ -882,12 +908,18 @@ class Chat:
         if not agent.cfg.get("api_base"):
             raise HTTPStatusError(400, json.dumps({"error": {"message": "openai-chat needs api_base, e.g. "
                                                              "https://openrouter.ai/api/v1"}}))
+        host = (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower()
+        azure = bool(agent.cfg.get("api_version")) or host.endswith(
+            ("openai.azure.com", "services.ai.azure.com", "cognitiveservices.azure.com"))
         headers = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
+            if azure:
+                headers["api-key"] = token
+            else:
+                headers["Authorization"] = f"Bearer {token}"
+        if "openrouter.ai" in host:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
-        url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
+        url = _chat_url(agent.cfg["api_base"], agent.cfg["model"], agent.cfg.get("api_version"))
         body = self.body(agent)
         agent.sending(body, "messages")
         try:

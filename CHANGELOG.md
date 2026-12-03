@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Azure OpenAI support for both the v1 compatible path and the deployment path with `api-version`, using the `api-key` header by default.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

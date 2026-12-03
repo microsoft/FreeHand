@@ -214,6 +214,9 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
+        elif key == "api_version":
+            require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value),
+                    "Choose an Azure OpenAI API version such as 2024-12-01-preview.")
         elif key in ("context_window", "max_output_tokens"):
             require(type(value) is int and 1 <= value <= 100_000_000, f"Invalid {key} token limit.")
         elif key == "model_options":

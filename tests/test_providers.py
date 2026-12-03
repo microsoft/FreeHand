@@ -443,6 +443,35 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["context_window"] == 1048576
 
 
+def test_azure_chat_url_shapes():
+    assert providers._chat_url("https://r.openai.azure.com/openai/v1", "dep", None) == \
+        "https://r.openai.azure.com/openai/v1/chat/completions"
+    assert providers._chat_url("https://r.openai.azure.com/openai", "dep", "2024-12-01-preview") == \
+        "https://r.openai.azure.com/openai/deployments/dep/chat/completions?api-version=2024-12-01-preview"
+    assert providers._chat_url("https://r.openai.azure.com/openai/deployments/dep", "dep", "2024-12-01-preview") == \
+        "https://r.openai.azure.com/openai/deployments/dep/chat/completions?api-version=2024-12-01-preview"
+    assert providers._chat_url("https://api.openai.com/v1", "gpt", None) == "https://api.openai.com/v1/chat/completions"
+
+
+def test_azure_classic_path_requires_api_version():
+    from freehand.runtime.providers import HTTPStatusError
+    with pytest.raises(HTTPStatusError):
+        providers._chat_url("https://r.openai.azure.com/openai", "dep", None)
+
+
+def test_azure_chat_defaults_to_api_key_header_and_appends_api_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("FH_AZURE_KEY", "az-key")
+    srv = FakeChat([{"content": "hi"}])
+    try:
+        h = chat_session(tmp_path, srv.url, api_key_env="FH_AZURE_KEY", api_version="2024-12-01-preview")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert srv.headers[0]["api-key"] == "az-key"
+    assert "authorization" not in srv.headers[0]
+    assert "api-version=2024-12-01-preview" in srv.paths[0]
+
+
 def test_vendor_request_fields_and_thinking_switches():
     p = providers.Chat()
 
