@@ -41,6 +41,7 @@ KEY_SERVICES = {
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
     "xiaomi-mimo": ("Xiaomi MiMo", providers.CHAT, "MIMO_API_KEY"),
     "xiaomi-mimo-cn": ("Xiaomi MiMo (CN Token Plan)", providers.CHAT, "MIMO_API_KEY"),
+    "aws-bedrock": ("AWS Bedrock", providers.CHAT, "AWS_BEDROCK_API_KEY"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")

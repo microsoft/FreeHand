@@ -214,6 +214,10 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
+        elif key == "api_key_header":
+            require(isinstance(value, str) and (value == "Authorization: Bearer" or
+                    re.fullmatch(r"[A-Za-z0-9_-]+", value)),
+                    "Choose Authorization: Bearer, api-key, or another HTTP header name.")
         elif key in ("context_window", "max_output_tokens"):
             require(type(value) is int and 1 <= value <= 100_000_000, f"Invalid {key} token limit.")
         elif key == "model_options":

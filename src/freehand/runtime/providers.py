@@ -306,7 +306,13 @@ class Responses:
         body = self.body(agent, kind == "chatgpt")
         headers = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
+            header = str(agent.cfg.get("api_key_header") or "Authorization: Bearer").strip()
+            if header.lower() == "authorization: bearer":
+                headers["Authorization"] = f"Bearer {token}"
+            elif header.lower() == "authorization":
+                headers["Authorization"] = token
+            else:
+                headers[header] = token
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
@@ -887,7 +893,13 @@ class Chat:
                                                              "https://openrouter.ai/api/v1"}}))
         headers = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
+            header = str(agent.cfg.get("api_key_header") or "Authorization: Bearer").strip()
+            if header.lower() == "authorization: bearer":
+                headers["Authorization"] = f"Bearer {token}"
+            elif header.lower() == "authorization":
+                headers["Authorization"] = token
+            else:
+                headers[header] = token
         if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
