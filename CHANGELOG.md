@@ -6,6 +6,9 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The desktop app now says when a previous version's service is kept alive for a running turn, and replaces it automatically once idle.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

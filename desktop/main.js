@@ -100,10 +100,11 @@ function startServer(bin) {
     run.on("exit", (code) => {
       clearTimeout(timer);
       try {
-        const url = new URL(JSON.parse(out.split("\n")[0]).url);
+        const info = JSON.parse(out.split("\n")[0]);
+        const url = new URL(info.url);
         if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.searchParams.get("token"))
           throw new Error("The CLI returned an invalid local service address.");
-        resolve(url.href);
+        resolve({ url: url.href, stale: Boolean(info.stale), version: info.version || "" });
       } catch {
         reject(new Error(err.trim() || `freehand web --background exited with status ${code}`));
       }
@@ -113,6 +114,25 @@ function startServer(bin) {
 
 // While the app is open it says so to the server every minute (an idle server with no one looking ends), and if the
 // server has gone (ended, killed, the machine slept through its end) it starts one again and reloads the page.
+// An older build's service was kept because a turn was running: tell the page, and replace the service as soon as
+// /api/ping says it is idle.
+function scheduleStaleRefresh(bin) {
+  if (win && !win.isDestroyed()) win.webContents.executeJavaScript(
+    "notice('A running turn keeps the previous version's service alive; it will be replaced once idle.')").catch(() => {});
+  const timer = setInterval(async () => {
+    if (!address || !win || win.isDestroyed()) { clearInterval(timer); return; }
+    const url = new URL(address);
+    try {
+      const reply = await fetch(`${url.origin}/api/ping`, {
+        headers: { Authorization: `Bearer ${url.searchParams.get("token")}` }, signal: AbortSignal.timeout(5000) });
+      const data = await reply.json();
+      if (reply.ok && !data.busy) { clearInterval(timer); await restartService(true, bin); }
+    } catch {
+      // the old service may have ended on its own; the regular heartbeat restarts it
+    }
+  }, 15000);
+}
+
 function keepServer(bin) {
   let misses = 0;
   setInterval(async () => {
@@ -355,10 +375,12 @@ async function restartService(stop = true, bin = serviceBin) {
       await callService("/api/shutdown", {});
       await new Promise((resolve) => setTimeout(resolve, 750));
     }
-    address = await startServer(bin);
+    const info = await startServer(bin);
+    address = info.url;
     allowedOrigin = new URL(address).origin;
     await replayRecovery();
     if (win) await win.loadURL(address + hash);
+    if (info.stale) scheduleStaleRefresh(bin);
   })();
   try { await restarting; } finally {
     restarting = null;
@@ -371,10 +393,12 @@ async function launchWithRecovery() {
     serviceBin = findFreehand();
     if (serviceBin) {
       try {
-        address = await startServer(serviceBin);
+        const info = await startServer(serviceBin);
+        address = info.url;
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
+        if (info.stale) scheduleStaleRefresh(serviceBin);
         if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
         return;
       } catch (failure) { error = failure.message; }
