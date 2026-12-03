@@ -9,7 +9,8 @@ All notable changes to Freehand are recorded here. The format follows
 ### Added
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - An optional `service_tier` setting for the `openai-responses` provider: forwarded on every request when set
-  (e.g. `priority` or `flex`), omitted when unset, and kept off the ChatGPT sign-in route, which rejects the field.
+  (e.g. `priority` or `flex`, including with a ChatGPT sign-in) and omitted when unset — a service rejects a tier
+  it does not offer. The connection editor exposes the field, so saving it no longer clears a configured tier.
 
 ### Fixed
 - The READMEs list the deb and rpm Linux installers next to the AppImage, matching what releases publish.

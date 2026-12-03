@@ -257,7 +257,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
         "service_tier": "openai-responses: processing tier sent on every request, e.g. \"priority\" or \"flex\"; "
-                        "null = the field is omitted (a ChatGPT sign-in omits it too: the plan's route rejects it)",
+                        "null = the field is omitted (an explicit tier is forwarded even with a ChatGPT "
+                        "sign-in: the service rejects a tier it does not offer)",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",

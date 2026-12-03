@@ -133,8 +133,9 @@ def test_responses_sends_service_tier_only_when_it_is_set():
     assert "service_tier" not in providers.Responses().body(agent, False)
     agent.cfg["service_tier"] = "priority"
     assert providers.Responses().body(agent, False)["service_tier"] == "priority"
-    # The plan's endpoint rejects the field, like max_output_tokens: a ChatGPT sign-in omits it.
-    assert "service_tier" not in providers.Responses().body(agent, True)
+    # An explicit tier goes out on the sign-in route too: only the implicit "auto" is known rejected
+    # there; a service answers a tier it does not offer with its own error.
+    assert providers.Responses().body(agent, True)["service_tier"] == "priority"
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])

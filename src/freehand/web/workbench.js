@@ -1745,6 +1745,11 @@
         jsonField("request_extra", tr("Extra request parameters (JSON)", "额外请求参数（JSON）"), tr(
           "Chat Completions only. For example: {\"temperature\": 0.7}. Not applied to Responses or Anthropic.",
           "仅用于 Chat Completions，例如 {\"temperature\": 0.7}；不作用于 Responses 或 Anthropic。")),
+        entry("service_tier", tr("Processing tier", "处理层级"), tr(
+          "OpenAI Responses only. A tier the service offers, such as priority (Fast mode) or flex. "
+            + "Empty uses the service default; the service rejects a tier it does not offer.",
+          "仅用于 OpenAI Responses。填写服务支持的层级，例如 priority（Fast 模式）或 flex。留空使用服务默认值；"
+            + "服务会拒绝其不支持的层级。"), "priority"),
       ];
       const modelOptions = el("div", "model-overrides");
       modelOptions.append(el("h4", "", tr("Per-model overrides", "单模型覆盖")), text(tr(

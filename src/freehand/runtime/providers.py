@@ -299,8 +299,8 @@ class Responses:
             body["prompt_cache_key"] = agent.meta["session_id"]
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])
-        if cfg.get("service_tier") and not plan:                 # the plan's route rejects it, as max_output_tokens
-            body["service_tier"] = cfg["service_tier"]
+        if cfg.get("service_tier"):                              # every route: an explicit tier is the person's
+            body["service_tier"] = cfg["service_tier"]           # choice; only implicit "auto" is known rejected
         return body
 
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:

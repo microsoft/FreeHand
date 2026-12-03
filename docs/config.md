@@ -32,7 +32,7 @@ replaced by defaults and never written over.
 | `api_key_env` | a variable name | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
-| `service_tier` | a tier name | none | `openai-responses` only: processing tier of every request, e.g. `priority` (renamed Fast mode; both names work) or `flex`; a ChatGPT sign-in ignores it — the plan's endpoint rejects the field |
+| `service_tier` | a tier name | none | `openai-responses` only: processing tier of every request, e.g. `priority` (renamed Fast mode; both names work) or `flex`; an explicit tier is forwarded with a ChatGPT sign-in too — the service rejects a tier it does not offer |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
