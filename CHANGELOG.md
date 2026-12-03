@@ -11,6 +11,7 @@ All notable changes to Freehand are recorded here. The format follows
 - The model picker in a new conversation now groups the models of every saved connection by provider; picking one activates its connection.
 
 ### Fixed
+- A running conversation now only offers models its own connection serves, so a recent model from another provider can no longer be set on it (which sent e.g. a Claude model to DeepSeek).
 - Saving a connection now checks its endpoint and key right away and says how many models were found, instead of showing “Ready” on a broken key.
 - The desktop app now says when a previous version's service is kept alive for a running turn, and replaces it automatically once idle.
 - Model discovery for custom endpoints now uses a short timeout, and the connection editor shows a loading state, the real error and a slow-loading notice instead of a silent empty list.
