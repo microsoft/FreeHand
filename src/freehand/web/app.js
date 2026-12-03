@@ -4225,6 +4225,12 @@ function pickModelAndEffort() {
     shown = [];
     const recent = recall("freehand.recentModels", []);
     const currentModel = modelNow();
+    const activeProvider = (() => {
+      for (const [pid, prov] of providerModels?.entries() || []) if (prov.active) return pid;
+      return null;
+    })();
+    // the same model ID can be offered by several connections: only the active one is the model in use
+    const isCurrent = (name, pid) => name === currentModel && (pid === null || pid === activeProvider);
     const sections = [];
     const entries = [...(providerModels?.entries() || [])].sort((a, b) => Number(b[1].active) - Number(a[1].active));
     for (const [id, prov] of entries) {
@@ -4240,18 +4246,21 @@ function pickModelAndEffort() {
       list.append(el("p", "empty", "No models found. Add a connection in Settings → Models."));
       return;
     }
-    let i = 0;
+    let i = 0, currentRow = -1;
     for (const [heading, names, pid] of sections) {
       list.append(el("h3", "model-heading", heading));
       for (const name of names) {
-        const button = el("button", name === currentModel ? "current" : "");
+        const current = isCurrent(name, pid);
+        if (current) currentRow = i;
+        const button = el("button", current ? "current" : "");
         button.type = "button";
         button.tabIndex = -1;
         button.setAttribute("role", "option");
-        button.setAttribute("aria-selected", String(name === currentModel));
+        button.setAttribute("aria-selected", String(current));
         button.append(modelName(name, modelLabel(name)));
-        if (name === currentModel) button.append(icon("check"));
-        if (pid) button.append(el("span", "source", providerModels.get(pid)?.name || ""));
+        if (current) button.append(icon("check"));
+        if (pid) button.append(el("span", "source", current ? tr("in use", "使用中")
+          : providerModels.get(pid)?.name || ""));
         const starred = favorites.has(name);
         const star = el("span", starred ? "star on" : "star");
         star.title = `${starred ? "Remove from favorites" : "Add to favorites"} (${MOD}D)`;
@@ -4268,7 +4277,7 @@ function pickModelAndEffort() {
         list.append(button);
       }
     }
-    at = Math.max(shown.indexOf(currentModel), shown.length ? 0 : -1);
+    at = Math.max(currentRow, shown.length ? 0 : -1);
     mark();
   };
 
