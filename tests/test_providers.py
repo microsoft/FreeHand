@@ -458,6 +458,29 @@ def test_aws_bedrock_preset_configure_chat_session_and_saves_key(tmp_path, monke
     assert cfg["model"] == "us.anthropic.claude-sonnet-5-5"
 
 
+def test_azure_chat_url_shapes():
+    assert providers._chat_url("https://r.openai.azure.com/openai/v1", "dep", None) == \
+        "https://r.openai.azure.com/openai/v1/chat/completions"
+    assert providers._chat_url("https://r.openai.azure.com/openai", "dep", "2024-12-01-preview") == \
+        "https://r.openai.azure.com/openai/deployments/dep/chat/completions?api-version=2024-12-01-preview"
+    assert providers._chat_url("https://r.openai.azure.com/openai/deployments/dep", "dep", "2024-12-01-preview") == \
+        "https://r.openai.azure.com/openai/deployments/dep/chat/completions?api-version=2024-12-01-preview"
+    assert providers._chat_url("https://api.openai.com/v1", "gpt", None) == "https://api.openai.com/v1/chat/completions"
+
+
+def test_azure_chat_defaults_to_api_key_header_and_appends_api_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("FH_AZURE_KEY", "az-key")
+    srv = FakeChat([{"content": "hi"}])
+    try:
+        h = chat_session(tmp_path, srv.url, api_key_env="FH_AZURE_KEY", api_version="2024-12-01-preview")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert srv.headers[0]["api-key"] == "az-key"
+    assert "authorization" not in srv.headers[0]
+    assert "api-version=2024-12-01-preview" in srv.paths[0]
+
+
 def test_chat_custom_api_key_header(tmp_path, monkeypatch):
     monkeypatch.setenv("FH_CHAT_KEY", "sk-custom")
     srv = FakeChat([{"content": "hi"}])

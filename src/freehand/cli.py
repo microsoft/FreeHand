@@ -42,6 +42,7 @@ KEY_SERVICES = {
     "xiaomi-mimo": ("Xiaomi MiMo", providers.CHAT, "MIMO_API_KEY"),
     "xiaomi-mimo-cn": ("Xiaomi MiMo (CN Token Plan)", providers.CHAT, "MIMO_API_KEY"),
     "aws-bedrock": ("AWS Bedrock", providers.CHAT, "AWS_BEDROCK_API_KEY"),
+    "azure-openai": ("Azure OpenAI", providers.CHAT, "AZURE_OPENAI_API_KEY"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
@@ -110,7 +111,8 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
     preset = session.SERVICES.get(service or "") or {}
-    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset and provider == providers.CHAT}
+    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model", "api_key_header", "api_version")
+             if k in preset and provider == providers.CHAT}
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")

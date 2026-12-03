@@ -9,6 +9,7 @@ All notable changes to Freehand are recorded here. The format follows
 ### Added
 - Xiaomi MiMo (pay-as-you-go and CN Token Plan) and AWS Bedrock (OpenAI-compatible) as built-in provider presets, with saved API-key login and reasoning/tool-call handling for `mimo-v2.6-*` models.
 - A custom `api_key_header` setting for OpenAI-compatible connections, so services that expect `api-key` (or another header) can be used without `Authorization: Bearer`.
+- Azure OpenAI support for both the v1 compatible path and the deployment path with `api-version`, using the `api-key` header by default.
 
 ## [0.1.1] - 2026-12-03
 
