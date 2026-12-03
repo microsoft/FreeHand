@@ -113,6 +113,10 @@ def overview() -> dict:
     presets = [{"id": name, "name": spec["label"],
                 "config": {**{k: v for k, v in spec.items() if k != "label"}, "auth": "api_key"}}
                for name, spec in session.SERVICES.items()]
+    items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
+              "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
+              "models": p.get("models") if isinstance(p.get("models"), list) else None}
+             for cid, p in data["connections"].items()]
     presets[:0] = [
         {"id": "custom", "name": "Custom compatible service", "config": {"provider": providers.CHAT,
          "auth": "api_key"}},
@@ -124,10 +128,7 @@ def overview() -> dict:
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
     ]
-    return {"active": data["active_connection"], "items": [
-        {"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
-         "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES)}
-        for cid, p in data["connections"].items()], "presets": presets}
+    return {"active": data["active_connection"], "items": items, "presets": presets}
 
 
 def validate(config: Any) -> dict:
@@ -153,9 +154,51 @@ def validate(config: Any) -> dict:
     return config
 
 
+def clean_models(models: Any) -> list[str]:
+    """The model list a connection saves: nonempty IDs without control characters, de-duplicated in order,
+    within the same bounds as the rest of a connection. The error names the limit and the offending count."""
+    require(isinstance(models, list), "models is a list of model IDs.")
+    clean = []
+    seen: set[str] = set()
+    for name in models:
+        require(isinstance(name, str), "models is a list of model IDs.")
+        name = name.strip()
+        if not name:
+            continue
+        require(len(name) <= 1000, f"Each model ID is 1-1000 characters (got {len(name)}).")
+        require(not any(ord(c) < 32 or ord(c) == 127 for c in name),
+                "Each model ID must be a single line without control characters.")
+        if name not in seen:
+            seen.add(name)
+            clean.append(name)
+    require(len(clean) <= 1000, f"models is a list of up to 1000 model IDs (got {len(clean)}).")
+    require(len(json.dumps(clean)) <= 100_000,
+            f"models is a list whose JSON is up to 100000 characters (got {len(json.dumps(clean))}).")
+    return clean
+
+
+def saved_models(cfg: dict) -> list[str] | None:
+    """The model list saved for the connection a config names, when the profile still describes the same
+    service: an old session whose profile's endpoint was edited keeps discovering, as does a config without
+    a connection or with a gateway that changed."""
+    profiles = session.load_settings().get("connections")
+    profile = profiles.get(cfg.get("connection_id")) if isinstance(profiles, dict) else None
+    models = profile.get("models") if isinstance(profile, dict) else None
+    if not isinstance(models, list) or not models or not all(isinstance(m, str) and m for m in models):
+        return None
+    config = profile.get("config") if isinstance(profile, dict) else None
+    if not isinstance(config, dict):
+        return None
+    if cfg.get("gateway") != config.get("gateway"):
+        return None
+    if not cfg.get("gateway") and identity(cfg) != identity(config):
+        return None
+    return list(models)
+
+
 def mutate(request: dict) -> dict:
     operation = request.get("operation", "save")
-    require(operation in ("save", "activate", "delete"), "Unknown connection operation.")
+    require(operation in ("save", "activate", "delete", "models"), "Unknown connection operation.")
     for flag in ("default", "remove_key", "confirm"):
         require(flag not in request or type(request[flag]) is bool, f"{flag} must be true or false.")
     cid = request.get("id")
@@ -170,6 +213,9 @@ def mutate(request: dict) -> dict:
         require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
                 "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
+    models = clean_models(request.get("models")) if operation == "models" else None
+    if operation == "models":
+        require(cid is not None, "Choose a connection.")
     check_required = False
     with session._settings_lock():
         data = materialize(session.read_settings())
@@ -197,7 +243,10 @@ def mutate(request: dict) -> dict:
                 for setting in session.CONNECTION_SETTINGS:
                     data.pop(setting, None)
                 data.update(deepcopy(config))
-            profiles[cid] = {"name": name.strip(), "config": config}
+            profile = {"name": name.strip(), "config": config}
+            if previous and previous.get("models"):
+                profile["models"] = list(previous["models"])   # a rename or model save keeps the saved list
+            profiles[cid] = profile
             if request.get("default") is True:
                 activate(data, cid)
         elif operation == "activate":
@@ -206,6 +255,12 @@ def mutate(request: dict) -> dict:
             require(config.get("model") or session.DEFAULT_MODELS.get(config.get("provider") or providers.RESPONSES),
                     "Choose a default model before using this connection for new conversations.")
             activate(data, cid)
+        elif operation == "models":
+            # Saving none removes the key: with a list and without one are the only two states.
+            if models:
+                profiles[cid]["models"] = models
+            else:
+                profiles[cid].pop("models", None)
         else:
             require(cid is not None and cid != data["active_connection"],
                     "Choose another default connection before deleting this one.", 409)

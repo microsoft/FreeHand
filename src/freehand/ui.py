@@ -1576,7 +1576,8 @@ class Interactive:
             sys.stdout.flush()
         self.banner()
         self.refresh_models_later()
-        warm_models(self.agent.cfg)                  # /model and Alt-P then open at once
+        if connections.saved_models(self.agent.cfg) is None:
+            warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
@@ -2800,8 +2801,12 @@ class Interactive:
             return
 
     def models(self) -> list[str]:
-        """The models to pick from. A gateway's list can take seconds: the screen says it is being fetched (and
+        """The models to pick from. A saved list is served as it is (Settings edits show at once, before the
+        per-process cache); otherwise a gateway's list can take seconds: the screen says it is being fetched (and
         what is typed meanwhile does not end up in the picker's filter); it is fetched once per API."""
+        saved = connections.saved_models(self.agent.cfg)
+        if saved is not None:
+            return list(saved)
         key = (self.agent.cfg.get("provider"), self.agent.cfg.get("api_base"))
         if self.model_cache.get(key):
             return self.model_cache[key]
@@ -2872,6 +2877,12 @@ def models_now(cfg: dict[str, Any]) -> list[str]:
         return list_models(cfg)
     warm_models(cfg)
     return list(hit[1])
+
+
+def offered_models(cfg: dict[str, Any]) -> list[str]:
+    """The models a picker offers: the connection's saved list when it has one, else discovery now."""
+    saved = connections.saved_models(cfg)
+    return list(saved) if saved is not None else models_now(cfg)
 
 
 def warm_models(cfg: dict[str, Any]) -> None:

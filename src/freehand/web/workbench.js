@@ -114,6 +114,9 @@
     return result;
   };
   const connectionChecks = new Map();
+  // the saved model list a connection is being edited to: ticking a checklist row edits only this map, so the
+  // page is not redrawn (focus and scroll stay) and drafts of other connections are never touched
+  const modelListDrafts = new Map();
   const updateConnectionChecks = () => document.querySelectorAll("[data-connection-check]")
     .forEach((node) => node.updateCheck());
   const discoveryMessage = (error) => {
@@ -1349,7 +1352,7 @@
         const picker = select([], "");
         picker.setAttribute("aria-label", tr("Model", "模型"));
         const fillPicker = () => {
-          const names = [...new Set([currentModel, ...(listed || [])].filter(Boolean))];
+          const names = [...new Set([currentModel, ...(p.models || listed || [])].filter(Boolean))];
           picker.replaceChildren();
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
             picker.append(o); };
@@ -1389,24 +1392,160 @@
         const modelDetail = el("span");
         modelCard.querySelector(".what").append(modelDetail);
         rows.push(modelCard);
+        // Models: the list this connection's pickers offer. Saved names and names the last check found are shown
+        // (plus names typed below); ticking only edits a per-connection draft, so nothing is fetched or redrawn.
+        const modelsCard = sub(tr("Model list", "模型列表"), "");
+        modelsCard.classList.add("model-list-card");
+        const modelStatus = el("span", "model-list-status");
+        modelStatus.setAttribute("role", "status");
+        modelsCard.querySelector(".what").append(modelStatus);
+        const modelFilter = textBox("", "search", tr("Filter models", "筛选模型"));
+        modelFilter.setAttribute("aria-label", tr("Filter models", "筛选模型"));
+        modelFilter.hidden = true;
+        const addBox = textBox("", "text", tr("Add model ID", "添加模型 ID"));
+        addBox.setAttribute("aria-label", tr("Add model ID", "添加模型 ID"));
+        const checklist = el("div", "model-checklist");
+        const modelListDraft = () => {
+          let draft = modelListDrafts.get(p.id);
+          if (!draft) {
+            draft = { checked: new Set(p.models || []), added: [] };
+            modelListDrafts.set(p.id, draft);
+          }
+          return draft;
+        };
+        // the candidates in the checklist's own order (default, saved, discovered, typed), independent of the
+        // filter: saving and the limit checks use the same order the rows are shown in
+        const candidateNames = () => [...new Set([...(currentModel ? [currentModel] : []), ...(p.models || []),
+          ...(listed || []), ...(modelListDrafts.get(p.id)?.added || [])])];
+        const saveList = button(tr("Save list", "保存列表"), async () => {
+          const draft = modelListDrafts.get(p.id);
+          const checked = draft ? draft.checked : new Set(p.models || []);
+          const names = candidateNames().filter((name) => name === currentModel || checked.has(name));
+          await post("connection", { operation: "models", id: p.id, models: names });
+          await loadOverview();
+          view.models = null;              // the composer's next open starts from the new list, not the old one
+          if (!view.session) drawModel();
+          data = await request("connections");
+          modelListDrafts.delete(p.id);
+          if (active(body)) draw();
+          toast(tr("Model list saved", "模型列表已保存"));
+        }, "ink");
+        const useService = button(tr("Use the service's list", "使用服务列表"), async () => {
+          await post("connection", { operation: "models", id: p.id, models: [] });
+          await loadOverview();
+          view.models = null;
+          if (!view.session) drawModel();
+          data = await request("connections");
+          modelListDrafts.delete(p.id);
+          if (active(body)) draw();
+          toast(tr("Saved list removed; pickers ask the service again",
+            "已移除保存列表；选择器将重新询问服务"));
+        });
+        const updateSaveButton = () => {
+          const draft = modelListDrafts.get(p.id);
+          const checked = draft ? draft.checked : new Set(p.models || []);
+          const names = candidateNames().filter((name) => name === currentModel || checked.has(name));
+          let reason = "";
+          if (!names.length) {
+            reason = tr("Tick the models to offer — up to 1000.",
+              "勾选要提供的模型 —— 最多 1000 个。");
+          } else if (names.length > 1000) {
+            reason = tr(`At most 1000 models; ${names.length} are ticked.`,
+              `最多 1000 个模型；已勾选 ${names.length} 个。`);
+          } else if (names.some((name) => name.length > 1000)) {
+            reason = tr("Each model ID is at most 1000 characters.", "每个模型 ID 最多 1000 个字符。");
+          } else if (JSON.stringify(names).length > 100000) {
+            reason = tr("The list is too large to save.", "列表过大，无法保存。");
+          }
+          saveList.disabled = Boolean(reason);
+          saveList.title = reason;
+          // button() re-enables its node after a run, so this must run on every draw, not before a click
+          useService.disabled = !p.models?.length;
+          useService.title = p.models?.length ? ""
+            : tr("No saved list to remove", "没有可移除的已保存列表");
+        };
+        const drawModelsList = () => {
+          const discovered = new Set(listed || []);
+          const saved = new Set(p.models || []);
+          const draft = modelListDrafts.get(p.id);
+          const typed = draft ? [...draft.added] : [];
+          const all = candidateNames();
+          const query = modelFilter.value.trim().toLowerCase();
+          // a check that finishes while the person ticks must not drop their place
+          const focusedName = checklist.contains(document.activeElement)
+            ? document.activeElement.closest(".model-checklist-row")?.querySelector("input")?.dataset.name : null;
+          const checklistScroll = checklist.scrollTop;
+          checklist.replaceChildren();
+          for (const name of all.filter((n) => !query || n.toLowerCase().includes(query))) {
+            const row = el("label", "model-checklist-row");
+            const box = el("input");
+            box.type = "checkbox";
+            box.dataset.name = name;
+            const isDefault = name === currentModel;
+            box.checked = isDefault || (draft ? draft.checked.has(name) : saved.has(name));
+            box.disabled = isDefault;    // the composer shows the in-use model only when the list has it
+            box.addEventListener("change", () => {
+              const d = modelListDraft();
+              if (box.checked) d.checked.add(name); else d.checked.delete(name);
+              updateSaveButton();
+            });
+            row.append(box, el("span", "model-checklist-name", name));
+            if (saved.has(name)) row.append(el("span", "model-checklist-mark", tr("saved", "已保存")));
+            if (listed && !discovered.has(name) && !typed.includes(name)) {
+              row.append(el("span", "model-checklist-mark", tr("not listed by the service", "服务未列出")));
+            }
+            checklist.append(row);
+          }
+          if (focusedName) {
+            [...checklist.querySelectorAll(".model-checklist-row input")]
+              .find((b) => b.dataset.name === focusedName)?.focus();
+            checklist.scrollTop = checklistScroll;
+          }
+          modelFilter.hidden = all.length <= 10;
+          modelStatus.textContent = saved.size
+            ? tr(`Saved list: ${saved.size} models — pickers use it without asking the service`,
+              `已保存列表：${saved.size} 个模型 —— 选择器无需询问服务即可使用`)
+            : tr("No saved list — pickers ask the service", "没有已保存列表 —— 选择器会询问服务");
+          updateSaveButton();
+        };
+        const addName = button(tr("Add", "添加"), () => {
+          const name = addBox.value.trim();
+          if (!name) return;
+          const draft = modelListDraft();
+          if (!draft.added.includes(name)) { draft.added.push(name); draft.checked.add(name); }
+          addBox.value = "";
+          drawModelsList();
+        });
+        modelFilter.addEventListener("input", drawModelsList);
+        addBox.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); addName.click(); }
+        });
+        const modelTools = el("div", "model-list-tools");
+        modelTools.append(modelFilter, addBox, addName, saveList, useService);
+        modelsCard.append(modelTools, checklist);
+        drawModelsList();
         const updateModels = (check) => {
           listed = check?.models;
           const selected = picker.value;
           fillPicker();
           if ([...picker.options].some((o) => o.value === selected)) picker.value = selected;
-          const detail = modelsView.pendingDefault === p.id && !listed?.length
+          const offered = p.models?.length ? p.models : listed;
+          const detail = modelsView.pendingDefault === p.id && !offered?.length
             ? tr("Choose a model to start using this connection.", "选择一个模型后即可开始使用这个连接。")
             : check?.pending ? tr("Loading the models this service offers…", "正在读取这个服务提供的模型…")
-              : !listed?.length ? tr("Choose Other model to type a model ID.", "可选“其他模型…”手动填写模型 ID。")
+              : !offered?.length
+                ? tr("Choose Other model to type a model ID.", "可选“其他模型…”手动填写模型 ID。")
                 : tr("Pick one, or choose Other model to type one.", "选择一个，或选“其他模型…”手动填写。");
           modelDetail.textContent = detail;
-          if (listed?.length && modelsView.pendingDefault === p.id && !p.config.model && selected !== "\u0000other") {
-            guard(() => choose(listed[0]))();
+          if (offered?.length && modelsView.pendingDefault === p.id && !p.config.model && selected !== "\u0000other") {
+            guard(() => choose(offered[0]))();
           }
+          if (!check?.pending) drawModelsList();   // a pending re-check must not rebuild under a ticking finger
         };
         const checkCard = connectionCheckCard(p.id, sid, () => !editingKey, updateModels);
         checkCard.classList.add("conn-sub");
         rows.push(checkCard);
+        rows.push(modelsCard);
         if (p.credential?.ready && !connectionChecks.has(p.id)) checkConnection(p.id, sid);
         // effort in three steps, with the model's own default first
         const efforts = [["", tr("Default", "默认")], ["low", tr("Low", "低")], ["medium", tr("Medium", "中")],
