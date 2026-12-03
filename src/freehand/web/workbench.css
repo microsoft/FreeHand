@@ -170,3 +170,14 @@
 .act-card:not(:hover, :focus-within) :is(.act-review, .act-stop:not(:disabled)) { opacity: 0; }
 .act-stop:disabled { opacity: .6; }
 .act-card .act-empty { grid-column: 1 / -1; }
+
+/* Vetta-style fetched-models checklist on a connection card */
+.model-actions { display: flex; gap: 8px; margin: 4px 0 0; }
+.model-fetch { display: grid; gap: 8px; }
+.model-fetch-list { max-height: 220px; overflow: auto; display: grid; gap: 2px; }
+.model-fetch-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px;
+  cursor: pointer; }
+.model-fetch-row:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
+.model-fetch-row small { margin-left: auto; opacity: .7; }
+.model-fetch-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.model-fetch-error { color: var(--bad, #e5534b); }

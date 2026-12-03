@@ -279,3 +279,31 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
     cfg = session.new_config(client.hub.cwd, interactive=True)
     assert cfg["provider"] == "anthropic" and cfg["context_window"] == 48000
     assert cfg["max_output_tokens"] == 500
+
+
+def test_saved_model_list_serves_pickers_without_a_fetch(client, monkeypatch):
+    def boom(cfg):
+        raise AssertionError("saved lists must not hit the network")
+    connections.mutate({"operation": "save", "name": "Kept", "config": {
+        "provider": "openai-chat", "api_base": "https://api.example.com/v1",
+        "model": "kept-pro", "models": ["kept-pro", "kept-flash"]}})
+    cid = next(i for i, c in connections.materialize(session.read_settings())["connections"].items()
+               if c["name"] == "Kept")
+    monkeypatch.setattr(ui, "list_models", boom)
+    got = connections.models({"id": cid}, client.hub.cwd)
+    assert got["models"] == ["kept-pro", "kept-flash"] and got["saved"] is True
+    assert set(got["meta"]) == {"kept-pro", "kept-flash"}
+    assert connections.saved_models(cid) == ["kept-pro", "kept-flash"]
+    # fetch: true is the explicit action that asks the service again
+    monkeypatch.setattr(ui, "list_models", lambda cfg: ["fresh-1"])
+    fresh = connections.models({"id": cid, "fetch": True}, client.hub.cwd)
+    assert fresh["models"] == ["fresh-1"] and fresh["saved"] is False
+
+
+def test_saved_model_list_is_validated(client):
+    import pytest as _pytest
+    from freehand.workbench import WorkbenchError
+    for bad in ("x", [1], [""], ["a" * 201], ["m"] * 501):
+        with _pytest.raises(WorkbenchError):
+            connections.mutate({"operation": "save", "name": "Bad", "config": {
+                "provider": "openai-chat", "api_base": "https://api.example.com/v1", "models": bad}})

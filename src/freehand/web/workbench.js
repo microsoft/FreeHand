@@ -1137,20 +1137,21 @@
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
-        // Check the endpoint and key right away, so "saved" never means "it works".
-        post("connection-models", { id }).then((got) => {
-          lists.set(id, got.models && got.models.length ? got.models : null);
-          if (got.meta) metas.set(id, got.meta);
-          toast(got.models && got.models.length
-            ? tr(`Saved. ${got.models.length} models found.`, `已保存，检测到 ${got.models.length} 个模型。`)
-            : tr("Saved, but this service listed no models.", "已保存，但该服务未返回模型列表。"));
-        }, (err) => {
-          toast(tr("Saved, but the model list could not be loaded.", "已保存，但模型列表无法加载：")
-            + (err?.message || ""));
-        });
+        // Check the endpoint and key right away when they changed, so "saved" never means "it works".
+        const probed = ["provider", "api_base", "auth", "api_key_env", "api_key_header", "api_version", "gateway"];
+        if (key !== null || probed.some((k) => k in change)) {
+          post("connection-models", { id, fetch: true }).then((got) => {
+            if (got.meta) metas.set(id, got.meta);
+            toast(got.models && got.models.length
+              ? tr(`Saved. ${got.models.length} models found.`, `已保存，检测到 ${got.models.length} 个模型。`)
+              : tr("Saved, but this service listed no models.", "已保存，但该服务未返回模型列表。"));
+          }, (err) => {
+            toast(tr("Saved, but the model list could not be loaded.", "已保存，但模型列表无法加载：")
+              + (err?.message || ""));
+          });
+        }
         if (active(body) && modelsView.open === id) draw();
       };
-      const lists = new Map();                    // connection -> the models its service lists, once asked
       const metas = new Map();                    // connection -> bundled models.dev metadata per model
       const draw = () => {
         const current = data.items.find((p) => p.id === data.active);
@@ -1270,23 +1271,15 @@
           return r;
         };
         rows.push(keyRow());
-        // the model, from what the service lists; any other ID can still be typed
+        // The model, from the list saved on this connection (Vetta-style): the editor opens instantly from
+        // config, and fetching from the service is an explicit action with its own loading/error/retry state.
         const currentModel = p.config.model || "";
-        const listed = lists.get(p.id);
+        const savedModels = (p.config.models || []).filter((m) => typeof m === "string");
         const picker = select([], "");
         picker.setAttribute("aria-label", tr("Model", "模型"));
         const fillPicker = () => {
-          const names = [...new Set([currentModel, ...(listed || [])].filter(Boolean))];
+          const names = [...new Set([currentModel, ...savedModels].filter(Boolean))];
           picker.replaceChildren();
-          if (p.credential?.ready && listed === undefined) {
-            const o = el("option", "", tr("Loading models…", "正在读取模型…"));
-            o.disabled = true;
-            picker.append(o);
-            picker.disabled = true;
-            picker.value = currentModel;
-            return;
-          }
-          picker.disabled = false;
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
             picker.append(o); };
           const fallback = p.default_model ? nameOf(p.default_model) : "";
@@ -1303,6 +1296,8 @@
         const choose = async (model) => {
           const meta = model ? metas.get(p.id)?.[model] || {} : {};
           const change = { model };
+          // a model picked or typed joins the saved list, so it is offered next time without a fetch
+          if (model && !savedModels.includes(model)) change.models = [...savedModels, model];
           if (meta.context_window && !p.config.context_window) change.context_window = meta.context_window;
           if (meta.max_output_tokens && !p.config.max_output_tokens) change.max_output_tokens = meta.max_output_tokens;
           await save(p, change);
@@ -1325,35 +1320,86 @@
           if (custom.value.trim() === currentModel) return;
           await choose(custom.value.trim() || null);
         }));
-        const modelDetail = modelsView.pendingDefault === p.id && !listed
+        const modelDetail = modelsView.pendingDefault === p.id && !savedModels.length
           ? tr("Choose a model to start using this connection.", "选择一个模型后即可开始使用这个连接。")
-          : !p.credential?.ready ? tr("The list appears once the key works.", "密钥可用后会列出可选模型。")
-          : listed === undefined ? tr("Loading the models this service offers…", "正在读取这个服务提供的模型…")
-            : listed === null ? (modelsView.errors[p.id]
-              || tr("This service did not list its models; choose Other model to type one.",
-                    "这个服务没有返回模型列表，可选“其他模型…”手动填写。")) : tr("Pick one, or choose Other model to type one.",
-              "选择一个，或选“其他模型…”手动填写。");
+          : savedModels.length
+            ? tr(`${savedModels.length} models saved on this connection; fetch again to update the list.`,
+                 `已保存 ${savedModels.length} 个模型；可再次拉取更新列表。`)
+            : tr("No saved models yet — fetch them from the service, or add one by hand.",
+                 "还没有保存模型——可从服务拉取，或手动添加。");
         rows.push(sub(tr("Model", "模型"), modelDetail, picker, custom));
-        if (p.credential?.ready && listed === undefined) {
-          lists.set(p.id, undefined);
-          post("connection-models", { id: p.id })
-            .then((got) => got, (err) => {
-              modelsView.errors[p.id] = err?.message
-                || tr("Could not load models. Check the endpoint, credentials and network.",
-                      "无法加载模型。请检查端点、凭据和网络。");
-              return null;
-            })
-            .then(guard(async (got) => {
-              const models = got?.models || null;
-              if (models?.length) {
-                delete modelsView.errors[p.id];
-                if (got.meta) metas.set(p.id, got.meta);
-              }
-              lists.set(p.id, models && models.length ? models : null);
-              // waiting to be the default with no model yet: the first it lists, which the person can change here
-              if (models?.length && modelsView.pendingDefault === p.id && !p.config.model) await choose(models[0]);
-              else if (active(body) && modelsView.open === p.id) draw();
-            }));
+        // the explicit fetch: candidates come back as a checklist the person applies to the saved list
+        const fetched = modelsView.fetch && modelsView.fetch.id === p.id ? modelsView.fetch : null;
+        const doFetch = guard(async () => {
+          modelsView.fetch = { id: p.id, status: "loading" };
+          draw();
+          try {
+            const got = await post("connection-models", { id: p.id, fetch: true });
+            if (got.meta) metas.set(p.id, got.meta);
+            const models = got.models || [];
+            const selected = new Set(savedModels.length ? models.filter((m) => savedModels.includes(m)) : models);
+            modelsView.fetch = { id: p.id, status: models.length ? "ready" : "empty", models, selected };
+          } catch (err) {
+            modelsView.fetch = { id: p.id, status: "error",
+              error: err?.message || tr("Could not load models. Check the endpoint, credentials and network.",
+                                        "无法加载模型。请检查端点、凭据和网络。") };
+          }
+          if (active(body) && modelsView.open === p.id) draw();
+        });
+        const actions = el("div", "model-actions");
+        const fetchBtn = button(tr("Fetch models…", "拉取模型…"), doFetch, "quiet-btn");
+        fetchBtn.disabled = !p.credential?.ready || fetched?.status === "loading";
+        if (!p.credential?.ready) fetchBtn.title = tr("The key must work first.", "密钥可用后才能拉取。");
+        actions.append(fetchBtn, button(tr("Add model", "添加模型"), () => {
+          custom.hidden = false; custom.value = ""; custom.focus();
+        }, "quiet-btn"));
+        rows.push(actions);
+        if (fetched) {
+          const panel = el("div", "card conn-sub model-fetch");
+          if (fetched.status === "loading") {
+            panel.append(el("p", "sub", tr("Fetching the models this service offers…", "正在从服务拉取模型…")));
+          } else if (fetched.status === "error") {
+            panel.append(el("p", "sub model-fetch-error", fetched.error));
+            panel.append(button(tr("Try again", "重试"), doFetch, "quiet-btn"),
+                         button(tr("Close", "关闭"), () => { modelsView.fetch = null; draw(); }, "quiet-btn"));
+          } else if (fetched.status === "empty") {
+            panel.append(el("p", "sub", tr("This service did not list any models; add one by hand.",
+                                           "该服务未返回模型列表，可手动添加。")));
+            panel.append(button(tr("Close", "关闭"), () => { modelsView.fetch = null; draw(); }, "quiet-btn"));
+          } else {
+            panel.append(el("p", "sub", tr(`${fetched.models.length} models offered. Tick the ones to keep on this `
+              + "connection.", `服务提供 ${fetched.models.length} 个模型，勾选要保存到这个连接的。`)));
+            const list = el("div", "model-fetch-list");
+            list.setAttribute("role", "group");
+            list.setAttribute("aria-label", tr("Fetched models", "拉取到的模型"));
+            for (const m of fetched.models) {
+              const row = el("label", "model-fetch-row");
+              const box = el("input");
+              box.type = "checkbox";
+              box.checked = fetched.selected.has(m);
+              box.addEventListener("change", () => { box.checked ? fetched.selected.add(m)
+                : fetched.selected.delete(m); draw(); });
+              row.append(box, el("span", "", nameOf(m)));
+              if (savedModels.includes(m)) row.append(el("small", "sub", tr("saved", "已保存")));
+              list.append(row);
+            }
+            panel.append(list);
+            const bar = el("div", "model-fetch-bar");
+            bar.append(
+              button(tr("All", "全选"), () => { fetched.models.forEach((m) => fetched.selected.add(m)); draw(); },
+                     "quiet-btn"),
+              button(tr("None", "清空"), () => { fetched.selected.clear(); draw(); }, "quiet-btn"),
+              button(tr(`Save ${fetched.selected.size} models`, `保存所选（${fetched.selected.size}）`),
+                guard(async () => {
+                  const keep = fetched.models.filter((m) => fetched.selected.has(m));
+                  modelsView.fetch = null;
+                  await save(p, { models: keep });
+                  toast(tr(`${keep.length} models saved on this connection`, `已保存 ${keep.length} 个模型到此连接`));
+                })),
+              button(tr("Cancel", "取消"), () => { modelsView.fetch = null; draw(); }, "quiet-btn"));
+            panel.append(bar);
+          }
+          rows.push(panel);
         }
         // effort in three steps, with the model's own default first
         const efforts = [["", tr("Default", "默认")], ["low", tr("Low", "低")], ["medium", tr("Medium", "中")],

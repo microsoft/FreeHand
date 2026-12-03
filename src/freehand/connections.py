@@ -140,6 +140,13 @@ def validate(config: Any) -> dict:
     return config
 
 
+def saved_models(cid: str | None = None) -> list[str]:
+    """The model list saved on a connection (the active one by default), empty when none is kept."""
+    data = materialize(session.read_settings())
+    conn = (data.get("connections") or {}).get(cid or data.get("active_connection")) or {}
+    return [m for m in (conn.get("config") or {}).get("models") or [] if isinstance(m, str)]
+
+
 def mutate(request: dict) -> dict:
     operation = request.get("operation", "save")
     require(operation in ("save", "activate", "delete"), "Unknown connection operation.")
@@ -206,6 +213,11 @@ def models(request: dict, cwd: Path) -> dict:
     data = materialize(session.read_settings())
     require(isinstance(cid, str) and cid in data["connections"], "Connection not found.", 404)
     config = data["connections"][cid]["config"]
+    saved = [m for m in (config.get("models") or []) if isinstance(m, str)]
+    if saved and request.get("fetch") is not True:
+        from freehand import modelmetadata
+        meta = {slug: (modelmetadata.lookup(slug) or {}) for slug in saved}
+        return {"models": saved, "current": config.get("model"), "meta": meta, "saved": True}
     cfg = session.new_config(cwd, interactive=True, overrides={"provider": config.get("provider")
                                                               or providers.RESPONSES})
     # Do not let the active connection's gateway or model overrides leak into the selected connection.
@@ -221,7 +233,7 @@ def models(request: dict, cwd: Path) -> dict:
         from freehand import modelmetadata
         models = ui.list_models(cfg)
         meta = {slug: (modelmetadata.lookup(slug) or {}) for slug in models}
-        return {"models": models, "current": cfg.get("model"), "meta": meta}
+        return {"models": models, "current": cfg.get("model"), "meta": meta, "saved": False}
     except Exception:
         # Third-party errors may include request headers or URLs containing secrets.
         require(False, "Could not load models. Check the endpoint, credentials and network. "

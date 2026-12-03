@@ -222,7 +222,7 @@ def write_settings(data: dict[str, Any]) -> None:
     _atomic_write_json(settings_path(), data)
 
 
-CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", *PROVIDER_SETTINGS)
+CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", "models", *PROVIDER_SETTINGS)
 
 
 def sync_connection(data: dict[str, Any]) -> None:

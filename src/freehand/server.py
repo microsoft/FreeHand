@@ -793,7 +793,9 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
             try:
-                self.json({"models": ui.models_now(cfg), "current": cfg.get("model")})
+                from freehand import connections
+                self.json({"models": connections.saved_models() or ui.models_now(cfg),
+                           "current": cfg.get("model")})
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 why = str(exc) if isinstance(exc, LookupError) else f"Could not list models: {exc}"
                 raise ApiError(502, why) from None
@@ -906,7 +908,10 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "models":
             c = hub.controller(parts[2])
             try:
-                self.json({"models": ui.models_now(c.agent.cfg), "current": c.agent.cfg.get("model")})
+                from freehand import connections
+                saved = connections.saved_models(c.agent.cfg.get("connection_id")) \
+                    if c.agent.cfg.get("connection_id") else []
+                self.json({"models": saved or ui.models_now(c.agent.cfg), "current": c.agent.cfg.get("model")})
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 why = str(exc) if isinstance(exc, LookupError) else f"Could not list models: {exc}"
                 raise ApiError(502, why) from None

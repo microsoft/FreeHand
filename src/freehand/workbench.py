@@ -218,6 +218,10 @@ def validate_advanced(values: dict) -> None:
             require(isinstance(value, str) and (value == "Authorization: Bearer" or
                     re.fullmatch(r"[A-Za-z0-9_-]+", value)),
                     "Choose Authorization: Bearer, api-key, or another HTTP header name.")
+        elif key == "models":
+            require(isinstance(value, list) and len(value) <= 500
+                    and all(isinstance(m, str) and 0 < len(m) <= 200 for m in value),
+                    "models is a list of up to 500 model IDs.")
         elif key == "api_version":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value),
                     "Choose an Azure OpenAI API version such as 2024-12-01-preview.")
