@@ -393,6 +393,10 @@ def models_stale() -> bool:
 
 
 def context_window(model: str, *, cache: dict[str, Any] | None = None) -> int | None:
+    if model == "auto":
+        # "auto" is Copilot's router choice, not a model with a measured window. The catalog's "auto" entries are
+        # unrelated gateway routers; their limits would falsely cap and compact every Copilot session.
+        return None
     known = (models_cache().get("models") or {}) if cache is None else cache
     cached = modelmetadata.clean(known.get(model))
     bm = base_model(model)
@@ -402,6 +406,9 @@ def context_window(model: str, *, cache: dict[str, Any] | None = None) -> int | 
 
 
 def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[str, Any]:
+    if model == "auto":
+        # As in context_window: "auto" is Copilot's router alias; the catalog's "auto" entries are routers.
+        return {}
     known = (models_cache().get("models") or {}) if cache is None else cache
     metadata = modelmetadata.lookup(model) or modelmetadata.lookup(base_model(model))
     metadata.update(modelmetadata.clean(known.get(model)))
