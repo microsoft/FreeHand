@@ -8,20 +8,14 @@ All notable changes to Freehand are recorded here. The format follows
 
 ### Added
 - Bundled models.dev metadata: choosing a model for a custom connection pre-fills its context window and max output, and unknown context windows fall back to it.
-- The model picker in a new conversation now groups the models of every saved connection by provider; picking one activates its connection.
+- The model picker in a new conversation groups the models of every saved connection by connection, and picking one activates that connection.
 
 ### Fixed
-- A connection now keeps its model list: the editor opens instantly from the saved list, fetching from the service is an explicit action whose results are applied as a checklist, and models can be added by hand.
-- A running conversation now only offers models its own connection serves, so a recent model from another provider can no longer be set on it (which sent e.g. a Claude model to DeepSeek).
-- Saving a connection now checks its endpoint and key right away and says how many models were found, instead of showing “Ready” on a broken key.
-- The desktop app now says when a previous version's service is kept alive for a running turn, and replaces it automatically once idle.
-- Model discovery for custom endpoints now uses a short timeout, and the connection editor shows a loading state, the real error and a slow-loading notice instead of a silent empty list.
-- The model picker no longer offers recent or favorite models from other providers without their connection, and it keeps the active connection's default model visible.
-
-### Added
-- Xiaomi MiMo (pay-as-you-go and CN Token Plan) and AWS Bedrock (OpenAI-compatible) as built-in provider presets, with saved API-key login and reasoning/tool-call handling for `mimo-v2.6-*` models.
-- A custom `api_key_header` setting for OpenAI-compatible connections, so services that expect `api-key` (or another header) can be used without `Authorization: Bearer`.
-- Azure OpenAI support for both the v1 compatible path and the deployment path with `api-version`, using the `api-key` header by default.
+- A connection keeps its model list in its own config: the editor and the pickers open instantly from the saved list, fetching from the service is an explicit action whose result is applied as a checklist, and a model can be added by hand. Picking a row marks only the active connection's model as in use even when two connections serve the same ID.
+- A running conversation only offers models its own connection serves, so a recent model from another provider can no longer be set on it (which sent e.g. a Claude model to DeepSeek).
+- Saving a connection checks its endpoint and key right away and says how many models were found, instead of showing "Ready" on a broken key.
+- Model discovery for custom endpoints uses a 5 second timeout, and the connection editor shows the real error instead of a silent empty list.
+- The desktop app says when a previous version's service is kept alive for a running turn, and replaces it automatically once idle.
 
 ## [0.1.1] - 2026-12-03
 
