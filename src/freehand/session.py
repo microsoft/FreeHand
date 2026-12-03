@@ -83,6 +83,10 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
+    "xiaomi-mimo": {"label": "Xiaomi MiMo", "provider": providers.CHAT, "api_key_env": "MIMO_API_KEY",
+                    "api_base": "https://api.xiaomimimo.com/v1", "model": "mimo-v2.6-pro"},
+    "xiaomi-mimo-cn": {"label": "Xiaomi MiMo (CN Token Plan)", "provider": providers.CHAT, "api_key_env": "MIMO_API_KEY",
+                       "api_base": "https://token-plan-cn.xiaomimimo.com/v1", "model": "mimo-v2.6-pro"},
 }
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
@@ -107,7 +111,9 @@ CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-te
                    "MiniMax-M3": 1000000, "MiniMax-M3.1-Flash": 1048576, "minimax-m3": 1000000,
                    "minimax-m3.1-flash": 1048576, "mistral-large-4": 1048576, "mistral-large-4-0": 1048576,
                    "devstral-2512": 262144, "gpt-oss-120b": 131072,
-                   "grok-4.7": 500000, "grok-4.6": 500000, "grok-4.5": 500000, "grok-4": 256000}
+                   "grok-4.7": 500000, "grok-4.6": 500000, "grok-4.5": 500000, "grok-4": 256000,
+                   "mimo-v2.6-pro": 1048576, "mimo-v2.6-flash": 1048576,
+                   "mimo-v2.6-pro-ultraspeed": 1048576}
 MODELS_TTL_S = 24 * 3600
 
 
