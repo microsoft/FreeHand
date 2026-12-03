@@ -1,6 +1,7 @@
 """The interactive session as a person runs it: its own process on a full screen in a pseudo-terminal."""
 from __future__ import annotations
 
+import base64
 import re
 
 import pytest
@@ -8,6 +9,9 @@ import pytest
 from fakes import FakeResponses, say
 from freehand import session
 from pty_driver import Pty, environment
+
+
+STATUS = re.compile(r"\x1b]7501;state=(\w+)(?::msg=([A-Za-z0-9+/=]+))?\x1b\\")
 
 
 @pytest.fixture
@@ -43,6 +47,15 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     # what was said stays in the scrollback, written out once the alternate screen is gone
     after = re.sub(r"\x1b\[[0-9;?]*[@-~]", "", started.raw.rsplit("\x1b[?1049l", 1)[-1])
     assert "› hi" in after and "hello hello" in after and after.index("hello") < after.index("Session saved")
+
+    frames = STATUS.findall(started.raw)
+    assert [state for state, _ in frames] == ["idle", "working", "done", "clear"]
+
+    _, done_msg = frames[2]
+    preview = base64.b64decode(done_msg, validate=True).decode("utf-8")
+    assert preview.startswith("hello hello")
+
+    assert "\x1b]7501;" not in after
 
 
 def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):
