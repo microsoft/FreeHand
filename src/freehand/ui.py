@@ -2810,7 +2810,11 @@ class Interactive:
         try:
             done, got = self.wait("Listing the models", lambda: list_models(self.agent.cfg))
         except Exception as exc:  # noqa: BLE001
-            self.say(str(exc) if isinstance(exc, LookupError) else f"Could not list models: {exc}", "err")
+            # Freehand's own guidance is kept; third-party text never reaches the picker.
+            from freehand import connections
+            why = str(exc) if isinstance(exc, LookupError) else \
+                f"Could not list models: {connections.discovery_error(exc)[1]}"
+            self.say(why, "err")
             return []
         if not done:
             return []

@@ -21,6 +21,9 @@ All notable changes to Freehand are recorded here. The format follows
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
   with a short timeout, safe error details and a retryable inline result; failed checks never undo the save (#44).
+- Model-discovery failures in the web and terminal model pickers and in `freehand models` are now reported in the
+  same safe words as Settings (category and status only, never a service's response text), and `freehand models`
+  gives up after 5 s like the other discovery paths (#43).
 - Restore the previous transcript without retrying when a gateway rejects an edit for mismatched tool calls and
   results inside a successful HTTP response.
 - Anthropic sessions convert path-based image blocks to API-ready images on send, including inside tool results;
