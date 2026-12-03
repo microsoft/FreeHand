@@ -2898,7 +2898,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     provider = str(cfg.get("provider") or "openai-responses")
     if provider == providers.COPILOT:
         from freehand.runtime import copilot
-        result = copilot.invoke("models")
+        result = copilot.invoke("models", timeout=5)
         copilot.remember(result["status"])
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")

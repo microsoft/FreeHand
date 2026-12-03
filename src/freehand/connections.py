@@ -256,6 +256,8 @@ def discovery_error(exc: Exception) -> tuple[str, str]:
         return "credentials", str(exc)
     # Only known categories and numeric status codes leave the server: third-party text can contain credentials.
     status = exc.code if isinstance(exc, urllib.error.HTTPError) else getattr(exc, "status_code", None)
+    if type(status) is not int:
+        status = getattr(exc, "status", None)        # CopilotError carries .status, not .status_code
     if type(status) is int:
         if status == 401:
             return "unauthorized", "Authentication failed (HTTP 401). Check the API key or sign in again."

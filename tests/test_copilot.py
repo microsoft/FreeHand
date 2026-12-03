@@ -81,8 +81,11 @@ def test_connection_and_model_discovery_use_copilot_not_http(monkeypatch, tmp_pa
     config = session.new_config(tmp_path, interactive=True)
     assert config["provider"] == "copilot" and config["model"] == "auto"
     assert connections.credential(config)["ready"]
-    monkeypatch.setattr(copilot, "invoke", lambda operation: {"status": {"authenticated": True, "login": "octocat"},
-                                                           "models": [{"slug": "claude-test", "name": "Claude"}]})
+    def invoke(operation, timeout=None):    # the fake accepts the discovery timeout the real invoke takes
+        return {"status": {"authenticated": True, "login": "octocat"},
+                "models": [{"slug": "claude-test", "name": "Claude"}]}
+
+    monkeypatch.setattr(copilot, "invoke", invoke)
     assert ui.list_models(config) == ["claude-test"]
     assert connections.models({"id": result["id"]}, tmp_path)["models"] == ["claude-test"]
 
