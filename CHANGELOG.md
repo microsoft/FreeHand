@@ -10,6 +10,7 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 
 ### Fixed
+- Image paths in messages keep Windows backslash separators when unescaping spaces, so Windows absolute paths attach.
 - The READMEs list the deb and rpm Linux installers next to the AppImage, matching what releases publish.
 - Desktop updates explicitly discover preview/stable releases, retain postponed downloads, and validate macOS updates
   before stopping the local service. Unsigned Mac previews offer the matching official installer instead.

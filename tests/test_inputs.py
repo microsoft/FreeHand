@@ -100,3 +100,28 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
     parts = srv.requests[0]["input"][-1]["content"]
     assert parts[0]["text"].endswith("what is in shot.png?") and parts[1]["type"] == "input_image"
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes
+
+
+def test_windows_image_paths_keep_separators_when_unescaping_spaces(tmp_path, monkeypatch):
+    image = tmp_path / "Screen Shot.png"
+    image.write_bytes(PNG)
+    literal = r"C:\Users\me\Pictures\Screen\ Shot.png"
+    unescaped_space = r"C:\Users\me\Pictures\Screen Shot.png"
+    checked = []
+
+    def fake_existing(raw, cwd):
+        checked.append(raw)
+        return image if raw == unescaped_space else None
+
+    monkeypatch.setattr(inputs, "existing", fake_existing)
+
+    images, problems = inputs.find_images(f"compare {literal} now", tmp_path)
+    assert [path for path, _ in images] == [image]
+    assert problems == []
+    assert checked[0] == literal
+    assert unescaped_space in checked
+
+    checked.clear()
+    assert inputs.image_path(literal, tmp_path) == image
+    assert checked[0] == literal
+    assert unescaped_space in checked
