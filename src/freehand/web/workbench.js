@@ -1325,8 +1325,8 @@
           : savedModels.length
             ? tr(`${savedModels.length} models saved on this connection; fetch again to update the list.`,
                  `已保存 ${savedModels.length} 个模型；可再次拉取更新列表。`)
-            : tr("No saved models yet — fetch them from the service, or add one by hand.",
-                 "还没有保存模型——可从服务拉取，或手动添加。");
+            : tr("No list saved yet. Fetch the models this service offers, or add one by hand.",
+                 "尚未保存模型列表。可从服务拉取，或手动添加。");
         rows.push(sub(tr("Model", "模型"), modelDetail, picker, custom));
         // the explicit fetch: candidates come back as a checklist the person applies to the saved list
         const fetched = modelsView.fetch && modelsView.fetch.id === p.id ? modelsView.fetch : null;

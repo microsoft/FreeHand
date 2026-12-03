@@ -213,8 +213,11 @@ def models(request: dict, cwd: Path) -> dict:
     data = materialize(session.read_settings())
     require(isinstance(cid, str) and cid in data["connections"], "Connection not found.", 404)
     config = data["connections"][cid]["config"]
-    saved = [m for m in (config.get("models") or []) if isinstance(m, str)]
-    if saved and request.get("fetch") is not True:
+    # A connection that has kept a list serves it at once; one saved before the list was kept (no "models"
+    # key) is discovered from the service as it always was, and keeping the result is the person's action.
+    kept = config.get("models")
+    saved = [m for m in kept if isinstance(m, str)] if isinstance(kept, list) else []
+    if isinstance(kept, list) and request.get("fetch") is not True:
         from freehand import modelmetadata
         meta = {slug: (modelmetadata.lookup(slug) or {}) for slug in saved}
         return {"models": saved, "current": config.get("model"), "meta": meta, "saved": True}
