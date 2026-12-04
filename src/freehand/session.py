@@ -513,6 +513,7 @@ def info(d: Path) -> dict[str, Any]:
 
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
+    from freehand import export
     try:
         items = json.loads((d / "transcript.json").read_text(encoding="utf-8"))["items"]
     except (FileNotFoundError, ValueError, KeyError):
@@ -523,7 +524,8 @@ def first_user_text(d: Path) -> str:
             # Chat Completions keeps a message without images as a bare string, the other APIs as a list of parts
             text = content if isinstance(content, str) else "".join(
                 c.get("text", "") for c in content if isinstance(c, dict))
-            return clip_title(text.rsplit("</context>", 1)[-1].strip().splitlines()[0]) if text.strip() else ""
+            text = export.user_text(text)
+            return clip_title(text.splitlines()[0]) if text else ""
     return ""
 
 
