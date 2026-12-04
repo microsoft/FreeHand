@@ -19,6 +19,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- The connection check and the model pickers of an OpenAI connection with no key or ChatGPT sign-in say how to
+  add a key, instead of reporting that no models are listed (#44).
 
 ## [0.1.2] - 2026-12-04
 
@@ -57,8 +59,6 @@ All notable changes to Freehand are recorded here. The format follows
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
   with a short timeout, safe error details and a retryable inline result; failed checks never undo the save (#44).
-- The connection check and the model pickers of an OpenAI connection with no key or ChatGPT sign-in say how to
-  add a key, instead of reporting that no models are listed (#44).
 - Restore the previous transcript without retrying when a gateway rejects an edit for mismatched tool calls and
   results inside a successful HTTP response.
 - Anthropic sessions convert path-based image blocks to API-ready images on send, including inside tool results;
