@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- HTML exports keep each message's original images after a conversation rewind instead of attaching discarded images
+  to replacement messages.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added
