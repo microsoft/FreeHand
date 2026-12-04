@@ -7,6 +7,8 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- HTML files render in an isolated local preview with relative assets and a source toggle. File menus offer explicit
+  browser/editor actions by type, plus download, copy path, and Finder reveal on macOS.
 - A Xiaomi MiMo service preset (`freehand login xiaomi-mimo`) with thinking switches, reasoning round-trips for
   multi-turn tool use and MiMo's output-limit field; Token Plan accounts (separate keys, per-region clusters) can use
   a Custom compatible service with the address shown on their Token Plan page (#95).
@@ -20,8 +22,13 @@ All notable changes to Freehand are recorded here. The format follows
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
 ### Fixed
+- Chat Completions normalizes malformed and alternate image blocks on send without rewriting the transcript;
+  unusable images become text notes, and explicit 422 content-schema rejections can restore a pending edit (#70).
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
   Python urllib, avoiding User-Agent-based rejections by gateways such as Cloudflare (#85).
+- Undo and file restores check the full restore plan before touching files, refusing to remove or overwrite nested
+  Git repositories and keeping checkpoints. Terminal and browser messages explain the blocked path, rewind previews
+  disable unsafe file restores, and unrelated files can still be restored individually (#59).
 - Web and desktop branch pickers show every local branch in a scrollable, searchable list, including older branches
   such as `main`, for both switching branches and choosing a new worktree base.
 - Model discovery in the CLI and terminal/web pickers uses safe error messages instead of raw service responses;

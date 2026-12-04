@@ -2091,7 +2091,11 @@ class Interactive:
         what = options[choice][0]
         listing = ", ".join(p for _, p in changes[:20]) + (f" and {len(changes) - 20} more" if len(changes) > 20 else "")
         if "code" in what and record:
-            self.snaps.restore_to(record["commit"])
+            try:
+                self.snaps.restore_to(record["commit"])
+            except SnapshotError as exc:
+                self.say(f"The files could not be restored: {exc}", "err")
+                return
         if "conversation" in what and cut is not None:
             self.agent.items = self.agent.items[:cut]
             self.agent.save_transcript()
@@ -2154,7 +2158,11 @@ class Interactive:
                        filterable=False) != 1:
             self.say("Kept.", "dim")
             return
-        _, done = self.snaps.undo() or (None, [])
+        try:
+            _, done = self.snaps.undo() or (None, [])
+        except SnapshotError as exc:
+            self.say(f"The files could not be restored: {exc}", "err")
+            return
         files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
         self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
                                 f"“{last['label']}”; these files are back to their earlier state: {files}.")

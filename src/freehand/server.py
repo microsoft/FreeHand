@@ -36,6 +36,7 @@ from typing import Any
 
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
+from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
 
@@ -88,6 +89,10 @@ class ApiError(Exception):
 PREVIEW_FILES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".bmp", ".heic"}
 OPEN_FILES = PREVIEW_FILES | {".txt", ".md", ".csv", ".tsv", ".json", ".log", ".rtf", ".docx", ".xlsx", ".pptx",
                               ".odt", ".ods", ".odp", ".svg"}
+EDITOR_FILES = {".txt", ".md", ".markdown", ".json", ".jsonl", ".log", ".csv", ".tsv", ".yaml", ".yml", ".toml",
+                ".ini", ".cfg", ".xml", ".svg", ".css", ".scss", ".less", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+                ".py", ".pyi", ".rb", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp", ".cs", ".swift", ".kt",
+                ".sh", ".bash", ".zsh", ".sql", ".r", ".vue", ".svelte"} | HTML_FILES
 DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
@@ -134,12 +139,14 @@ def linked_file_info(path: Path) -> dict[str, Any]:
     # The executable bit is not meaningful on Windows; the extension allowlist still applies there.
     can_open = path.suffix.lower() in OPEN_FILES and (os.name == "nt" or not os.access(path, os.X_OK))
     return {"path": str(path), "name": path.name, "can_open": can_open,
+            "can_browse": path.suffix.lower() in HTML_FILES,
+            "can_edit": path.suffix.lower() in EDITOR_FILES or path.name in ("Makefile", "Dockerfile"),
             "can_preview": can_open and sys.platform == "darwin" and path.suffix.lower() in PREVIEW_FILES,
             "reveal_label": "Show in Finder" if sys.platform == "darwin" else "Show in folder"}
 
 
 def file_preview(path: Path) -> dict[str, Any]:
-    """Only data: HTML/SVG are source text, never an executable document at our origin."""
+    """Only data; executable documents are served separately by HTMLPreviews."""
     info = linked_file_info(path)
     image = path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}
     if path.suffix.lower() in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".zip"}:
@@ -183,26 +190,35 @@ def file_preview(path: Path) -> dict[str, Any]:
         except csv.Error:
             raise ApiError(415, "The CSV could not be parsed.", file=info) from None
         return {**info, "kind": "csv", "size": len(data), "rows": rows[:1000], "cut": len(rows) > 1000}
-    return {**info, "kind": "text", "size": len(data), "text": text}
+    return {**info, "kind": "html" if info["can_browse"] else "text", "size": len(data), "text": text}
 
 
-def linked_file_action(path: Path, action: str) -> None:
+def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor: str = "code") -> None:
     info = linked_file_info(path)
-    if action not in ("open", "reveal", "preview"):
+    if action not in ("open", "reveal", "preview", "browser", "editor"):
         raise ApiError(400, "Unknown file action.")
     if action == "open" and not info["can_open"]:
         raise ApiError(415, "This type of file is not opened automatically. Use Show in folder or Download instead.")
     if action == "preview" and not info["can_preview"]:
         raise ApiError(415, "Preview is available for PDFs and images on macOS.")
-    if sys.platform == "darwin":
-        args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), str(path)]
+    if action == "browser" and (not info["can_browse"] or not browser_url):
+        raise ApiError(415, "Open in browser is available for HTML pages.")
+    if action == "editor" and (not info["can_edit"] or editor not in ("code", "cursor", "windsurf", "zed")):
+        raise ApiError(415, "Choose a supported editor and a text or code file.")
+    target = browser_url if action == "browser" else str(path)
+    if action == "editor":
+        apps = {"code": "Visual Studio Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
+        # GUI installations on macOS need not install the optional shell command.
+        args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
+    elif sys.platform == "darwin":
+        args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
     elif sys.platform == "win32":
         args = ["explorer.exe", "/select,", str(path)]
     else:
-        args = ["xdg-open", str(path.parent if action == "reveal" else path)]
+        args = ["xdg-open", str(path.parent) if action == "reveal" else target]
     try:
-        if sys.platform == "win32" and action == "open":
-            os.startfile(str(path))
+        if sys.platform == "win32" and action in ("open", "browser"):
+            os.startfile(target)
             return
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -226,6 +242,7 @@ class Hub:
         self.build = ""                              # set by a background server (daemon.py), for its client
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
+        self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
     def busy(self) -> bool:
@@ -908,7 +925,10 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "file-info":
                 self.json(linked_file_info(path))
             elif parts[3] == "file-preview":
-                self.json(file_preview(path))
+                info = file_preview(path)
+                if info["kind"] == "html":
+                    info["preview_url"] = hub.html_previews.url(path)
+                self.json(info)
             else:
                 try:
                     with path.open("rb") as f:
@@ -1112,7 +1132,9 @@ class Handler(BaseHTTPRequestHandler):
             c, action = hub.controller(parts[2]), parts[3]
             if action == "file-action":
                 path = linked_file(c, data.get("path", ""))
-                linked_file_action(path, str(data.get("action", "")))
+                action = str(data.get("action", ""))
+                url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
+                linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}
             if action == "message":
                 images = []
@@ -1196,6 +1218,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
             controller.closed = True
             controller.suggestions.cancel()
         hub.workbench.close()
+        hub.html_previews.close()
         close()
 
     httpd.server_close = close_workbench

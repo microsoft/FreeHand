@@ -559,6 +559,11 @@ class ModelError(Exception):
     def rejects_transcript_edit(self) -> bool:
         if self.status == 400:
             return True
+        if self.status == 422:
+            # Only content-schema diagnostics identify the edited history, not tool definitions or model settings.
+            message = error_detail(self.body)
+            return bool(re.search(r"\b(?:messages|input)(?:\[\d+\]|\.\d+)\.content\b", message, re.I)
+                        and re.search(r"\b(?:missing field|invalid type|unknown variant|unknown field)\b", message, re.I))
         # A gateway can accept the HTTP request and reject its tool history inside the stream.
         if self.status != 200 or self.code not in ("validation_error", "invalid_request_error"):
             return False
@@ -1719,7 +1724,7 @@ class Agent:
                 last_good = self.state_dir / "transcript.last_good.json"
                 if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
                     self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
-                    reason = "HTTP 400" if exc.status == 400 else "stream validation"
+                    reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
                     self.journal("transcript_revert", error=exc.body[:1500])
