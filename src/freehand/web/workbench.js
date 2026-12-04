@@ -434,8 +434,8 @@
           popMenu(anchor, [f.name, ["Open", () => { folder = f.path; guard(load)(); }],
             ["Open in editor", () => editor(f.path, 1, sid)], "-", ["Copy path", () => copy(f.path, "path copied")]]);
         } else {
-          void fileMenu(anchor, sid, f.path, [["Open in editor", () => editor(f.path, 1, sid)],
-            ["Save as…", () => saveAs(f.path, sid)], ["Feedback", () => feedback(f.path)]]);
+          const extra = [["Save as…", () => saveAs(f.path, sid)], ["Feedback", () => feedback(f.path)]];
+          void fileMenu(anchor, sid, f.path, extra);
         }
       };
       const render = () => {
