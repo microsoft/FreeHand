@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- An Amazon Bedrock preset (`freehand login bedrock`) for Bedrock's OpenAI-compatible Chat Completions endpoint with
+  a Bedrock API key; login asks for the AWS region and model ID (or takes `--region`/`--model`), and Bedrock
+  addresses list no models, since bedrock-runtime has no GET /models (#98).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
@@ -33,9 +38,6 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
-- An Amazon Bedrock preset (`freehand login bedrock`) for Bedrock's OpenAI-compatible Chat Completions endpoint with
-  a Bedrock API key; login asks for the AWS region and model ID (or takes `--region`/`--model`), and Bedrock
-  addresses list no models, since bedrock-runtime has no GET /models (#98).
 
 ### Upgrade notes
 - Desktop users on 0.1.0 or 0.1.1 must install 0.1.2 manually once. Updating the standalone CLI does not update
