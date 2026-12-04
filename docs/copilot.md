@@ -34,6 +34,7 @@ The login command shows a GitHub verification URL and a one-time device code. Au
 `--no-browser` prints the URL without opening it. `--default` changes the connection for **new** conversations only.
 Without that flag, select it with `--provider copilot`. The default model is Copilot's `auto`; `--model MODEL_ID`
 selects a specific model from `freehand models --provider copilot`.
+Reasoning effort is sent only to models whose Copilot capabilities support it; Auto uses its own routing defaults.
 
 In the terminal, `/login` also offers GitHub Copilot. In the browser or desktop interface, open **Models → Add
 connection → GitHub Copilot**. The device code stays visible until sign-in finishes. The backend running that
