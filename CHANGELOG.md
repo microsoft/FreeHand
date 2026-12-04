@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A connection can keep its own model list: in Settings → Models, tick the models to offer (discovered names plus
+  ones typed by hand) and save. The composer's picker and the terminal's `/model` then offer exactly that list
+  without asking the service; removing it goes back to live discovery (#93).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
@@ -33,9 +38,6 @@ All notable changes to Freehand are recorded here. The format follows
 - Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
-- A connection can keep its own model list: in Settings → Models, tick the models to offer (discovered names plus
-  ones typed by hand) and save. The composer's picker and the terminal's `/model` then offer exactly that list
-  without asking the service; removing it goes back to live discovery (#93).
 
 ### Upgrade notes
 - Desktop users on 0.1.0 or 0.1.1 must install 0.1.2 manually once. Updating the standalone CLI does not update
