@@ -14,6 +14,8 @@ stderr (or stdout) to the model as the refusal reason; other hooks are observati
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -57,10 +59,22 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
     body = (json.dumps({"event": event, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
     for spec in specs:
         try:
-            done = subprocess.run(
-                spec["command"], shell=True, input=body, capture_output=True,
-                timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
-            )
+            with subprocess.Popen(spec["command"], shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, start_new_session=os.name == "posix",
+                                  cwd=str(cwd) if cwd and cwd.is_dir() else None) as proc:
+                try:
+                    stdout, stderr = proc.communicate(body, timeout=spec["timeout_s"])
+                except subprocess.TimeoutExpired:
+                    try:
+                        if os.name == "posix":
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        else:
+                            proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    proc.communicate()
+                    raise
+                done = subprocess.CompletedProcess(spec["command"], proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             if blocking:
                 return f"hook timed out after {spec['timeout_s']:g}s"

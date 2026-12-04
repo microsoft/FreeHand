@@ -19,6 +19,7 @@ All notable changes to Freehand are recorded here. The format follows
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
 ### Fixed
+- Timed-out lifecycle hooks stop their child processes on macOS and Linux instead of leaving work running.
 - Chat Completions normalizes malformed and alternate image blocks on send without rewriting the transcript;
   unusable images become text notes, and explicit 422 content-schema rejections can restore a pending edit (#70).
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
