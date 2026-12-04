@@ -2091,7 +2091,11 @@ class Interactive:
         what = options[choice][0]
         listing = ", ".join(p for _, p in changes[:20]) + (f" and {len(changes) - 20} more" if len(changes) > 20 else "")
         if "code" in what and record:
-            self.snaps.restore_to(record["commit"])
+            try:
+                self.snaps.restore_to(record["commit"])
+            except SnapshotError as exc:
+                self.say(f"The files could not be restored: {exc}", "err")
+                return
         if "conversation" in what and cut is not None:
             self.agent.items = self.agent.items[:cut]
             self.agent.save_transcript()
@@ -2154,7 +2158,11 @@ class Interactive:
                        filterable=False) != 1:
             self.say("Kept.", "dim")
             return
-        _, done = self.snaps.undo() or (None, [])
+        try:
+            _, done = self.snaps.undo() or (None, [])
+        except SnapshotError as exc:
+            self.say(f"The files could not be restored: {exc}", "err")
+            return
         files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
         self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
                                 f"“{last['label']}”; these files are back to their earlier state: {files}.")
@@ -2910,7 +2918,9 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         raise connections.DiscoveryGuidance(connections.BEDROCK_MODELS_NOTE, category="bedrock")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
-        token = auth.Store().access_token(timeout=5)
+        # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a
+        # retired token behind and the next refresh signs the person out.
+        token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
     key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
