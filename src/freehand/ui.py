@@ -3088,6 +3088,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                     renderer.emit({"type": "result", "status": "error", "summary": problem,
                                    "session": str(session_dir)})
                 return 2, ""
+            # a slash command that is a message is sent as the text it stands for, as the terminal sends it
+            trusted = agent.cfg.get("project_instructions", True) is not False
+            message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             status, summary = agent.submit(message)       # leaves the session idle, for the next message
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:

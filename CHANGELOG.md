@@ -19,6 +19,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- Headless runs (`freehand -p`, also with `-c` and `--resume`) expand slash commands that are messages
+  (your own, the project's in a trusted folder, skills, `/init`, `/review`) as the terminal and web interfaces
+  do, instead of sending the model the literal `/name` (#120).
 
 ## [0.1.2] - 2026-12-04
 
