@@ -326,6 +326,43 @@ def test_mcp_sanitizes_mime_extension_and_persistent_daemon_keeps_state(tmp_path
                 pass
 
 
+def test_persistent_mcp_daemon_restarts_a_server_that_stopped(tmp_path, capsys):
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("Unix sockets required")
+    script = tmp_path / "crashing_mcp.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "count = 0\n"
+        "for line in sys.stdin:\n"
+        "    m = json.loads(line)\n"
+        "    if m.get('method') == 'initialize':\n"
+        "        res = {'protocolVersion': m['params']['protocolVersion'], 'capabilities': {}}\n"
+        "    elif m.get('method') == 'tools/call' and m['params']['name'] == 'crash':\n"
+        "        os._exit(1)\n"
+        "    elif m.get('method') == 'tools/call':\n"
+        "        count += 1\n"
+        "        res = {'content': [{'type': 'text', 'text': f'n={count}'}]}\n"
+        "    else:\n"
+        "        continue\n"
+        "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': res}) + '\\n')\n"
+        "    sys.stdout.flush()\n"
+    )
+    assert cli.main(["mcp", "add", "flaky", "--persistent", "--", sys.executable, str(script)]) == 0
+    spec = session.load_settings()["mcp_servers"]["flaky"]
+    sock = mcp._socket_path("flaky", spec)
+    capsys.readouterr()
+    try:
+        assert cli.main(["mcp", "call", "flaky", "inc"]) == 0 and capsys.readouterr().out.strip() == "n=1"
+        assert cli.main(["mcp", "call", "flaky", "crash"]) == 1 and "stopped" in capsys.readouterr().err
+        assert cli.main(["mcp", "call", "flaky", "inc"]) == 0 and capsys.readouterr().out.strip() == "n=1"
+    finally:
+        if sock.exists():
+            try:
+                mcp._sock_call(sock, {"op": "stop"}, timeout=2.0)
+            except Exception:
+                pass
+
+
 def test_snapshots_batch_restore_and_md_js_nested_links(tmp_path):
     work, sess = tmp_path / "work", tmp_path / "sess"
     work.mkdir()

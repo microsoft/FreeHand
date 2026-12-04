@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A persistent MCP server (`freehand mcp add --persistent`) that crashes is started again on the next call,
+  instead of every call failing with "the server stopped" until it sits idle for five minutes.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added
