@@ -315,7 +315,9 @@ def cmd_models(args: argparse.Namespace) -> int:
         return 1
     try:
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
-            token = auth.Store().access_token(timeout=5)
+            # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
+            # leaves a retired token behind and the next refresh signs the person out.
+            token = auth.Store().access_token()
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
@@ -964,7 +966,11 @@ def cmd_gc(args: argparse.Namespace) -> int:
     if trash.is_dir():
         for entry in sorted(trash.iterdir()):
             try:
-                if entry.stat().st_mtime < cutoff:
+                try:
+                    trashed_at = (entry / session.TRASHED_AT).stat().st_mtime
+                except (FileNotFoundError, NotADirectoryError):
+                    trashed_at = entry.stat().st_mtime
+                if trashed_at < cutoff:
                     remove(entry, f"trash/{entry.name}")
             except OSError:
                 pass
