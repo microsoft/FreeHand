@@ -323,11 +323,15 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                        "visibility": "list"} for m in client.models.list(limit=1000).data]
     else:
         data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
-        models = data.get("models") or [
+        # llama-server also lists models by name; its OpenAI entries carry the running slot's context window.
+        models = [m for m in data.get("models") or [] if isinstance(m, dict) and m.get("slug")] or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
              "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
-                                or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length"))}
-            for m in data.get("data") or [] if isinstance(m, dict)
+                                or m.get("input_token_limit")
+                                or (m["top_provider"].get("context_length") if isinstance(m.get("top_provider"), dict)
+                                    else None)
+                                or (m["meta"].get("n_ctx") if isinstance(m.get("meta"), dict) else None))}
+            for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")
         ]
     with _settings_lock():
         known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries

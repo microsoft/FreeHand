@@ -325,9 +325,10 @@ def cmd_models(args: argparse.Namespace) -> int:
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
-            if name == providers.ANTHROPIC:
+            if name in (providers.ANTHROPIC, providers.CHAT):
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
-                          for m in session.refresh_models(key, base, name, timeout=5)]
+                          for m in session.refresh_models(key, base, name, timeout=5)
+                          if m.get("visibility", "list") == "list"]
             else:
                 models = auth.list_models(key, base)
     except Exception as exc:  # noqa: BLE001  (a sign-in problem, the network, a service without a model list)

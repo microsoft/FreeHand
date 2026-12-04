@@ -25,6 +25,23 @@ client = wb.client
 PRIVATE = "fixture-private-response"
 
 
+@pytest.mark.parametrize("picker", ["cli", "ui"])
+def test_llama_cpp_discovery_uses_the_running_context_window(monkeypatch, capsys, picker):
+    cfg = {"provider": "openai-chat", "api_base": "http://localhost:8080/v1", "auth": "none"}
+    payload = {"models": [{"name": "local-gguf", "model": "local-gguf"}],
+               "data": [{"id": "local-gguf", "meta": {"n_ctx": 8192, "n_ctx_train": 131072}},
+                        {"id": "unloaded", "meta": {"n_ctx_train": 131072}}]}
+    monkeypatch.setattr(auth, "get_json", lambda *args, **kwargs: payload)
+    if picker == "cli":
+        session.write_settings(cfg)
+        assert cli.main(["models"]) == 0
+        assert capsys.readouterr().out.splitlines() == ["local-gguf", "unloaded"]
+    else:
+        assert ui.list_models(cfg) == ["local-gguf", "unloaded"]
+    assert session.context_window("local-gguf") == 8192
+    assert session.context_window("unloaded") is None
+
+
 @pytest.fixture
 def model_service():
     release = threading.Event()
@@ -105,7 +122,7 @@ def test_untrusted_exception_text_never_reaches_a_picker(client, monkeypatch, ca
     conn.add(client, default=True)
     sid = wb.create(client)
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise error
 
     monkeypatch.setattr(ui, "models_now", fail)
@@ -113,7 +130,7 @@ def test_untrusted_exception_text_never_reaches_a_picker(client, monkeypatch, ca
         status, result = client.request(route)
         assert status == 502 and result["code"].startswith("discovery_")
         assert PRIVATE not in str(result)
-    monkeypatch.setattr(auth, "list_models", fail)
+    monkeypatch.setattr(auth, "get_json", fail)
     assert cli.cmd_models(argparse.Namespace(provider=None, sync=False)) == 1
     assert capsys.readouterr().err.strip() == result["error"]
     shown = []
