@@ -639,6 +639,8 @@ class Hub:
         target = trash / sid
         if target.exists():
             target = trash / f"{sid}-{int(time.time())}"
+        # Write the timestamp before the session becomes visible to gc.
+        (c.dir / session.TRASHED_AT).touch()
         shutil.move(str(c.dir), str(target))
 
     def files(self, cwd: Path, q: str) -> list[str]:

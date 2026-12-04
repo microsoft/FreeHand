@@ -6,6 +6,22 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
+- MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
+- MCP tool discovery reports cyclic or incomplete pagination instead of returning duplicate or truncated tool lists.
+- Persistent MCP servers use the short socket path when a Unicode home directory exceeds the Unix byte limit.
+- Markdown exports close interrupted command blocks so later messages and usage totals remain readable.
+- Malformed session or runtime metadata no longer prevents other saved conversations from being listed.
+- Integrated terminals release both PTY descriptors if terminal setup fails before the shell starts.
+- MCP reports a transport error when a server closes standard output while its process remains alive.
+- Browser pull request links preserve branch names containing URL-special characters such as `#` and `%`.
+- Saving a session image preserves existing attachments when earlier image files have been removed.
+- Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
+- MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+
+## [0.1.2] - 2026-12-04
+
 ### Added
 - HTML files render in an isolated local preview with relative assets and a source toggle. File menus offer explicit
   browser/editor actions by type, plus download, copy path, and Finder reveal on macOS.
@@ -21,7 +37,13 @@ All notable changes to Freehand are recorded here. The format follows
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
+### Upgrade notes
+- Desktop users on 0.1.0 or 0.1.1 must install 0.1.2 manually once. Updating the standalone CLI does not update
+  the desktop application or its bundled CLI. Unsigned macOS previews require manual installation.
+
 ### Fixed
+- Fresh installations keep the Anthropic SDK on the supported 1.x line so API-key authentication retains
+  the `x-api-key` header required by compatible endpoints.
 - Chat Completions normalizes malformed and alternate image blocks on send without rewriting the transcript;
   unusable images become text notes, and explicit 422 content-schema rejections can restore a pending edit (#70).
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
@@ -32,7 +54,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Web and desktop branch pickers show every local branch in a scrollable, searchable list, including older branches
   such as `main`, for both switching branches and choosing a new worktree base.
 - Model discovery in the CLI and terminal/web pickers uses safe error messages instead of raw service responses;
-  CLI discovery requests, including ChatGPT sign-in refresh, use a short timeout (#43).
+  CLI discovery requests use a short timeout, while a ChatGPT sign-in refresh keeps its normal one so that a slow
+  refresh is not cut short by the model-list timeout (#43, #97).
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
@@ -52,9 +75,13 @@ All notable changes to Freehand are recorded here. The format follows
   before stopping the local service. Unsigned Mac previews offer the matching official installer instead.
 - Desktop publishing joins all native builds into one verified release draft with both Mac architectures in the update
   manifest, Linux AppImage/deb/RPM entries and desktop checksums, without overwriting existing releases.
-
 - After a desktop update, a busy older background service is replaced automatically once idle, preserving drafts
   and the selected conversation instead of silently continuing to run the old build (#45).
+- Make `freehand gc` clean up sessions by time spent in Trash. Legacy entries use their modification time (#116).
+- Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
+- Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
+- Copilot tool turns no longer intermittently fail in the terminal after a successful response when the SDK's
+  one-turn limit notification arrives before Freehand finishes handing off the tools (#86).
 
 ### Documentation
 - Credit pi-mono (MIT, Earendil Inc.) for the context compaction that `src/freehand/runtime/compaction.py` adapts from
