@@ -139,6 +139,33 @@ def test_git_files_and_linked_worktrees_are_also_protected(workspace, tmp_path, 
     assert contents(inner) == before and contents(storage) == stored and snaps.entries() == entries
 
 
+@pytest.mark.parametrize("when", ["before", "during"])
+@pytest.mark.parametrize("kind", ["directory", "gitfile"])
+def test_a_repository_without_a_commit_is_left_out_and_undo_stays_on(workspace, tmp_path, kind, when):
+    snaps, work, docs = workspace, workspace.workdir, workspace.workdir / "docs"
+
+    def init() -> None:
+        docs.mkdir()
+        git(docs, "init", "-q", *([f"--separate-git-dir={tmp_path / 'docs.git'}"] if kind == "gitfile" else []))
+        (docs / "draft.txt").write_text("untracked draft\n")
+
+    if when == "before":
+        init()
+    commit = snaps.checkpoint("work next to a repository without commits")
+    assert commit and snaps.disabled is None
+    (work / "a.txt").write_text("changed\n")
+    if when == "during":
+        init()
+    finish(snaps, commit)
+    git(docs, "add", "draft.txt")
+    git(docs, "commit", "-qm", "first")
+    # Once left out it stays out, so its first commit does not turn up as a new gitlink for undo to remove.
+    assert [f["path"] for f in snaps.diff(commit, max_chars=0)["files"]] == ["a.txt"]
+    before = contents(docs)
+    assert snaps.undo(require_end=True)[1] == [("M", "a.txt")]
+    assert (work / "a.txt").read_text() == "before\n" and contents(docs) == before
+
+
 def test_restoring_a_file_does_not_delete_a_directory_containing_a_repository(workspace):
     snaps, work = workspace, workspace.workdir
     (work / "container").write_text("was a file\n")

@@ -120,7 +120,7 @@ class Snapshots:
                     f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
                 (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
                 self._borrow_objects()
-            self._leave_out_large()
+            self._leave_out()
             self._git("add", "-A")
             self._git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
             return self._git("rev-parse", "HEAD").strip()
@@ -139,19 +139,34 @@ class Snapshots:
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
             (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
 
-    def _leave_out_large(self) -> None:
-        """Files not in the snapshots yet that are larger than MAX_FILE_BYTES: excluded for good (see above)."""
-        big = []
+    def _leave_out(self) -> None:
+        """Not in the snapshots yet, and excluded for good (see above): files larger than MAX_FILE_BYTES, and nested
+        repositories without a commit, which git add cannot record as a gitlink and fails on."""
+        big, unborn = [], []
         for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            if path.endswith("/"):                   # git lists only a nested repository as a folder
+                if not self._has_commit(self.workdir / path):
+                    unborn.append(path)
+                continue
             try:
                 if path and (self.workdir / path).stat().st_size > MAX_FILE_BYTES:
                     big.append(path)
             except OSError:
                 continue
-        if big:
+        if big or unborn:
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
-                f.write("".join("/" + _literal(p) + "\n" for p in big))
+                f.write("".join("/" + _literal(p) + "\n" for p in big + unborn))
         self.left_out = getattr(self, "left_out", 0) + len(big)
+
+    @staticmethod
+    def _has_commit(repository: Path) -> bool:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        try:
+            out = subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD"], cwd=repository, capture_output=True,
+                                 timeout=TIMEOUT_S, env=env)
+        except (OSError, subprocess.SubprocessError):
+            return True                              # cannot tell: leave it to git add, as before
+        return out.returncode != 1                   # 128: git cannot open it, so it cannot tell either
 
     def checkpoint_async(self, label: str, then: Any, lock: Any = None) -> threading.Event:
         """checkpoint() in a thread of its own, so a turn's first model call does not wait for it; *then* gets the

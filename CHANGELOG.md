@@ -7,6 +7,7 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Undo stays on in a folder holding a nested Git repository without commits; snapshots leave that repository out.
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
 - MCP tool discovery reports cyclic or incomplete pagination instead of returning duplicate or truncated tool lists.
