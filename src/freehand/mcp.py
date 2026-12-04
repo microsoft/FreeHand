@@ -291,6 +291,7 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
+    client = Client(name, {**spec, "persistent": False}).__enter__()
     sock_path = _socket_path(name, spec)
     sock_path.unlink(missing_ok=True)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -305,45 +306,48 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     lock = threading.Lock()
     last_active = time.time()
     try:
-        with Client(name, {**spec, "persistent": False}) as client:
-            while time.time() - last_active < idle_s:
+        while time.time() - last_active < idle_s:
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            last_active = time.time()
+            with conn:
+                conn.settimeout(TIMEOUT_S)
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
                 try:
-                    conn, _ = srv.accept()
-                except socket.timeout:
-                    continue
-                last_active = time.time()
-                with conn:
-                    conn.settimeout(TIMEOUT_S)
-                    buf = b""
-                    while not buf.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
+                    req = json.loads(buf.decode("utf-8", "replace") or "{}")
+                    op = req.get("op")
+                    with lock:
+                        if op in ("tools", "call") and client.transport.proc.poll() is not None:
+                            client.__exit__()      # the server died: start a fresh one rather than fail forever
+                            client = Client(name, {**spec, "persistent": False}).__enter__()
+                        if op == "ping":
+                            reply: dict[str, Any] = {"ok": True}
+                        elif op == "tools":
+                            reply = {"tools": client.tools()}
+                        elif op == "call":
+                            reply = {"result": client.call(str(req.get("tool") or ""),
+                                                           dict(req.get("arguments") or {}))}
+                        elif op == "stop":
+                            conn.sendall(b'{"ok":true}\n')
                             break
-                        buf += chunk
-                    try:
-                        req = json.loads(buf.decode("utf-8", "replace") or "{}")
-                        op = req.get("op")
-                        with lock:
-                            if op == "ping":
-                                reply: dict[str, Any] = {"ok": True}
-                            elif op == "tools":
-                                reply = {"tools": client.tools()}
-                            elif op == "call":
-                                reply = {"result": client.call(str(req.get("tool") or ""),
-                                                               dict(req.get("arguments") or {}))}
-                            elif op == "stop":
-                                conn.sendall(b'{"ok":true}\n')
-                                break
-                            else:
-                                reply = {"error": f"unknown op {op!r}"}
-                    except Exception as exc:  # noqa: BLE001
-                        reply = {"error": str(exc) or exc.__class__.__name__}
-                    try:
-                        conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
-                    except OSError:
-                        pass
-                last_active = time.time()
+                        else:
+                            reply = {"error": f"unknown op {op!r}"}
+                except Exception as exc:  # noqa: BLE001
+                    reply = {"error": str(exc) or exc.__class__.__name__}
+                try:
+                    conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+            last_active = time.time()
     finally:
+        client.__exit__()
         srv.close()
         sock_path.unlink(missing_ok=True)
     return 0
