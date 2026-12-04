@@ -19,6 +19,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- A failed automatic replacement or restart of the desktop app's background service no longer leaves the interface
+  waiting indefinitely to reconnect. If the service still answers, any pending-update notice returns. Otherwise, if the
+  app's own retry also fails, it shows the same recovery dialog as a failed start at launch, with Retry (#45).
 
 ## [0.1.2] - 2026-12-04
 
