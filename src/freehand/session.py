@@ -30,6 +30,7 @@ DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
                   providers.COPILOT: "auto"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
+TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
 # terminal interface and headless runs keep prompt.md as the paper gives it.
 DISPLAY_NOTE = ("\n## Displaying images\n\n"
@@ -491,9 +492,13 @@ def info(d: Path) -> dict[str, Any]:
         data = json.loads((d / "session.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
     try:
         meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
         meta = {}
     data["turns"] = meta.get("turn", 0)
     data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
@@ -628,6 +633,8 @@ def trash(d: Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         target = target.with_name(f"{d.name}-{int(time.time())}")
+    # Write the timestamp before the session becomes visible to gc.
+    (d / TRASHED_AT).touch()
     shutil.move(str(d), str(target))
     return target
 
@@ -709,6 +716,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
            f"Freehand session `{d.name}` · {s.get('cwd')} · {cfg.get('provider', 'openai-responses')} "
            f"{cfg.get('model')} · started {s.get('created')}", ""]
     fence = "````"
+    open_console = False
     from freehand import export
     known = export._known_calls(d)
     try:
@@ -721,6 +729,9 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
         except ValueError:
             continue
         kind = ev.get("kind")
+        if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
+            out += [fence, ""]
+            open_console = False
         if kind == "user" and not ev.get("context_only"):
             text = export.user_text(str(ev.get("text", "")))
             out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "", text, ""]
@@ -732,6 +743,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             args = export._args(str(ev.get("args") or ""), known)
             if ev.get("tool") == "bash":
                 out += [f"{fence}console", f"$ {args.get('command', '')}"]
+                open_console = True
             elif ev.get("tool") == "apply_patch":
                 out += [f"{fence}diff", str(args.get("patch", "")).strip(), fence, ""]
             elif ev.get("tool") == "finish":
@@ -739,6 +751,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             else:
                 out += [f"`{ev.get('tool')}` {json.dumps(args)}", ""]
         elif kind == "tool_result" and ev.get("tool") == "bash":
+            if not open_console:
+                out += [f"{fence}console"]
             text = ""
             try:
                 text = Path(str(ev.get("output"))).read_text(encoding="utf-8", errors="replace").split("\n", 1)[-1]
@@ -749,6 +763,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
                 body = body[: max_output_lines // 2] + [f"… {len(body) - max_output_lines} lines …"] + body[-max_output_lines // 2:]
             status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
+            open_console = False
         elif kind == "transcript_edit" and ev.get("viewed"):
             from freehand.ui import viewed_note
             out += [f"> ◉ The model viewed {viewed_note(ev['viewed'])}", ""]
@@ -759,6 +774,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             out += [f"> ↺ {who} the context: {note}", ""]
         elif kind == "interrupt":
             out += ["> ⏹ interrupted", ""]
+    if open_console:
+        out += [fence, ""]
     m = meta
     if m:
         cached = 100 * m.get("cached_tokens", 0) / m["input_tokens"] if m.get("input_tokens") else 0
