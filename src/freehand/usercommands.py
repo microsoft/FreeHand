@@ -67,7 +67,7 @@ def available(cwd: Path, project: bool = True, taken: Any = ()) -> list[dict[str
 
 def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str | None:
     """The message a `/name words` stands for, or None when no such command is here."""
-    head, _, rest = text.strip().partition(" ")
+    head, rest = (text.split(None, 1) + ["", ""])[:2]
     if not head.startswith("/"):
         return None
     name, args = head[1:].lower(), rest.strip()

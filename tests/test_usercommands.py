@@ -28,3 +28,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
     assert usercommands.expand(project, "/nothing here", project=False) is None
+
+
+def test_arguments_may_follow_a_newline_or_a_tab(tmp_path, isolated_home):
+    for sep in ("\n", "\t", "  \n"):
+        assert usercommands.expand(tmp_path, f"/review{sep}check auth", project=False).endswith("\n\ncheck auth")
