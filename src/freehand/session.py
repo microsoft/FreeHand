@@ -85,6 +85,11 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
+    # bedrock-runtime serves OpenAI-compatible Chat Completions; the region is in the address (us-east-1 here,
+    # like AWS's own example), and a Bedrock API key authenticates as a bearer token.
+    "bedrock": {"label": "Amazon Bedrock", "provider": providers.CHAT, "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
+                "api_base": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+                "model": "openai.gpt-oss-120b-1:0"},
 }
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
