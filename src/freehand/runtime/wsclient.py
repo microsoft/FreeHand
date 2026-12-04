@@ -91,14 +91,16 @@ class WebSocket:
         host, port = u.hostname or "", u.port or (443 if secure else 80)
         ht = min(timeout, handshake_timeout)
         raw = _connect(host, port, u.scheme, ht, on_socket=on_socket)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if secure else raw
-        if secure and on_socket is not None:
-            on_socket(self.sock)
-        self.sock.settimeout(ht)
+        self.sock = raw
         self._send_lock = threading.Lock()
         self._buf = b""
         self.closed = False
         try:
+            if secure:
+                self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+                if on_socket is not None:
+                    on_socket(self.sock)
+            self.sock.settimeout(ht)
             key = base64.b64encode(os.urandom(16)).decode()
             path = (u.path or "/") + (f"?{u.query}" if u.query else "")
             lines = [f"GET {path} HTTP/1.1", f"Host: {u.netloc}", "Upgrade: websocket", "Connection: Upgrade",
