@@ -107,7 +107,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=1.13" },
+    { name = "anthropic", specifier = ">=1.13,<2" },
     { name = "microsoft-copilot-sdk", marker = "python_full_version >= '3.11' and extra == 'copilot'", specifier = "==2.0.6" },
     { name = "prompt-toolkit", specifier = ">=3.0.43" },
     { name = "pyflakes", marker = "extra == 'dev'", specifier = ">=3" },

@@ -1170,7 +1170,10 @@ function userNode(ev) {
 
 // Keep the session with the click: opening a menu or waiting for the OS must not follow a later session switch.
 async function fileAction(sid, path, action) {
-  try { await api(`/api/sessions/${sid}/file-action`, { path, action }); }
+  try {
+    await api(`/api/sessions/${sid}/file-action`, { path, action,
+      ...(action === "editor" ? { editor: recall("freehand.editor", "code") } : {}) });
+  }
   catch (err) { toast(err.message); }
 }
 
@@ -1184,6 +1187,8 @@ async function fileMenu(anchor, sid, path, extra = []) {
         if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
         else previewFile(sid, path);
       }],
+      ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
+      ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
       ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
       ...(info.can_preview ? [["Open in Preview", () => fileAction(sid, path, "preview")]] : []),
       [info.reveal_label, () => fileAction(sid, path, "reveal")],
@@ -2071,6 +2076,9 @@ function drawFilePreview() {
     void fileMenu(more, tab.sid, tab.path, extra);
   });
   more.setAttribute("aria-haspopup", "menu");
+  if (tab.info?.can_browse) {
+    tools.append(previewIcon("external", "Open in browser", () => fileAction(tab.sid, tab.path, "browser")));
+  }
   tools.append(refresh, more);
   toolbar.append(files, breadcrumb, tools);
   if (!tab.panel || tab.panelLoading !== tab.loading) {
@@ -2090,10 +2098,10 @@ function drawFilePreview() {
       type.innerHTML = fileIcon(tab.path);
       empty.append(type, el("h3", "", "Preview unavailable"), el("p", "preview-error", tab.error));
       const actions = el("div", "preview-fallback-actions");
-      if (tab.info?.can_open) {
-        const open = el("button", "btn", "Open with default app");
+      if (tab.info?.can_open || tab.info?.can_browse) {
+        const open = el("button", "btn", tab.info.can_browse ? "Open in browser" : "Open with default app");
         open.type = "button";
-        open.addEventListener("click", () => fileAction(tab.sid, tab.path, "open"));
+        open.addEventListener("click", () => fileAction(tab.sid, tab.path, tab.info.can_browse ? "browser" : "open"));
         actions.append(open);
       }
       if (tab.info) {
@@ -2104,6 +2112,14 @@ function drawFilePreview() {
       }
       empty.append(actions);
       panel.append(empty);
+    } else if (tab.data.kind === "html" && !tab.source) {
+      const frame = el("iframe", "preview-html");
+      frame.title = tab.data.name;
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.referrerPolicy = "no-referrer";
+      frame.src = tab.data.preview_url;
+      panel.classList.add("html-document");
+      panel.append(frame);
     } else if (tab.data.kind === "pdf") {
       const frame = el("iframe", "preview-pdf");
       frame.title = tab.data.name;
@@ -2131,10 +2147,11 @@ function drawFilePreview() {
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
   }
-  if (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name)) {
+  if (tab.data?.kind === "html" || (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name))) {
     const mode = el("button", "preview-mode", tab.source ? "Rendered" : "Source");
     mode.type = "button";
-    mode.setAttribute("aria-label", tab.source ? "Show rendered Markdown" : "Show Markdown source");
+    const language = tab.data.kind === "html" ? "HTML" : "Markdown";
+    mode.setAttribute("aria-label", tab.source ? `Show rendered ${language}` : `Show ${language} source`);
     mode.addEventListener("click", () => {
       savePreviewScroll();
       tab.source = !tab.source;
