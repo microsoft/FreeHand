@@ -129,6 +129,7 @@ async function check() {
     const h = harness({ url: OLD, stale: true });
     await h.launch();
     assert.match(h.notices.at(-1), /when running tasks finish/);
+    assert.match(h.notices.at(-1), /integrated terminals are closed/, "the notice says what holds the switch");
     await h.tick();
     await h.tick();
     h.health = {};
