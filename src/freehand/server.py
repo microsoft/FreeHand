@@ -407,11 +407,14 @@ class Hub:
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
+        profiles = settings.get("connections")
+        profile = profiles.get(settings.get("active_connection")) if isinstance(profiles, dict) else None
         return {"version": __version__, "message_modes": ["steer", "queue"],
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh),
+                "connection_name": profile.get("name") if isinstance(profile, dict) else None,
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": list(ui.EFFORTS),

@@ -194,9 +194,13 @@ def test_default_change_before_creation_cannot_apply_a_pick_from_the_old_connect
     picker(page)
     choose(page, CLAUDE)
     assert connections.post(client, operation="activate", id=b)[0] == 200
-    page.eval("ensureSession()")  # another window changed the default; this page has not refreshed its overview
-    cfg = client.hub.controller(page.eval("view.session")).agent.cfg
-    assert cfg["connection_id"] == b and cfg["model"] == DEEPSEEK[0]
+    # another window changed the default; this page has not refreshed its overview. The pick belongs to the old
+    # connection, so no session starts on the new one: the first message is held instead (see
+    # test_web_pick_after_default_change.py).
+    assert page.eval("ensureSession()") is False
+    assert page.eval("view.session === null && !view.next?.model")
+    # what the person is told instead: the new default and the model the first message would use there
+    assert "deepseek-flash" in page.eval("document.getElementById('notice').textContent")
 
 
 def test_editing_a_connection_invalidates_its_cache_but_preserves_the_old_session(client, chrome_page, monkeypatch):

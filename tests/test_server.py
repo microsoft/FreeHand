@@ -139,6 +139,25 @@ def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client
     assert records[0]["text"] == "make a file" and records[0]["items"] == 0      # what Esc Esc goes back to
 
 
+def test_state_survives_a_hand_edited_non_dict_connections(client):
+    settings = session.read_settings()
+    settings["connections"] = "not-a-dict"
+    session.write_settings(settings)
+    status, state = client.request("/api/state")
+    assert status == 200
+    assert state["connection_name"] is None
+
+
+def test_state_survives_a_hand_edited_non_dict_active_profile(client):
+    settings = session.read_settings()
+    settings["connections"] = {"x": "abc"}
+    settings["active_connection"] = "x"
+    session.write_settings(settings)
+    status, state = client.request("/api/state")
+    assert status == 200
+    assert state["connection_name"] is None
+
+
 def test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis():
     # the name a session has until it gets one of its own: cut mid-word ("...find out why and fi"), it reads as a fault
     long = "The currency conversion gives wrong numbers for EUR. Can you find out why and fix it for every currency?"

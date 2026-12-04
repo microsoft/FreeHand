@@ -3420,6 +3420,20 @@ async function ensureSession() {
   if (view.session) return true;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
   if (view.session) return true;
+  if (view.next?.model) {
+    // A pick belongs to the connection it was made on. The default can change elsewhere (another window, `freehand
+    // login`, the TUI) and this page only learns on its overview poll: check now, before the first message makes the
+    // session on whatever is default at this moment.
+    const picked = view.next.model;
+    await loadOverview();
+    if (!view.next?.model) {                             // the scope changed: loadOverview dropped the pick
+      const from = view.overview || {};
+      const name = from.connection_name ? `“${from.connection_name}”` : "another connection";
+      notice(`The default connection changed to ${name} elsewhere: this message would start the session there with `
+        + `${from.model}, not ${picked}. Press Enter again to send it there, or pick another model.`);
+      return false;
+    }
+  }
   const id = await createSession();
   if (!id) return false;
   if (!(await openSession(id, true))) return false;
