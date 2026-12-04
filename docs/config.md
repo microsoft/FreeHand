@@ -332,6 +332,10 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
 
+Freehand waits for a hook's own command; processes the hook starts in the background keep running after it exits.
+Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a
+hidden temporary file until it exits.
+
 See [Trust and permissions](usage.md#trust-and-permissions).
 
 ### Interface

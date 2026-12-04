@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -96,6 +98,57 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
     assert outs[1].startswith("allowed\n[exit 0")
     records = [json.loads(line) for line in log_file.read_text().splitlines()]
     assert any(r["event"] == "post_bash" and r["command"] == "echo allowed" for r in records)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="background processes behave differently under cmd.exe")
+def test_a_pre_bash_hook_that_starts_a_background_process_returns_at_once(tmp_path, monkeypatch):
+    pid_file = tmp_path / "hook.pid"
+    monkeypatch.setattr(hooks, "configured",
+                        lambda event: [{"command": f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}",
+                                        "timeout_s": 6.0}])
+    started = time.monotonic()
+    try:
+        assert hooks.run_event("pre_bash", {"command": "echo hi"}, blocking=True) is None
+        assert time.monotonic() - started < 3.0          # the hook itself exited at once
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@pytest.mark.skipif(os.name == "nt", reason="background processes behave differently under cmd.exe")
+def test_an_observational_hook_that_starts_a_background_process_returns_at_once(tmp_path, monkeypatch):
+    pid_file = tmp_path / "hook.pid"
+    monkeypatch.setattr(hooks, "configured",
+                        lambda event: [{"command": f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}",
+                                        "timeout_s": 6.0}])
+    started = time.monotonic()
+    try:
+        assert hooks.run_event("post_turn", {"command": "echo hi"}, blocking=False) is None
+        assert time.monotonic() - started < 3.0          # no stall for the background process
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_a_blocking_hook_reason_comes_from_stdout_when_stderr_is_silent(tmp_path, monkeypatch):
+    script = tmp_path / "refuse.py"
+    script.write_text("import sys\nprint('refused on stdout')\nsys.exit(1)\n")
+    monkeypatch.setattr(hooks, "configured",
+                        lambda event: [{"command": f"{sys.executable} {script}", "timeout_s": 5.0}])
+    assert hooks.run_event("pre_bash", {"command": "echo hi"}, blocking=True) == "refused on stdout"
+
+
+def test_a_blocking_hook_that_never_reads_stdin_returns_promptly_with_a_large_event(monkeypatch):
+    monkeypatch.setattr(hooks, "configured", lambda event: [{"command": "exit 0", "timeout_s": 5.0}])
+    started = time.monotonic()
+    assert hooks.run_event("pre_bash", {"command": "x" * 1_000_000}, blocking=True) is None
+    assert time.monotonic() - started < 3.0              # the 1 MB event never blocks the hook run
 
 
 # ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #

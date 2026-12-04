@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A hook that starts a background process is no longer treated as timed out: such a `pre_bash` hook no longer refuses
+  the command, and other hooks no longer hold up the session for their timeout (#151).
+
 ## [0.1.2] - 2026-12-04
 
 ### Added
