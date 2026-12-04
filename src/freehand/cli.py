@@ -977,6 +977,8 @@ def cmd_gc(args: argparse.Namespace) -> int:
     # 2. Orphaned traces (session deleted)
     sess_dir = session.sessions_dir()
     known_ids = {d.name for d in sess_dir.iterdir() if d.is_dir()} if sess_dir.is_dir() else set()
+    # a trashed session can still be moved back until step 1 empties it, and keeps its trace until then
+    known_ids |= {d.name for d in trash.iterdir() if d.is_dir()} if trash.is_dir() else set()
     trace_root = home / "trace"
     if trace_root.is_dir():
         for entry in sorted(trace_root.iterdir()):
@@ -1004,7 +1006,8 @@ def cmd_gc(args: argparse.Namespace) -> int:
             wf = repo / "workdir"
             if wf.is_file():
                 target = Path(wf.read_text(encoding="utf-8", errors="replace").strip())
-                if not target.exists():
+                # an unmounted drive also looks missing: only a repo left untouched for --days goes
+                if not target.exists() and repo.stat().st_mtime < cutoff:
                     remove(repo, f"snapshots/{repo.name} (missing workdir)")
                     continue
             if not dry and shutil.which("git") and (repo / "HEAD").exists():

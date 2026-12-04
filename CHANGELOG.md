@@ -6,6 +6,14 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Session titles, pins, settings and rewind history are saved through a temporary file, so a crash or kill during a
+  save no longer leaves a cut-off file that hides the session or empties its rewind history.
+- `freehand gc` keeps the `/undo` snapshots of a project whose folder is missing, such as one on an unplugged drive,
+  until they are older than `--days`, and keeps the trace of a session in the trash until the trash entry goes.
+- Deleting a session holds its lock until the folder has moved, so a turn started at that moment in another Freehand
+  is refused instead of writing into a session on its way to the trash.
+
 ## [0.1.2] - 2026-12-04
 
 ### Added

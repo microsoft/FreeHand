@@ -487,6 +487,19 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
+def read_messages(d: Path) -> list[dict[str, Any]]:
+    """messages.json: each message that started a turn, where the transcript stood before it and the files'
+    checkpoint. What a rewind and an undo go back to, in the terminal and the browser alike."""
+    try:
+        return json.loads((d / "messages.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_messages(d: Path, records: list[dict[str, Any]]) -> None:
+    _atomic_write_json(d / "messages.json", records)
+
+
 def info(d: Path) -> dict[str, Any]:
     try:
         data = json.loads((d / "session.json").read_text(encoding="utf-8"))
@@ -591,15 +604,8 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
                                 "users": rewind_users}) + "\n")
-    if messages is None:
-        try:
-            messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            messages = []
-    (new / "messages.json").write_text(json.dumps(messages, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    (new / ".state").mkdir(exist_ok=True)
-    meta = {**meta, "status": "idle", "finish_summary": None}
-    (new / ".state" / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+    save_messages(new, read_messages(d) if messages is None else messages)
+    _atomic_write_json(new / ".state" / "meta.json", {**meta, "status": "idle", "finish_summary": None})
     copy = Agent(new)                               # writes the transcript with its hash and last good copy
     copy.log_to_stderr = False
     copy.start()
@@ -617,21 +623,22 @@ def trash(d: Path) -> Path:
     import fcntl
     import shutil
     lock = d / ".state" / "session.lock"
-    if lock.exists():
-        with open(lock, "a+") as f:
+    with contextlib.ExitStack() as held:
+        if lock.exists():
+            f = held.enter_context(open(lock, "a+"))
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                    "first") from None
-            fcntl.flock(f, fcntl.LOCK_UN)
-    target = auth.home() / "trash" / d.name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        target = target.with_name(f"{d.name}-{int(time.time())}")
-    # Write the timestamp before the session becomes visible to gc.
-    (d / TRASHED_AT).touch()
-    shutil.move(str(d), str(target))
+        # held through the move: a turn starting in another Freehand meanwhile is refused as busy
+        target = auth.home() / "trash" / d.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            target = target.with_name(f"{d.name}-{int(time.time())}")
+        # Write the timestamp before the session becomes visible to gc.
+        (d / TRASHED_AT).touch()
+        shutil.move(str(d), str(target))
     return target
 
 
@@ -639,7 +646,7 @@ def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["title"] = title
-    path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    _atomic_write_json(path, data)
 
 
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "

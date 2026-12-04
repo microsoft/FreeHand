@@ -200,8 +200,16 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     stale_snap = isolated_home / "snapshots" / "gone-1234"
     stale_snap.mkdir(parents=True)
     (stale_snap / "workdir").write_text(str(tmp_path / "does-not-exist") + "\n")
+    unmounted = isolated_home / "snapshots" / "unmounted-5678"   # its drive is only unplugged: recent, so kept
+    unmounted.mkdir(parents=True)
+    (unmounted / "workdir").write_text(str(tmp_path / "Volumes" / "usb" / "project") + "\n")
+    trashed = isolated_home / "trash" / "trashed-session"         # can still be moved back: its trace stays
+    trashed.mkdir(parents=True)
+    trashed_trace = isolated_home / "trace" / "trashed-session"
+    trashed_trace.mkdir(parents=True)
     old_ts = time.time() - 40 * 86400
     os.utime(old_trash, (old_ts, old_ts))
+    os.utime(stale_snap, (old_ts, old_ts))
 
     cli.main(["doctor"])
     doc_out = capsys.readouterr().out
@@ -215,6 +223,7 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     gc_out = capsys.readouterr().out
     assert "Freed" in gc_out
     assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
+    assert unmounted.exists() and trashed.exists() and trashed_trace.exists()
 
 
 @pytest.mark.parametrize("web", [False, True], ids=["cli", "web"])
@@ -239,6 +248,47 @@ def test_gc_retention_starts_when_session_moves_to_trash(web, tmp_path, isolated
     os.utime(dest, None)
     assert cli.main(["gc"]) == 0
     assert not dest.exists()
+
+
+def test_trash_keeps_the_session_lock_until_the_folder_has_moved(isolated_home, monkeypatch):
+    import fcntl
+    folder = session.create(None, interactive=True)
+    (folder / ".state").mkdir(exist_ok=True)
+    (folder / ".state" / "session.lock").touch()
+    move = shutil.move
+    seen = []
+
+    def checked_move(src, dst):
+        with open(Path(src) / ".state" / "session.lock", "a+") as f:   # what a turn starting elsewhere would do
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append("free")
+            except BlockingIOError:
+                seen.append("held")
+        return move(src, dst)
+
+    monkeypatch.setattr(shutil, "move", checked_move)
+    assert session.trash(folder).is_dir() and seen == ["held"]
+
+
+def test_an_interrupted_save_leaves_the_previous_session_files(tmp_path, monkeypatch):
+    d = tmp_path / "s"
+    d.mkdir()
+    session.save_messages(d, [{"text": "first"}])
+    (d / "session.json").write_text('{"title": "Old"}\n')
+    real = Path.write_text
+
+    def dies_halfway(self, text, *a, **k):
+        real(self, text[:5], *a, **k)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", dies_halfway)
+        for save in (lambda: session.save_messages(d, [{"text": "second"}]), lambda: session.set_title(d, "New")):
+            with pytest.raises(KeyboardInterrupt):
+                save()
+    assert session.read_messages(d) == [{"text": "first"}]
+    assert json.loads((d / "session.json").read_text())["title"] == "Old"
 
 
 def test_models_catalog_sync_updates_context_window_and_pricing_and_stats(capsys):

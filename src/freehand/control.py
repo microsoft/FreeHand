@@ -749,15 +749,10 @@ class Controller:
             self.emit({"type": "changes", "files": found["files"][:200], "commit": commit, "to": found["to"]})
 
     def messages(self) -> list[dict[str, Any]]:
-        try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            return []
+        return session.read_messages(self.dir)
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
-        """messages.json, as the terminal interface keeps it: what a rewind and an undo go back to."""
-        (self.dir / "messages.json").write_text(json.dumps(records, ensure_ascii=False, indent=1) + "\n",
-                                                encoding="utf-8")
+        session.save_messages(self.dir, records)
 
     def interrupt(self) -> None:
         with self.lock:
@@ -889,16 +884,6 @@ class Controller:
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
 
-    def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
-
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
         shown, records = self.asked(), self.messages()
@@ -930,7 +915,7 @@ class Controller:
         record = records[n - offset] if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
-        cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
+        cut = ui.cut_point(self.agent.items, record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
         if record and record.get("commit") and not self.snaps.disabled:
             try:
@@ -985,7 +970,8 @@ class Controller:
             nxt = n + 1
             record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
             firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
-            cut = self.cut_point(record, shown[nxt]["text"], sum(1 for f in firsts[:nxt] if f == firsts[nxt]))
+            cut = ui.cut_point(self.agent.items, record, shown[nxt]["text"],
+                               sum(1 for f in firsts[:nxt] if f == firsts[nxt]))
             if cut is None:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
@@ -1005,10 +991,9 @@ class Controller:
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
                                     "kind": "rewind", "users": n + 1}) + "\n")
-        (d / "messages.json").write_text(json.dumps(kept, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        (d / ".state").mkdir(exist_ok=True)
-        meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
-        (d / ".state" / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+        session.save_messages(d, kept)
+        session._atomic_write_json(d / ".state" / "meta.json", {**self.agent.meta, "status": "idle",
+                                                                "finish_summary": None})
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False
         copy.start()
@@ -1086,7 +1071,7 @@ class Controller:
             changes.update(session.model_changes(self.agent.cfg, value))
         cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
         cfg.update(changes)
-        (self.dir / "config.json").write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
+        session._atomic_write_json(self.dir / "config.json", cfg)
         self.agent.cfg.update(changes)
         if key == "progress_updates":
             self.agent.load_prompt()
