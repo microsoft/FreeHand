@@ -85,8 +85,9 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
-    # bedrock-runtime serves OpenAI-compatible Chat Completions; the region is in the address (us-east-1 here,
-    # like AWS's own example), and a Bedrock API key authenticates as a bearer token.
+    # bedrock-runtime serves OpenAI-compatible Chat Completions; the region is in the address, and the model ID is
+    # account/region enabled. These are the login defaults and the Settings add-form's example values: `freehand
+    # login bedrock` asks for the region and the model ID (exactly as AWS shows it, colon included).
     "bedrock": {"label": "Amazon Bedrock", "provider": providers.CHAT, "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
                 "api_base": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
                 "model": "openai.gpt-oss-120b-1:0"},

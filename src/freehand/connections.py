@@ -9,6 +9,7 @@ import re
 from typing import Any
 import uuid
 import urllib.error
+import urllib.parse
 
 from freehand import session
 from freehand.runtime import auth, providers
@@ -24,6 +25,9 @@ def label(config: dict) -> str:
         return "GitHub Copilot"
     if config.get("gateway"):
         return "Gateway"
+    # Any Bedrock region (or the FIPS form) is the same service, whatever the preset's example address is.
+    if bedrock_runtime_host(config.get("api_base")) and config.get("provider") == providers.CHAT:
+        return "Amazon Bedrock"
     for spec in session.SERVICES.values():
         if identity(config)[:3] == identity(spec)[:3]:
             return spec["label"]
@@ -248,12 +252,29 @@ def models(request: dict, cwd: Path) -> dict:
 
 
 class DiscoveryGuidance(LookupError):
-    """Freehand's own model-discovery advice, rather than an untrusted service error."""
+    """Freehand's own model-discovery advice, rather than an untrusted service error. *category* is the
+    discovery_* code the surfaces report it under."""
+
+    def __init__(self, message: str, category: str = "credentials"):
+        super().__init__(message)
+        self.category = category
+
+
+# bedrock-runtime's OpenAI-compatible endpoint has no model-list operation (AWS documents GET /models as 404
+# UnknownOperationException there), so discovery on such an address is advice, never a request.
+BEDROCK_MODELS_NOTE = ("Amazon Bedrock lists no models at this address. Enter the model ID your account has enabled "
+                       "in the region, exactly as AWS shows it (for example openai.gpt-oss-120b-1:0).")
+
+
+def bedrock_runtime_host(api_base: Any) -> bool:
+    """Whether *api_base* is bedrock-runtime's OpenAI-compatible endpoint, which has no GET /models."""
+    host = (urllib.parse.urlparse(str(api_base or "")).hostname or "").lower()
+    return bool(re.fullmatch(r"bedrock-runtime(?:-fips)?\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?", host))
 
 
 def discovery_error(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, DiscoveryGuidance):
-        return "credentials", str(exc)
+        return exc.category, str(exc)
     # Only known categories and numeric status codes leave the server: third-party text can contain credentials.
     status = exc.code if isinstance(exc, urllib.error.HTTPError) else getattr(exc, "status_code", None)
     if type(status) is int:

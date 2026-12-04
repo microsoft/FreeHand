@@ -16,7 +16,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 - An Amazon Bedrock preset (`freehand login bedrock`) for Bedrock's OpenAI-compatible Chat Completions endpoint with
-  a Bedrock API key; connections for other regions change the address in Settings (#98).
+  a Bedrock API key; login asks for the AWS region and model ID (or takes `--region`/`--model`), and Bedrock
+  addresses list no models, since bedrock-runtime has no GET /models (#98).
 
 ### Fixed
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of

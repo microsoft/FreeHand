@@ -126,6 +126,7 @@
       discovery_signin: "无法刷新登录，请检查网络或重新登录。",
       discovery_network: "无法访问服务，请检查地址、网络和 TLS 证书。",
       discovery_unknown: "无法加载模型列表，服务可能不支持此功能；仍可手动填写模型 ID。",
+      discovery_bedrock: "Amazon Bedrock 在此地址不提供模型列表。请填写账户和区域已启用的模型 ID，与 AWS 显示完全一致（例如 openai.gpt-oss-120b-1:0）。",
     };
     return tr(error.message, messages[error.code]);
   };
@@ -1474,6 +1475,7 @@
         const rows = [];
         const config = { ...preset.config };
         const fieldsOf = {};
+        let regionBox = null, modelBox = null;
         const named = textBox(name, "text", tr("e.g. Work gateway", "例如：工作网关"));
         named.setAttribute("aria-label", tr("Name", "名称"));
         if (preset.id === "custom") {
@@ -1494,6 +1496,21 @@
           fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
           rows.push(card(tr("Address", "地址"), tr("Where it runs on this computer.", "它在本机运行的地址。"),
             fieldsOf.api_base));
+        } else if (preset.id === "bedrock") {
+          // Bedrock's address carries the region, and model IDs are account/region enabled: both are editable here,
+          // unlike the other presets whose address and model are fixed in the preset.
+          const regionOf = (base) => ((base || "").match(/^https:\/\/bedrock-runtime(?:-fips)?\.([^.]+)\./) ||
+            [])[1] || "us-east-1";
+          regionBox = textBox(regionOf(config.api_base), "text", "us-east-1");
+          regionBox.setAttribute("aria-label", tr("Region", "区域"));
+          rows.push(card(tr("Region", "区域"), tr("Your AWS region; the address becomes " +
+            "bedrock-runtime.<region>.amazonaws.com/openai/v1.",
+            "你的 AWS 区域；地址为 bedrock-runtime.<区域>.amazonaws.com/openai/v1。"), regionBox));
+          modelBox = textBox(config.model || "", "text", "openai.gpt-oss-120b-1:0");
+          modelBox.setAttribute("aria-label", tr("Model ID", "模型 ID"));
+          rows.push(card(tr("Model ID", "模型 ID"), tr("The model ID enabled for your account and region, " +
+            "exactly as AWS shows it, including the colon.",
+            "账户和区域已启用的模型 ID，须与 AWS 显示完全一致（含冒号）。"), modelBox));
         }
         const key = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
         key.autocomplete = "new-password";
@@ -1516,6 +1533,14 @@
         };
         const create = async () => {
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
+          if (preset.id === "bedrock") {
+            const region = (regionBox?.value.trim() || "us-east-1").toLowerCase();
+            if (!/^[a-z]{2}(-gov|-iso|-isob|-isoe)?-[a-z]+-\d+$/.test(region)) {
+              throw new Error(tr("Enter a valid AWS region, e.g. us-east-1.", "请输入有效的 AWS 区域，例如 us-east-1。"));
+            }
+            config.api_base = `https://bedrock-runtime.${region}.amazonaws.com/openai/v1`;
+            config.model = modelBox?.value.trim() || config.model || null;
+          }
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
