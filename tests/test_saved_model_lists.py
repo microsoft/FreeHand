@@ -212,6 +212,36 @@ def test_a_malformed_saved_list_is_not_reported_by_the_overview(client):
     assert item["credential"]["variable"] == item["config"]["api_key_env"] and item["default_model"] is None
 
 
+def test_a_rename_drops_a_hand_edited_string_instead_of_splitting_it(client):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "live",
+                                   "api_base": "http://localhost:9000/v1"}, default=True)
+    data = session.read_settings()
+    data["connections"][cid]["models"] = "abc"
+    session.write_settings(data)
+    status, body = conn.post(client, id=cid, name="Renamed", config={"provider": "openai-chat", "auth": "none",
+                                                                     "model": "live",
+                                                                     "api_base": "http://localhost:9000/v1"})
+    assert status == 200, body
+    profile = session.read_settings()["connections"][cid]
+    assert profile["name"] == "Renamed" and "models" not in profile      # not split into ["a", "b", "c"]
+    item = next(p for p in connections.overview()["items"] if p["id"] == cid)
+    assert item["models"] is None
+
+
+def test_a_model_save_drops_a_hand_edited_number_instead_of_failing(client):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "live",
+                                   "api_base": "http://localhost:9000/v1"}, default=True)
+    data = session.read_settings()
+    data["connections"][cid]["models"] = 5
+    session.write_settings(data)
+    status, body = conn.post(client, id=cid, name="Work", config={"provider": "openai-chat", "auth": "none",
+                                                                  "model": "other",
+                                                                  "api_base": "http://localhost:9000/v1"})
+    assert status == 200, body
+    profile = session.read_settings()["connections"][cid]
+    assert profile["config"]["model"] == "other" and "models" not in profile
+
+
 def test_the_terminal_model_command_uses_the_saved_list_without_fetching(tmp_path, monkeypatch):
     from repl_driver import Driver
     calls = []

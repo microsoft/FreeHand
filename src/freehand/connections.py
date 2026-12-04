@@ -244,8 +244,9 @@ def mutate(request: dict) -> dict:
                     data.pop(setting, None)
                 data.update(deepcopy(config))
             profile = {"name": name.strip(), "config": config}
-            if previous and previous.get("models"):
-                profile["models"] = list(previous["models"])   # a rename or model save keeps the saved list
+            # a rename or model save keeps a saved list; any other hand-edited value is dropped here
+            if previous and isinstance(previous.get("models"), list) and previous["models"]:
+                profile["models"] = list(previous["models"])
             profiles[cid] = profile
             if request.get("default") is True:
                 activate(data, cid)
