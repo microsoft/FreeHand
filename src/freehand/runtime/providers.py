@@ -613,6 +613,8 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
 def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
+    if not req.has_header("User-agent"):
+        req.add_header("User-Agent", agent.user_agent)
     try:
         with _SocketTracker(agent) as tracker:
             with _abortable_opener(tracker).open(req, timeout=response_timeout(agent)) as resp:
@@ -837,7 +839,7 @@ class Chat:
             if isinstance(it.get("content"), list):
                 new = []
                 for part in it["content"]:
-                    if isinstance(part, dict) and part.get("type") == "image_url":
+                    if isinstance(part, dict) and part.get("type") in ("image_url", "input_image", "image"):
                         removed += 1
                         new.append({"type": "text", "text": IMAGE_REMOVED})
                     else:
@@ -858,6 +860,42 @@ class Chat:
         return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                   "parameters": t["parameters"]}} for t in specs]
 
+    @staticmethod
+    def normalize_images(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Repair known image wrappers on send; the editable transcript keeps the original attachments."""
+        def image(block: Any) -> Any:
+            if not isinstance(block, dict) or block.get("type") not in ("image_url", "input_image", "image"):
+                return block
+            kind = block["type"]
+            raw = block.get("image_url")
+            if (kind == "image_url" and isinstance(raw, dict)
+                    and isinstance(raw.get("url"), str) and raw["url"]):
+                return block
+            cache = {"cache_control": block["cache_control"]} if "cache_control" in block else {}
+            detail = block.get("detail")
+            if kind == "image":
+                source = block.get("source")
+                raw = None
+                if Anthropic.valid_image_source(source):
+                    raw = (source["url"] if source["type"] == "url" else
+                           f"data:{source['media_type']};base64,{source['data']}")
+            # Models sometimes paste an entire image block into its own image_url field.
+            while isinstance(raw, dict):
+                detail = raw.get("detail", detail)
+                if isinstance(raw.get("url"), str) and raw["url"]:
+                    raw = raw["url"]
+                    break
+                raw = raw.get("image_url")
+            if isinstance(raw, str) and raw:
+                url = {"url": raw}
+                if detail in ("auto", "low", "high"):
+                    url["detail"] = detail
+                return {"type": "image_url", "image_url": url, **cache}
+            return {"type": "text", "text": "[harness] image not sent: missing or invalid image URL or source.", **cache}
+
+        return [{**m, "content": [image(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
+                for m in items]
+
     def body(self, agent: Any) -> dict[str, Any]:
         cfg = agent.cfg
         host, raw, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
@@ -865,7 +903,7 @@ class Chat:
         mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
         messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
-        for it in agent.items:
+        for it in self.normalize_images(agent.items):
             role = it.get("role")
             if role == "assistant":
                 m = dict(it) if send_reasoning else {

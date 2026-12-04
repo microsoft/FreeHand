@@ -247,7 +247,13 @@ def models(request: dict, cwd: Path) -> dict:
         raise WorkbenchError(message, 502, code="discovery_" + code) from None
 
 
+class DiscoveryGuidance(LookupError):
+    """Freehand's own model-discovery advice, rather than an untrusted service error."""
+
+
 def discovery_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, DiscoveryGuidance):
+        return "credentials", str(exc)
     # Only known categories and numeric status codes leave the server: third-party text can contain credentials.
     status = exc.code if isinstance(exc, urllib.error.HTTPError) else getattr(exc, "status_code", None)
     if type(status) is int:

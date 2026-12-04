@@ -7,6 +7,8 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- HTML files render in an isolated local preview with relative assets and a source toggle. File menus offer explicit
+  browser/editor actions by type, plus download, copy path, and Finder reveal on macOS.
 - Experimental GitHub Copilot sign-in and model support through the optional official SDK, with device-code login
   in the terminal and browser, while Freehand retains its tool loop and editable transcript (#36).
 - Custom connections pre-fill model limits from an offline, bundled models.dev catalog when choosing or typing a
@@ -17,10 +19,17 @@ All notable changes to Freehand are recorded here. The format follows
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
 ### Fixed
-- Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
-- Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
-- Copilot tool turns no longer intermittently fail in the terminal after a successful response when the SDK's
-  one-turn limit notification arrives before Freehand finishes handing off the tools.
+- Chat Completions normalizes malformed and alternate image blocks on send without rewriting the transcript;
+  unusable images become text notes, and explicit 422 content-schema rejections can restore a pending edit (#70).
+- OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
+  Python urllib, avoiding User-Agent-based rejections by gateways such as Cloudflare (#85).
+- Undo and file restores check the full restore plan before touching files, refusing to remove or overwrite nested
+  Git repositories and keeping checkpoints. Terminal and browser messages explain the blocked path, rewind previews
+  disable unsafe file restores, and unrelated files can still be restored individually (#59).
+- Web and desktop branch pickers show every local branch in a scrollable, searchable list, including older branches
+  such as `main`, for both switching branches and choosing a new worktree base.
+- Model discovery in the CLI and terminal/web pickers uses safe error messages instead of raw service responses;
+  CLI discovery requests, including ChatGPT sign-in refresh, use a short timeout (#43).
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
@@ -43,6 +52,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 - After a desktop update, a busy older background service is replaced automatically once idle, preserving drafts
   and the selected conversation instead of silently continuing to run the old build (#45).
+
+- Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
+- Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
+- Copilot tool turns no longer intermittently fail in the terminal after a successful response when the SDK's
+  one-turn limit notification arrives before Freehand finishes handing off the tools.
 
 ### Documentation
 - Credit pi-mono (MIT, Earendil Inc.) for the context compaction that `src/freehand/runtime/compaction.py` adapts from

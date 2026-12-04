@@ -100,7 +100,7 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
-           "branches": _try(root, "for-each-ref", "--sort=-committerdate", "--count=200",
+           "branches": _try(root, "for-each-ref", "--sort=-committerdate",
                             "--format=%(refname:short)", "refs/heads").splitlines(),
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
     out["quick"] = quick_action(out)

@@ -281,7 +281,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_models(args: argparse.Namespace) -> int:
     """The models of the provider new sessions use (or --provider), with whatever credential a session would."""
-    from freehand import session
+    from freehand import connections, session
     if getattr(args, "sync", False):
         try:
             count = session.sync_catalog(url=args.catalog_url or None)
@@ -315,9 +315,9 @@ def cmd_models(args: argparse.Namespace) -> int:
         return 1
     try:
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
-            token = auth.Store().access_token()
+            token = auth.Store().access_token(timeout=5)
             models = auth.list_models(token, base)
-            session.refresh_models(token, base)
+            session.refresh_models(token, base, timeout=5)
         else:
             key = providers.api_key(env)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
@@ -325,11 +325,12 @@ def cmd_models(args: argparse.Namespace) -> int:
                 return 1
             if name == providers.ANTHROPIC:
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
-                          for m in session.refresh_models(key, base, name)]
+                          for m in session.refresh_models(key, base, name, timeout=5)]
             else:
                 models = auth.list_models(key, base)
     except Exception as exc:  # noqa: BLE001  (a sign-in problem, the network, a service without a model list)
-        print(f"Could not list models: {exc}", file=sys.stderr)
+        _, message = connections.discovery_error(exc)
+        print(message, file=sys.stderr)
         return 1
     for m in models:
         print(m["slug"] if m["name"] == m["slug"] else f"{m['slug']}  ({m['name']})")

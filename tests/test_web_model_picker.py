@@ -7,12 +7,14 @@ import pytest
 
 from freehand import ui
 import test_connections as connections
+import test_model_discovery as discovery
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
 
 client = wb.client
 chrome_page = e2e.chrome_page
+model_service = discovery.model_service
 CLAUDE = "anthropic/claude-opus-5.5"
 DEEPSEEK = ["deepseek-flash", "deepseek-v4-pro"]
 
@@ -267,3 +269,32 @@ def test_gateway_model_scope_does_not_change_with_the_models_route():
     cfg = {"connection_id": "gateway", "gateway": gateway, "provider": "openai-chat"}
     assert ui.models_scope(cfg) == ui.models_scope({**cfg, "provider": "anthropic",
                                                   "api_base": "https://claude.example", "model": CLAUDE})
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
+@pytest.mark.parametrize("failure,detail", [(401, "Authentication failed (HTTP 401)"),
+                                          (404, "a model ID can still be entered manually"),
+                                          ("timeout", "Connection check timed out")])
+def test_safe_discovery_errors_keep_manual_model_entry(
+        client, chrome_page, model_service, monkeypatch, existing, failure, detail):
+    page = chrome_page
+    discovery.configure(client, model_service)
+    if failure == "timeout":
+        def timeout(cfg):
+            raise TimeoutError(discovery.PRIVATE)
+        monkeypatch.setattr(ui, "models_now", timeout)
+    else:
+        model_service.status = failure
+    start(page, client, wb.create(client))
+    if not existing:
+        page.eval("newConversation()")
+    assert picker(page) == []
+    assert detail in page.eval("document.querySelector('.model-list .empty').textContent")
+    assert discovery.PRIVATE not in page.eval("document.body.textContent")
+    page.eval("document.querySelector('.models input').value = 'private-model'; "
+              "document.querySelector('.models input').dispatchEvent(new Event('input'))")
+    choose(page, "private-model")
+    page.eval("ensureSession()")
+    assert client.hub.controller(page.eval("view.session")).agent.cfg["model"] == "private-model"
+    assert page.eval("view.state.model_calls") == 0
+    assert not page.exceptions
