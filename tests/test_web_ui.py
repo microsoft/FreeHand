@@ -42,7 +42,8 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     html = '<script>window.pwned=1</script><img src=x onerror=alert(1)>'
     (client.hub.cwd / "source.html").write_text(html)
     code, data = client.request(prefix + "source.html")
-    assert code == 200 and data["text"] == html and data["kind"] == "text" and not data["can_open"]
+    assert code == 200 and data["text"] == html and data["kind"] == "html"
+    assert data["can_browse"] and not data["can_open"]
     assert client.request(prefix + "source.html", token=False)[0] == 403
     assert client.request(f"/api/sessions/{sid}/file-action", {"path": "source.html", "action": "open"})[0] == 415
     (client.hub.cwd / "report.pdf").write_bytes(b"%PDF-1.4\nplain example")
@@ -137,7 +138,9 @@ def test_preview_tabs_markdown_source_html_and_stale_requests(client, chrome_pag
     page.eval("document.querySelector('[aria-label=\"Show Markdown source\"]').click()")
     assert "# Hello" in page.eval("document.querySelector('.file-preview:not([hidden]) .preview-source code').textContent")
     page.eval(f"previewFile({json.dumps(sid)}, 'source.html')")
-    page.wait_for("document.querySelector('.file-preview:not([hidden]) .preview-source code')?.textContent.includes('<script>')")
+    page.wait_for("Boolean(document.querySelector('.preview-html'))")
+    page.eval("document.querySelector('[aria-label=\"Show HTML source\"]').click()")
+    assert '<script>' in page.eval("document.querySelector('.file-preview:not([hidden]) code').textContent")
     assert not page.eval("window.pwned || document.querySelector('.file-preview script')")
     assert page.eval("document.querySelectorAll('.file-tabs [role=tab]').length") == 2
     assert page.eval("document.querySelector('.preview-tools').textContent.includes('Open in app')") is False
