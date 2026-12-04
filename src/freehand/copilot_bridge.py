@@ -75,6 +75,7 @@ class Turn:
         self.refusal = False
         self.reasoning = False
         self.active = False
+        self.complete = False
 
     def event(self, event: Any) -> None:
         event = event if isinstance(event, dict) else event.to_dict()
@@ -109,6 +110,9 @@ class Turn:
             self.finish = data.get("finishReason") or ""
             self.refusal = bool(data.get("contentFilterTriggered")) or self.finish == "content_filter"
         elif kind == "session.error":
+            # The deliberate one-turn SDK limit is the handoff to Freehand, not a failed model response.
+            if data.get("errorType") == "max_tool_turns" and self.complete:
+                return
             status = data.get("statusCode") or 400
             # Service exceptions can contain headers, URLs or tokens. Only a fixed explanation crosses the pipe.
             self.error = CopilotError("Copilot could not complete the request. Check the selected model, "
@@ -119,6 +123,7 @@ class Turn:
         if self.messages and self.usage is not None:
             last = self.messages[-1]
             if (last.get("chunkIndex") or 0) + 1 >= (last.get("chunkCount") or 1):
+                self.complete = True
                 self.done.set()
 
     def result(self, model: str) -> dict:
@@ -141,6 +146,7 @@ class Turn:
             output["tool_calls"] = calls
         if self.reasoning:
             self.emit({"event": "response.reasoning_summary_part.done", "data": {}})
+        self.emit({"event": "response.output_item.done", "data": {}})
         self.emit({"event": "response.completed", "data": {}})
         return {"output": output, "usage": self.usage or {}, "model": model,
                 "status": "incomplete" if self.finish in ("length", "max_tokens") else "completed",
@@ -169,7 +175,10 @@ async def call(client: Any, sdk: Any, request: dict, emit: Callable[[dict], Any]
                          for t in request["tools"]],
                          "available_tools": [f"custom:{t['name']}" for t in request["tools"]]})
     if request.get("effort"):
-        params.setdefault("inference", {})["reasoning_effort"] = request["effort"]
+        model = next((m for m in await client.list_models() if m.id == request["model"]), None)
+        supports = model.capabilities.supports if model is not None else None
+        if supports is not None and supports.reasoning_effort:
+            params.setdefault("inference", {})["reasoning_effort"] = request["effort"]
     session = await client.create_session(**params)
     unsubscribe = session.on(turn.event)
     try:

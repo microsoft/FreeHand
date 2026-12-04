@@ -882,8 +882,7 @@ class Controller:
         try:
             done = self.snaps.restore_paths(last["commit"], paths)
         except SnapshotError as exc:
-            raise ControlError("The files could not be put back: the saved checkpoint could not be read.",
-                               detail=str(exc)) from None
+            raise ControlError(f"The files could not be restored: {exc}") from None
         if done:
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
