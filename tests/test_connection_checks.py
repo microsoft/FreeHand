@@ -102,7 +102,7 @@ def test_discovery_fetches_once_with_a_short_timeout(client, monkeypatch, mode):
         monkeypatch.setattr(auth.Store, "has_login", lambda self: True)
 
         def access_token(self, timeout=None):
-            assert timeout == 5
+            assert timeout in (None, 60)   # the refresh keeps its normal timeout: shortening it can sign out
             return "fixture-only-token"
 
         monkeypatch.setattr(auth.Store, "access_token", access_token)

@@ -217,6 +217,30 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
 
 
+@pytest.mark.parametrize("web", [False, True], ids=["cli", "web"])
+def test_gc_retention_starts_when_session_moves_to_trash(web, tmp_path, isolated_home):
+    if web:
+        hub = server.Hub(tmp_path)
+        folder = hub.create(None).dir
+    else:
+        folder = session.create(None, interactive=True)
+    old_ts = time.time() - 45 * 86400
+    if web:
+        hub.remove(folder.name)
+        dest = isolated_home / "trash" / folder.name
+    else:
+        dest = session.trash(folder)
+
+    os.utime(dest, (old_ts, old_ts))
+    assert cli.main(["gc"]) == 0
+    assert dest.is_dir()
+
+    os.utime(dest / session.TRASHED_AT, (old_ts, old_ts))
+    os.utime(dest, None)
+    assert cli.main(["gc"]) == 0
+    assert not dest.exists()
+
+
 def test_models_catalog_sync_updates_context_window_and_pricing_and_stats(capsys):
     catalog = {
         "acme": {

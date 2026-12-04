@@ -168,7 +168,7 @@ def test_chatgpt_cli_bounds_signin_and_model_requests(monkeypatch, capsys):
     monkeypatch.setattr(auth, "list_models", record("list", auth.list_models, []))
     monkeypatch.setattr(session, "refresh_models", record("metadata", session.refresh_models, []))
     assert cli.cmd_models(argparse.Namespace(provider=None, sync=False)) == 0
-    assert calls == [("token", 5), ("list", 5), ("metadata", 5)]
+    assert calls == [("token", 60), ("list", 5), ("metadata", 5)]
     assert not capsys.readouterr().err
 
 

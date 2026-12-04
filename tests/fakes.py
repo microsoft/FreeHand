@@ -166,7 +166,8 @@ class FakeAuth:
     """OpenAI's sign-in endpoints as far as Freehand uses them: token (code exchange and refresh), OIDC discovery,
     revocation, and the plan's model list. Records every form it receives."""
 
-    def __init__(self, scope="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"):
+    def __init__(self, scope="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+                 rotate_refresh_tokens=False, refresh_delay=0):
         self.scope = scope
         self.forms: list[dict] = []
         self.revoked: list[dict] = []
@@ -174,6 +175,12 @@ class FakeAuth:
         self.client_id = "oaiapp_test"
         self.refresh_error = None             # e.g. "invalid_grant" to make refreshes fail terminally
         self.issued = 0
+        # Optional slow-token-endpoint knobs, off by default: rotate_refresh_tokens retires each refresh token
+        # when it accepts it (reuse then answers refresh_token_reused, as the real endpoint does) and
+        # refresh_delay sleeps that long before answering, as a slow network would.
+        self.rotate_refresh_tokens = rotate_refresh_tokens
+        self.refresh_delay = refresh_delay
+        self.valid_refresh = "refresh-0"      # what signed_in_store writes; rotated per issue when enabled
         srv = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -203,7 +210,15 @@ class FakeAuth:
                 if form.get("grant_type") == "refresh_token" and srv.refresh_error:
                     send_json(self, 400, {"error": srv.refresh_error})
                     return
+                if (form.get("grant_type") == "refresh_token" and srv.rotate_refresh_tokens
+                        and form.get("refresh_token") != srv.valid_refresh):
+                    send_json(self, 400, {"error": "refresh_token_reused"})
+                    return
                 srv.issued += 1
+                if srv.rotate_refresh_tokens:
+                    srv.valid_refresh = f"refresh-{srv.issued}"    # retired before the answer leaves the server
+                if form.get("grant_type") == "refresh_token":
+                    time.sleep(srv.refresh_delay)
                 send_json(self, 200, {
                     "access_token": f"access-{srv.issued}", "refresh_token": f"refresh-{srv.issued}",
                     "id_token": fake_jwt({"iss": srv.url, "aud": srv.client_id, "sub": "user-1",

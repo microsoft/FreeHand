@@ -5,8 +5,18 @@ import re
 
 import pytest
 
+from freehand import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def test_desktop_package_and_lockfile_versions_match_the_cli():
+    package = json.loads((ROOT / "desktop" / "package.json").read_text())
+    lock = json.loads((ROOT / "desktop" / "package-lock.json").read_text())
+    assert package["version"] == __version__
+    assert lock["version"] == __version__
+    assert lock["packages"][""]["version"] == __version__
 
 
 def job(source, name):
