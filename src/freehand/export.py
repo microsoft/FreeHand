@@ -87,11 +87,15 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
-def timeline(d: Path) -> Iterator[dict[str, Any]]:
+def timeline(d: Path, *, with_images: bool = False) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
     out: list[dict[str, Any]] = []
+    images = iter(stored_images(d)) if with_images else iter(())
     for e in _timeline(d):
+        if with_images and e["kind"] == "user":
+            # Rewound messages keep their files, so associate attachments before removing those messages.
+            e["pictures"] = [p for p in (next(images, None) for _ in range(e["images"])) if p]
         if e["kind"] != "rewind":
             out.append(e)
             continue
@@ -276,7 +280,6 @@ def export_html(d: Path) -> str:
     except (OSError, ValueError):
         cfg = {}
     title = s.get("title") or d.name
-    images = iter(stored_images(d))
     cwd = Path(str(s.get("cwd") or "/"))
 
     def rel(path: str) -> str:
@@ -284,10 +287,10 @@ def export_html(d: Path) -> str:
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
     out: list[str] = []
-    for e in timeline(d):
+    for e in timeline(d, with_images=True):
         k = e["kind"]
         if k == "user":
-            pics = "".join(_img(p) for p in [next(images, None) for _ in range(e["images"])] if p)
+            pics = "".join(_img(p) for p in e["pictures"])
             label = "You" + (" · sent while the model worked" if e.get("queued") else "")
             out.append(f'<div class="entry"><div class="label">{label}</div><div class="you">{html.escape(e["text"])}'
                        f'</div>{pics}</div>')
