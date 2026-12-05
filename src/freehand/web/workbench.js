@@ -1318,7 +1318,8 @@
       const signs = (p) => p.config.provider === "copilot" || p.config.auth === "chatgpt"
         || (serviceOf(p)?.id === "chatgpt");
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready", "可以使用")]
-        : signs(p) ? ["warn", tr("Needs you to sign in", "需要登录")] : ["warn", tr("Needs an API key", "需要 API 密钥")];
+        : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in", "需要登录")]
+          : ["warn", tr("Needs an API key", "需要 API 密钥")];
       const save = async (p, change, key = null) => {
         await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
         await loadOverview();
@@ -1430,6 +1431,11 @@
               "用你的 ChatGPT 订阅登录后即可使用。"), button(tr("Sign in with ChatGPT", "使用 ChatGPT 登录"),
               () => signIn(() => request("connections").then((d) => { data = d; if (active(body)) draw(); })), "ink"));
           }
+          // Vertex AI: Google's own tools keep the sign-in; there is no key to paste here
+          if (p.config.auth === "google") return sub(tr("Google Cloud sign-in", "Google Cloud 登录"),
+            p.credential?.ready ? tr("Found on this computer.", "已在本机找到。")
+              : tr("Run `gcloud auth application-default login`, and install freehand-ai[vertex].",
+                "请运行 `gcloud auth application-default login`，并安装 freehand-ai[vertex]。"));
           const box = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
           box.autocomplete = "new-password";
           box.setAttribute("aria-label", "API key");
@@ -1564,7 +1570,9 @@
             const hint = preset.id === "copilot" ? tr("Your Copilot subscription, official SDK", "Copilot 订阅，官方 SDK")
               : preset.id === "chatgpt" ? tr("Your ChatGPT plan, no key", "用 ChatGPT 订阅，无需密钥")
               : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
-                : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口") : tr("API key", "API 密钥");
+                : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口")
+                  : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
+                    : tr("API key", "API 密钥");
             const words = el("span", "words");
             words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
               el("span", "", hint));
@@ -1611,10 +1619,13 @@
         // calls a model by: asked here and filled in when the connection is added
         const placeNames = { region: [tr("Region", "区域"), tr("Where your account's models are enabled, like us-east-1.",
           "账户中模型已启用的区域，例如 us-east-1。")], resource: [tr("Resource", "资源名"),
-          tr("Your resource's name, as it appears in its endpoint address.", "资源名称，即端点地址中的那一段。")] };
+          tr("Your resource's name, as it appears in its endpoint address.", "资源名称，即端点地址中的那一段。")],
+          project: [tr("Project", "项目"), tr("Your Google Cloud project's ID, as `gcloud config get project` shows it.",
+            "Google Cloud 项目 ID，即 `gcloud config get project` 显示的值。")] };
         const places = Object.entries(preset.places || {}).map(([place, spec]) => {
           const [title, hint] = placeNames[place] || [place, ""];
-          const box = textBox(spec.value || "", "text", place === "region" ? "us-east-1" : "my-resource");
+          const box = textBox(spec.value || "", "text", { region: "us-east-1", project: "my-project" }[place]
+            || "my-resource");
           box.setAttribute("aria-label", title);
           rows.push(card(title, hint, box));
           return { place, spec, title, box };
@@ -1635,6 +1646,9 @@
             "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
             `在你的 ${name || "服务"} 账户中获取。`), key));
         }
+        // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
+        if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
+          preset.signin || tr("Found on this computer; requests are signed with it.", "已在本机找到，请求将用它签名。")));
         let asDefault = true;
         rows.push(card(tr("Use for new conversations", "用于新会话"), "", toggle(true, (on) => { asDefault = on; },
           tr("Use for new conversations", "用于新会话"))));
@@ -1916,7 +1930,8 @@
       const provider = select(data.providers.map((p) => [p, protocols[p] || p]), values.provider || "openai-responses");
       provider.setAttribute("aria-label", "Protocol");
       const authentication = select([["auto", tr("Automatic", "自动")], ["api_key", tr("API key", "API 密钥")],
-        ["chatgpt", tr("ChatGPT sign-in", "ChatGPT 登录")], ["none", tr("No authentication", "无需认证")]],
+        ["chatgpt", tr("ChatGPT sign-in", "ChatGPT 登录")], ["google", tr("Google Cloud sign-in", "Google Cloud 登录")],
+        ["none", tr("No authentication", "无需认证")]],
       values.auth || "auto");
       authentication.setAttribute("aria-label", "Authentication");
       const fields = {};

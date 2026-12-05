@@ -1115,16 +1115,31 @@ NO_ADAPTIVE_THINKING = ("claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-
                         "claude-sonnet-4-0", "claude-3")
 
 
-def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300) -> Any:
+VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/locations/(?P<location>[^/]+)/?")
+
+
+def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
+                     google: bool = False) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
-    sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces)."""
+    sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
+
+    *google*: *api_key* is a Google access token and *base_url* a Vertex AI location
+    (https://aiplatform.googleapis.com/v1/projects/<project>/locations/<location>); the SDK's Vertex client puts
+    the model in the path and the API version in the body."""
     import anthropic
-    kwargs: dict[str, Any] = {"api_key": api_key, "base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
     if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
         kwargs["http_client"] = anthropic.DefaultHttpxClient(
             mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
-    return anthropic.Anthropic(**kwargs)
+    vertex = VERTEX.fullmatch(base_url) if google else None
+    if google and not vertex:
+        raise ValueError(f"{base_url} is not a Vertex AI address like "
+                         "https://aiplatform.googleapis.com/v1/projects/<project>/locations/global")
+    if vertex:
+        return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
+                                         region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
+    return anthropic.Anthropic(api_key=api_key, **kwargs)
 
 
 class Anthropic:
@@ -1397,7 +1412,7 @@ class Anthropic:
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message":
                                                              f"set {agent.cfg.get('api_key_env') or self.api_key_env}"}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent))
+                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)

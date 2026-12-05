@@ -13,6 +13,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Azure is a service preset: `freehand login azure` reaches Azure OpenAI (Responses) and `freehand login
   azure-claude` reaches Claude in Microsoft Foundry, each with an API key, the resource's name (`--resource`) and
   the deployment the model is called by (`--deployment`), also asked for in the browser's Models settings.
+- Google Vertex AI is a service preset: `freehand login vertex` reaches Gemini and `freehand login vertex-claude`
+  reaches Claude in the project named (`--project`, or `GOOGLE_CLOUD_PROJECT`), signed with the Google Cloud sign-in
+  (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
 
 ### Changed
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words

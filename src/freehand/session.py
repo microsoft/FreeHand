@@ -103,11 +103,20 @@ SERVICES: dict[str, dict[str, Any]] = {
                      "api_key_env": "ANTHROPIC_FOUNDRY_API_KEY",
                      "api_base": "https://{resource}.services.ai.azure.com/anthropic", "model": "claude-opus-5-5",
                      "deployment": True},
+    # Vertex AI signs requests with the person's Google Cloud sign-in instead of a key (auth "google"), in their
+    # project; the global location, which Google recommends for its newest models, so the project is all that is asked
+    "vertex": {"label": "Google Vertex AI", "provider": providers.CHAT, "auth": "google",
+               "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi",
+               "model": "google/gemini-4-neon"},
+    "vertex-claude": {"label": "Vertex AI Claude", "provider": providers.ANTHROPIC, "auth": "google",
+                      "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global",
+                      "model": "claude-opus-5-5"},
 }
 # What a preset's address leaves open ("{region}"), filled in at sign-in: the pattern a value must match, so that no
 # value can move the address to another host, and how one is described.
 PLACES = {"region": (re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"), "a region name like us-east-1"),
-          "resource": (re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"), "a resource name like my-resource")}
+          "resource": (re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"), "a resource name like my-resource"),
+          "project": (re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]"), "a Google Cloud project ID like my-project")}
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
                    "gpt-6.1-sol": 500000, "gpt-6-astra": 272000, "gpt-6-sol": 272000, "gpt-6-luna": 272000,
@@ -285,15 +294,16 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
 
 
 def service_places(service: str) -> dict[str, str]:
-    """What *service*'s address leaves open, each with the value offered first: a region from the AWS tools' own
-    setting, else the preset's; nothing for a resource, whose name only the person knows."""
+    """What *service*'s address leaves open, each with the value offered first: a region or a project from the
+    setting the vendor's own tools read, else the preset's; nothing for a resource, whose name only the person
+    knows."""
     preset = SERVICES.get(service) or {}
     places = {}
     for place in re.findall(r"\{(\w+)\}", str(preset.get("api_base") or "")):
-        value = ""
-        if place == "region":
-            value = next((os.environ[name].strip() for name in ("AWS_REGION", "AWS_DEFAULT_REGION")
-                          if PLACES[place][0].fullmatch(os.environ.get(name, "").strip())), "")
+        names = {"region": ("AWS_REGION", "AWS_DEFAULT_REGION"),
+                 "project": ("GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT")}.get(place, ())
+        value = next((os.environ[name].strip() for name in names
+                      if PLACES[place][0].fullmatch(os.environ.get(name, "").strip())), "")
         places[place] = value or str(preset.get(place) or "")
     return places
 
@@ -320,7 +330,7 @@ def service_settings(service: str, places: dict[str, str] | None = None, model: 
         if problem:
             raise ValueError(problem)
         base = base.replace("{" + place + "}", value)
-    return {"api_base": base, **{k: preset[k] for k in ("api_key_env", "model") if k in preset},
+    return {"api_base": base, **{k: preset[k] for k in ("api_key_env", "model", "auth") if k in preset},
             **({"model": model} if model else {})}
 
 
@@ -360,6 +370,8 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
     env = str(cfg.get("api_key_env") or prov.api_key_env)
+    if mode == "google":
+        return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):

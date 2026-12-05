@@ -93,6 +93,9 @@ def credential(config: dict) -> dict:
         return {"source": "sign-in" if copilot.ready() else "", "variable": "COPILOT_GITHUB_TOKEN",
                 "ready": copilot.ready(), "saved": False}
     mode = config.get("auth") or "auto"
+    if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
+        ready = auth.google_problem() is None
+        return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
     env = (config.get("gateway") or {}).get("api_key_env") or config.get("api_key_env") or prov.api_key_env
     source = ""
     if mode == "none":
@@ -120,9 +123,10 @@ def service_preset(name: str, spec: dict) -> dict:
         pass
     places = {place: {"value": value, "pattern": session.PLACES[place][0].pattern, "what": session.PLACES[place][1]}
               for place, value in session.service_places(name).items()}
-    return {"id": name, "name": spec["label"], "config": {**config, "auth": "api_key"},
+    return {"id": name, "name": spec["label"], "config": {**config, "auth": spec.get("auth", "api_key")},
             **({"places": places, "address": spec["api_base"]} if places else {}),
-            **({"deployment": True} if spec.get("deployment") else {})}
+            **({"deployment": True} if spec.get("deployment") else {}),
+            **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {})}
 
 
 def overview() -> dict:
@@ -159,12 +163,18 @@ def validate(config: Any) -> dict:
                 and not config.get("request_extra") and not config.get("max_output_tokens")
                 and (config.get("api_base") or providers.Copilot.api_base)
                 .rstrip("/") == providers.Copilot.api_base, "Copilot uses the official SDK sign-in, not a custom API.")
+    if config.get("auth") == "google":
+        require(config["provider"] in (providers.CHAT, providers.ANTHROPIC) and not config.get("gateway"),
+                "The Google Cloud sign-in is for Vertex AI's Chat Completions or Claude.")
+        require(config["provider"] != providers.ANTHROPIC or providers.VERTEX.fullmatch(str(config.get("api_base"))),
+                "Claude on Vertex AI is reached at https://aiplatform.googleapis.com/v1/projects/<project>/locations/"
+                "<location>.")
     if config.get("auth") == "chatgpt":
         require(config["provider"] == providers.RESPONSES and not config.get("gateway")
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
                 == "https://api.openai.com/v1", "ChatGPT sign-in requires the official OpenAI Responses endpoint.")
     if config.get("api_base"):
-        require("{" not in str(config["api_base"]), "Fill in the region or resource name in the service's address.")
+        require("{" not in str(config["api_base"]), "Fill in the region, resource or project in the service's address.")
         config["api_base"] = endpoint(config["api_base"])
     return config
 
@@ -198,9 +208,10 @@ def mutate(request: dict) -> dict:
                         "Choose a default model before using this connection for new conversations.")
             require(cid or len(profiles) < 100, "At most 100 connections may be saved.")
             cid = cid or uuid.uuid4().hex[:12]
-            # Custom connections get isolated credentials unless the person explicitly shares a variable.
+            # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
+            # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
-                    and config["provider"] != providers.COPILOT):
+                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)

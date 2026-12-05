@@ -363,6 +363,45 @@ def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path
         httpd.server_close()
 
 
+def test_web_e2e_vertex_ai_is_added_with_its_project_and_no_key(tmp_path, isolated_home, chrome_page, monkeypatch):
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path / "gcloud"))
+    monkeypatch.setattr("freehand.runtime.auth.google_installed", lambda: True)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=vertex]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        assert chrome_page.eval(f"document.querySelector('{tile}').textContent"
+                                ".includes('Google Cloud sign-in, no key')")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        project = "#dialog input[aria-label=Project]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{project}'))")
+        assert chrome_page.eval("!document.querySelector('#dialog input[type=password]')")
+        assert chrome_page.eval("document.getElementById('dialog').textContent"
+                                ".includes('gcloud auth application-default login')")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{project}').value = 'my-project';
+            [...document.querySelectorAll('#dialog button.ink')]
+                .find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')].some(c => "
+                             "c.textContent.includes('Google Vertex AI') && c.textContent.includes('Needs you to sign in'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.CHAT and settings["auth"] == "google"
+        assert settings["api_base"] == ("https://aiplatform.googleapis.com/v1/projects/my-project/locations/global"
+                                        "/endpoints/openapi")
+        assert "api_key_env" not in settings
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_web_e2e_state_machine_fuzz_invariants(tmp_path, isolated_home, chrome_page):
     """Randomized UI stress across multiple sessions: switch, send, open/close drawers & settings, reload, stop."""
     replies = [[say(f"reply-{i}")] for i in range(60)]

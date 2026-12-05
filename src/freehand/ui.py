@@ -2481,14 +2481,19 @@ class Interactive:
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
-            other = [k for k in cli.KEY_SERVICES if k not in ("openai", "anthropic")]
-            rows = [(cli.KEY_SERVICES[k][0], str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
+            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES) if k not in ("openai", "anthropic")]
+            rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
+                     str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
-            got = self.select("Which service?", rows, subtitle="Its API key is asked for next and kept in auth.json.")
+            got = self.select("Which service?", rows, subtitle="Its API key (for Vertex AI, the project) is asked for "
+                                                               "next; a key is kept in auth.json.")
             if got is None:
                 return not missing
             if got < len(other):
-                self.login_key(other[got], default=True)
+                if other[got] in cli.GOOGLE_SERVICES:
+                    self.login_google(other[got])
+                else:
+                    self.login_key(other[got], default=True)
                 return self.adopt_credentials()
             self.say("A gateway (LiteLLM, OpenRouter) or a local server (Ollama, vLLM) is named in "
                      f"{short_path(session.settings_path())}: \"api_base\" and \"provider\", or \"gateway\" for one "
@@ -2542,23 +2547,49 @@ class Interactive:
             self.say("You're using your ChatGPT plan — Freehand's requests count toward your ChatGPT plan "
                      f"usage. Manage usage: {auth.USAGE_URL}", "bold")
 
+    def ask_places(self, service: str, label: str) -> dict[str, str] | None:
+        """What the service's address leaves open (a region, a resource, a project); None when the person stops or
+        gives one that cannot be, and then nothing is saved."""
+        hints = {"region": "Where its models are called, like us-east-1 or eu-west-1.",
+                 "resource": "Your resource's name, as it appears in its endpoint address.",
+                 "project": "Your Google Cloud project's ID, as `gcloud config get project` shows it."}
+        places: dict[str, str] = {}
+        for place, offered in session.service_places(service).items():
+            answer = self.ask(f"{label} {place}", hints.get(place, ""), default=offered)
+            if answer is None:                                       # Esc: nothing asked for is saved
+                return None
+            places[place] = answer.strip()
+            problem = session.place_problem(place, places[place])
+            if problem:
+                self.say(f"{problem} Nothing was saved.", "dim")
+                return None
+        return places
+
+    def login_google(self, service: str) -> None:
+        """Point new sessions at a Vertex AI service: only its project is asked for, as requests are signed with the
+        person's Google Cloud sign-in."""
+        label, provider = cli.GOOGLE_SERVICES[service]
+        problem = auth.google_problem()
+        if problem == auth.GOOGLE_INSTALL:
+            self.say(problem, "dim")
+            return
+        places = self.ask_places(service, label)
+        if places is None:
+            return
+        dropped = session.set_default_provider(provider, session.service_settings(service, places))
+        gone = f" (removed the previous provider's {', '.join(dropped)})" if dropped else ""
+        self.say(f"New sessions use {label} in the project {places['project']}{gone}.", "ok")
+        if problem:
+            self.say(problem, "dim")
+
     def login_key(self, service: str, default: bool = False) -> None:
         """Ask for an API key without showing it and save it in auth.json: it goes from the masked field to the
         store and is never printed, logged or put in the input's history. *default*: the service was picked by
         name, so new sessions use it without a second question."""
         label, provider, name = cli.KEY_SERVICES[service]
-        hints = {"region": "Where its models are called, like us-east-1 or eu-west-1.",
-                 "resource": "Your resource's name, as it appears in its endpoint address."}
-        places: dict[str, str] = {}
-        for place, offered in session.service_places(service).items():
-            answer = self.ask(f"{label} {place}", hints.get(place, ""), default=offered)
-            if answer is None:                                       # Esc: nothing asked for is saved
-                return
-            places[place] = answer.strip()
-            problem = session.place_problem(place, places[place])
-            if problem:
-                self.say(f"{problem} Nothing was saved.", "dim")
-                return
+        places = self.ask_places(service, label)
+        if places is None:
+            return
         preset = session.SERVICES.get(service) or {}
         model = None
         if preset.get("deployment"):
@@ -2961,6 +2992,9 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if gw:                                           # every model the gateway serves, whichever API it takes
         return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
+    if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
+        raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
+                                            "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a

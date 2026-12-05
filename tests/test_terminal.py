@@ -450,6 +450,32 @@ def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deploymen
     drv.quit()
 
 
+def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_path, isolated_home, monkeypatch):
+    gcloud = tmp_path / "gcloud"
+    gcloud.mkdir()
+    (gcloud / "application_default_credentials.json").write_text("{}")
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud))
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("freehand.runtime.auth.google_installed", lambda: True)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("google vertex\r")
+    drv.asked("Google Vertex AI project")
+    drv.send("my-project\r")
+    drv.back()
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "openai-chat" and cfg["auth"] == "google" and cfg["model"] == "google/gemini-4-neon"
+    assert cfg["api_base"] == ("https://aiplatform.googleapis.com/v1/projects/my-project/locations/global"
+                               "/endpoints/openapi")
+    assert "API key" not in drv.out
+    drv.quit()
+
+
 def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back(tmp_path, monkeypatch):
     # Copied off the screen, a link with the thread's indent in every wrapped line does not open.
     url = "https://auth.example/authorize?" + "&".join(f"p{i}=value{i}" for i in range(30))

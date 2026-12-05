@@ -76,7 +76,7 @@ SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
-        for name, spec in session.SERVICES.items()}
+        for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
 
 class ApiError(Exception):
@@ -468,6 +468,12 @@ class Hub:
             rows.append({"id": name, "label": label, "name": session.SERVICES[name]["label"], "present": bool(source),
                          "source": source, "detail": env, "provider": prov,
                          "primary": name in ("openai", "anthropic")})
+        google = auth.google_problem() is None                  # Vertex AI: the Google Cloud sign-in, no key
+        for name, spec in session.SERVICES.items():
+            if spec.get("auth") == "google":
+                rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
+                             "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
+                             "provider": spec["provider"], "primary": False})
         return rows
 
     @staticmethod

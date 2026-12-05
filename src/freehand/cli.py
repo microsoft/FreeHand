@@ -44,6 +44,9 @@ KEY_SERVICES = {
     "azure": ("Azure OpenAI", providers.RESPONSES, "AZURE_OPENAI_API_KEY"),
     "azure-claude": ("Azure Foundry Claude", providers.ANTHROPIC, "ANTHROPIC_FOUNDRY_API_KEY"),
 }
+# services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
+GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),
+                   "vertex-claude": ("Vertex AI Claude", providers.ANTHROPIC)}
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the bash tool with command "
@@ -132,18 +135,52 @@ def read_line(prompt: str, offered: str = "") -> str:
     return sys.stdin.readline().strip() or offered
 
 
+def ask_places(args: argparse.Namespace, label: str) -> dict[str, str] | None:
+    """The places the service's address leaves open, from the flags or typed at a terminal; None (said why) when one
+    is missing or malformed."""
+    from freehand import session
+    places: dict[str, str] = {}
+    for place, offered in ({} if args.key_env else session.service_places(args.service)).items():
+        places[place] = (getattr(args, place, None) or read_line(f"{label} {place}", offered)).strip()
+        problem = session.place_problem(place, places[place])
+        if problem:
+            print(problem + (f" Pass --{place}." if not places[place] else ""), file=sys.stderr)
+            return None
+    return places
+
+
+def login_google(args: argparse.Namespace) -> int:
+    """Point new sessions at a Vertex AI service in the person's project. Nothing is saved but that: requests are
+    signed with their Google Cloud sign-in, which Google's own tools keep."""
+    from freehand import session
+    label, provider = GOOGLE_SERVICES[args.service]
+    problem = auth.google_problem()
+    if problem == auth.GOOGLE_INSTALL:
+        print(problem, file=sys.stderr)
+        return 1
+    try:
+        places = ask_places(args, label)
+    except KeyboardInterrupt:
+        print()
+        return 1
+    if places is None:
+        return 1
+    dropped = session.set_default_provider(provider, session.service_settings(args.service, places))
+    print(f"New sessions use {label} in the project {places['project']}" + (
+        f" (removed the previous provider's {', '.join(dropped)} from {session.settings_path()})." if dropped else "."))
+    if problem:
+        print(problem, file=sys.stderr)
+    return 0
+
+
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
     from freehand import session
     preset = {} if args.key_env else session.SERVICES.get(args.service) or {}
-    places: dict[str, str] = {}
     model = None
     try:
-        for place, offered in ({} if args.key_env else session.service_places(args.service)).items():
-            places[place] = (getattr(args, place, None) or read_line(f"{label} {place}", offered)).strip()
-            problem = session.place_problem(place, places[place])
-            if problem:
-                print(problem + (f" Pass --{place}." if not places[place] else ""), file=sys.stderr)
-                return 1
+        places = ask_places(args, label)
+        if places is None:
+            return 1
         if preset.get("deployment"):
             model = (args.deployment or read_line(f"{label} deployment name", str(preset.get("model") or ""))).strip()
     except KeyboardInterrupt:
@@ -213,6 +250,8 @@ def login_copilot(args: argparse.Namespace) -> int:
 def cmd_login(args: argparse.Namespace) -> int:
     if args.service == "copilot" and not args.key_env:
         return login_copilot(args)
+    if args.service in GOOGLE_SERVICES and not args.key_env:
+        return login_google(args)
     target = key_target(args)
     if target:
         return login_key(args, *target)
@@ -1146,14 +1185,17 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES],
-                   help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key")
+    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
+                                                                     *GOOGLE_SERVICES],
+                   help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
+                        "vertex and vertex-claude use the Google Cloud sign-in")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
+    p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
