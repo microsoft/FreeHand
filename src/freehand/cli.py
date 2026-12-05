@@ -482,7 +482,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
 
-    from freehand import session, ui
+    from freehand import session, ui, usercommands
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
@@ -526,8 +526,11 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             if as_json:                              # a script reading the events still gets its result line
                 print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
             return 2
+        # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
+        # text it stands for, as the terminal sends it
+        task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
         (d / "task.md").write_text(session.context_block(cwd, project=trusted)
-                                   + task.strip() + "\n", encoding="utf-8")
+                                   + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
         # the answer is what stdout is for: `x=$(freehand -p ...)` must not take an error for one

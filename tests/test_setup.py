@@ -180,6 +180,44 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
 
 
 # ---- headless ------------------------------------------------------------------------------------------------------ #
+def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypatch):
+    (auth.home() / "commands").mkdir(parents=True)
+    (auth.home() / "commands" / "fix-issue.md").write_text("Fix issue $ARGUMENTS, with a test.")
+    work = tmp_path / "work"
+    (work / ".freehand" / "commands").mkdir(parents=True)
+    (work / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.")
+    srv = FakeResponses([[say("one")], [say("two")], [say("three")], [say("four")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(work)
+        assert cli.main(["-p", "/fix-issue 42"]) == 0                     # a new session's task
+        assert cli.main(["-c", "-p", "/review"]) == 0                     # a message to an earlier session
+        assert cli.main(["-c", "-p", "/theirs"]) == 0                     # undecided folder: its commands stay out
+        assert cli.main(["-c", "-p", "/fix-issue"]) == 0                  # without arguments
+    finally:
+        srv.close()
+    users = [i["content"][0]["text"] for i in srv.requests[3]["input"] if i.get("role") == "user"]
+    assert users[0].endswith("\n\nFix issue 42, with a test.\n") and "/fix-issue" not in users[0]
+    assert "Do not change any file." in users[1] and not users[1].startswith("/review")
+    assert users[2] == "/theirs"
+    assert users[3].startswith("Fix issue ")
+
+
+def test_print_mode_uses_a_trusted_projects_commands(tmp_path, monkeypatch):
+    (tmp_path / ".freehand" / "commands").mkdir(parents=True)
+    (tmp_path / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.")
+    session.set_trust(tmp_path, True)
+    srv = FakeResponses([[say("done")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "/theirs now"]) == 0
+    finally:
+        srv.close()
+    task = srv.requests[0]["input"][0]["content"][0]["text"]
+    assert task.endswith("The project's own way.\n\nnow\n")
+
+
 def test_print_mode_continues_the_last_session_of_the_directory(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[say("first done")], [say("The second answer.")]])
     try:
