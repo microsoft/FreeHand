@@ -54,7 +54,7 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
     assert "--python 3.9" in job(source, "runtime-python39")
     assert 'sh install.sh' in job(source, "install-script")
     dependencies = job(source, "desktop-dependencies")
-    commands = ("npm ci", "npm audit --audit-level=moderate", "npm run test:build-deps", "npm run test:updates")
+    commands = ("npm ci", "python3 ../.github/scripts/npm_audit.py", "npm run test:build-deps", "npm run test:updates")
     positions = [dependencies.index(command) for command in commands]
     assert positions == sorted(positions)
     assert "--omit" not in dependencies
@@ -144,7 +144,7 @@ def test_packaging_uses_validated_sources_and_smoke_tests_the_native_bundle_inst
     package = job(source, "package")
     assert "needs: checks" in package
     assert "pytest" not in package and "pyflakes" not in package
-    for command in ("npm audit", "npm run test:build-deps", "npm run bundle:cli", "npx electron-builder"):
+    for command in ("npm_audit.py", "npm run test:build-deps", "npm run bundle:cli", "npx electron-builder"):
         assert command in package
     bundle = (ROOT / "desktop" / "scripts" / "bundle-cli.sh").read_text()
     assert 'FREEHAND_HOME="$(mktemp -d)" desktop/runtime/freehand/freehand --version' in bundle
