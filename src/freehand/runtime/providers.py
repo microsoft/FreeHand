@@ -693,9 +693,11 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
             return {"thinking": {"type": "disabled" if off else "enabled"}}
         return {}
     if host.endswith(("bigmodel.cn", "z.ai")) or slug.startswith(("glm-4.5", "glm-4.6", "glm-4.7", "glm-5")):
-        if slug.startswith("glm-5.3"):
+        if re.match(r"glm-(?:5\.[3-9]|[6-9])", slug):     # GLM-5.3 and later always think; disabled -> error
             return {"thinking": {"type": "enabled"}} if off else {"thinking": {"type": "enabled"},
                                                                   "reasoning_effort": eff}
+        if slug.startswith("glm-5.2") and not off:
+            return {"thinking": {"type": "enabled"}, "reasoning_effort": eff}
         return {"thinking": {"type": "disabled" if off else "enabled"}}
     if host.endswith(("minimax.io", "minimax.cn", "minimaxi.com")) or slug.startswith(("minimax-m2", "minimax-m3")):
         if slug.startswith("minimax-m3.1"):
