@@ -19,6 +19,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- The model ID `auto`, Copilot's default Auto model, no longer gets the bundled catalog's 32,000-token context window
+  and 16,384-token output limit, which come from unrelated routers with the same ID. New Copilot sessions on Auto no
+  longer show that window or warn at 85% of it, and the connection editor suggests no limits for `auto` (#47).
 
 ## [0.1.2] - 2026-12-04
 
