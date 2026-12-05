@@ -76,8 +76,9 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: uv sync --locked --extra dev --python ${{ matrix.python }}
       - run: >-
+          uv run --no-sync python .github/scripts/ci.py parallel --shards 3 --
           uv run --no-sync pytest -q --suite=core
-          --durations=20 --junitxml=test-results/core.xml -o faulthandler_timeout=120
+          --durations=20 --junitxml=test-results/core-shard-{shard}.xml -o faulthandler_timeout=120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
