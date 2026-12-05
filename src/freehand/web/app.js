@@ -2176,10 +2176,11 @@ function drawFilePreview() {
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The line a search found, cut so the match is in view however long the line, and the match marked.
-function hitLine(line, q) {
+// The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
+// how much leads up to the match: less in the narrow sidebar than in Go anywhere.
+function hitLine(line, q, before = 24) {
   let at = q ? line.toLowerCase().indexOf(q) : -1;
-  if (at > 24) { line = "…" + line.slice(at - 24); at = 25; }
+  if (at > before) { line = "…" + line.slice(at - before); at = before + 1; }
   const node = el("span", "line");
   if (at < 0) { node.textContent = line; return node; }
   node.append(line.slice(0, at), el("mark", "", line.slice(at, at + q.length)), line.slice(at + q.length));
@@ -2926,7 +2927,7 @@ function drawSessionLists() {
         || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
-      if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(el("span", "line", s.line)); }
+      if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
     }
     if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
     drawActivity();
