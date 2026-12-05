@@ -114,8 +114,8 @@ function startServer(bin) {
 
 // While the app is open it keeps the server alive and recovers it if it stops answering. A busy older build is
 // replaced once idle; ensure() checks again before stopping it, since another window may have started a task.
-function keepServer(bin) {
-  let misses = 0, checking = false;
+function keepServer() {
+  let misses = 0, dead = 0, checking = false;
   setInterval(async () => {
     if (!address || !win || restarting || checking) return;
     checking = true;
@@ -126,6 +126,7 @@ function keepServer(bin) {
         const reply = await fetch(`${url.origin}/api/ping`,
           { headers: { Authorization: `Bearer ${url.searchParams.get("token")}` }, signal: AbortSignal.timeout(5000) });
         misses = reply.ok ? 0 : misses + 1;
+        if (reply.ok) dead = 0;                   // an answering service clears the failure count
         if (reply.ok && serviceStale) replace = (await reply.json()).busy === false;
       } catch {
         misses += 1;
@@ -133,9 +134,14 @@ function keepServer(bin) {
       if (replace || misses >= 2) {
         misses = 0;
         try {
-          await restartService(false, bin);
-        } catch {
-          // tried again in a minute
+          await restartService(false);            // the current serviceBin: Choose CLI… may have replaced it
+          dead = 0;                               // a working replacement clears the failure count
+        } catch (error) {
+          try {
+            dead = await recoverFailedReplacement(error, dead);
+          } catch {
+            // tried again in a minute
+          }
         }
       }
     } finally { checking = false; }
@@ -387,6 +393,68 @@ async function restartService(stop = true, bin = serviceBin) {
     if (win) win.webContents.executeJavaScript("document.body.inert = false").catch(() => {});
   }
 }
+
+// Whether the service at an address still answers (its own heartbeat, not the page's).
+async function serviceAnswers(url = address) {
+  try {
+    const base = new URL(url);
+    const reply = await fetch(`${base.origin}/api/ping`,
+      { headers: { Authorization: `Bearer ${base.searchParams.get("token")}` }, signal: AbortSignal.timeout(5000) });
+    return reply.ok;
+  } catch {
+    return false;
+  }
+}
+
+// The recovery dialog a failed service start shows, at launch and after a failed automatic replacement.
+async function failedStartChoices(error) {
+  const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
+    message: "The local service could not start",
+    detail: error + "\n\nConversations and credentials were not removed.",
+    buttons: ["Retry", "Choose CLI…", "Open data folder", "Installation help", "Quit"], defaultId: 0, cancelId: 4 });
+  if (answer.response === 4) { app.quit(); return true; }
+  if (answer.response === 1) {
+    const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
+    if (!chosen.canceled && chosen.filePaths[0]) remember({ cli: chosen.filePaths[0] });
+  }
+  if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
+  if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
+    detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+  return false;
+}
+
+// A failed automatic replacement: ensure() may have stopped the working older service before the new build failed
+// to start. When the old one still answers, go back to waiting for it to become idle; otherwise the first failure
+// is left to the heartbeat, as main did, so a transient failure heals without anyone present. Only when the next
+// automatic replacement also fails does the dialog offer the same recovery choices as a failed start at launch,
+// retrying the replacement until it works or the person quits. The failure count is reset whenever the service
+// answers (the heartbeat's ping or this check) and by a working replacement.
+async function recoverFailedReplacement(failure, dead) {
+  if (await serviceAnswers()) {
+    if (win) {
+      await win.webContents.executeJavaScript("notice('')").catch(() => {});
+      showServiceUpdate();
+    }
+    return 0;
+  }
+  dead += 1;
+  if (dead === 1) return dead;                    // the heartbeat tries again by itself in a minute
+  let error = failure.message;
+  while (true) {
+    const quit = await failedStartChoices(error);
+    if (quit) return dead;
+    serviceBin = findFreehand();
+    if (!serviceBin) {
+      error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
+      continue;
+    }
+    try {
+      await restartService(false, serviceBin);
+      return 0;
+    } catch (next) { error = next.message; }
+  }
+}
+
 async function launchWithRecovery() {
   let error = "";
   while (true) {
@@ -398,23 +466,12 @@ async function launchWithRecovery() {
         serviceStale = server.stale;
         await replayRecovery();
         createWindow(address + (readState().session || ""));
-        keepServer(serviceBin);
+        keepServer();
         if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
-    const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
-      message: "The local service could not start",
-      detail: error + "\n\nConversations and credentials were not removed.",
-      buttons: ["Retry", "Choose CLI…", "Open data folder", "Installation help", "Quit"], defaultId: 0, cancelId: 4 });
-    if (answer.response === 4) { app.quit(); return; }
-    if (answer.response === 1) {
-      const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
-      if (!chosen.canceled && chosen.filePaths[0]) remember({ cli: chosen.filePaths[0] });
-    }
-    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
-    if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
-      detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+    if (await failedStartChoices(error)) return;
   }
 }
 ipcMain.handle("file-thumbnail", async (event, file) => {

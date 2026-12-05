@@ -15,8 +15,10 @@ function deferred() {
 }
 
 function harness(first) {
-  const h = { outputs: [first], starts: [], loads: [], notices: [], events: [], pings: 0,
-    health: { busy: true }, recovery: {}, saved: {}, flush: async () => true };
+  const state = { session: "#session/s1", cli: "/fake/freehand" };
+  const h = { outputs: [first], starts: [], bins: [], loads: [], notices: [], events: [], pings: 0,
+    health: { busy: true }, recovery: {}, saved: {}, flush: async () => true,
+    dialog: { calls: [], respond: 4, pick: null } };
   const renderer = vm.createContext({
     document: { body: { inert: false }, documentElement: { lang: "en" } }, notice: (text) => h.notices.push(text),
     keepDraft() { h.events.push("keep"); },
@@ -49,7 +51,7 @@ function harness(first) {
     isDestroyed() { return false; }
   }
   const context = vm.createContext({
-    __dirname: root, URL, AbortSignal, process: { env: { FREEHAND_BIN: "/fake/freehand" }, platform: "darwin" },
+    __dirname: root, URL, AbortSignal, process: { env: {}, platform: "darwin" },
     setTimeout() { return 1; }, clearTimeout() {},
     setInterval(fn, ms) { assert.equal(ms, 60_000); h.tick = fn; },
     async fetch(url, options) {
@@ -58,7 +60,9 @@ function harness(first) {
         h.pings++;
         if (h.pingGate) await h.pingGate.promise;
         if (h.health instanceof Error) throw h.health;
-        return { ok: !h.unavailable, json: async () => h.health };
+        const reply = { ok: !h.unavailable, json: async () => h.health };
+        if (h.pingHook) h.pingHook(h.pings);   // a test can kill the service after the heartbeat saw it idle
+        return reply;
       }
       assert.equal(route, "/api/workbench/state", "automatic replacement must use ensure, not force a shutdown");
       h.events.push("replay");
@@ -69,11 +73,25 @@ function harness(first) {
       if (name === "electron") return {
         app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
+        dialog: { async showMessageBox(...args) { h.dialog.calls.push(args.at(-1));
+          return { response: h.dialog.respond }; },
+          async showOpenDialog() { return h.dialog.pick ? { canceled: false, filePaths: [h.dialog.pick] }
+            : { canceled: true, filePaths: [] }; } },
+        shell: { async openPath() {} },
       };
-      if (name === "node:fs") return { readFileSync(file) {
-        assert.equal(file, "/unused/state.json");
-        return JSON.stringify({ session: "#session/s1" });
-      } };
+      if (name === "node:fs") return {
+        readFileSync(file) {
+          assert.equal(file, "/unused/state.json");
+          return JSON.stringify(state);
+        },
+        writeFileSync(file, text) {
+          assert.equal(file, "/unused/state.json");
+          Object.assign(state, JSON.parse(text));
+        },
+        mkdirSync() {},
+        constants: { X_OK: 1 },
+        accessSync(file) { if (file !== state.cli) throw new Error(`not found: ${file}`); },
+      };
       if (name === "node:os") return { homedir: () => "/home" };
       if (name === "node:path") return path;
       if (name === "./package.json") return { freehandDevelopment: true };
@@ -82,7 +100,8 @@ function harness(first) {
         read: () => h.recovery, ack: () => { h.recovery = {}; },
       };
       if (name === "node:child_process") return { spawn(bin, args, options) {
-        assert.equal(bin, "/fake/freehand");
+        assert.equal(bin, state.cli);
+        h.bins.push(bin);
         assert.deepEqual(Array.from(args), ["web", "--background"]);
         assert.equal(options.cwd, "/home");
         assert.ok(h.outputs.length, "unexpected attempt to start a service");
@@ -109,7 +128,7 @@ function harness(first) {
   vm.runInContext(source, context, { timeout: 1000 });
   h.launch = () => context.launchWithRecovery();
   h.restart = () => context.restartService(false);
-  h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
+  h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting, serviceBin})", context);
   h.inert = () => renderer.document.body.inert;
   h.close = () => h.window.emit("closed");
   return h;
@@ -122,6 +141,7 @@ async function check() {
     h.health = { busy: false };
     await h.tick();
     assert.equal(h.starts.length, 1, "a current service is not restarted; older CLIs may omit stale");
+    assert.equal(h.state().serviceBin, "/fake/freehand", "a later manual restart uses the launched CLI");
     assert.equal(h.notices.length, 0);
   }
 
@@ -179,6 +199,8 @@ async function check() {
   }
 
   {
+    // The CLI can fail before ensure() stops the old service: it still answers, so the page goes back to waiting
+    // for it to become idle (the update notice returns) and a later heartbeat replaces it.
     const h = harness({ url: OLD, stale: true });
     await h.launch();
     h.health = { busy: false };
@@ -188,9 +210,104 @@ async function check() {
     assert.equal(h.state().restarting, null);
     assert.equal(h.inert(), false);
     assert.equal(h.loads.length, 1);
+    assert.equal(h.dialog.calls.length, 0, "a surviving service needs no recovery dialog");
+    assert.match(h.notices.at(-1), /when running tasks finish/, "the update notice replaces Reconnecting");
     h.outputs.push({ url: NEW, stale: false });
     await h.tick();
     assert.equal(h.state().address, NEW, "startup failure does not lose the pending replacement");
+  }
+
+  {
+    // Usually ensure() stops the old service before the new start fails: nothing answers any more. A first
+    // failure shows no dialog, as main did, so a transient failure heals when the heartbeat retries by itself;
+    // and once a retry works, the count resets, so a later single failure again shows no dialog.
+    const h = harness({ url: OLD, stale: true });
+    await h.launch();
+    h.health = { busy: false };
+    h.pingHook = () => { h.unavailable = true; };    // dead from the check that follows the heartbeat
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 0, "a first failed replacement shows no dialog");
+    h.outputs.push({ url: NEW, stale: false });
+    await h.tick();
+    await h.tick();
+    assert.equal(h.state().address, NEW, "the heartbeat retries a failed replacement by itself");
+    assert.equal(h.dialog.calls.length, 0, "a replacement that works shows no dialog");
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 0, "a working replacement resets the count: one failure shows no dialog");
+    assert.equal(h.inert(), false);
+  }
+
+  {
+    // Only when the next automatic replacement also fails, and the old service still does not answer, does the
+    // recovery dialog open: the launch dialog's choices, and Retry replaces the service.
+    const h = harness({ url: OLD, stale: true });
+    await h.launch();
+    h.health = { busy: false };
+    h.pingHook = () => { h.unavailable = true; };
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 0, "a first failed replacement shows no dialog");
+    h.outputs.push(new Error("Startup failed"));
+    h.dialog.respond = 0;                            // Retry
+    h.outputs.push({ url: NEW, stale: false });
+    await h.tick();
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 1, "a second failed replacement shows the recovery dialog");
+    assert.match(h.dialog.calls[0].detail, /Startup failed/);
+    assert.equal(h.dialog.calls[0].buttons.join(","),
+      "Retry,Choose CLI…,Open data folder,Installation help,Quit");
+    assert.equal(h.state().address, NEW, "retrying from the dialog replaces the service");
+    assert.equal(h.state().serviceStale, false);
+    assert.equal(h.inert(), false);
+  }
+
+  {
+    // Choose CLI… in the dialog is remembered: the dialog's retry uses the chosen executable, and so does a
+    // later automatic replacement (the heartbeat uses the current CLI, not the one captured at launch).
+    const h = harness({ url: OLD, stale: true });
+    await h.launch();
+    h.health = { busy: false };
+    h.pingHook = () => { h.unavailable = true; };
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    h.outputs.push(new Error("Startup failed"));
+    h.dialog.respond = 1;                            // Choose CLI…
+    h.dialog.pick = "/picked/freehand";
+    h.outputs.push({ url: NEW, stale: false });
+    await h.tick();
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 1);
+    assert.equal(h.state().serviceBin, "/picked/freehand", "the dialog's retry uses the chosen CLI");
+    assert.equal(h.state().address, NEW);
+    h.outputs.push({ url: NEW, stale: false });
+    await h.tick();
+    await h.tick();
+    assert.equal(h.bins.at(-1), "/picked/freehand", "a later automatic replacement uses the chosen CLI");
+  }
+
+  {
+    // An answering service clears the failure count too: after one failed restart the service comes back by
+    // itself (kept busy, so the heartbeat does not replace it), and a later single failure again shows no dialog.
+    const h = harness({ url: OLD, stale: true });
+    await h.launch();
+    h.health = { busy: false };
+    h.pingHook = () => { h.unavailable = true; };    // dead from the check that follows the heartbeat
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 0, "a first failed replacement shows no dialog");
+    h.unavailable = false;                           // the service answers again by itself
+    h.pingHook = null;
+    h.health = { busy: true };                       // busy, so the heartbeat does not replace it
+    await h.tick();
+    h.health = { busy: false };
+    h.pingHook = () => { h.unavailable = true; };
+    h.outputs.push(new Error("Startup failed"));
+    await h.tick();
+    assert.equal(h.dialog.calls.length, 0, "an answering service resets the count: one failure shows no dialog");
+    assert.equal(h.inert(), false);
   }
 
   for (const unavailable of [false, true]) {
