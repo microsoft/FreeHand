@@ -646,9 +646,10 @@ class Hub:
     def files(self, cwd: Path, q: str) -> list[str]:
         """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""
         try:
-            out = subprocess.run([*session.GIT, "ls-files", "--cached", "--others", "--exclude-standard"], cwd=cwd,
-                                 capture_output=True, encoding="utf-8", errors="replace", timeout=10)
-            names = out.stdout.splitlines() if out.returncode == 0 else None
+            # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
+            out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                 cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+            names = [n for n in out.stdout.split("\0") if n] if out.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             names = None
         if names is None:
