@@ -2,10 +2,19 @@
 (() => {
   const zh = {
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
+    "Region": "区域", "Model ID": "模型 ID",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
     "Override model ID": "覆盖模型 ID", "Override reasoning_effort": "覆盖推理强度",
     "Override context_window": "覆盖上下文窗口", "Override max_output_tokens": "覆盖输出 Token 上限",
     "Override request_extra": "覆盖请求参数", "Custom compatible service": "自定义兼容服务",
+    "Your AWS region; the address becomes bedrock-runtime.<region>.amazonaws.com/openai/v1.":
+      "你的 AWS 区域；地址为 bedrock-runtime.<区域>.amazonaws.com/openai/v1。",
+    "The model ID enabled for your account and region, exactly as AWS shows it, including the colon.":
+      "账户和区域已启用的模型 ID，须与 AWS 显示完全一致（含冒号）。",
+    "Enter a valid AWS region, e.g. us-east-1.": "请输入有效的 AWS 区域，例如 us-east-1。",
+    ["Amazon Bedrock lists no models at this address. Enter the model ID your account has enabled in the region, "
+      + "exactly as AWS shows it (for example openai.gpt-oss-120b-1:0)."]:
+      "Amazon Bedrock 在此地址不提供模型列表。请填写账户和区域已启用的模型 ID，与 AWS 显示完全一致（例如 openai.gpt-oss-120b-1:0）。",
     "ChatGPT sign-in": "ChatGPT 登录", "Ollama (local)": "Ollama（本地）", "LM Studio (local)": "LM Studio（本地）",
     "Current connection": "当前连接", "Gateway": "网关",
     "Through your gateway": "通过你的网关", "Authentication": "认证方式",

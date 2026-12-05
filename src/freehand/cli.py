@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,7 @@ KEY_SERVICES = {
     "xai": ("xAI", providers.CHAT, "XAI_API_KEY"),
     "groq": ("Groq", providers.CHAT, "GROQ_API_KEY"),
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
+    "bedrock": ("Amazon Bedrock", providers.CHAT, "AWS_BEARER_TOKEN_BEDROCK"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
@@ -86,6 +88,44 @@ def read_secret(prompt: str) -> str:
     return sys.stdin.readline().strip()
 
 
+# What `freehand login bedrock` asks for after the key: the region decides the endpoint, and the model ID is
+# account/region enabled on AWS, so it must be typed exactly as AWS shows it (including the colon).
+BEDROCK_DEFAULT_REGION = "us-east-1"
+BEDROCK_DEFAULT_MODEL = "openai.gpt-oss-120b-1:0"
+AWS_REGION = re.compile(r"[a-z]{2}(-gov|-iso|-isob|-isoe)?-[a-z]+-\d+")
+
+
+def bedrock_base(region: str) -> str:
+    return f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1"
+
+
+def read_line(prompt: str, default: str) -> str:
+    """A value typed in the open, or the first line of a pipe. End of input (EOF, an empty line) takes the
+    default; Ctrl-C aborts the login, as at the key question."""
+    try:
+        got = input(prompt).strip() if sys.stdin.isatty() else sys.stdin.readline().strip()
+    except EOFError:
+        print()
+        return default
+    return got or default
+
+
+def bedrock_extra(args: argparse.Namespace) -> dict[str, str] | None:
+    """Region and model for the Bedrock preset: flags for scripts, questions on a terminal, defaults otherwise.
+    None when the region given is not one AWS would accept."""
+    default_region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or BEDROCK_DEFAULT_REGION
+    region = (args.region or "").strip() or read_line(
+        f"Amazon Bedrock region (default {default_region}): ", default_region)
+    if not AWS_REGION.fullmatch(region):
+        print(f"{region!r} is not an AWS region (us-east-1, eu-west-1, ap-southeast-2, ...).", file=sys.stderr)
+        return None
+    model = (args.model or "").strip() or read_line(
+        f"Amazon Bedrock model ID (default {BEDROCK_DEFAULT_MODEL}): ", BEDROCK_DEFAULT_MODEL)
+    if not model:
+        return None
+    return {"api_base": bedrock_base(region), "model": model}
+
+
 def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
     """What `login`/`logout` act on when it is an API key: (label, provider or None, variable name)."""
     if args.key_env:
@@ -94,7 +134,7 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
 
 
 def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None) -> tuple[list[str], bool]:
+             service: str | None = None, overrides: dict[str, Any] | None = None) -> tuple[list[str], bool]:
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
@@ -109,6 +149,7 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
     preset = session.SERVICES.get(service or "") or {}
     extra = {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset and provider == providers.CHAT}
+    extra.update(overrides or {})
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
@@ -129,13 +170,26 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     if not key:
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
-    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service)
+    extra = None
+    try:
+        if args.service == "bedrock":
+            extra = bedrock_extra(args)
+    except KeyboardInterrupt:
+        print()                                   # like Ctrl-C at the key question: stop, nothing saved
+        return 1
+    if args.service == "bedrock" and extra is None:
+        print("Nothing was saved.", file=sys.stderr)
+        return 1
+    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
+                                   overrides=extra)
     print("\n".join(said))
     if other_default:
         from freehand import session
         preset = session.SERVICES.get(args.service or "") or {}
-        flags = f"--provider {provider}" + (
-            f" --api-base {preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
+        base = (extra or preset).get("api_base") or preset.get("api_base")
+        flags = f"--provider {provider}" + (f" --api-base {base} --api-key-env {name}" if base else "")
+        if (extra or {}).get("model"):
+            flags += f" --model {extra['model']}"
         print(f"Use it with `freehand {flags}`, or make it the default: `freehand login {args.service} --default`.")
     return 0
 
@@ -314,6 +368,9 @@ def cmd_models(args: argparse.Namespace) -> int:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
+        if connections.bedrock_runtime_host(base):
+            # bedrock-runtime has no model-list operation; say so without probing the address.
+            raise connections.DiscoveryGuidance(connections.BEDROCK_MODELS_NOTE, category="bedrock")
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
             # leaves a retired token behind and the next refresh signs the person out.
@@ -352,7 +409,7 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
 def cmd_check(args: argparse.Namespace) -> int:
     """Live check of a provider or the ChatGPT sign-in: model list, then a tiny agent run that streams, calls bash,
     carries reasoning and harness status messages across requests, and finishes."""
-    from freehand import session as sess
+    from freehand import connections, session as sess
     ok = True
 
     def report(passed: bool, text: str) -> None:
@@ -408,6 +465,10 @@ def cmd_check(args: argparse.Namespace) -> int:
                 result = copilot.invoke("models")
                 copilot.remember(result["status"])
                 listed = result["models"]
+            elif connections.bedrock_runtime_host(base):
+                listed = []              # no GET /models on bedrock-runtime; the configured ID is used as it is
+                print("  · model list skipped (Amazon Bedrock lists no models at this address; "
+                      "the configured model ID is used)")
             else:
                 listed = sess.refresh_models(key or "", base, prov_name)
             slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
@@ -1107,6 +1168,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
+    p.add_argument("--region", metavar="REGION", help="Amazon Bedrock: the AWS region of the endpoint "
+                   "(default us-east-1, or $AWS_REGION/$AWS_DEFAULT_REGION)")
+    p.add_argument("--model", metavar="MODEL_ID", help="Amazon Bedrock: the model ID exactly as AWS shows it")
     p.set_defaults(func=cmd_login)
     p = sub.add_parser("logout", help="revoke and remove the ChatGPT sign-in, or remove a saved API key")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES])

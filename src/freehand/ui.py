@@ -2913,6 +2913,9 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if gw:                                           # every model the gateway serves, whichever API it takes
         return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
+    # bedrock-runtime has no GET /models (AWS documents it as 404 UnknownOperationException); never probe it.
+    if connections.bedrock_runtime_host(cfg.get("api_base")):
+        raise connections.DiscoveryGuidance(connections.BEDROCK_MODELS_NOTE, category="bedrock")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a

@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- An Amazon Bedrock preset (`freehand login bedrock`) for Bedrock's OpenAI-compatible Chat Completions endpoint with
+  a Bedrock API key; login asks for the AWS region and model ID (or takes `--region`/`--model`), and Bedrock
+  addresses list no models, since bedrock-runtime has no GET /models (#98).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
