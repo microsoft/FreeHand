@@ -638,7 +638,8 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
 
 # ----------------------------------------------------------------------------------------------------------------- #
 _INTERLEAVED_HOSTS = ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai",
-                      "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com")
+                      "minimax.io", "minimax.cn", "minimaxi.com", "aliyuncs.com", "qwencloud.com",
+                      "xiaomimimo.com")
 _INTERLEAVED_RE = re.compile(
     r"^(?:deepseek-(?:reasoner|r\d|v3\.2|v[4-9]|flash)|kimi-k[2-9]|glm-(?:4\.[5-9]|[5-9])|"
     r"minimax-m[2-9]|qwen[3-9]|qwq)", re.I)
@@ -653,14 +654,15 @@ def _chat_target(api_base: Any, model: Any) -> tuple[str, str, str]:
 
 
 def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[str, Any]]) -> tuple[bool, bool]:
-    """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax and Qwen expect earlier
-    `reasoning_content` back during tool-call turns (DeepSeek and Kimi reject a missing field with HTTP 400); OpenRouter
-    verifies `reasoning_details`. Generic compatible servers often reject unknown fields on assistant messages."""
+    """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax, Qwen and Xiaomi
+    MiMo expect earlier `reasoning_content` back during tool-call turns (DeepSeek, Kimi and MiMo reject a missing
+    field with HTTP 400); OpenRouter verifies `reasoning_details`. Generic compatible servers often reject unknown
+    fields on assistant messages."""
     interleaved = (any(host.endswith(h) for h in _INTERLEAVED_HOSTS)
                    or bool(_INTERLEAVED_RE.match(slug))
                    or any(isinstance(i, dict) and i.get("reasoning_details") for i in items))
     fill_empty = (any(host.endswith(h) for h in ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com",
-                                                 "bigmodel.cn", "z.ai"))
+                                                 "bigmodel.cn", "z.ai", "xiaomimimo.com"))
                   or bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)", slug)))
     if setting in (True, "on", "true", "always"):
         return True, fill_empty
@@ -696,6 +698,10 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith("glm-5.3"):
             return {"thinking": {"type": "enabled"}} if off else {"thinking": {"type": "enabled"},
                                                                   "reasoning_effort": eff}
+        return {"thinking": {"type": "disabled" if off else "enabled"}}
+    if host.endswith("xiaomimimo.com"):
+        # MiMo's parameter table has `thinking` (on by default) and no `reasoning_effort`; covers the
+        # token-plan-{cn,sgp,ams} hosts too, which share the pay-as-you-go Chat API shape.
         return {"thinking": {"type": "disabled" if off else "enabled"}}
     if host.endswith(("minimax.io", "minimax.cn", "minimaxi.com")) or slug.startswith(("minimax-m2", "minimax-m3")):
         if slug.startswith("minimax-m3.1"):
@@ -932,7 +938,10 @@ class Chat:
         if stream and not getattr(agent, "_no_stream_options", False):
             body["stream_options"] = {"include_usage": True}
         if cfg.get("max_output_tokens"):
-            key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
+            # reasoning models use max_completion_tokens; MiMo only documents that name for its output limit
+            key = ("max_completion_tokens"
+                   if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) or host.endswith("xiaomimimo.com")
+                   else "max_tokens")
             body[key] = int(cfg["max_output_tokens"])
         body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug))
         body.update(cfg.get("request_extra") or {})            # explicit user fields always win

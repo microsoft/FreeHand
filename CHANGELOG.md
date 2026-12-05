@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A Xiaomi MiMo service preset (`freehand login xiaomi-mimo`) with thinking switches, reasoning round-trips for
+  multi-turn tool use and MiMo's output-limit field; Token Plan accounts (separate keys, per-region clusters) can use
+  a Custom compatible service with the address shown on their Token Plan page (#95).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.

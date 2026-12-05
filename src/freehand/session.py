@@ -86,6 +86,8 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
+    "xiaomi-mimo": {"label": "Xiaomi MiMo", "provider": providers.CHAT, "api_key_env": "MIMO_API_KEY",
+                    "api_base": "https://api.xiaomimimo.com/v1", "model": "mimo-v2.6-pro"},
 }
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
