@@ -70,8 +70,8 @@ def test_without_connection_the_route_is_unchanged(client, monkeypatch):
     monkeypatch.setattr(ui, "models_now", lambda cfg: ["claude", "shared"] if cfg["api_base"] == A_BASE else
                         ["deepseek", "shared"])
     cfg = session.new_config(client.hub.cwd, interactive=True)
-    assert client.request("/api/models")[1] == {"models": ["claude", "shared"], "current": cfg["model"],
-                                                "models_scope": ui.models_scope(cfg)}
+    got = client.request("/api/models")[1]
+    assert got["models"] == ["claude", "shared"] and got == ui.models_reply(cfg)
     # asking for the active connection by id answers exactly the same
     assert client.request(f"/api/models?connection={a}")[1] == client.request("/api/models")[1]
 
