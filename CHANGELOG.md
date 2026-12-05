@@ -19,6 +19,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- Copilot model listing in the connection check and the model pickers times out after 5 seconds instead of 5 minutes,
+  so repeated checks no longer stack up waiting adapter processes. Its errors report an authentication failure,
+  a timeout or the HTTP status instead of suggesting that the service may not support model discovery (#44).
 
 ## [0.1.2] - 2026-12-04
 
