@@ -19,6 +19,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- Saving or removing a key in Settings clears the old check result of every connection that uses the same key variable,
+  and a ChatGPT sign-in or sign-out clears it for ChatGPT connections. "Load models" asks the service again instead of
+  repeating a failed check (#44).
 
 ## [0.1.2] - 2026-12-04
 
