@@ -32,7 +32,8 @@ const ICONS = {
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
   side: "M4 5h16v14H4zM9.5 5v14",
   file: "M7 3h7l4 4v14H7zM14 3v4h4",
-  folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
+  folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z",
+  "folder-plus": "M3 7V5h6l2 2h10v13H3zM12 10.5v4M10 12.5h4", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3M12 15h5",
   play: "M8 5.5v13l10.5-6.5z", panel: "M4 5h16v14H4zM14.5 5v14", code: "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
@@ -1214,17 +1215,18 @@ async function fileMenu(anchor, sid, path, extra = []) {
   try {
     const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
     if (view.session !== sid || !anchor.isConnected) return;
+    const ssh = info.ssh;                      // in SSH workspaces the local-app actions are not offered
     popMenu(anchor, [
       info.name,
       [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
         if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
         else previewFile(sid, path);
       }],
-      ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
-      ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
-      ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
-      ...(info.can_preview ? [["Open in Preview", () => fileAction(sid, path, "preview")]] : []),
-      [info.reveal_label, () => fileAction(sid, path, "reveal")],
+      ...(!ssh && info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
+      ...(!ssh && info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
+      ...(!ssh && info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
+      ...(!ssh && info.can_preview ? [["Open in Preview", () => fileAction(sid, path, "preview")]] : []),
+      ...(!ssh ? [[info.reveal_label, () => fileAction(sid, path, "reveal")]] : []),
       ...extra,
       "-",
       ["Download", () => {
@@ -2109,7 +2111,7 @@ function drawFilePreview() {
     void fileMenu(more, tab.sid, tab.path, extra);
   });
   more.setAttribute("aria-haspopup", "menu");
-  if (tab.info?.can_browse) {
+  if (tab.info?.can_browse) {                    // the server reports false for a remote file
     tools.append(previewIcon("external", "Open in browser", () => fileAction(tab.sid, tab.path, "browser")));
   }
   tools.append(refresh, more);
@@ -2131,7 +2133,7 @@ function drawFilePreview() {
       type.innerHTML = fileIcon(tab.path);
       empty.append(type, el("h3", "", "Preview unavailable"), el("p", "preview-error", tab.error));
       const actions = el("div", "preview-fallback-actions");
-      if (tab.info?.can_open || tab.info?.can_browse) {
+      if (tab.info?.can_open || tab.info?.can_browse) {   // the server reports false for a remote file
         const open = el("button", "btn", tab.info.can_browse ? "Open in browser" : "Open with default app");
         open.type = "button";
         open.addEventListener("click", () => fileAction(tab.sid, tab.path, tab.info.can_browse ? "browser" : "open"));
@@ -2145,7 +2147,8 @@ function drawFilePreview() {
       }
       empty.append(actions);
       panel.append(empty);
-    } else if (tab.data.kind === "html" && !tab.source) {
+    } else if (tab.data.kind === "html" && tab.data.preview_url && !tab.source) {
+      // in an SSH workspace the server sends no live preview URL: HTML is source only there
       const frame = el("iframe", "preview-html");
       frame.title = tab.data.name;
       frame.setAttribute("sandbox", "allow-scripts");
@@ -2180,7 +2183,8 @@ function drawFilePreview() {
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
   }
-  if (tab.data?.kind === "html" || (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name))) {
+  if ((tab.data?.kind === "html" && tab.data.preview_url)
+    || (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name))) {
     const mode = el("button", "preview-mode", tab.source ? "Rendered" : "Source");
     mode.type = "button";
     const language = tab.data.kind === "html" ? "HTML" : "Markdown";
@@ -2803,6 +2807,7 @@ function sessionRow(s, meta) {
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
+  if (s.ssh) row.querySelector(".meta").before(el("span", "pill ssh-mark", "SSH"));
   const open = () => { $("app").classList.remove("nav"); drawSideButtons(); guard(openSession)(s.id); };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
@@ -2852,6 +2857,7 @@ function projectHead(p, open) {
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name", p.name), tools);
+  if (p.ssh) head.querySelector(".name").after(el("span", "pill ssh-mark", "SSH"));
   // folded, a project still says that a conversation in it is working, or has finished since it was looked at:
   // its rows, which say so, are out of sight
   if (!open) {
@@ -5961,12 +5967,786 @@ const newConversation = () => {
   return openFolder(null);
 };
 const addProject = guard(async (folder) => {
-  const picked = folder || (desktop ? await desktop.pickFolder()
-    : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
-                    { action: "Add" }));
+  if (folder) {                                     // a link that passes a folder still adds it directly
+    await openFolder((await api("/api/projects", { path: folder })).path);
+    return;
+  }
+  await loadOverview();                             // the sheet's hosts and recent folders come from it
+  const picked = await addProjectSheet();           // the sheet already added it and returns its path
   if (!picked) return;
-  await openFolder((await api("/api/projects", { path: picked })).path);
+  await openFolder(picked);
 });
+
+// Paseo's text-match tiers, case-insensitive, no typo matching; null when nothing matches.
+const scorePathMatch = (query, text) => {
+  const boundary = (ch) => !ch || !/[a-z0-9]/.test(ch);
+  const q = query.replace(/\\/g, "/").toLowerCase(), t = text.replace(/\\/g, "/").toLowerCase();
+  if (!q) return null;
+  if (q === t) return { tier: 0, offset: 0 };
+  let best = null;
+  for (let pos = 0; pos <= t.length - q.length;) {
+    const found = t.indexOf(q, pos);
+    if (found < 0) break;
+    const before = found > 0 ? t[found - 1] : "";
+    const after = t[found + q.length] || "";
+    const starts = found === 0 || boundary(before), ends = boundary(after);
+    const tier = starts && ends ? 1 : found === 0 ? 2 : starts ? 3 : 4;
+    if (!best || tier < best.tier || (tier === best.tier && found < best.offset)) best = { tier, offset: found };
+    pos = found + 1;
+  }
+  for (const word of t.split(/\s+/)) {
+    let at = 0, ok = true;
+    for (const letter of q) {
+      at = word.indexOf(letter, at);
+      if (at < 0) { ok = false; break; }
+      at += 1;
+    }
+    if (ok) {
+      const cand = { tier: 5, offset: word.indexOf(q[0]) };
+      if (!best || cand.tier < best.tier || (cand.tier === best.tier && cand.offset < best.offset)) best = cand;
+    }
+  }
+  return best;
+};
+
+const isOpenablePath = (q) => q.startsWith("/") || q.startsWith("~") || q.startsWith("\\\\")
+  || /^[a-zA-Z]:[\\/]/.test(q);
+const pathBasename = (p) => (p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p);
+
+function addProjectSheet() {
+  return openDialog((box, done) => {
+    box.classList.add("add-project", "sheet");
+    const projects = (sessionGroups(view.overview) || []).filter((p) => !p.missing && p.path);
+    const sidebarHosts = [...new Set(projects.filter((p) => p.ssh).map((p) => p.path.split(":", 1)[0]))];
+    const current = view.cwd && projects.find((p) => p.path === view.cwd);
+    const addedHosts = [];                           // hosts added in this sheet
+    const hosts = () => [...new Set([...sidebarHosts, ...addedHosts])];
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const mod = isMac ? "⌘" : "Ctrl+";
+
+    // ---- state ----
+    let hostKey = current && current.ssh ? current.path.split(":", 1)[0] : "local";
+    let tab = "existing", busy = false, failure = "";
+    let seq = 0;
+    const homes = {};                                // one home per host, learned with a blank query
+    const drafts = { existing: "", name: "" };       // the drafts belong to the tab, not the host
+    let locationValue = "";                          // the new-folder location, per host (localStorage)
+    const remembered = (key) => localStorage.getItem(`freehand.addproject.location.${key}`);
+    const defaultLocation = (key) => {
+      const rememberedLocation = remembered(key);
+      if (rememberedLocation) return rememberedLocation;
+      const recent = recentFor(key);
+      if (recent.length) {
+        const parent = (p) => {
+          const bare = p.replace(/[\\/]+$/, "");
+          const cut = Math.max(bare.lastIndexOf("/"), bare.lastIndexOf("\\"));
+          return cut <= 0 ? "/" : bare.slice(0, cut);
+        };
+        return parent(recent[0]);
+      }
+      return "~";
+    };
+    const shortPath = (p, home) => {
+      const h = (home || "").replace(/\/$/, "") + "/";
+      if (!home || p === home) return p === home ? "~" : p;   // the home itself is ~, unknown home stays full
+      return p.startsWith(h) ? "~/" + p.slice(h.length) : p;
+    };
+    const hostHome = async (key) => {
+      try {
+        const answer = await api("/api/folders/search", key === "local" ? { query: "" } : { ssh: key, query: "" });
+        homes[key] = answer.home;
+        // rows and the location drawn before the home arrived show full paths: draw them again, shortened
+        if (key === hostKey) { buildRows(); drawLocation(); }
+      } catch { /* the home stays unknown: full paths show */ }
+    };
+    const recentFor = (key) => {
+      if (key === "local") return projects.filter((p) => !p.ssh).map((p) => p.path);
+      return projects.filter((p) => p.ssh && p.path.split(":", 1)[0] === key)
+        .map((p) => p.path.split(":").slice(1).join(":"));
+    };
+    const hostLabel = (key) => key === "local" ? "This computer" : key;
+
+    // ---- the frame ----
+    const head = el("div", "sheet-head");
+    const pill = el("button", "host-pill", "");
+    pill.type = "button";
+    const badge = () => el("span", "pill ssh-mark", "SSH");
+    const drawPill = () => {
+      pill.replaceChildren(icon(hostKey === "local" ? "monitor" : "folder"),
+                           el("span", "host-name", hostLabel(hostKey)),
+                           ...(hostKey === "local" ? [] : [badge()]),
+                           icon("down"));
+    };
+    drawPill();
+    head.append(el("h2", "", "Add project"), pill);
+
+    const seg = el("div", "seg");
+    const existingBtn = el("button", "on", "");
+    existingBtn.append(icon("folder"), el("span", "", "Existing"));
+    existingBtn.title = `${mod}1`;
+    const newBtn = el("button", "", "");
+    newBtn.append(icon("folder-plus"), el("span", "", "New folder"));
+    newBtn.title = `${mod}2`;
+    seg.append(existingBtn, newBtn);
+
+    // ---- the Existing tab ----
+    const existing = el("div", "sheet-tab");
+    const searchRow = el("div", "search-row");
+    const searchBox = el("div", "search-box");
+    const searchInput = el("input");
+    searchInput.type = "text";
+    searchInput.autocomplete = "off";
+    searchInput.spellcheck = false;
+    searchInput.placeholder = "Search folders or enter a path";
+    searchInput.setAttribute("aria-label", "Search folders");
+    searchBox.append(icon("search"), searchInput);
+    const browseBtn = el("button", "btn", "");
+    browseBtn.append(icon("folderOpen"), el("span", "", "Browse"));
+    browseBtn.title = "Open the system's folder window";
+    browseBtn.addEventListener("click", () => {
+      desktop.pickFolder().then(async (picked) => {
+        if (!picked) return;
+        try {
+          finish((await api("/api/projects", { path: picked })).path);
+        } catch (err) {
+          failure = err.message || "Unable to add project";
+          drawFooter();
+        }
+      });
+    });
+    searchRow.append(searchBox, browseBtn);
+    const drawBrowse = () => {                       // as in Paseo: Browse is the desktop app's window, local only
+      browseBtn.hidden = !(desktop && hostKey === "local");
+    };
+    drawBrowse();
+
+    const listBox = el("div", "result-list");
+    listBox.setAttribute("role", "listbox");
+    existing.append(searchRow, listBox);
+
+    // ---- the New folder tab ----
+    const newFolder = el("div", "sheet-tab");
+    newFolder.hidden = true;
+    const nameField = el("div", "field");
+    const nameInput = el("input");
+    nameInput.type = "text";
+    nameInput.autocomplete = "off";
+    nameInput.spellcheck = false;
+    nameInput.placeholder = "my-project";
+    nameInput.setAttribute("aria-label", "Name");
+    const nameError = el("div", "field-error");
+    nameError.hidden = true;
+    nameField.append(el("label", "", "Name"), nameInput, nameError);
+    const locationField = el("div", "field");
+    const locationBtn = el("button", "location-btn", "");
+    locationBtn.type = "button";
+    locationBtn.append(icon("folderOpen"), el("span", "location-value", ""));
+    locationField.append(el("label", "", "Location"), locationBtn);
+    newFolder.append(nameField, locationField);
+
+    const validateName = (name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return null;                     // a blank name shows no error, it just cannot be submitted
+      if (trimmed === "." || trimmed === "..") return "Enter a folder name";
+      if (/[\\/]/.test(trimmed)) return "Use a name without slashes";
+      if (/^[A-Za-z]:/.test(trimmed)) return "Use a name without a drive letter";
+      return null;
+    };
+    const destination = () => {
+      const name = nameInput.value.trim();
+      const error = validateName(name);
+      return (name && !error) ? `${locationValue.replace(/[\\/]+$/, "")}/${name}` : locationValue;
+    };
+    const drawLocation = () => {   // shown with ~ once the home is known; created from the full path
+      locationBtn.querySelector(".location-value").textContent = shortPath(destination(), homes[hostKey]);
+    };
+    const drawNameError = () => {
+      const error = validateName(nameInput.value);
+      nameError.textContent = error || "";
+      nameError.hidden = !error;
+    };
+    nameInput.addEventListener("input", () => {
+      drafts.name = nameInput.value;
+      drawNameError();
+      drawLocation();
+      drawFooter();                                 // the Create button enables as the name becomes valid
+    });
+
+    // ---- the footer ----
+    const foot = el("div", "sheet-foot");
+    const failureLine = el("div", "failure", "");
+    failureLine.hidden = true;
+    const hints = el("div", "hints", "");
+    const primary = el("button", "btn ink", "Open project");
+    primary.type = "button";
+    const drawFooter = () => {
+      failureLine.textContent = failure;
+      failureLine.hidden = !failure;
+      hints.replaceChildren();
+      const hint = (key, word) => {
+        const piece = el("span", "hint", "");
+        piece.append(el("kbd", "", key), el("span", "", word));
+        hints.append(piece);
+      };
+      const rowCount = tab === "existing" ? listBox.querySelectorAll("button.result-row").length : 0;
+      if (tab === "existing" && rowCount) hint("↑↓", "Move");
+      hint(`${mod} 1–2`, "Switch");
+      if (tab === "existing") {
+        primary.textContent = "Open project";
+        primary.disabled = busy || activeRow() === null;
+      } else {
+        primary.textContent = "Create project";
+        const name = nameInput.value.trim();
+        primary.disabled = busy || !name || validateName(name) !== null;
+      }
+    };
+
+    const foot2 = el("div", "sheet-foot");
+    foot.append(failureLine, hints, primary);
+    box.append(head, seg, existing, newFolder, foot);
+
+    // ---- the host pill popover ----
+    const pillPop = el("div", "pop host-pop");
+    pillPop.hidden = true;
+    const drawHostPop = (form = false) => {
+      pillPop.replaceChildren();
+      if (form) {
+        const label = el("div", "sub", "SSH host");
+        const input = el("input");
+        input.type = "text";
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.placeholder = "my-server or user@192.168.1.10";
+        input.setAttribute("aria-label", "SSH host");
+        const hint = el("div", "hint", "An alias from ~/.ssh/config, or user@host. It must accept your SSH key "
+          + "without a password prompt. Nothing is installed there.");
+        const errorLine = el("div", "failure", "");
+        errorLine.hidden = true;
+        const row = el("div", "row");
+        const cancel = el("button", "btn", "Cancel");
+        cancel.type = "button";
+        cancel.addEventListener("click", () => drawHostPop(false));
+        const connect = el("button", "btn ink", "Connect");
+        connect.type = "button";
+        connect.addEventListener("click", async () => {
+          const host = input.value.trim();
+          if (!host) return;
+          connect.disabled = true;
+          connect.textContent = "Connecting…";
+          try {
+            await api("/api/folders/search", { ssh: host, query: "", warm: true });
+            if (!addedHosts.includes(host)) addedHosts.push(host);
+            setHost(host);
+            closeHostPop();
+            searchInput.focus();
+          } catch (err) {
+            errorLine.textContent = err.message || "The request failed.";
+            errorLine.hidden = false;
+            connect.disabled = false;
+            connect.textContent = "Connect";
+          }
+        });
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); connect.click(); }
+        });
+        row.append(cancel, connect);
+        pillPop.append(label, input, hint, errorLine, row);
+        setTimeout(() => input.focus());
+      } else {
+        const choice = (key, iconName, withBadge) => {
+          const b = el("button", "host-choice", "");
+          b.append(icon(iconName), el("span", "host-name", hostLabel(key)), ...(withBadge ? [badge()] : []),
+                   ...(key === hostKey ? [icon("check")] : []));
+          b.addEventListener("click", () => { setHost(key); closeHostPop(); });
+          return b;
+        };
+        pillPop.append(choice("local", "monitor", false));
+        for (const host of hosts()) pillPop.append(choice(host, "folder", true));
+        pillPop.append(el("hr"));
+        const add = el("button", "host-choice", "");
+        add.append(icon("plus"), el("span", "host-name", "Add SSH host…"));
+        add.addEventListener("click", () => drawHostPop(true));
+        pillPop.append(add);
+      }
+    };
+    const openHostPop = () => {
+      drawHostPop(false);
+      pillPop.hidden = false;
+      const rect = pill.getBoundingClientRect();
+      pillPop.style.top = `${rect.bottom + 4}px`;
+      pillPop.style.left = `${Math.max(8, Math.min(rect.right - 260, window.innerWidth - 268))}px`;
+    };
+    const closeHostPop = () => { pillPop.hidden = true; };
+    pill.addEventListener("click", () => (pillPop.hidden ? openHostPop() : closeHostPop()));
+    box.append(pillPop);
+
+    // ---- the Existing tab's rows ----
+    let rows = [], active = -1, selectedId = null;
+    const answer = { host: null, query: null, items: [], more: false, error: null };
+    let debounceTimer = null;
+    // a query is pending from the keystroke until the answer for exactly that query, on this host, arrives
+    const isPending = () => {
+      const trimmed = searchInput.value.trim();
+      return Boolean(trimmed) && !(answer.host === hostKey && answer.query === trimmed);
+    };
+    const resultRow = (row) => {
+      const b = el("button", "result-row", "");
+      const body = el("span", "row-body", "");
+      body.append(el("span", "row-title", row.title), el("span", "row-sub", row.subtitle || ""));
+      const slot = el("span", "row-mark", "");
+      b.append(icon(row.kind === "up" ? "up" : "folder"), body, slot);
+      if (row.kind === "inside") {
+        const chev = el("span", "row-chev", "›");
+        chev.setAttribute("role", "button");
+        chev.title = "Show its folders";
+        chev.addEventListener("click", (event) => { event.stopPropagation(); enterFolder(row.id); });
+        b.append(chev);
+        b.addEventListener("dblclick", () => enterFolder(row.id));
+      }
+      b.addEventListener("click", (event) => {    // the single listener: the kind decides what a click does
+        event.stopPropagation();
+        if (row.kind === "up") {
+          selectedId = null;
+          searchInput.value = row.id;
+          focusFolderField();
+          listNow();
+          return;
+        }
+        selectedId = row.id;
+        active = rows.indexOf(row);
+        drawRows();
+      });
+      return b;
+    };
+    const drawRows = () => {
+      listBox.replaceChildren();
+      const nodes = rows.map(resultRow);
+      nodes.forEach((b, i) => {
+        b.classList.toggle("on", i === active);
+        const mark = b.querySelector(".row-mark");
+        mark.textContent = i === active ? "↵" : "";
+        if (i === active) b.querySelector(".row-body")?.after(mark);   // the ↵ sits before the ›
+      });
+      if (nodes.length) listBox.append(...nodes);
+      if (!rows.length) {
+        if (isPending()) listBox.append(spinnerNote());
+        else listBox.append(el("div", "list-note", answer.error || (searchInput.value.trim()
+          ? "No matching folders" : "No folders yet")));
+      } else if (isOpenablePath(searchInput.value.trim()) && answer.more) {
+        listBox.append(el("div", "list-note",
+          "Only the first 500 folders are shown. Type more of the name to narrow them."));
+      }
+      drawFooter();
+    };
+    const spinnerNote = () => {
+      const n = el("div", "list-note", "");
+      n.append(el("span", "spinner", ""), el("span", "", "Searching…"));
+      return n;
+    };
+    const activeRow = () => (active >= 0 && active < rows.length ? rows[active] : null);
+    // Paseo's recommendedPathMatchesQuery, with the compact fallback
+    const recommendedPathMatchesQuery = (path, query) => {
+      const q = query.trim().replace(/\\/g, "/").toLowerCase();
+      const candidate = path.replace(/\\/g, "/").toLowerCase();
+      if (["~", "~/"].includes(q)) return true;
+      if (scorePathMatch(q, candidate)) return true;
+      const compact = (s) => s.replace(/[^a-z0-9]/g, "");
+      return Boolean(scorePathMatch(compact(q), compact(candidate)));
+    };
+    // the in-sheet folder browser: Browse fills the field with a folder ending in "/", and the rows let the
+    // person move with the mouse: ".." goes up, a double-click or the row's "›" goes into a folder
+    const parentOfField = (text, home) => {
+      const bare = text.endsWith("/") ? text.slice(0, -1) : text;
+      if (bare === "~") return home ? parentOfAbs(home) : "~/";
+      if (bare.startsWith("~/")) {
+        const inner = bare.slice(2);
+        const cut = inner.lastIndexOf("/");
+        if (cut <= 0) return "~/";
+        return "~/" + inner.slice(0, cut) + "/";
+      }
+      const cut = bare.lastIndexOf("/");
+      if (cut <= 0) return "/";
+      return bare.slice(0, cut) + "/";
+    };
+    const parentOfAbs = (path) => {
+      const cut = path.lastIndexOf("/");
+      return cut <= 0 ? "/" : path.slice(0, cut) + "/";
+    };
+    const focusFolderField = () => {
+      searchInput.focus();
+      const end = searchInput.value.length;
+      searchInput.setSelectionRange(end, end);
+    };
+    const listNow = () => {                           // a navigation move lists at once, with no debounce wait
+      clearTimeout(debounceTimer);
+      search();
+    };
+    const enterFolder = (path) => {
+      selectedId = null;                           // every move clears the pick: the first row is active again
+      searchInput.value = `${shortPath(path, homes[hostKey])}/`;
+      focusFolderField();
+      listNow();
+    };
+    const buildRows = () => {
+      const query = searchInput.value;
+      const trimmed = query.trim();
+      const recent = recentFor(hostKey);
+      const home = homes[hostKey];
+      const seen = new Set();
+      const out = [];
+      // one path form for comparing: a leading ~ expanded with the home, no trailing / (except / itself)
+      const oneForm = (path) => {
+        let p = String(path || "");
+        if (home && (p === "~" || p.startsWith("~/"))) p = home.replace(/\/$/, "") + p.slice(1);
+        if (p.endsWith("/") && p !== "/") p = p.slice(0, -1);
+        return p;
+      };
+      const push = (id, title, subtitle, kind = "recent") => {
+        if (seen.has(oneForm(id))) return;
+        seen.add(oneForm(id));
+        out.push({ id, title, subtitle, kind });
+      };
+      const addSuggestion = (path) => {
+        push(path, pathBasename(path), shortPath(path, home));
+      };
+      const addInside = (path) => {
+        push(path, pathBasename(path), shortPath(path, home), "inside");
+      };
+      if (!trimmed) {
+        recent.forEach(addSuggestion);
+      } else if (isOpenablePath(trimmed)) {
+        const endsSlash = trimmed.endsWith("/") || trimmed === "~";
+        push(trimmed, shortPath(trimmed, home), "Open this path", "path");   // always first, even when recent
+        if (endsSlash) {
+          const atHomeRoot = trimmed === "~" || trimmed === "~/";
+          if (trimmed !== "/" && !(atHomeRoot && !home)) {
+            push(parentOfField(trimmed, home), "..", "Up one level", "up");
+          }
+        }
+        answer.items.forEach(addInside);
+        recent.filter((p) => recommendedPathMatchesQuery(p, trimmed)).forEach(addSuggestion);
+      } else {
+        recent.filter((p) => recommendedPathMatchesQuery(p, trimmed)).forEach(addSuggestion);
+        if (!answer.error) answer.items.forEach(addInside);
+      }
+      const isTypedPath = isOpenablePath(trimmed);
+      rows = isTypedPath ? out : out.slice(0, 30);
+      if (selectedId === null) active = rows.length ? 0 : -1;
+      else {
+        const at = rows.findIndex((r) => r.id === selectedId);
+        active = at;
+        if (at < 0) selectedId = null;
+      }
+      // while the answer for the typed text is pending and nothing was picked, no row is active,
+      // unless the first row is the typed path
+      if (isPending() && selectedId === null && rows[0] && rows[0].id !== trimmed) active = -1;
+      drawRows();
+    };
+    const search = async () => {
+      const query = searchInput.value.trim();
+      if (!query) return;                            // a blank query shows the recent folders only
+      const myHost = hostKey, my = ++seq;
+      buildRows();
+      const body = myHost === "local" ? { query } : { ssh: myHost, query };
+      try {
+        const got = await api("/api/folders/search", body);
+        if (my !== seq || myHost !== hostKey) return;   // a late answer for another host or query never shows
+        answer.host = myHost;
+        answer.query = query;
+        answer.items = got.paths;
+        answer.more = got.more;
+        answer.error = null;
+        homes[myHost] = got.home;
+        buildRows();
+      } catch (err) {
+        if (my !== seq || myHost !== hostKey) return;
+        answer.error = err.message || "The request failed.";
+        buildRows();
+      }
+    };
+    searchInput.addEventListener("input", () => {
+      drafts.existing = searchInput.value;
+      selectedId = null;                             // a new answer drops the old pick
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(search, 250);
+      buildRows();                                   // rebuild at once with what is known
+    });
+
+    // ---- switching hosts and tabs ----
+    const setHost = (key) => {
+      if (key === hostKey) return;
+      hostKey = key;
+      drawPill();
+      drawBrowse();
+      locationValue = defaultLocation(key);
+      drawLocation();
+      selectedId = null;
+      answer.host = null;
+      answer.query = null;
+      answer.items = [];
+      answer.more = false;
+      answer.error = null;
+      seq += 1;
+      buildRows();                                   // the drafts stay: the same query against the new host
+      hostHome(key);
+      if (searchInput.value.trim()) {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(search, 250);
+      }
+    };
+    const setTab = (next) => {
+      tab = next;
+      existingBtn.classList.toggle("on", tab === "existing");
+      newBtn.classList.toggle("on", tab === "new");
+      existing.hidden = tab !== "existing";
+      newFolder.hidden = tab !== "new";
+      if (tab === "existing") {
+        searchInput.value = drafts.existing;
+        searchInput.focus();
+        buildRows();
+      } else {
+        nameInput.value = drafts.name || "";
+        locationValue = locationValue || defaultLocation(hostKey);
+        drawLocation();
+        drawNameError();
+        nameInput.focus();
+      }
+      drawFooter();
+    };
+    existingBtn.addEventListener("click", () => setTab("existing"));
+    newBtn.addEventListener("click", () => setTab("new"));
+
+    // ---- the Location popover ----
+    const locPop = el("div", "pop location-pop");
+    locPop.hidden = true;
+    box.append(locPop);
+    let locQuery = "", locPending = false, locError = null, locSeq = 0;
+    const drawLocPop = () => {
+      locPop.replaceChildren();
+      const input = el("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = "Search folders or enter a path";
+      input.value = locQuery;
+      input.setAttribute("aria-label", "Search folders");
+      const list = el("div", "result-list", "");
+      const pick = (path) => {
+        locationValue = path;
+        drawLocation();
+        locPop.hidden = true;
+      };
+      const rebuild = (serverPaths, more = false) => {
+        const recent = recentFor(hostKey);
+        const trimmed = locQuery.trim();
+        const home = homes[hostKey];
+        const rows = [];
+        const seen = new Set();
+        const shownPath = (path) => shortPath(path, home);
+        const push = (path, description) => {
+          if (seen.has(shownPath(path))) return;      // dedupe on the path as it is shown
+          seen.add(shownPath(path));
+          rows.push({ path, description });
+        };
+        const suggestions = [locationValue,
+                             ...recent.map((p) => {
+                               const bare = p.replace(/[\\/]+$/, "");
+                               const cut = Math.max(bare.lastIndexOf("/"), bare.lastIndexOf("\\"));
+                               return cut <= 0 ? "/" : bare.slice(0, cut);
+                             }),
+                             "~/dev", "~/Developer", "~/src", "~/projects", "~/workspace", "~"];
+        if (isOpenablePath(trimmed)) push(trimmed, "Use this folder");
+        for (const s of suggestions) if (!trimmed || recommendedPathMatchesQuery(s, trimmed)) push(s, "");
+        for (const p of serverPaths) push(p, "");
+        list.replaceChildren();
+        // the Browse… row exists on its own (only in the desktop app on This computer), so the empty-list
+        // check counts the folder rows alone and never hides a single row
+        if (desktop && hostKey === "local") {
+          const browse = el("button", "host-choice", "");
+          browse.append(icon("folderOpen"), el("span", "host-name", "Browse…"));
+          browse.addEventListener("click", () => {
+            desktop.pickFolder().then((picked) => { if (picked) pick(picked); });
+          });
+          list.append(browse);
+        }
+        const folderRows = rows.slice(0, isOpenablePath(trimmed) ? rows.length : 30).map((r) => {
+          const b = el("button", "host-choice", "");
+          b.append(icon("folder"), el("span", "host-name", shownPath(r.path)),
+                   ...(r.description ? [el("span", "row-sub", r.description)] : []),
+                   ...(shownPath(r.path) === shownPath(locationValue) ? [icon("check")] : []));
+          if (r.path.startsWith("/") || r.path.startsWith("~")) {
+            const chev = el("span", "row-chev", "›");
+            chev.setAttribute("role", "button");
+            chev.title = "Show its folders";
+            chev.addEventListener("click", (event) => {
+              event.stopPropagation();
+              locQuery = `${r.path.replace(/\/$/, "")}/`;
+              input.value = locQuery;
+              input.dispatchEvent(new Event("input"));
+            });
+            b.append(chev);
+          }
+          b.addEventListener("click", () => pick(r.path));
+          return b;
+        });
+        if (folderRows.length) list.append(...folderRows);
+        else list.append(el("div", "list-note", locError || (trimmed ? "No matching folders" : "")));
+        if (isOpenablePath(trimmed) && more) {
+          list.append(el("div", "list-note",
+            "Only the first 500 folders are shown. Type more of the name to narrow them."));
+        }
+      };
+      let locTimer = null;
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          const first = list.querySelector("button.host-choice");
+          if (first) first.click();
+        }
+      });
+      input.addEventListener("input", () => {
+        locQuery = input.value;
+        clearTimeout(locTimer);
+        locTimer = setTimeout(async () => {
+          const my = ++locSeq, myHost = hostKey;
+          locPending = true;
+          locError = null;
+          try {
+            const body = myHost === "local" ? { query: locQuery } : { ssh: myHost, query: locQuery };
+            const got = await api("/api/folders/search", body);
+            if (my !== locSeq || myHost !== hostKey) return;
+            locPending = false;
+            homes[myHost] = got.home;
+            rebuild(got.paths, got.more);
+          } catch (err) {
+            if (my !== locSeq || myHost !== hostKey) return;
+            locPending = false;
+            locError = err.message;
+            list.replaceChildren(el("div", "list-note error", locError));
+          }
+        }, 250);
+      });
+      rebuild([]);
+      locPop.append(input, list);
+      setTimeout(() => input.focus());
+    };
+    locationBtn.addEventListener("click", () => {
+      if (!locPop.hidden) { locPop.hidden = true; return; }
+      locQuery = "";
+      drawLocPop();
+      locPop.hidden = false;
+      const rect = locationBtn.getBoundingClientRect();
+      locPop.style.top = `${rect.bottom + 4}px`;
+      locPop.style.left = `${rect.left}px`;
+      locPop.style.width = `${Math.max(300, rect.width)}px`;
+    });
+
+    // ---- the primary actions ----
+    const submit = async () => {
+      if (busy) return;
+      busy = true;
+      failure = "";
+      drawFooter();
+      try {
+        let path = null;
+        if (tab === "existing") {
+          const row = activeRow();
+          if (!row) return;
+          const host = hostKey === "local" ? "" : hostKey;
+          const added = await api("/api/projects", host ? { ssh: `${host}:${row.id}` } : { path: row.id });
+          path = added.path;
+        } else {
+          const name = nameInput.value.trim();
+          const host = hostKey === "local" ? "" : hostKey;
+          const created = await api("/api/folders/create", host
+            ? { ssh: host, parent: locationValue, name } : { parent: locationValue, name });
+          const added = await api("/api/projects", host ? { ssh: `${host}:${created.path}` } : { path: created.path });
+          path = added.path;
+          localStorage.setItem(`freehand.addproject.location.${hostKey}`, locationValue);
+        }
+        finish(path);
+      } catch (err) {
+        failure = /does not exist/.test(err.message || "") ? "Folder not found"
+          : (err.message || "Unable to add project");
+        drawFooter();
+      } finally {
+        busy = false;
+        drawFooter();
+      }
+    };
+    primary.addEventListener("click", submit);
+
+    // ---- keys ----
+    box.onkeydown = (event) => {
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key === "1") { event.preventDefault(); setTab("existing"); return; }
+        if (event.key === "2") { event.preventDefault(); setTab("new"); return; }
+        return;
+      }
+      if (event.key === "Escape") {
+        if (!pillPop.hidden) { event.preventDefault(); closeHostPop(); return; }
+        if (!locPop.hidden) { event.preventDefault(); locPop.hidden = true; return; }
+        return;                                      // the dialog's own Escape closes the sheet
+      }
+      const onButton = ["BUTTON", "A", "SUMMARY"].includes(event.target.tagName)
+        || event.target.closest?.("button");
+      if (onButton) return;                          // buttons keep their own Enter
+      if (event.key === "Enter") {
+        if (event.target === pillPop.querySelector("input")) return;
+        if (event.target === locPop.querySelector("input")) return;
+        event.preventDefault();
+        const row = activeRow();
+        if (row && row.kind === "up" && tab === "existing") {
+          selectedId = null;
+          searchInput.value = row.id;               // Enter on ".." goes up, as a click does
+          focusFolderField();
+          listNow();
+          return;
+        }
+        if (!primary.disabled) submit();
+        return;
+      }
+      if (event.key === "ArrowRight" && tab === "existing" && event.target === searchInput
+          && event.target.selectionStart === event.target.value.length) {
+        const row = activeRow();
+        if (row && row.kind === "inside") { event.preventDefault(); enterFolder(row.id); }
+        return;
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && tab === "existing"
+          && event.target === searchInput) {
+        event.preventDefault();
+        const list = [...listBox.querySelectorAll("button.result-row")];
+        if (!list.length) return;
+        active = Math.max(0, Math.min(list.length - 1, active + (event.key === "ArrowDown" ? 1 : -1)));
+        selectedId = rows[active].id;
+        drawRows();
+        list[active].scrollIntoView({ block: "nearest" });
+      }
+    };
+
+    // ---- close ----
+    const away = (event) => {
+      if (!pillPop.hidden && !pillPop.contains(event.target) && !pill.contains(event.target)) closeHostPop();
+      if (!locPop.hidden && !locPop.contains(event.target) && !locationBtn.contains(event.target)) locPop.hidden = true;
+    };
+    document.addEventListener("pointerdown", away, true);
+    const cleanup = () => document.removeEventListener("pointerdown", away, true);
+    dialog.addEventListener("close", cleanup, { once: true });
+    const finish = (value) => { cleanup(); done(value); };
+
+    // ---- open ----
+    setTab("existing");
+    locationValue = defaultLocation(hostKey);
+    drawLocation();
+    drawFooter();
+    hostHome(hostKey);
+    if (searchInput.value.trim()) {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(search, 250);
+    }
+  }, "add-project sheet");
+}
+
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });
   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);

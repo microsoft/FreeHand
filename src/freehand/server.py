@@ -37,7 +37,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, providers, remote
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -66,6 +66,7 @@ PING_S = 15.0                  # a comment line this often keeps an idle event s
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = 4_000_000          # what the terminal interface accepts for one image
 FILES_MAX = 20000              # files looked through for an @ mention
+FOLDERS_CAP = 5000              # folder names the Add a project listing returns (tests lower it)
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
@@ -97,14 +98,36 @@ DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
 
-def linked_file(c: Controller, raw: str) -> Path:
+def linked_file(c: Controller, raw: str) -> Any:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
     Resolve symlinks before checking the same roots used for reply images. A link in a reply is not permission
-    to read or open unrelated files elsewhere on the machine.
+    to read or open unrelated files elsewhere on the machine. In a remote session the same check runs on the
+    remote (the allowed roots are the remote workdir, the remote session directory and the remote /tmp), and a
+    RemoteFile comes back.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
+    info = c.agent.cfg.get("remote")
+    if isinstance(info, dict) and info.get("host"):
+        # the page sends back the canonical HOST:/abs paths this server gave it: accept this host's, refuse
+        # others; file:// URLs and relative names with a colon pass through and are resolved as paths
+        loc = remote.parse(str(c.agent.cfg.get("workdir") or c.cwd))
+        kind, raw = remote.unhost(raw, info["host"])
+        if kind == "foreign":
+            raise ApiError(403, "That path is outside this working folder.")
+        raw = urllib.parse.unquote(raw).removeprefix("file://")
+        if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
+            raise ApiError(400, "That is not a local file path.")
+        workdir = loc.path
+        roots = [workdir, f"{info.get('home')}/.cache/freehand/sessions/{c.dir.name}", "/tmp"]
+        try:
+            status, path = remote.resolve_roots(loc.host, workdir, raw, roots)
+        except remote.RemoteError:
+            raise ApiError(404, "This file could not be found or read.") from None
+        if status != "ok":
+            raise ApiError(404, "This file is outside the session's working, session and temporary directories.")
+        return remote.RemoteFile(loc.host, path)
     if raw.lower().startswith("file:"):
         try:
             url = urllib.parse.urlsplit(raw)
@@ -135,7 +158,12 @@ def linked_file(c: Controller, raw: str) -> Path:
         raise ApiError(404, "This file could not be found or read.") from None
 
 
-def linked_file_info(path: Path) -> dict[str, Any]:
+def linked_file_info(path: Any) -> dict[str, Any]:
+    if isinstance(path, remote.RemoteFile):
+        # none of the local-app actions work in an SSH workspace; the page reads these flags, never the path shape
+        return {"path": str(path), "name": path.name, "can_open": False, "can_browse": False, "can_edit": False,
+                "can_preview": False, "ssh": True,
+                "reveal_label": "Show in Finder" if sys.platform == "darwin" else "Show in folder"}
     # The executable bit is not meaningful on Windows; the extension allowlist still applies there.
     can_open = path.suffix.lower() in OPEN_FILES and (os.name == "nt" or not os.access(path, os.X_OK))
     return {"path": str(path), "name": path.name, "can_open": can_open,
@@ -145,30 +173,31 @@ def linked_file_info(path: Path) -> dict[str, Any]:
             "reveal_label": "Show in Finder" if sys.platform == "darwin" else "Show in folder"}
 
 
-def file_preview(path: Path) -> dict[str, Any]:
-    """Only data; executable documents are served separately by HTMLPreviews."""
+def file_preview(path: Any) -> dict[str, Any]:
+    """Only data; executable documents are served separately by HTMLPreviews. A RemoteFile is read over ssh with
+    the same limits and the same image/text decision from the bytes."""
     info = linked_file_info(path)
     image = path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}
     if path.suffix.lower() in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".zip"}:
         raise ApiError(415, "This document type has no inline preview. "
                        "Download it or open it with an app instead.", file=info)
     if path.suffix.lower() == ".pdf":
-        if path.stat().st_size > 30_000_000:
+        size = _file_size(path)
+        if size > 30_000_000:
             raise ApiError(413, "PDF preview is limited to 30 MB. Use Download or Open in app.", file=info)
-        with path.open("rb") as stream:
-            if not stream.read(5).startswith(b"%PDF-"):
-                raise ApiError(415, "This file does not look like a PDF.", file=info)
-        return {**info, "kind": "pdf", "size": path.stat().st_size}
+        head = _read_head(path, 5)
+        if not head.startswith(b"%PDF-"):
+            raise ApiError(415, "This file does not look like a PDF.", file=info)
+        return {**info, "kind": "pdf", "size": size}
     limit = IMAGE_MAX if image else TEXT_PREVIEW_MAX
     try:
-        size = path.stat().st_size
+        size = _file_size(path)
         if size > limit:
             raise ApiError(413, f"This file is too large to preview (limit {limit // 1_000_000} MB). "
                            "Download it or open it with an app instead.", file=info)
         if image:
             return {**info, "kind": "image", "size": size}
-        with path.open("rb") as f:
-            data = f.read(limit + 1)
+        data = _read_bytes(path, limit + 1)
         if len(data) > limit:
             raise ApiError(413, "This file grew beyond the preview limit. Download it instead.", file=info)
         text = data.decode("utf-8-sig")
@@ -193,7 +222,40 @@ def file_preview(path: Path) -> dict[str, Any]:
     return {**info, "kind": "html" if info["can_browse"] else "text", "size": len(data), "text": text}
 
 
-def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor: str = "code") -> None:
+def _file_size(path: Any) -> int:
+    if isinstance(path, remote.RemoteFile):
+        try:
+            return remote.file_size(path.host, path.path)
+        except remote.RemoteError:
+            raise ApiError(404, "This file could not be found or read.") from None
+    return path.stat().st_size
+
+
+def _read_head(path: Any, n: int) -> bytes:
+    if isinstance(path, remote.RemoteFile):
+        try:
+            return remote.read_path(path.host, path.path, n)
+        except remote.RemoteError:
+            raise ApiError(404, "This file could not be found or read.") from None
+    with path.open("rb") as stream:
+        return stream.read(n)
+
+
+def _read_bytes(path: Any, n: int) -> bytes:
+    if isinstance(path, remote.RemoteFile):
+        try:
+            return remote.read_path(path.host, path.path, n)
+        except remote.RemoteError as exc:
+            if "too large" in str(exc):
+                raise ApiError(413, "This file is too large to preview. Download it instead.") from None
+            raise ApiError(404, "This file could not be found or read.") from None
+    with path.open("rb") as f:
+        return f.read(n)
+
+
+def linked_file_action(path: Any, action: str, *, browser_url: str = "", editor: str = "code") -> None:
+    if isinstance(path, remote.RemoteFile):
+        raise ApiError(409, "Not available in SSH workspaces.")
     info = linked_file_info(path)
     if action not in ("open", "reveal", "preview", "browser", "editor"):
         raise ApiError(400, "Unknown file action.")
@@ -229,7 +291,263 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
 
 
+SEARCH_RESULTS = 30
+BROWSE_RESULTS = 500         # folders a typed-path listing returns (the ranked search keeps SEARCH_RESULTS)
+INDEX_CAP = 20000
+INDEX_DEPTH = 8
+INDEX_SECONDS = 5.0            # here: the walk stops after this
+INDEX_TTL = 60.0               # the folder index is cached this long per host
+_index_cache: dict[str, tuple[float, list[str]]] = {}          # host key -> (built at, paths relative to home)
+_index_locks: dict[str, threading.Lock] = {}                   # one lock per host: a slow host blocks only itself
+
+
+def _word_boundary(ch: str) -> bool:
+    return not ch or not ch.isalnum()
+
+
+def score_match(query: str, text: str) -> tuple[int, int] | None:
+    """Paseo's text-match tiers, case-insensitive, no typo matching: exact, whole word, prefix, word start,
+    substring, subsequence. (tier, offset); lower is better."""
+    q, text = query.lower(), text.lower()
+    if not q:
+        return None
+    if q == text:
+        return (0, 0)
+    best = None
+    pos = 0
+    while pos <= len(text) - len(q):
+        found = text.find(q, pos)
+        if found < 0:
+            break
+        before = text[found - 1] if found > 0 else ""
+        after = text[found + len(q)] if found + len(q) < len(text) else ""
+        starts = found == 0 or _word_boundary(before)
+        ends = after == "" or _word_boundary(after)
+        tier = 1 if (starts and ends) else 2 if found == 0 else 3 if starts else 4
+        if best is None or tier < best[0] or (tier == best[0] and found < best[1]):
+            best = (tier, found)
+        pos = found + 1
+    for word in text.split():                        # the letters in order within one word
+        at = 0
+        for letter in q:
+            at = word.find(letter, at)
+            if at < 0:
+                break
+            at += 1
+        else:
+            cand = (5, word.find(q[0]))
+            if best is None or cand < best:
+                best = cand
+    return best
+
+
+def _path_depth(rel: str) -> int:
+    return rel.count("/") + 1
+
+
+def _parent_of(raw: str) -> str:
+    """The folder the typed path's last segment filters: everything before the last /, or ~ for a bare name."""
+    q = raw.strip()
+    if q in ("", "~", "~/"):
+        return "~"
+    if q == "/":
+        return "/"
+    cut = q.rfind("/")
+    if cut < 0:
+        return "~"
+    if cut == 0:
+        return "/"
+    return q[:cut]
+
+
+def _last_segment(raw: str) -> str:
+    q = raw.strip()
+    if q in ("", "~", "~/", "/"):
+        return ""
+    cut = q.rfind("/")
+    return q[cut + 1:] if cut >= 0 else q
+
+
+def _short(path: str, home: str) -> str:
+    home = home.rstrip("/") + "/"
+    return "~/" + path[len(home):] if path.startswith(home) else path
+
+
+def _typed_path_search(query: str, ssh: str, home: str) -> tuple[list[str], bool]:
+    """Folders inside the typed parent whose names start with the last segment, hidden ones only when the
+    segment starts with a dot. At most BROWSE_RESULTS, sorted by name; the flag says more were cut."""
+    parent, seg = _parent_of(query), _last_segment(query)
+    if ssh:
+        names, shown = remote.list_folders(ssh, parent)
+    else:
+        path = Path(parent).expanduser()
+        if not path.is_dir():
+            raise ApiError(400, f"{path} does not exist.")
+        try:
+            names = sorted((entry.name for entry in path.iterdir() if entry.is_dir()), key=str.casefold)
+        except PermissionError:
+            raise ApiError(400, f"{path} cannot be read.") from None
+        shown = str(path.resolve())
+    low = seg.lower()
+    keep = [n for n in names if n.lower().startswith(low) and (n.startswith(".") == seg.startswith("."))]
+    kept = sorted(keep, key=str.casefold)
+    return ([f"{shown.rstrip('/')}/{n}" for n in kept[:BROWSE_RESULTS]], len(kept) > BROWSE_RESULTS)
+
+
+def _index_key(ssh: str) -> str:
+    return f"ssh:{ssh}" if ssh else "local"
+
+
+def _build_index_here(home: Path) -> list[str]:
+    """Breadth-first walk of the home folder: names only, symlinks not followed, hidden and Paseo's skip
+    names pruned, ~/Library skipped on macOS, unreadable folders skipped silently, depth <= 8, at most
+    INDEX_CAP folders, at most INDEX_SECONDS."""
+    found: list[str] = []
+    frontier = [home]
+    deadline = time.time() + INDEX_SECONDS
+    while frontier and len(found) < INDEX_CAP and time.time() < deadline:
+        next_frontier: list[Path] = []
+        for base in frontier:
+            try:
+                with os.scandir(base) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            for entry in entries:
+                if len(found) >= INDEX_CAP or time.time() >= deadline:
+                    break
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                name = entry.name
+                if name.startswith(".") or name in remote.FOLDER_SKIP:
+                    continue
+                if sys.platform == "darwin" and str(entry.path) == str(home / "Library"):
+                    continue
+                found.append(str(entry.path))
+                next_frontier.append(entry.path)
+        frontier = next_frontier
+    return found
+
+
+def _index_ssh(ssh: str, home: str) -> list[str]:
+    """The remote index: one call, breadth-first by depth, capped. Paths come back relative to the remote
+    home, the form the ranking matches against."""
+    home = home.rstrip("/") + "/"
+    return [f"{home.rstrip('/')}/{p}" for p in remote.folder_index(ssh)]
+
+
+def _ssh_home(ssh: str) -> str:
+    """The remote home: the probe's cached result when there is one, else one probe."""
+    cached = remote.known_host(ssh)
+    return cached["home"] if cached.get("home") else remote.probe(ssh, "~")["home"]
+
+
+def _index_for(ssh: str, warm: bool = False) -> list[str]:
+    """The host's folder index, built once and cached for INDEX_TTL; concurrent callers for the same host wait
+    for the same build, while another host builds under its own lock. warm builds it and returns nothing."""
+    key = _index_key(ssh)
+    with _index_locks.setdefault(key, threading.Lock()):
+        cached = _index_cache.get(key)
+        if cached and time.time() - cached[0] < INDEX_TTL:
+            return [] if warm else cached[1]
+        paths = _index_ssh(ssh, _ssh_home(ssh)) if ssh else _build_index_here(Path.home())
+        _index_cache[key] = (time.time(), paths)
+        return [] if warm else paths
+
+
+def _rank(index: list[str], query: str, home: str) -> list[str]:
+    """The index entries best matching *query*: matched against the name, or the home-relative path when the
+    query has a /; sorted by tier, depth, offset, path length, name. The answers are absolute paths (the
+    page adds them as projects), ranking happens on the relative form."""
+    q = query.strip()
+    slashed = "/" in q
+    scored: list[tuple[tuple[int, int, int, int, str], str]] = []
+    for path in index:
+        rel = _short(path, home) if path.startswith(home.rstrip("/") + "/") else path
+        hay = rel if slashed else rel.rsplit("/", 1)[-1]
+        score = score_match(q, hay)
+        if score is None:
+            continue
+        scored.append(((score[0], _path_depth(rel), score[1], len(rel), rel.lower()), path))
+    scored.sort(key=lambda pair: pair[0])
+    return [path for _, path in scored[:SEARCH_RESULTS]]
+
+
+def folders_search(data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/folders/search: the folders behind the Existing tab's query. A typed path lists its parent
+    with the last segment as a prefix filter; a name query searches the host's folder index (built once per
+    host, cached for a minute). warm builds the index and returns no paths."""
+    ssh = data.get("ssh")
+    host = ""
+    if isinstance(ssh, str) and ssh.strip():
+        host = ssh.strip()
+        try:
+            remote.parse(f"{host}:~")
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from None
+        try:
+            home = _ssh_home(host)
+        except remote.RemoteError as exc:
+            raise ApiError(400, str(exc)) from None
+    else:
+        home = str(Path.home())
+    query = str(data.get("query") or "").strip()
+    warm = data.get("warm") is True
+    try:
+        if not query:
+            if warm:
+                _index_for(host, warm=True)
+            return {"paths": [], "home": home, "more": False}
+        if query.startswith("/") or query.startswith("~"):
+            paths, cut = _typed_path_search(query, host, home)
+            return {"paths": paths, "home": home, "more": cut}
+        index = _index_for(host, warm=warm)
+        if warm:
+            return {"paths": [], "home": home, "more": False}
+        ranked = _rank(index, query, home)
+        return {"paths": ranked, "home": home, "more": len(ranked) >= SEARCH_RESULTS}
+    except remote.RemoteError as exc:
+        raise ApiError(400, str(exc)) from None
+
+
+def folders_create(data: dict[str, Any]) -> dict[str, Any]:
+    """POST /api/folders/create: make the folder, then the caller adds it as a project. The name follows the
+    page's validation; the parent uses the ~ rules. Returns the absolute path."""
+    ssh = data.get("ssh")
+    host = ""
+    if isinstance(ssh, str) and ssh.strip():
+        host = ssh.strip()
+        try:
+            remote.parse(f"{host}:~")
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from None
+    parent = str(data.get("parent") or "~")
+    name = str(data.get("name") or "").strip()
+    if not name or name in (".", ".."):
+        raise ApiError(400, "Enter a folder name")
+    if "/" in name or "\\" in name:
+        raise ApiError(400, "Use a name without slashes")
+    if len(name) >= 2 and name[1] == ":":
+        raise ApiError(400, "Use a name without a drive letter")
+    if host:
+        try:
+            return {"path": remote.create_folder(host, parent, name)}
+        except remote.RemoteError as exc:
+            raise ApiError(400, str(exc)) from None
+    base = Path(parent).expanduser()
+    if not base.is_dir():
+        raise ApiError(400, f"{parent} does not exist.")
+    target = base / name
+    if target.exists():
+        raise ApiError(400, f"{target} already exists.")
+    try:
+        target.mkdir()
+    except OSError as exc:
+        raise ApiError(400, f"{target} cannot be created: {exc}.") from None
+    return {"path": str(target.resolve())}
+
 class Hub:
+
     """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
 
     def __init__(self, cwd: Path) -> None:
@@ -243,6 +561,7 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
+        self._files_cache: dict[str, tuple[float, list[str]]] = {}   # remote @ completion, per location
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
     def busy(self) -> bool:
@@ -259,6 +578,13 @@ class Hub:
         return time.time() - self.active
 
     def folder(self, raw: Any) -> Path:
+        if raw and remote.is_remote(str(raw)):
+            text = str(raw)
+            listed = {p["path"] for p in self.projects(self.cwd, limit=10**6)}
+            known = {str(s.get("cwd") or "") for s in session.all_sessions()}
+            if text not in listed and text not in known:
+                raise ApiError(400, f"{text} is not a project of the sidebar or the folder of a session.")
+            return Path(text)                    # a canonical remote location: never a local is_dir()
         path = Path(str(raw)).expanduser() if raw else self.cwd
         if not path.exists():
             raise ApiError(400, f"{path} does not exist.")
@@ -316,25 +642,37 @@ class Hub:
         for listed in rows.values():
             listed.sort(key=lambda r: not r["pinned"])         # stable: pinned first, each part newest first
         fresh = [p for p in dict.fromkeys(([str(cwd)] if cwd else []) + list(reversed(saved.get("added") or [])))
-                 if p not in rows and Path(p).is_dir()]
+                 if p not in rows and (remote.is_remote(p) or Path(p).is_dir())]
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
         every = set(every)
         shown = [p for p in list(rows) + fresh if p not in hidden]
         # two folders of one name (~/a/proj, ~/b/proj) read as two "proj": the one above tells them apart
-        names = [Path(p).name or p for p in shown]
+        def name_for(p: str) -> str:
+            if remote.is_remote(p):
+                return f"{remote.parse(p).host}:{Path(p).name}"
+            return Path(p).name or p
+        names = [name_for(p) for p in shown]
         twice = {n for n in names if names.count(n) > 1}
         return [{"path": p, "name": f"{Path(p).parent.name}/{n}" if n in twice and Path(p).parent.name else n,
-                 "missing": not Path(p).is_dir(),
+                 "missing": not remote.is_remote(p) and not Path(p).is_dir(),
                  "sessions": rows.get(p, []) if p in every else rows.get(p, [])[:MAX_LISTED],
-                 "count": len(rows.get(p, [])), "archived": archived.get(p, 0)}
+                 "count": len(rows.get(p, [])), "archived": archived.get(p, 0),
+                 **({"ssh": True} if remote.is_remote(p) else {})}
                 for p, n in list(zip(shown, names))[:max(limit, 1)]]
 
     def row(self, s: dict[str, Any]) -> dict[str, Any]:
         """A session as the sidebar lists it."""
         c = self.controllers.get(s["id"])
         folder = session.project_path(s)
+        if folder and remote.is_remote(folder):
+            project = f"{remote.parse(folder).host}:{Path(folder).name}"   # devbox:proj: the host is the tell
+            is_remote_project = True
+        else:
+            project = Path(folder).name if folder else "No project"
+            is_remote_project = False
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
-                "project": Path(folder).name if folder else "No project",
+                "project": project,
+                **({"ssh": True} if is_remote_project else {}),
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
@@ -388,8 +726,13 @@ class Hub:
         return hits
 
     def list_project(self, raw: Any, listed: bool) -> str:
-        """Put a folder on the sidebar's list of projects, or take it off. Its sessions are not touched."""
-        path = str(self.folder(raw)) if listed else str(raw or "")
+        """Put a folder on the sidebar's list of projects, or take it off. Its sessions are not touched.
+        Adding a canonical remote location (from POST /api/projects with ssh) does not go through folder()'s
+        acceptance check: it was probed just before."""
+        if listed and raw and remote.is_remote(str(raw)):
+            path = str(raw)
+        else:
+            path = str(self.folder(raw)) if listed else str(raw or "")
         if not path:
             raise ApiError(400, "Which folder?")
         saved = session.load_settings().get("web_projects") or {}
@@ -638,6 +981,7 @@ class Hub:
         c.suggestions.cancel()
         with self.lock:
             self.controllers.pop(sid, None)
+        session.schedule_remote_cleanup(c.dir)          # a remote session's mirror goes with it, as trash()'s does
         trash = auth.home() / "trash"
         trash.mkdir(parents=True, exist_ok=True)
         target = trash / sid
@@ -648,7 +992,10 @@ class Hub:
         shutil.move(str(c.dir), str(target))
 
     def files(self, cwd: Path, q: str) -> list[str]:
-        """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""
+        """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one.
+        A remote folder is listed over ssh (git ls-files, else find), cached for a few seconds per location."""
+        if remote.is_remote(cwd):
+            return self._remote_files(cwd, q)
         try:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -663,6 +1010,25 @@ class Hub:
                 names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
                 if len(names) > FILES_MAX:
                     break
+        q = q.lower()
+        hits = [n for n in names[:FILES_MAX] if q in n.lower()]
+        hits.sort(key=lambda n: (q not in os.path.basename(n).lower(), not os.path.basename(n).lower().startswith(q),
+                                 len(n)))
+        return hits[:30]
+
+    def _remote_files(self, cwd: Path, q: str) -> list[str]:
+        loc = remote.parse(str(cwd))
+        key = str(cwd)
+        now = time.time()
+        cached = self._files_cache.get(key)
+        if cached and now - cached[0] < 5:            # the page asks per keystroke: one ssh call per few seconds
+            names = cached[1]
+        else:
+            try:
+                names = remote.list_files(loc.host, loc.path)[:FILES_MAX]
+            except remote.RemoteError:
+                names = []
+            self._files_cache[key] = (now, names)
         q = q.lower()
         hits = [n for n in names[:FILES_MAX] if q in n.lower()]
         hits.sort(key=lambda n: (q not in os.path.basename(n).lower(), not os.path.basename(n).lower().startswith(q),
@@ -698,13 +1064,26 @@ class Hub:
     def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
-        (code "needs_trust")."""
+        (code "needs_trust"). A remote location is probed again here, so the session's values are fresh."""
         if self.workbench.config_problem():
             raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
-        if cwd is not None and session.trust(cwd) is None:
+        if cwd is not None and remote.is_remote(cwd):
+            if worktree:
+                raise ApiError(409, "New worktrees are not available in SSH workspaces yet.")
+            if session.trust(cwd) is None:
+                raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
+                               project=session.project_key(cwd))
+            loc = remote.parse(str(cwd))
+            try:
+                probe = remote.probe(loc.host, loc.path)
+            except remote.RemoteError as exc:
+                raise ApiError(400, str(exc)) from None
+            cwd = Path(remote.canonical(loc.host, probe["path"]))
+            d = session.create(cwd, interactive=True, web=True, remote=probe)
+        elif cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
-        if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
+        elif worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             from freehand import gitflow
@@ -852,10 +1231,18 @@ class Handler(BaseHTTPRequestHandler):
             info = file_preview(file)
             if info["kind"] != "pdf":
                 raise ApiError(415, "Not a PDF.")
-            with file.open("rb") as stream:
-                body = stream.read(30_000_001)
-            if len(body) > 30_000_000:
-                raise ApiError(413, "PDF is too large.")
+            if isinstance(file, remote.RemoteFile):
+                try:
+                    body = remote.read_path(file.host, file.path, 30_000_001)
+                except remote.RemoteError:
+                    raise ApiError(404, "This file could not be found or read.") from None
+                if len(body) > 30_000_000:
+                    raise ApiError(413, "PDF is too large.")
+            else:
+                with file.open("rb") as stream:
+                    body = stream.read(30_000_001)
+                if len(body) > 30_000_000:
+                    raise ApiError(413, "PDF is too large.")
             self.reply(200, body, "application/pdf", {"Content-Disposition": "inline",
                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
@@ -936,17 +1323,27 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(linked_file_info(path))
             elif parts[3] == "file-preview":
                 info = file_preview(path)
-                if info["kind"] == "html":
+                # HTML is shown as source, never rendered live; remote HTML cannot be live-previewed at all
+                if info["kind"] == "html" and not isinstance(path, remote.RemoteFile):
                     info["preview_url"] = hub.html_previews.url(path)
                 self.json(info)
             else:
                 try:
-                    with path.open("rb") as f:
-                        if path.stat().st_size > DOWNLOAD_MAX:
-                            raise ApiError(413, "This file is too large to download here. Use Show in folder instead.")
-                        body = f.read(DOWNLOAD_MAX + 1)
+                    if isinstance(path, remote.RemoteFile):
+                        if remote.file_size(path.host, path.path) > DOWNLOAD_MAX:
+                            # no "Use Show in folder instead.": that action is refused in SSH workspaces
+                            raise ApiError(413, "This file is too large to download here.")
+                        body = remote.read_path(path.host, path.path, DOWNLOAD_MAX + 1)
+                    else:
+                        with path.open("rb") as f:
+                            if path.stat().st_size > DOWNLOAD_MAX:
+                                raise ApiError(413, "This file is too large to download here. "
+                                                       "Use Show in folder instead.")
+                            body = f.read(DOWNLOAD_MAX + 1)
                     if len(body) > DOWNLOAD_MAX:
                         raise ApiError(413, "This file is too large to download here. Use Show in folder instead.")
+                except remote.RemoteError:
+                    raise ApiError(404, "This file could not be found or read.") from None
                 except OSError:
                     raise ApiError(404, "This file could not be found or read.") from None
                 # Never serve model-written HTML/SVG as our page's origin, even when opened outside the UI.
@@ -1087,7 +1484,22 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+        if parts == ["api", "folders", "search"]:
+            return folders_search(data)
+        if parts == ["api", "folders", "create"]:
+            return folders_create(data)
         if parts == ["api", "projects"]:
+            ssh = data.get("ssh")
+            if isinstance(ssh, str) and ssh.strip():
+                try:
+                    loc = remote.parse(ssh.strip())
+                    probe = remote.probe(loc.host, loc.path)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
+                except remote.RemoteError as exc:
+                    raise ApiError(400, str(exc)) from None
+                path = remote.canonical(loc.host, probe["path"])
+                return {"path": hub.list_project(path, not data.get("remove"))}
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
@@ -1142,6 +1554,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "file-action":
                 path = linked_file(c, data.get("path", ""))
                 action = str(data.get("action", ""))
+                if isinstance(path, remote.RemoteFile):    # open/reveal/preview/browser/editor all launch local apps
+                    raise ApiError(409, "Not available in SSH workspaces.")
                 url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}

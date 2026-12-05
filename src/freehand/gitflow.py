@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from freehand.runtime import auth
+from freehand.runtime import remote as _remote
 from freehand.workbench import WorkbenchError, git, git_root, require, run
 
 _PRS: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
@@ -42,10 +43,19 @@ def default_branch(root: Path, remote: str) -> str:
     return next((b for b in ("main", "master", "trunk") if b in branches), "")
 
 
+def gh_available(root: Path) -> bool:
+    """Whether the GitHub CLI can run where the repository is: for a remote folder, what the remote's login
+    shell finds (from the probe, or one cached lookup), never the local installation."""
+    if _remote.is_remote(root):
+        return bool(_remote.which(_remote.parse(str(root)).host, "gh"))
+    return bool(shutil.which("gh"))
+
+
 def pull_request(root: Path, branch: str) -> dict[str, Any] | None:
     """The open or last pull request of *branch*, through the GitHub CLI when it is installed and signed in. A
-    minute's cache: the header asks after every turn, and `gh` asks the network."""
-    if not branch or not shutil.which("gh"):
+    minute's cache: the header asks after every turn, and `gh` asks the network. In a remote repository gh runs
+    on the remote, with its own credentials."""
+    if not branch or not gh_available(root):
         return None
     key = (str(root), branch)
     with _PRS_LOCK:
@@ -71,8 +81,15 @@ def forget_pull_request(root: Path, branch: str) -> None:
 
 
 def main_worktree(root: Path) -> Path:
+    """The main checkout of the repository *root* is in. A remote repository's paths stay canonical HOST:/abs:
+    resolving them locally would compare (and merge into) this machine's files."""
     first = _try(root, "worktree", "list", "--porcelain").split("\n", 1)[0]
-    return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
+    if not first.startswith("worktree "):
+        return root
+    path = first[len("worktree "):]
+    if _remote.is_remote(root):
+        return Path(f"{_remote.parse(str(root)).host}:{path}")
+    return Path(path).resolve()
 
 
 def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
@@ -100,7 +117,8 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
            "changed": [line[3:].split(" -> ")[-1].strip('"') for line in files[:20]],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
-           "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
+           "worktree": main != root, "main": str(main), "gh": gh_available(root),
+           **({"ssh": True} if _remote.is_remote(root) else {}),
            "branches": _try(root, "for-each-ref", "--sort=-committerdate",
                             "--format=%(refname:short)", "refs/heads").splitlines(),
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
@@ -190,7 +208,10 @@ def branch_name(raw: Any) -> str:
 
 def new_worktree(project: Path, branch: str, base: str = "") -> Path:
     """A worktree of *project*'s repository on a new *branch* (from *base*, else from what is checked out), in
-    ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
+    ~/.freehand/worktrees/<repository>/: its own files and index, the same history. Worktrees live on the local
+    disk, so a remote project cannot have one (Hub.create refuses first; this is the second line of defence)."""
+    if _remote.is_remote(project):
+        raise WorkbenchError("Not available in SSH workspaces.", 409)
     root = git_root(project)
     branch = branch_name(branch)
     git(root, "check-ref-format", "--branch", branch)

@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import remote
+
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -51,12 +53,16 @@ def store_for(workdir: Path) -> Path:
 class Snapshots:
     def __init__(self, session_dir: Path, workdir: Path) -> None:
         own = session_dir / "snapshots.git"          # a session from before the shared store keeps its own
-        self.git_dir = own if (own / "HEAD").exists() else store_for(workdir)
+        self.git_dir = own
         self.index = session_dir / "snapshots.json"
         self.workdir = workdir
         self.disabled: str | None = None
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
         self._held = 0                               # how deep this process is inside the file lock
+        if remote.is_remote(workdir):                # no local repository or .resolve()/git on a remote folder
+            self.disabled = "undo is off in SSH workspaces"
+            return
+        self.git_dir = own if (own / "HEAD").exists() else store_for(workdir)
         home = Path.home().resolve()
         if workdir.resolve() in (home, Path("/")):
             self.disabled = f"undo is off when working directly in {workdir}"
@@ -87,6 +93,8 @@ class Snapshots:
                     self._held = 0
 
     def _git(self, *args: str, check: bool = True) -> str:
+        if self.disabled:                            # never run git (or .resolve()) on a disabled store
+            raise SnapshotError(self.disabled)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             with self._locked():

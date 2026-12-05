@@ -57,6 +57,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
+    from . import remote as _remote
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -65,6 +66,7 @@ except ImportError:                    # run as a script (container mode): its o
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
+    import remote as _remote  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -741,6 +743,8 @@ class Agent:
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
         self._inbox_lock = threading.Lock()
+        self._mirror_sha: str | None = None      # sha of the transcript.json last uploaded to the remote mirror
+        self._mirror_sum: str | None = None      # its remote cksum, from the upload (write_file returns it)
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
@@ -761,6 +765,19 @@ class Agent:
     @property
     def tools(self) -> list[dict[str, Any]]:
         return tool_specs(self.user)
+
+    @property
+    def remote(self) -> dict[str, Any] | None:
+        """The session's `remote` config (host, path, user, home, …), or None in a local session."""
+        r = self.cfg.get("remote")
+        return r if isinstance(r, dict) and r.get("host") and r.get("path") else None
+
+    def remote_session(self) -> str:
+        """The session's mirror directory on the remote: $HOME/.cache/freehand/sessions/<id>."""
+        r = self.remote
+        assert r is not None
+        assert re.fullmatch(r"[0-9A-Za-z._-]+", self.h.name), self.h.name
+        return f"{r['home']}/.cache/freehand/sessions/{self.h.name}"
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -799,10 +816,13 @@ class Agent:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            if isinstance(proc, _remote.Command):
+                proc.kill()                        # closes stdin (the remote watchdog kills the group) and ssh
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
         if abort is not None:
             try:
                 abort()
@@ -906,6 +926,9 @@ class Agent:
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(data)
         self.cfg = cfg
+        r = cfg.get("remote")
+        if isinstance(r, dict) and r.get("user"):
+            self.user = str(r["user"])            # the bash tool description says commands run as {user}
 
     def load_prompt(self) -> None:
         p = self.h / "prompt.md"
@@ -915,8 +938,11 @@ class Agent:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        # the API whose format transcript.json is in. In a remote session that path is the mirror on the remote:
+        # the model's commands run there and cannot read this machine's files.
+        transcript = f"{self.remote_session()}/transcript.json" if self.remote is not None \
+            else str(self.h / "transcript.json")
+        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", transcript)
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -1500,7 +1526,9 @@ class Agent:
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
         cwd = self.cfg.get("workdir") or "/app"
-        Path(cwd).mkdir(parents=True, exist_ok=True)
+        r = self.remote
+        if r is None:
+            Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
@@ -1509,41 +1537,47 @@ class Agent:
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
-            p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
-            with self._cancel_lock:
-                self._proc = p
-                cancelled = self._cancel.is_set()
-            if cancelled:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            killed = False
-            try:
-                rc = p.wait(timeout=timeout)
-            except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                p.wait()
-                raise
-            except subprocess.TimeoutExpired:
-                killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                rc = p.wait()
-            finally:
+            if r is not None:
+                def sink(data: bytes) -> None:
+                    f.write(data)
+                    f.flush()
+                rc, killed = self._bash_remote(r, cmd, sink, timeout)
+            else:
+                shell = shutil.which("bash") or shutil.which("sh") or "bash"
+                argv = [shell, "-lc", cmd]
+                p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, start_new_session=True, env=env)
                 with self._cancel_lock:
-                    self._proc = None
+                    self._proc = p
+                    cancelled = self._cancel.is_set()
+                if cancelled:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                killed = False
+                try:
+                    rc = p.wait(timeout=timeout)
+                except KeyboardInterrupt:      # the person interrupted: the command's own session never sees Ctrl-C
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    p.wait()
+                    raise
+                except subprocess.TimeoutExpired:
+                    killed = True
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    rc = p.wait()
+                finally:
+                    with self._cancel_lock:
+                        self._proc = None
         self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
         dur = now() - t1
         if self.post_bash_hook:
@@ -1552,11 +1586,18 @@ class Agent:
             except Exception:  # noqa: BLE001
                 pass
         size = outfile.stat().st_size
+        max_chars = int(self.cfg.get("tool_output_max_chars") or 40000)
         with open(outfile, "rb") as f:
             if size <= 4_000_000:
                 raw = f.read()
             else:
-                raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
+                # the note is decided before reading and written straight into the omission line, never by a
+                # replace over the command's own text (a command printing {note} must keep it)
+                note = str(outfile)
+                if r is not None:
+                    note = f"{self.remote_session()}/outputs/{outfile.name}"
+                raw = (f.read(2_000_000)
+                       + f"\n…[{size - 4_000_000} bytes omitted here; full output: {note}]…\n".encode())
                 f.seek(size - 2_000_000)
                 raw += f.read()
         text = raw.decode("utf-8", errors="replace")
@@ -1564,9 +1605,75 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+        note = str(outfile)
+        if r is not None and (size > 4_000_000 or len(text) > max_chars):
+            # the model cannot read this machine's paths: the full output is copied to the remote session directory
+            # (streamed as ssh's stdin, so a runaway command's output is never held in memory)
+            note = f"{self.remote_session()}/outputs/{outfile.name}"
+            try:
+                _remote.upload_file(r["host"], f".cache/freehand/sessions/{self.h.name}/outputs/{outfile.name}",
+                                    outfile, size)
+            except Exception as exc:  # noqa: BLE001  (the next command's ssh call will show the error)
+                self.log(f"uploading the full command output failed ({exc})")
+        shown = truncate_middle(text, max_chars, note)
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+
+    def _bash_remote(self, r: dict[str, Any], cmd: str, write: Callable[[bytes], Any],
+                     timeout: int) -> tuple[int, bool]:
+        """One command on the remote, the way the local path runs one: the output goes to *outfile* as it comes,
+        timeout and cancel stop the whole remote process group. Before the command the local transcript.json is
+        uploaded to the remote mirror when it changed; when the model rewrote the mirror, the local transcript.json
+        is replaced from it (load_transcript_if_edited then adopts the edit mid-turn)."""
+        loc = _remote.parse(str(self.cfg.get("workdir") or ""))
+        rdir = self.remote_session()
+        rel = f".cache/freehand/sessions/{self.h.name}/transcript.json"
+        try:
+            raw = (self.h / "transcript.json").read_bytes()
+        except OSError:
+            raw = b""
+        digest = sha(raw)
+        if digest != self._mirror_sha:
+            try:
+                self._mirror_sum = _remote.write_file(loc.host, rel, raw)
+                self._mirror_sha = digest
+            except Exception as exc:  # noqa: BLE001  (the command's own ssh call will show the error)
+                self.log(f"uploading the transcript mirror failed ({exc})")
+        proc = _remote.Command(loc.host, loc.path, cmd, sink=write, shell=r.get("bash") or "sh",
+                               env={"FREEHAND_SESSION": rdir}, mirror=f"{rdir}/transcript.json")
+        with self._cancel_lock:
+            self._proc = proc
+            cancelled = self._cancel.is_set()
+        if cancelled:
+            proc.kill()
+        killed = False
+        try:
+            rc = proc.wait(timeout=timeout)
+        except KeyboardInterrupt:                  # the person interrupted
+            proc.kill()
+            proc.wait()
+            raise
+        except subprocess.TimeoutExpired:
+            killed = True
+            proc.kill()
+            rc = proc.wait()
+        finally:
+            with self._cancel_lock:
+                self._proc = None
+        if proc.ended:
+            if proc.remote_sum is None:        # the model deleted the mirror: upload again before the next command
+                self._mirror_sha = None
+            elif proc.remote_sum != self._mirror_sum:
+                try:
+                    data = _remote.read_file(loc.host, rel, 50_000_000)
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"downloading the transcript mirror failed ({exc})")
+                    data = None
+                if data is not None:
+                    self._mirror_sum = proc.remote_sum
+                    self._mirror_sha = sha(data)
+                    (self.h / "transcript.json").write_bytes(data)
+        return rc, killed
 
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
