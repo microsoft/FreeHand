@@ -822,8 +822,9 @@ def test_typing_an_id_the_default_list_also_lists_stays_on_the_default_connectio
               "api = (u, b) => (u === '/api/workbench/connection' && connectionCalls.push(b), realApi(u, b))")
     page.eval("document.querySelector('.pop.models input').focus()")
     page.call("Input.insertText", {"text": "shared"})
-    page.wait_for("document.querySelectorAll('.pop.models button.on').length === 1")
-    on = page.eval("(() => { const b = document.querySelector('.pop.models button.on');"
+    rows = ".pop.models :is(.model-list, .model-groups) button.on"   # the effort row marks its choice "on" too
+    page.wait_for(f"document.querySelectorAll('{rows}').length === 1")
+    on = page.eval(f"(() => {{ const b = document.querySelector('{rows}');"
                    " return {title: b.title, connection: b.dataset.connection || null}; })()")
     assert on == {"title": "shared", "connection": None}    # the default list's own row, not a group's
     e2e._press(page, "Enter", 13)
