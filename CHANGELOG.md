@@ -19,6 +19,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- After a desktop update, the notice that the local service will switch to the new version also names integrated
+  terminals: an open terminal, even an idle one, delays the switch until it is closed, just like a running task (#45).
 
 ## [0.1.2] - 2026-12-04
 

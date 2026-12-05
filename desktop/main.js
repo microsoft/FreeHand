@@ -145,8 +145,9 @@ function keepServer(bin) {
 function showServiceUpdate() {
   if (!win || !serviceStale) return;
   win.webContents.executeJavaScript("notice(document.documentElement.lang === 'zh-CN' ? " +
-    "'应用已更新，本地服务将在当前任务结束后自动切换到新版。' : " +
-    "'The app was updated. The local service will switch to the new version when running tasks finish.');")
+    "'应用已更新，本地服务将在当前任务结束且集成终端关闭后自动切换到新版。' : " +
+    "'The app was updated. The local service will switch to the new version when running tasks finish and " +
+    "integrated terminals are closed.');")
     .catch(() => {});
 }
 
