@@ -285,6 +285,43 @@ def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
         srv.close()
 
 
+def test_web_e2e_amazon_bedrock_is_added_in_the_region_named(tmp_path, isolated_home, chrome_page, monkeypatch):
+    for name in ("AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=bedrock]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        region = "#dialog input[aria-label=Region]"
+        chrome_page.wait_for(f"document.querySelector('{region}')?.value === 'us-east-1'")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{region}').value = 'nowhere';
+            document.querySelector('#dialog input[type=password]').value = 'bedrock-test-key';
+            [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("document.getElementById('notice').textContent.includes('Enter a region like us-east-1')")
+        assert session.load_settings().get("provider") != providers.ANTHROPIC
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{region}').value = 'eu-west-1';
+            [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Amazon Bedrock') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.ANTHROPIC and settings["api_key_env"] == "AWS_BEARER_TOKEN_BEDROCK"
+        assert settings["api_base"] == "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic"
+        assert settings["model"] == "global.anthropic.claude-opus-5-5"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_web_e2e_state_machine_fuzz_invariants(tmp_path, isolated_home, chrome_page):
     """Randomized UI stress across multiple sessions: switch, send, open/close drawers & settings, reload, stop."""
     replies = [[say(f"reply-{i}")] for i in range(60)]

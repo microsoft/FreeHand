@@ -485,10 +485,7 @@ class Hub:
             return "copilot"
         if name == providers.RESPONSES:
             return None if base != own else "chatgpt" if plan_signs(s) else "openai"
-        for key, spec in session.SERVICES.items():
-            if spec["provider"] == name and str(spec.get("api_base") or own).rstrip("/") == base:
-                return key
-        return None
+        return session.service_of(name, base)
 
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""
@@ -543,10 +540,7 @@ class Hub:
             return {"auth": "auto"}
         if service == "openai":
             return {"auth": "api_key"}
-        preset = session.SERVICES.get(service) or {}
-        if preset.get("provider") != providers.CHAT:
-            return {}
-        return {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset}
+        return session.service_settings(service)
 
     def sign_out(self, service: str) -> None:
         store = auth.Store()

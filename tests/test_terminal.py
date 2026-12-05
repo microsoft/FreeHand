@@ -402,6 +402,29 @@ def test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it(
     drv.quit()
 
 
+def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, isolated_home, monkeypatch):
+    for name in ("AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("amazon bedrock\r")
+    drv.asked("Amazon Bedrock region")
+    drv.send("\x15eu-central-1\r")                                 # in place of the us-east-1 offered
+    drv.asked("Amazon Bedrock API key")
+    drv.send("bedrock-key-never-shown\r")
+    drv.back()
+    assert providers.api_key("AWS_BEARER_TOKEN_BEDROCK") == "bedrock-key-never-shown"
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "anthropic" and cfg["model"] == "global.anthropic.claude-opus-5-5"
+    assert cfg["api_base"] == "https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic"
+    assert "bedrock-key-never-shown" not in drv.out
+    drv.quit()
+
+
 def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back(tmp_path, monkeypatch):
     # Copied off the screen, a link with the thread's indent in every wrapped line does not open.
     url = "https://auth.example/authorize?" + "&".join(f"p{i}=value{i}" for i in range(30))

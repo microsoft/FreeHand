@@ -1607,6 +1607,13 @@
           rows.push(card(tr("Address", "地址"), tr("Where it runs on this computer.", "它在本机运行的地址。"),
             fieldsOf.api_base));
         }
+        // a regional service (Amazon Bedrock) is reached at an address in the region its models are enabled in
+        const region = preset.region ? textBox(preset.region, "text", "us-east-1") : null;
+        if (region) {
+          region.setAttribute("aria-label", tr("Region", "区域"));
+          rows.push(card(tr("Region", "区域"), tr("Where your account's models are enabled, like us-east-1.",
+            "账户中模型已启用的区域，例如 us-east-1。"), region));
+        }
         const key = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
         key.autocomplete = "new-password";
         key.setAttribute("aria-label", "API key");
@@ -1628,6 +1635,12 @@
         };
         const create = async () => {
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
+          if (region) {
+            const where = region.value.trim() || preset.region;
+            if (!/^[a-z]{2}(-[a-z]+)+-\d{1,2}$/.test(where)) throw new Error(tr("Enter a region like us-east-1.",
+              "请填写区域，例如 us-east-1。"));
+            config.api_base = preset.address.replace("{region}", where);
+          }
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";

@@ -39,6 +39,8 @@ KEY_SERVICES = {
     "xai": ("xAI", providers.CHAT, "XAI_API_KEY"),
     "groq": ("Groq", providers.CHAT, "GROQ_API_KEY"),
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
+    "bedrock": ("Amazon Bedrock", providers.ANTHROPIC, "AWS_BEARER_TOKEN_BEDROCK"),
+    "bedrock-openai": ("Bedrock (OpenAI API)", providers.CHAT, "AWS_BEARER_TOKEN_BEDROCK"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
@@ -94,7 +96,7 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
 
 
 def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None) -> tuple[list[str], bool]:
+             service: str | None = None, region: str | None = None) -> tuple[list[str], bool]:
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
@@ -107,8 +109,7 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
             f"{name} is not set in the environment."]
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
-    preset = session.SERVICES.get(service or "") or {}
-    extra = {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset and provider == providers.CHAT}
+    extra = session.service_settings(service or "", region)
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
@@ -121,6 +122,21 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
 
 
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
+    from freehand import session
+    region = None
+    if not args.key_env and session.service_region(args.service):
+        region = args.region
+        if not region and sys.stdin.isatty():
+            try:
+                print(f"{label} region [{session.service_region(args.service)}]: ", end="", flush=True)
+                region = sys.stdin.readline().strip()
+            except KeyboardInterrupt:
+                print()
+                return 1
+        region = region or session.service_region(args.service)
+        if not session.REGION.fullmatch(region):
+            print(f"{region!r} is not a region name like us-east-1.", file=sys.stderr)
+            return 1
     try:
         key = read_secret(f"{label} API key (not shown): ")
     except (EOFError, KeyboardInterrupt):
@@ -129,13 +145,13 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     if not key:
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
-    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service)
+    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
+                                   region=region)
     print("\n".join(said))
     if other_default:
-        from freehand import session
-        preset = session.SERVICES.get(args.service or "") or {}
+        extra = session.service_settings(args.service or "", region)
         flags = f"--provider {provider}" + (
-            f" --api-base {preset['api_base']} --api-key-env {name}" if preset.get("api_base") else "")
+            f" --api-base {extra['api_base']} --api-key-env {name}" if extra.get("api_base") else "")
         print(f"Use it with `freehand {flags}`, or make it the default: `freehand login {args.service} --default`.")
     return 0
 
@@ -360,7 +376,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         ok = ok and passed
         print(f"  {'✓' if passed else '✗'} {text}")
 
-    preset = sess.SERVICES.get(getattr(args, "service", None) or "") or {}
+    service = getattr(args, "service", None) or ""
+    preset = {**(sess.SERVICES.get(service) or {}), **sess.service_settings(service)}
     model_arg = getattr(args, "model", None) or getattr(args, "session_model", None)
     overrides = {k: v for k, v in (
         ("provider", getattr(args, "provider", None) or preset.get("provider")),
@@ -1115,6 +1132,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
+    p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")

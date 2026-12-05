@@ -24,9 +24,10 @@ def label(config: dict) -> str:
         return "GitHub Copilot"
     if config.get("gateway"):
         return "Gateway"
-    for spec in session.SERVICES.values():
-        if identity(config)[:3] == identity(spec)[:3]:
-            return spec["label"]
+    name, base, env = identity(config)[:3]
+    found = session.service_of(name, base)
+    if found and env == identity(session.SERVICES[found])[2]:
+        return session.SERVICES[found]["label"]
     return "Current connection"
 
 
@@ -110,8 +111,12 @@ def credential(config: dict) -> dict:
 
 def overview() -> dict:
     data = materialize(session.read_settings())
+    # a regional service's address comes filled in with its first region; the page asks for another and fills
+    # the template itself
     presets = [{"id": name, "name": spec["label"],
-                "config": {**{k: v for k, v in spec.items() if k != "label"}, "auth": "api_key"}}
+                "config": {**{k: v for k, v in spec.items() if k not in ("label", "region")},
+                           **session.service_settings(name), "auth": "api_key"},
+                **({"region": session.service_region(name), "address": spec["api_base"]} if spec.get("region") else {})}
                for name, spec in session.SERVICES.items()]
     presets[:0] = [
         {"id": "custom", "name": "Custom compatible service", "config": {"provider": providers.CHAT,
@@ -149,6 +154,7 @@ def validate(config: Any) -> dict:
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
                 == "https://api.openai.com/v1", "ChatGPT sign-in requires the official OpenAI Responses endpoint.")
     if config.get("api_base"):
+        require("{" not in str(config["api_base"]), "Fill in the region in the service's address.")
         config["api_base"] = endpoint(config["api_base"])
     return config
 

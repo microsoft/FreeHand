@@ -2547,13 +2547,24 @@ class Interactive:
         store and is never printed, logged or put in the input's history. *default*: the service was picked by
         name, so new sessions use it without a second question."""
         label, provider, name = cli.KEY_SERVICES[service]
+        region = session.service_region(service)
+        if region:
+            answer = self.ask(f"{label} region", "Where its models are called, like us-east-1 or eu-west-1.",
+                              default=region)
+            if answer is None:                                       # Esc: nothing asked for is saved
+                return
+            region = answer.strip()
+            if not session.REGION.fullmatch(region):
+                self.say(f"{region!r} is not a region name like us-east-1; nothing was saved.", "dim")
+                return
         where = short_path(auth.Store().path)
         key = self.secret(f"{label} API key", f"Paste or type it; it is not shown. It is saved in {where}, which "
                                               "only your account can read.")
         if not key:
             self.say("No key given; nothing was saved.", "dim")
             return
-        said, other_default = cli.save_key(label, provider, name, key, default=default, service=service)
+        said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
+                                           region=region or None)
         del key
         self.say(f"{label} API key saved in {where}.", "ok")
         for line in said[1:]:
@@ -2564,10 +2575,7 @@ class Interactive:
                 ("Yes", f"new sessions use {label} and its models"),
                 ("No", f"keep the provider you have; `freehand --provider {provider}` uses this key")],
                 filterable=False) == 0:
-            preset = session.SERVICES.get(service) or {}
-            extra = {k: preset[k] for k in ("api_base", "api_key_env", "model")
-                     if k in preset and provider == providers.CHAT}
-            dropped = session.set_default_provider(str(provider), extra)
+            dropped = session.set_default_provider(str(provider), session.service_settings(service, region or None))
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
             self.say(f"New sessions use {label}{gone}.", "dim")

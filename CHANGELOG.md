@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Amazon Bedrock is a service preset: `freehand login bedrock` reaches Claude and `freehand login bedrock-openai`
+  reaches Bedrock's OpenAI-compatible models (such as gpt-oss) with one Bedrock API key, in the region asked for at
+  sign-in (`--region`, or `AWS_REGION`). The browser's Models settings ask for the region too.
+
 ### Changed
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
   marked, so sessions with similar titles can be told apart.
