@@ -64,6 +64,15 @@ two connections may use the same model ID without sharing their settings.
 4. Save the chosen model, then choose **Make default**. Adding or editing a non-default connection does not
    silently change the default. A new connection can instead opt into **Use for new conversations** when saving.
 
+**Azure OpenAI** is offered beside the built-in services. It asks for the resource's address (which ends in
+`/openai/v1`; both `*.openai.azure.com` and `*.services.ai.azure.com` resource hosts are accepted — pasting the
+portal's bare resource address gets `/openai/v1` appended automatically, while a different path is rejected), the
+deployment name (the name chosen in Azure, which may differ from the model's name) and the API key. Azure
+connections speak the Responses API, which Microsoft recommends for Azure OpenAI; the deployment name is sent as
+the `model`, and no `api-version` parameter is needed. The terminal can use the same settings: `freehand --provider
+openai-responses --api-base https://YOUR-RESOURCE.openai.azure.com/openai/v1 --model <deployment> --api-key-env
+AZURE_OPENAI_API_KEY`.
+
 Selecting another saved connection edits it; it does not activate it. Switching defaults retains every connection's
 settings. The default connection cannot be deleted until another default is selected. Deleting a profile retains
 its saved keys (which may be shared) and existing conversations. Unsaved edits are confirmed before switching

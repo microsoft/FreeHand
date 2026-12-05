@@ -117,6 +117,8 @@ def overview() -> dict:
         {"id": "custom", "name": "Custom compatible service", "config": {"provider": providers.CHAT,
          "auth": "api_key"}},
         {"id": "copilot", "name": "GitHub Copilot", "config": {"provider": providers.COPILOT, "auth": "auto"}},
+        {"id": "azure-openai", "name": "Azure OpenAI", "config": {"provider": providers.RESPONSES,
+         "auth": "api_key"}},
         {"id": "chatgpt", "name": "ChatGPT sign-in", "config": {"provider": providers.RESPONSES,
          "auth": "chatgpt"}},
         {"id": "ollama", "name": "Ollama (local)", "config": {"provider": providers.CHAT,
