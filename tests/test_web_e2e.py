@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
 from freehand import server, session
 from freehand.runtime import providers, wsclient
@@ -801,6 +802,21 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         chrome_page.call("Input.insertText", {"text": "nothing else"})
         chrome_page.wait_for("Boolean(document.querySelector('#sessions .row.hit .line'))", timeout=10)
         assert "nothing else" in chrome_page.eval("document.querySelector('#sessions .row.hit .line').textContent")
+        # Go anywhere shows the same line under the title, with the words found marked
+        chrome_page.eval("search(false); commandPalette()")
+        chrome_page.wait_for("document.activeElement.matches('.palette-search')")
+        chrome_page.call("Input.insertText", {"text": "Nothing else"})
+        chrome_page.wait_for("Boolean(document.querySelector('.palette-option.hit .line mark'))", timeout=10)
+        assert chrome_page.eval("[...document.querySelectorAll('.palette-option.hit .line')]"
+                                ".map((n) => [n.textContent, n.querySelector('mark').textContent])") == [
+            ["All done, nothing else.", "nothing else"]]
+        review_screenshots(chrome_page, "palette-content-hit")
+        assert chrome_page.eval("document.querySelector('.palette-option.hit .name').textContent") == \
+            "find the haystack"
+        # a match far into a long line is brought into view rather than cut off behind the ellipsis
+        long = chrome_page.eval("(() => { const n = hitLine('x'.repeat(200) + ' Needle at the end', 'needle'); "
+                                "return [n.textContent, n.querySelector('mark').textContent]; })()")
+        assert long == ["…" + "x" * 23 + " Needle at the end", "Needle"]
     finally:
         httpd.shutdown()
         httpd.server_close()

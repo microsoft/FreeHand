@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
+  marked, so sessions with similar titles can be told apart.
+
 ### Fixed
 - The browser's @ file suggestions list and find files with non-ASCII, quote or backslash characters by their real
   names instead of Git's escaped form.

@@ -2176,6 +2176,16 @@ function drawFilePreview() {
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// The line a search found, cut so the match is in view however long the line, and the match marked.
+function hitLine(line, q) {
+  let at = q ? line.toLowerCase().indexOf(q) : -1;
+  if (at > 24) { line = "…" + line.slice(at - 24); at = 25; }
+  const node = el("span", "line");
+  if (at < 0) { node.textContent = line; return node; }
+  node.append(line.slice(0, at), el("mark", "", line.slice(at, at + q.length)), line.slice(at + q.length));
+  return node;
+}
+
 function commandPalette() {
   closeMenus();
   openDialog((box, done) => {
@@ -2230,7 +2240,7 @@ function commandPalette() {
         .sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const groups = [
         ["Sessions", sessions.filter((s) => found || matches(s.title || "")).slice(0, 40).map((s) => ({
-          label: s.title || "(no title)", detail: s.project || "No project",
+          label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
         ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
@@ -2263,8 +2273,11 @@ function commandPalette() {
           button.id = `palette-option-${i}`;
           button.setAttribute("role", "option");
           // a row's own shortcut is always shown; the Enter mark only on the row Enter would open
-          button.append(el("span", "name", item.label), el("small", "", item.detail),
-                        el("kbd", item.hint ? "" : "enter", item.hint || "↵"));
+          const name = el("span", "name", item.label);
+          // found in the conversation, not the title: the line it is in tells two sessions with like titles apart
+          const main = item.line ? el("span", "main") : name;
+          if (item.line) { button.classList.add("hit"); main.append(name, hitLine(item.line, q)); }
+          button.append(main, el("small", "", item.detail), el("kbd", item.hint ? "" : "enter", item.hint || "↵"));
           button.addEventListener("click", () => run(item));
           button.addEventListener("pointermove", () => { at = i; mark(); });
           results.append(button);
