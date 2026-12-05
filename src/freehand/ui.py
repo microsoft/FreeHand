@@ -248,6 +248,18 @@ def plan_text(agent: Agent) -> str:
     return "Not signed in: /login, or set OPENAI_API_KEY"
 
 
+def cut_point(items: list[Any], record: dict[str, Any] | None, text: str, nth: int) -> int | None:
+    """Where a rewind takes the transcript back to: before the message's item (and any notes sent with it). None when
+    the message is no longer in the transcript (a context edit took it out)."""
+    snippet = text.strip()[:200]
+    found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
+    if record is not None:
+        at = int(record.get("items") or 0)
+        if any(at <= i <= at + 2 for i in found):
+            return at
+    return found[min(nth, len(found) - 1)] if found else None
+
+
 def user_item_text(item: Any) -> str:
     """The text of a message the person sent (any provider's format); "" for other items."""
     if not isinstance(item, dict) or item.get("role") != "user":
@@ -1980,7 +1992,7 @@ class Interactive:
         path = self.dir / "config.json"
         cfg = json.loads(path.read_text(encoding="utf-8"))
         cfg[key] = value
-        path.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
+        session._atomic_write_json(path, cfg)
 
     def set_config(self, key: str, value: Any) -> None:
         self.set_session_config(key, value)
@@ -2029,25 +2041,10 @@ class Interactive:
 
     # ---- rewind (Esc Esc) ------------------------------------------------------------------------------------------ #
     def messages(self) -> list[dict[str, Any]]:
-        """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
-        try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            return []
+        return session.read_messages(self.dir)
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
-        (self.dir / "messages.json").write_text(json.dumps(records, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-
-    def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
-        message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
+        session.save_messages(self.dir, records)
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2068,7 +2065,7 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
+        cut = cut_point(self.agent.items, record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if record and record.get("commit") and not self.snaps.disabled:
             try:
