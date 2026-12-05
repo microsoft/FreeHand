@@ -2195,6 +2195,17 @@ function drawFilePreview() {
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
+// how much leads up to the match: less in the narrow sidebar than in Go anywhere.
+function hitLine(line, q, before = 24) {
+  let at = q ? line.toLowerCase().indexOf(q) : -1;
+  if (at > before) { line = "…" + line.slice(at - before); at = before + 1; }
+  const node = el("span", "line");
+  if (at < 0) { node.textContent = line; return node; }
+  node.append(line.slice(0, at), el("mark", "", line.slice(at, at + q.length)), line.slice(at + q.length));
+  return node;
+}
+
 function commandPalette() {
   closeMenus();
   openDialog((box, done) => {
@@ -2249,7 +2260,7 @@ function commandPalette() {
         .sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const groups = [
         ["Sessions", sessions.filter((s) => found || matches(s.title || "")).slice(0, 40).map((s) => ({
-          label: s.title || "(no title)", detail: s.project || "No project",
+          label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
         ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
@@ -2282,8 +2293,11 @@ function commandPalette() {
           button.id = `palette-option-${i}`;
           button.setAttribute("role", "option");
           // a row's own shortcut is always shown; the Enter mark only on the row Enter would open
-          button.append(el("span", "name", item.label), el("small", "", item.detail),
-                        el("kbd", item.hint ? "" : "enter", item.hint || "↵"));
+          const name = el("span", "name", item.label);
+          // found in the conversation, not the title: the line it is in tells two sessions with like titles apart
+          const main = item.line ? el("span", "main") : name;
+          if (item.line) { button.classList.add("hit"); main.append(name, hitLine(item.line, q)); }
+          button.append(main, el("small", "", item.detail), el("kbd", item.hint ? "" : "enter", item.hint || "↵"));
           button.addEventListener("click", () => run(item));
           button.addEventListener("pointermove", () => { at = i; mark(); });
           results.append(button);
@@ -2546,6 +2560,64 @@ function modelName(name, text) {
   return span;
 }
 
+// The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
+// shortest limit and hovering lists them all; a service that reports nothing is a name only.
+const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
+function limitName(w) {
+  return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
+    : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
+}
+function resetsIn(t) {
+  const mins = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)), d = Math.floor(mins / 1440);
+  const h = Math.floor(mins % 1440 / 60), m = mins % 60;
+  return `Resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
+}
+function paintService() {
+  const name = serviceLimits.name, item = serviceLimits.item, node = $("service"), card = $("service-card");
+  const windows = item && item.state === "ok" ? item.windows : [];
+  const left = (w) => Math.round(100 - w.used_percent);
+  const ring = (n) => {
+    const mark = el("span", "quota-ring" + (n <= 10 ? " low" : ""));
+    mark.style.setProperty("--left", String(n));
+    return mark;
+  };
+  // the button is rebuilt only when what it shows changed: one rebuilt under the pointer loses the click in progress
+  const drawn = JSON.stringify([name, windows.map(left)]);
+  if (drawn !== serviceLimits.drawn) {
+    serviceLimits.drawn = drawn;
+    $("service-wrap").hidden = !name;
+    node.replaceChildren(el("span", "name", name || ""));
+    node.title = windows.length ? "" : "The service this conversation uses";
+    // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
+    const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
+    if (first) node.prepend(ring(left(first)));
+  }
+  card.hidden = !windows.length;
+  if (!windows.length) return;
+  card.replaceChildren(el("b", "", item.plan ? `${name} · ${item.plan}` : name));
+  for (const w of windows) {
+    const row = el("span", "row");
+    row.append(ring(left(w)), el("span", "what", limitName(w)), el("span", "left", `${left(w)}% left`));
+    card.append(row);
+    if (w.resets_at) card.append(el("span", "when", resetsIn(w.resets_at)));
+  }
+}
+async function drawService(name, fresh = false) {
+  const changed = name !== serviceLimits.name;
+  if (changed) Object.assign(serviceLimits, { name, item: null, at: 0 });
+  paintService();
+  // asked when the service changes and again when looked at, at most once a minute (the server keeps it that long)
+  if (!name || serviceLimits.asking || !(changed || (fresh && Date.now() - serviceLimits.at > 60000))) return;
+  serviceLimits.asking = true;
+  try {
+    const found = await api("/api/workbench/limits");
+    if (name !== serviceLimits.name) return;
+    serviceLimits.item = (found.items || []).find((item) => item.service === name) || null;
+    serviceLimits.at = Date.now();
+    paintService();
+  } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
+}
+
 function drawModel() {
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
@@ -2558,6 +2630,8 @@ function drawModel() {
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
   chip.append(icon("down"));
+  // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
+  drawService(from.service || "");
   chip.hidden = !from.model;
 }
 
@@ -2872,7 +2946,7 @@ function drawSessionLists() {
         || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
-      if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(el("span", "line", s.line)); }
+      if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
     }
     if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
     drawActivity();
@@ -5111,7 +5185,8 @@ function brandTile(names, initial) {
 // the brand of a service as the icon catalog names it: ChatGPT is OpenAI's, Anthropic shows Claude's spark (what
 // people know it by), a mainland endpoint its maker's
 // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
-const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot" })[id]
+const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
+  vertex: "vertexai" })[id]
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
 function serviceTile(id, initial) {
@@ -5703,6 +5778,10 @@ $("scrim").addEventListener("click", () => {
   if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
 });
 $("settings").addEventListener("click", () => openSettings());
+$("service").addEventListener("click", () => openSettings("usage"));
+for (const kind of ["mouseenter", "focus"]) {
+  $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
+}
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {

@@ -1,4 +1,5 @@
-"""Conservative change routing and the single required CI result. Standard library only."""
+"""Conservative change routing, parallel shard execution, and the single required CI result. Standard library only."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -76,7 +77,47 @@ def prepare_chrome(binary, platform, temporary):
     return target / binary.relative_to(bundle)
 
 
+def run_parallel(shards, command):
+    if shards < 1 or not command:
+        raise ValueError('parallel requires shards >= 1 and a command')
+
+    def run_one(index):
+        cmd = [arg.replace('{shard}', str(index)) for arg in command]
+        for arg in cmd:
+            if arg.startswith('--junitxml='):
+                Path(arg.split('=', 1)[1]).parent.mkdir(parents=True, exist_ok=True)
+        cmd.append(f'--shard={index}/{shards}')
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return index, proc.returncode, proc.stdout
+
+    with ThreadPoolExecutor(max_workers=shards) as pool:
+        results = sorted(pool.map(run_one, range(1, shards + 1)), key=lambda item: item[0])
+    failed = False
+    for index, code, output in results:
+        print(f'=== Shard {index}/{shards} (exit {code}) ===')
+        if output:
+            print(output, end='' if output.endswith('\n') else '\n')
+        failed = failed or code != 0
+    return int(failed)
+
+
+def parse_parallel_args(argv):
+    if '--' not in argv:
+        raise SystemExit('Usage: ci.py parallel --shards N -- <command...>')
+    split = argv.index('--')
+    flags, command = argv[:split], argv[split + 1:]
+    if len(flags) != 2 or flags[0] != '--shards':
+        raise SystemExit('Usage: ci.py parallel --shards N -- <command...>')
+    shards = int(flags[1])
+    if shards < 1 or not command:
+        raise SystemExit('Usage: ci.py parallel --shards N -- <command...>')
+    return shards, command
+
+
 def main():
+    if sys.argv[1:2] == ['parallel']:
+        shards, command = parse_parallel_args(sys.argv[2:])
+        return run_parallel(shards, command)
     if sys.argv[1:] == ['chrome']:
         binary = prepare_chrome(os.environ['CHROME_BINARY'], os.environ['RUNNER_OS'], os.environ['RUNNER_TEMP'])
         with open(os.environ['GITHUB_ENV'], 'a') as output:
@@ -105,7 +146,7 @@ def main():
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
                 output.write(summary)
         return int(bool(errors))
-    raise SystemExit('Usage: ci.py scope|result|chrome')
+    raise SystemExit('Usage: ci.py scope|result|chrome|parallel')
 
 
 if __name__ == '__main__':

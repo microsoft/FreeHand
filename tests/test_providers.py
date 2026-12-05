@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -682,3 +683,29 @@ def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
     finally:
         release.set()
         listener.close()
+
+
+def test_a_tool_result_written_as_content_parts_goes_out_as_a_string():
+    # A model may keep a tool result as content parts; a gateway that wants a string refuses it with HTTP 422.
+    chat = providers.Chat()
+    parts = [{"type": "input_text", "text": "README.md"}, {"type": "output_text", "text": " done"}]
+    items = [
+        {"role": "user", "content": [{"type": "input_text", "text": "list files"}]},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": parts},
+        {"role": "user", "content": [{"type": "input_text", "text": "thanks"}]},
+    ]
+    agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
+                            prompt="sys", items=items, tools=[])
+    sent = [m for m in chat.body(agent)["messages"] if m["role"] == "tool"]
+    assert sent == [{"role": "tool", "tool_call_id": "call_1", "content": "README.md done"}]
+    assert items[2]["content"] == parts                      # the transcript is not rewritten
+
+
+def test_a_tool_result_that_is_already_a_string_goes_out_unchanged():
+    chat = providers.Chat()
+    items = [{"role": "tool", "tool_call_id": "call_1", "content": "README.md"}]
+    agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
+                            prompt="sys", items=items, tools=[])
+    assert [m for m in chat.body(agent)["messages"] if m["role"] == "tool"] == items

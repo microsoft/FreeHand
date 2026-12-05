@@ -120,8 +120,10 @@ class Snapshots:
                     f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
                 (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
                 self._borrow_objects()
-            self._leave_out_large()
-            self._git("add", "-A")
+            # A nested repository with no commit yet cannot be a gitlink, and `add -A` fails on it (which turned undo
+            # off). It is skipped only until it has a commit, so the restore check still sees it then.
+            unborn = [p for p in self._leave_out_large() if not self._has_commit(p)]
+            self._git("add", "-A", "--", ".", *(f":(exclude,literal){p.rstrip('/')}" for p in unborn))
             self._git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
             return self._git("rev-parse", "HEAD").strip()
 
@@ -139,10 +141,22 @@ class Snapshots:
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
             (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
 
-    def _leave_out_large(self) -> None:
-        """Files not in the snapshots yet that are larger than MAX_FILE_BYTES: excluded for good (see above)."""
-        big = []
+    def _has_commit(self, path: str) -> bool:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        try:
+            return subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD"], cwd=self.workdir / path,
+                                  capture_output=True, timeout=TIMEOUT_S, env=env).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _leave_out_large(self) -> list[str]:
+        """Files not in the snapshots yet that are larger than MAX_FILE_BYTES: excluded for good (see above).
+        Returns the nested git repositories not in the snapshots yet (listed as "name/")."""
+        big, nested = [], []
         for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            if path.endswith("/"):
+                nested.append(path)
+                continue
             try:
                 if path and (self.workdir / path).stat().st_size > MAX_FILE_BYTES:
                     big.append(path)
@@ -152,6 +166,7 @@ class Snapshots:
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
                 f.write("".join("/" + _literal(p) + "\n" for p in big))
         self.left_out = getattr(self, "left_out", 0) + len(big)
+        return nested
 
     def checkpoint_async(self, label: str, then: Any, lock: Any = None) -> threading.Event:
         """checkpoint() in a thread of its own, so a turn's first model call does not wait for it; *then* gets the

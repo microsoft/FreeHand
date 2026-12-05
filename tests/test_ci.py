@@ -232,6 +232,47 @@ def test_real_collection_partitions_every_test_once_including_custom_browser_fix
     assert all(shards) and set.union(*shards) == browser
     assert sum(map(len, shards)) == len(browser)
     assert shards[0] == collect('--suite=browser', '--shard=1/3')
+    core_shards = [collect('--suite=core', f'--shard={index}/3') for index in range(1, 4)]
+    assert all(core_shards) and set.union(*core_shards) == core
+    assert sum(map(len, core_shards)) == len(core)
+
+
+def test_parallel_shard_runner_passes_all_shards_and_reports_failures(tmp_path):
+    script = tmp_path / 'fake_pytest.py'
+    script.write_text(
+        'import pathlib, sys\n'
+        'shard = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--shard="))\n'
+        'junit = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--junitxml="))\n'
+        'pathlib.Path(junit).write_text(shard)\n'
+        'print(f"ran {shard}")\n'
+        'if "--fail-on" in sys.argv and shard == sys.argv[sys.argv.index("--fail-on") + 1]:\n'
+        '    raise SystemExit(1)\n'
+    )
+    junit_dir = tmp_path / 'results'
+    junit_pattern = f'--junitxml={junit_dir}/core-shard-{{shard}}.xml'
+    ok = subprocess.run(
+        [sys.executable, str(ROOT / '.github/scripts/ci.py'), 'parallel', '--shards', '3',
+         '--', sys.executable, str(script), junit_pattern],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert {p.name: p.read_text() for p in junit_dir.glob('*.xml')} == {
+        'core-shard-1.xml': '1/3', 'core-shard-2.xml': '2/3', 'core-shard-3.xml': '3/3',
+    }
+    fail = subprocess.run(
+        [sys.executable, str(ROOT / '.github/scripts/ci.py'), 'parallel', '--shards', '3',
+         '--', sys.executable, str(script), junit_pattern, '--fail-on', '2/3'],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert fail.returncode == 1
+    assert 'Shard 1/3 (exit 0)' in fail.stdout and 'Shard 2/3 (exit 1)' in fail.stdout
+    assert 'Shard 3/3 (exit 0)' in fail.stdout
+
+
+def test_core_job_uses_in_runner_parallel_shards():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    section = workflow.split('\n  core:', 1)[1].split('\n  browser:', 1)[0]
+    assert 'ci.py parallel --shards 3 --' in section
 
 
 @pytest.mark.parametrize('failed', [False, True])

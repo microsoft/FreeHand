@@ -86,7 +86,37 @@ SERVICES: dict[str, dict[str, Any]] = {
              "api_base": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
     "mistral": {"label": "Mistral", "provider": providers.CHAT, "api_key_env": "MISTRAL_API_KEY",
                 "api_base": "https://api.mistral.ai/v1", "model": "mistral-large-4"},
+    # A Bedrock API key is sent as the Anthropic SDK's key or a bearer token; both routes have no GET /models, and
+    # which models an account may call depends on the account and its region, so the model is only a starting point.
+    "bedrock": {"label": "Amazon Bedrock", "provider": providers.ANTHROPIC, "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
+                "api_base": "https://bedrock-runtime.{region}.amazonaws.com/anthropic", "region": "us-east-1",
+                "model": "global.anthropic.claude-opus-5-5"},
+    "bedrock-openai": {"label": "Bedrock (OpenAI API)", "provider": providers.CHAT,
+                       "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
+                       "api_base": "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "region": "us-east-1",
+                       "model": "openai.gpt-oss-120b-1:0"},
+    # Azure names a model by the deployment the person made of it, so the model is asked for ("deployment") and the
+    # preset's is only the name offered first. Each key variable is the one its vendor's own SDK reads.
+    "azure": {"label": "Azure OpenAI", "provider": providers.RESPONSES, "api_key_env": "AZURE_OPENAI_API_KEY",
+              "api_base": "https://{resource}.openai.azure.com/openai/v1", "model": DEFAULT_MODEL, "deployment": True},
+    "azure-claude": {"label": "Azure Foundry Claude", "provider": providers.ANTHROPIC,
+                     "api_key_env": "ANTHROPIC_FOUNDRY_API_KEY",
+                     "api_base": "https://{resource}.services.ai.azure.com/anthropic", "model": "claude-opus-5-5",
+                     "deployment": True},
+    # Vertex AI signs requests with the person's Google Cloud sign-in instead of a key (auth "google"), in their
+    # project; the global location, which Google recommends for its newest models, so the project is all that is asked
+    "vertex": {"label": "Google Vertex AI", "provider": providers.CHAT, "auth": "google",
+               "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi",
+               "model": "google/gemini-4-neon"},
+    "vertex-claude": {"label": "Vertex AI Claude", "provider": providers.ANTHROPIC, "auth": "google",
+                      "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global",
+                      "model": "claude-opus-5-5"},
 }
+# What a preset's address leaves open ("{region}"), filled in at sign-in: the pattern a value must match, so that no
+# value can move the address to another host, and how one is described.
+PLACES = {"region": (re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"), "a region name like us-east-1"),
+          "resource": (re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"), "a resource name like my-resource"),
+          "project": (re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]"), "a Google Cloud project ID like my-project")}
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
                    "gpt-6.1-sol": 500000, "gpt-6-astra": 272000, "gpt-6-sol": 272000, "gpt-6-luna": 272000,
@@ -263,6 +293,60 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
         write_settings(data)
 
 
+def service_places(service: str) -> dict[str, str]:
+    """What *service*'s address leaves open, each with the value offered first: a region or a project from the
+    setting the vendor's own tools read, else the preset's; nothing for a resource, whose name only the person
+    knows."""
+    preset = SERVICES.get(service) or {}
+    places = {}
+    for place in re.findall(r"\{(\w+)\}", str(preset.get("api_base") or "")):
+        names = {"region": ("AWS_REGION", "AWS_DEFAULT_REGION"),
+                 "project": ("GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT")}.get(place, ())
+        value = next((os.environ[name].strip() for name in names
+                      if PLACES[place][0].fullmatch(os.environ.get(name, "").strip())), "")
+        places[place] = value or str(preset.get(place) or "")
+    return places
+
+
+def place_problem(place: str, value: str) -> str | None:
+    """What is wrong with *value* for an address's *place*, in words for the person; None when nothing is."""
+    pattern, what = PLACES[place]
+    if not value:
+        return f"Enter {what}."
+    return None if pattern.fullmatch(value) else f"{value!r} is not {what}."
+
+
+def service_settings(service: str, places: dict[str, str] | None = None, model: str | None = None) -> dict[str, Any]:
+    """What a key service sets besides its provider: its address (with *places* filled in), the variable its key is
+    saved under and its model (*model*, an Azure deployment's name, else the preset's). Nothing for the two whose
+    provider is the service. ValueError when a place is missing or malformed."""
+    preset = SERVICES.get(service) or {}
+    if not preset.get("api_base"):
+        return {}
+    base = str(preset["api_base"])
+    for place, offered in service_places(service).items():
+        value = str((places or {}).get(place) or offered).strip()
+        problem = place_problem(place, value)
+        if problem:
+            raise ValueError(problem)
+        base = base.replace("{" + place + "}", value)
+    return {"api_base": base, **{k: preset[k] for k in ("api_key_env", "model", "auth") if k in preset},
+            **({"model": model} if model else {})}
+
+
+def service_of(provider: str, api_base: str) -> str | None:
+    """The preset an address belongs to, in whichever region it names; None for an address of the person's own."""
+    base = str(api_base or "").rstrip("/")
+    for name, spec in SERVICES.items():
+        own = str(spec.get("api_base") or providers.get(spec["provider"]).api_base).rstrip("/")
+        pattern = re.escape(own)
+        for place, (allowed, _) in PLACES.items():
+            pattern = pattern.replace(re.escape("{" + place + "}"), allowed.pattern)
+        if spec["provider"] == provider and re.fullmatch(pattern, base):
+            return name
+    return None
+
+
 def set_default_provider(name: str, extra: dict[str, Any] | None = None) -> list[str]:
     """Make *name* the provider of new sessions (with optional preset keys like api_base / api_key_env / model).
     Prior connections are retained as profiles; removed active keys are returned for the CLI notice."""
@@ -286,6 +370,8 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
     env = str(cfg.get("api_key_env") or prov.api_key_env)
+    if mode == "google":
+        return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
@@ -600,10 +686,10 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
             messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             messages = []
-    (new / "messages.json").write_text(json.dumps(messages, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    _atomic_write_json(new / "messages.json", messages)
     (new / ".state").mkdir(exist_ok=True)
     meta = {**meta, "status": "idle", "finish_summary": None}
-    (new / ".state" / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+    _atomic_write_json(new / ".state" / "meta.json", meta)
     copy = Agent(new)                               # writes the transcript with its hash and last good copy
     copy.log_to_stderr = False
     copy.start()
@@ -619,16 +705,20 @@ def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
     import fcntl
+    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
+    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
+    (d / ".state").mkdir(exist_ok=True)
+    with open(d / ".state" / "session.lock", "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
+        return _move_to_trash(d)
+
+
+def _move_to_trash(d: Path) -> Path:
     import shutil
-    lock = d / ".state" / "session.lock"
-    if lock.exists():
-        with open(lock, "a+") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                                   "first") from None
-            fcntl.flock(f, fcntl.LOCK_UN)
     target = auth.home() / "trash" / d.name
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
@@ -643,7 +733,7 @@ def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["title"] = title
-    path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    _atomic_write_json(path, data)
 
 
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
