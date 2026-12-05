@@ -270,6 +270,9 @@
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
     "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
+    "Other connections' models": "其他连接的模型",
+    "This connection lists no models.": "该连接没有提供模型列表。",
+    "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":
       "该服务没有提供模型列表。输入模型名称即可使用。",
     "Kept in auth.json in Freehand's home, readable by your account only. A key is never shown again once saved.":
@@ -497,6 +500,10 @@
     [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
+    // a picker group pick, with the connection's name and the model both captured
+    [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2"],
+    [/^Saved (.+) as (.+)'s default; new conversations will use (.+)$/,
+      "$1 已保存为 $2 的默认模型；新会话将使用 $3"],
     [/^New conversations will use (.+)$/, "新会话将使用 $1"], [/^Paste ([A-Z][A-Z0-9_]*)…$/, "粘贴 $1…"],
     [/^(.+) saved; new conversations will use it$/, "$1 已保存，新会话将使用它"],
     [/^Remove (.+)\?$/, "移除 $1？"], [/^(.+) removed$/, "已移除 $1"], [/^(.+) added$/, "已添加 $1"],

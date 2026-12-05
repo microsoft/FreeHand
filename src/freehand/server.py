@@ -431,7 +431,7 @@ class Hub:
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
-                "efforts": list(ui.EFFORTS),
+                "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
@@ -868,10 +868,13 @@ class Handler(BaseHTTPRequestHandler):
                 every.append(None)
             self.json(hub.overview(hub.location(query), limit, every))
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
-            cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
+            cid = query.get("connection")
+            if cid:                                   # another saved connection's models, grouped in the picker
+                cfg = connections.picker_config(cid, hub.location(query) or hub.cwd)
+            else:
+                cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
             try:
-                self.json({"models": ui.offered_models(cfg), "current": cfg.get("model"),
-                           "models_scope": ui.models_scope(cfg)})
+                self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
@@ -988,8 +991,7 @@ class Handler(BaseHTTPRequestHandler):
             c = hub.controller(parts[2])
             try:
                 cfg = c.agent.cfg.copy()
-                self.json({"models": ui.offered_models(cfg), "current": cfg.get("model"),
-                           "models_scope": ui.models_scope(cfg)})
+                self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None

@@ -666,6 +666,14 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models .model-list button .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop.models .model-list button:hover { background: none; }
 .pop.models .model-list button.on { background: var(--hover); }
+.pop.models .model-groups { overflow-y: auto; overscroll-behavior: contain; max-height: 220px;
+  display: flex; flex-direction: column; border-top: 1px solid var(--hair); }
+.pop.models .model-group { display: flex; flex-direction: column; }
+.pop.models .model-groups button { justify-content: space-between; padding: 6px 10px; }
+.pop.models .model-groups button .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop.models .model-groups button:hover { background: none; }
+.pop.models .model-groups button.on { background: var(--hover); }
+.pop.models .model-groups .i { width: 15px; height: 15px; flex: none; color: var(--violet); }
 .pop.models .model-list button.current { font-weight: 600; }
 .pop.models .model-list .i { width: 15px; height: 15px; flex: none; color: var(--violet); }
 .pop.models .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
@@ -988,9 +996,11 @@ a, .file-open { color: var(--link); }
 .model-heading { font: 600 11px/1.5 var(--sans); color: var(--muted); margin: 8px 10px 4px; }
 .pop.models .star { display: inline-flex; margin: -4px -6px -4px 2px; padding: 4px; border-radius: 6px; flex: none;
                     color: var(--faint); visibility: hidden; }
-.pop.models .model-list button.on .star, .pop.models .star.on { visibility: visible; }
+.pop.models .model-list button.on .star, .pop.models .model-groups button.on .star,
+.pop.models .star.on { visibility: visible; }
 .pop.models .star:hover { color: var(--ink); background: var(--hover); }
 .pop.models .model-list .star .i { width: 14px; height: 14px; color: inherit; }
+.pop.models .model-groups .star .i { width: 14px; height: 14px; color: inherit; }
 .pop.models .star.on { color: #e5a00d; }
 .pop.models .star.on .i { fill: currentColor; }
 .pop.models .model-list button .name { flex: 0 1 auto; }
@@ -1104,7 +1114,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 #sessions .row, .proj-head, .pop button, .menu button, .palette-option, .timeline-row, .d-list button, .file-row {
   transition: background-color var(--swift) ease-out, color var(--swift) ease-out; }
 #sessions .row:hover, .proj-head:hover, .pop button:hover, .menu button:hover, .menu button.on, .palette-option.on,
-.timeline-row:hover, .d-list button:hover, .pop.models .model-list button.on, .pop button:focus-visible,
+.timeline-row:hover, .d-list button:hover, .pop.models :is(.model-list, .model-groups) button.on,
+.pop button:focus-visible,
 #sessions .row:focus-visible, .palette-option:focus-visible, .timeline-row:focus-visible {
   transition-duration: 0s; }
 /* pressed: the control gives a little under the pointer */
@@ -1541,12 +1552,15 @@ dialog.settings .usage-model .amount { text-align: right; font-size: 13.5px; fon
 .pop.models input[type="search"] { border: 1px solid transparent; background: var(--fill); border-radius: 8px;
   height: 32px; padding: 0 10px; font-size: 13px; }
 .pop.models input[type="search"]:focus { border-color: var(--muted); box-shadow: var(--ring); background: var(--bg); }
-.pop.models .model-list button { justify-content: flex-start; gap: 8px; border-radius: 7px; }
-.pop.models .model-list button .name { min-width: 0; }
-.pop.models .model-list button .source { flex: none; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
-.pop.models .model-list button > .i { margin-left: -2px; color: var(--ok); }
-.pop.models .model-list button > .source { margin-left: auto; }
-.pop.models .model-list button > .star:not(.source + .star) { margin-left: auto; }
+.pop.models :is(.model-list, .model-groups) button { justify-content: flex-start; gap: 8px; border-radius: 7px; }
+.pop.models :is(.model-list, .model-groups) button .name { min-width: 0; }
+.pop.models .model-groups button .name { flex: 1; }
+.pop.models :is(.model-list, .model-groups) button .source { flex: none; font-size: 11.5px; color: var(--faint);
+  white-space: nowrap; }
+.pop.models :is(.model-list, .model-groups) button > .i { margin-left: -2px; margin-right: auto; color: var(--ok); }
+.pop.models :is(.model-list, .model-groups) button > .i + .source { margin-left: 0; }
+.pop.models :is(.model-list, .model-groups) button > .source { margin-left: auto; }
+.pop.models :is(.model-list, .model-groups) button > .star:not(.source + .star) { margin-left: auto; }
 .pop.models .model-heading { font-size: 11.5px; font-weight: 500; color: var(--faint); margin: 8px 10px 3px; }
 .pop.models .seg { background: var(--fill); border-radius: 9px; }
 .pop.models .seg button.on { background: var(--thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .1),

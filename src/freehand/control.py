@@ -298,6 +298,7 @@ class Controller:
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
+                "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
@@ -647,7 +648,9 @@ class Controller:
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
         pending, self.pending = self.pending, {}
-        for key, value in pending.items():
+        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+            if key == "reasoning_effort":
+                value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
                 self.configure(key, value)
             except ControlError as exc:
@@ -1054,8 +1057,12 @@ class Controller:
     def configure(self, key: str, value: Any) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway."""
-        if key == "reasoning_effort" and value not in ui.EFFORTS:
-            raise ControlError(f"The effort is one of {', '.join(ui.EFFORTS)}.")
+        if key == "reasoning_effort":
+            model = self.pending.get("model") or self.agent.cfg.get("model")
+            offered = session.model_efforts(self.agent.cfg, model)
+            if value not in offered:
+                raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
+                                   else f"The reasoning effort of {model} cannot be set.")
         if key in ("progress_updates", "next_question"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")

@@ -62,7 +62,10 @@ def materialize(settings: dict) -> dict:
 
 def activate(data: dict, cid: str) -> None:
     require(cid in data["connections"], "Connection not found.", 404)
-    session.sync_connection(data)
+    # Only the outgoing active connection's profile is brought in step with the flat settings; the incoming one
+    # already was (materialize), and copying the flat settings over it would drop a model mutate just wrote.
+    if cid != data.get("active_connection"):
+        session.sync_connection(data)
     for key in session.CONNECTION_SETTINGS:
         data.pop(key, None)
     data.update(deepcopy(data["connections"][cid]["config"]))
@@ -280,6 +283,14 @@ def mutate(request: dict) -> dict:
         elif operation == "activate":
             require(cid is not None, "Choose a connection.")
             config = profiles[cid]["config"]
+            if request.get("model") is not None:
+                # A pick from the grouped picker for a connection without a default model: only the model is
+                # set on the stored profile, never a config snapshot from the client (edits made elsewhere survive).
+                require(isinstance(request["model"], str) and 0 < len(request["model"].strip()) <= 200,
+                        "Choose a model (1–200 characters).")
+                config = deepcopy(config)
+                config["model"] = request["model"].strip()
+                profiles[cid]["config"] = config
             require(config.get("model") or session.DEFAULT_MODELS.get(config.get("provider") or providers.RESPONSES),
                     "Choose a default model before using this connection for new conversations.")
             activate(data, cid)
@@ -303,9 +314,9 @@ def mutate(request: dict) -> dict:
     return {"id": cid, "ok": True, "check_required": check_required}
 
 
-def models(request: dict, cwd: Path) -> dict:
-    from freehand import ui
-    cid = request.get("id")
+def picker_config(cid: str | None, cwd: Path) -> dict:
+    """The config a new session would get were *cid* active: the models route answers what a saved connection's
+    picker shows without activating it. The active connection's gateway and overrides must not leak into it."""
     data = materialize(session.read_settings())
     require(isinstance(cid, str) and cid in data["connections"], "Connection not found.", 404)
     config = data["connections"][cid]["config"]
@@ -317,9 +328,18 @@ def models(request: dict, cwd: Path) -> dict:
     prov = providers.get(config.get("provider") or providers.RESPONSES)
     cfg.update(provider=prov.name, api_base=prov.api_base, api_key_env=prov.api_key_env, auth="auto", gateway=None)
     cfg.update(config)
+    # A profile without an explicit model runs the provider's default (new_config sets it); current answers it.
+    cfg.setdefault("model", session.DEFAULT_MODELS.get(prov.name))
     gw = config.get("gateway")
     if gw:
         cfg.update(session.gateway_route(str(config.get("model") or session.DEFAULT_MODEL), gw))
+    cfg["connection_id"] = cid
+    return cfg
+
+
+def models(request: dict, cwd: Path) -> dict:
+    from freehand import ui
+    cfg = picker_config(request.get("id"), cwd)
     try:
         names = ui.list_models(cfg)
         cache = session.models_cache().get("models") or {}

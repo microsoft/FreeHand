@@ -101,6 +101,18 @@ view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conver
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
 view.next = recall("next", null);                     // the model and effort picked before there is a session
 
+// One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
+// (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
+// "The request failed." where api() would say the page is stale. Not named "answer": tests assign that global.
+const readResponse = async (response) => {
+  const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
+  if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
+  if (!response.ok) {
+    throw Object.assign(new Error(data.error || "The request failed."), data, { httpStatus: response.status });
+  }
+  return data;
+};
+
 async function api(path, body) {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" },
                                               body: JSON.stringify(body) };
@@ -110,12 +122,7 @@ async function api(path, body) {
   } catch {                                           // the browser's "Failed to fetch" says nothing to act on
     throw Object.assign(new Error(GONE), { code: "gone" });
   }
-  const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
-  if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
-  if (!response.ok) {
-    throw Object.assign(new Error(data.error || "The request failed."), data, { httpStatus: response.status });
-  }
-  return data;
+  return readResponse(response);
 }
 const GONE = "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
 const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
@@ -125,6 +132,18 @@ const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.c
 const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
     : `cwd=${encodeURIComponent(view.cwd)}`}`;
+// The other saved connections' model lists are fetched with fetch rather than api(): the panel's group requests
+// must not be mistaken for the default list's (an upstream picker test holds every /api/models request it sees).
+// Errors surface as the server's message, shown inline in the connection's group.
+const fetchConnectionModels = async (id) => {
+  let response;
+  try {
+    response = await fetch(withCwd(`/api/models?connection=${encodeURIComponent(id)}`));
+  } catch {
+    throw Object.assign(new Error(GONE), { code: "gone" });
+  }
+  return readResponse(response);
+};
 
 // ---- small things -------------------------------------------------------------------------------------------------
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -300,7 +319,21 @@ const when = (ts) => {
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
-const effortName = (effort) => ({ xhigh: "Extra high" })[effort] || cap(effort);
+// "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
+const effortName = (effort, offered) => (effort === "none" ? "Off"
+  : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
+  : ({ xhigh: "Extra high" })[effort] || cap(effort));
+// The levels in order, as the server has them (session.fit_effort): the nearest offered one, a higher one on a tie,
+// and thinking is never turned off in place of a level.
+const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+function fitEffort(effort, offered) {
+  if (!offered?.length || offered.includes(effort)) return effort;
+  const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
+  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
+  const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
+  return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
+    && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
+}
 
 function applyTheme(theme = "dark") {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -2606,7 +2639,8 @@ function drawModel() {
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
   chip.replaceChildren(modelName(model, modelLabel(model)));
-  if (effort) chip.append(el("span", "effort", effortName(effort)));
+  const offered = effortsFor(model);
+  if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
@@ -4189,9 +4223,9 @@ function help() {
 // does not start a session (nor ask whether the folder is trusted).
 const nextModel = () => ({ model: view.next?.model || view.overview?.model,
                            reasoning_effort: view.next?.reasoning_effort || view.overview?.reasoning_effort });
-const chooseNext = (key, value) => {
+const chooseNext = (key, value, scope) => {
   view.next = { ...(view.next || {}), [key]: value };
-  if (key === "model") view.next.models_scope = view.overview?.models_scope;
+  if (key === "model") view.next.models_scope = scope ?? view.overview?.models_scope;
   keep("next", view.next);
   drawModel();
 };
@@ -4230,6 +4264,7 @@ function prefetchModels() {
         return;
       }
       view.models = got.models || [];
+      view.modelEfforts = got.efforts || {};
       view.modelsError = null;
     })
     .catch((err) => { if (current() && !view.models) view.modelsError = err.message; })
@@ -4240,18 +4275,43 @@ function prefetchModels() {
 
 const modelNow = () => (view.state ? view.state.pending?.model || view.state.model : nextModel().model);
 
+const rememberModel = (picked) => {
+  const recent = recall("freehand.recentModels", []).filter((n) => n !== picked);
+  keep("freehand.recentModels", [picked, ...recent].slice(0, 8));
+};
+
 const chooseModel = guard(async (picked) => {
   closeMenus();
   input.focus();                                      // back to writing the message the model was picked for
+  const before = effortNow();
   if (!view.session) {
     chooseNext("model", picked);
-    toast(`model: ${picked}, for this new session`);
+    const fitted = fitEffort(before, effortsFor(picked));
+    if (fitted !== before) chooseNext("reasoning_effort", fitted);
+    toast(`model: ${picked}, for this new session${effortChange(before, picked)}`);
   } else if (picked !== modelNow() || view.state.pending?.model) {
     setState((await api(at("config"), { key: "model", value: picked })).state);
-    toast(view.state.busy ? `model: ${picked}, from your next message` : `model: ${picked}`);
+    toast((view.state.busy ? `model: ${picked}, from your next message` : `model: ${picked}`)
+      + (view.state.busy ? "" : effortChange(before, picked)));
   }
-  const recent = recall("freehand.recentModels", []).filter((n) => n !== picked);
-  keep("freehand.recentModels", [picked, ...recent].slice(0, 8));
+  rememberModel(picked);
+});
+
+// Picking another connection's model on the new-session page makes that connection the default, as Settings'
+// "Make default" does, and keeps the picked model pending for the first message. A connection that has no default
+// model (the server's own rule: its saved model, or the provider's default) is activated with the picked model in
+// one request; the server sets only the model on the stored profile, so edits made elsewhere are never overwritten.
+const chooseConnectionModel = guard(async (connection, model) => {
+  const hasDefault = Boolean(connection.config.model || connection.default_model);
+  await api("/api/workbench/connection", { operation: "activate", id: connection.id,
+    ...(hasDefault ? {} : { model }) });
+  closeMenus();
+  const data = await loadOverview();                // the new default's models and scope, before the pick is set
+  chooseNext("model", model, data.models_scope);    // the pick's own answer: a newer reload cannot take it away
+  rememberModel(model);
+  toast(hasDefault ? `New conversations will use ${connection.name} with ${model}`
+    : `Saved ${model} as ${connection.name}'s default; new conversations will use ${connection.name}`);
+  input.focus();
 });
 
 const setEffort = guard(async (effort) => {
@@ -4261,6 +4321,21 @@ const setEffort = guard(async (effort) => {
 });
 const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
   : nextModel().reasoning_effort);
+// The efforts a model takes at this service. The server lists them for the open session's model, the default one
+// and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
+function effortsFor(model) {
+  if (view.state && model === modelNow() && view.state.efforts) return view.state.efforts;
+  if (view.modelEfforts?.[model]) return view.modelEfforts[model];
+  if (!view.state && model === view.overview?.model && view.overview?.efforts) return view.overview.efforts;
+  return view.overview?.default_efforts || ["low", "medium", "high", "xhigh", "max"];
+}
+// Said, not done quietly: a model that does not take the effort set gets the nearest one it does.
+function effortChange(before, model) {
+  const after = effortNow(), offered = effortsFor(model);
+  if (!before || !after || after === before || !offered.length) return "";
+  return ` · reasoning effort ${effortName(before)} → ${effortName(after, offered)} (${model} takes `
+    + `${offered.map((e) => effortName(e, offered)).join(", ")})`;
+}
 
 function pickModelAndEffort() {
   syncModels();
@@ -4277,29 +4352,86 @@ function pickModelAndEffort() {
   search.placeholder = "Search models";
   search.setAttribute("aria-label", "Search models");
   search.autocomplete = "off";
+  // a combobox whose options are the rows below: arrowing through them is announced and Enter on a group row
+  // switches the default connection, so the active row is named for assistive technology.
+  search.setAttribute("role", "combobox");
+  search.setAttribute("aria-expanded", "true");
+  search.setAttribute("aria-autocomplete", "list");
+  search.setAttribute("aria-controls", "model-list");
   const list = el("div", "model-list");
+  list.id = "model-list";
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Models");
-  let shown = [], at = -1;
+  const groups = el("div", "model-groups");        // appended (role, label and all) only when there are groups
+  groups.id = "model-groups";
+  let shown = [], at = -1, lastQuery = null, seq = 0;
+  let groupOrder = [];                                // the other saved connections, in the overview's order
+  const groupData = new Map();                        // connection id -> what its group shows, once it answered
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
   const favorites = new Set(recall("freehand.favoriteModels", []));
-  const toggleFavorite = (name) => {
+  const toggleFavorite = (name, connection = null) => {
     if (favorites.has(name)) favorites.delete(name); else favorites.add(name);
     keep("freehand.favoriteModels", [...favorites]);
     draw();
-    at = shown.indexOf(name);
+    // back to the row that was clicked, not to another connection's row that lists the same model id
+    at = shown.findIndex((row) => row.name === name && row.connection === connection);
     mark();
     search.focus();
   };
   const mark = () => {
-    list.querySelectorAll("button").forEach((b, i) => {
-    b.classList.toggle("on", i === at);
-    if (i === at) b.scrollIntoView({ block: "nearest" });
+    const buttons = [...list.querySelectorAll("button"), ...groups.querySelectorAll("button")];
+    buttons.forEach((b, i) => {
+      b.classList.toggle("on", i === at);
+      if (i === at) b.scrollIntoView({ block: "nearest" });
     });
+    const active = at >= 0 ? buttons[at] : null;
+    if (active) search.setAttribute("aria-activedescendant", active.id);
+    else search.removeAttribute("aria-activedescendant");
+  };
+  // One row shape for the default list and every group, so the search, the stars and the keyboard behave the same
+  // across them. A group row carries its connection and is never marked current: exactly one row is.
+  const modelRow = (name, listed, connection, index) => {
+    const now = modelNow();
+    const current = !connection && name === now;
+    const button = el("button", current ? "current" : "");
+    button.id = `model-option-${index}`;
+    button.type = "button";
+    button.tabIndex = -1;
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(current));
+    if (connection) button.dataset.connection = connection.id;
+    button.append(listed ? modelName(name, modelLabel(name)) : el("span", "name", `Use “${name}”`));
+    if (current) button.append(icon("check"));        // by the name, so the sources stay in one column
+    const source = listed ? modelSource(name) : "";
+    if (source) button.append(el("span", "source", source));
+    button.title = name;
+    if (listed) {                                     // a name only typed is not one to keep
+      const starred = favorites.has(name);
+      const star = el("span", starred ? "star on" : "star");
+      star.title = `${starred ? "Remove from favorites" : "Add to favorites"} (${MOD}D)`;
+      star.append(icon("star"));
+      button.append(star);
+    }
+    button.addEventListener("click", (event) => {
+      if (event.target.closest(".star")) toggleFavorite(name, connection);
+      else if (connection) chooseConnectionModel(connection, name);
+      else chooseModel(name);
+    });
+    button.addEventListener("pointermove", () => {
+      const i = [...list.querySelectorAll("button"), ...groups.querySelectorAll("button")].indexOf(button);
+      if (at !== i) { at = i; mark(); }
+    });
+    return button;
   };
   const draw = () => {
     const typed = search.value.trim(), q = typed.toLowerCase(), now = modelNow();
+    // The highlighted row's identity (name and connection) survives a redraw with the same query, so a late
+    // group answer cannot move it. On the first draw and whenever the query changed the initial rule runs: an
+    // exact id a group lists first (over the default list's first match), otherwise the first match of the
+    // query, otherwise the default connection's current model.
+    const queryChanged = lastQuery !== q;
+    const prev = !queryChanged && at >= 0 && at < shown.length ? shown[at] : null;
     const matches = (name) => `${name} ${modelLabel(name)}`.toLowerCase().includes(q);
     list.replaceChildren();
     const available = new Set(view.models || []);
@@ -4308,40 +4440,74 @@ function pickModelAndEffort() {
     const recent = recall("freehand.recentModels", []).filter((name) => available.has(name));
     const starred = [...favorites].filter((name) => available.has(name));
     if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
-    shown = [...new Set([...starred, ...recent, ...available])].filter(matches);
-    if (typed && !shown.length) shown.push(typed);     // a deliberate custom ID, never an advertised service model
+    shown = [...new Set([...starred, ...recent, ...available])].filter(matches)
+      .map((name) => ({ name, connection: null }));
+    if (typed && !shown.length) shown.push({ name: typed, connection: null });
+    // A deliberate custom ID, never an advertised service model, still applies to the default connection.
     let section = "";
-    shown.forEach((name, i) => {
-      const listed = available.has(name);
+    shown.forEach((row, i) => {
+      const name = row.name, listed = available.has(name);
       const group = listed && favorites.has(name) ? "Favorites" : recent.includes(name) ? "Recent" : "All models";
       if (group !== section) { list.append(el("h3", "model-heading", group)); section = group; }
-      const button = el("button", name === now ? "current" : "");
-      button.type = "button";
-      button.tabIndex = -1;
-      button.setAttribute("role", "option");
-      button.setAttribute("aria-selected", String(name === now));
-      button.append(listed ? modelName(name, modelLabel(name)) : el("span", "name", `Use “${name}”`));
-      if (name === now) button.append(icon("check"));  // by the name, so the sources stay in one column
-      const source = listed ? modelSource(name) : "";
-      if (source) button.append(el("span", "source", source));
-      button.title = name;
-      if (listed) {                                   // a name only typed is not one to keep
-        const starred = favorites.has(name);
-        const star = el("span", starred ? "star on" : "star");
-        star.title = `${starred ? "Remove from favorites" : "Add to favorites"} (${MOD}D)`;
-        star.append(icon("star"));
-        button.append(star);
-      }
-      button.addEventListener("click", (event) => {
-        if (event.target.closest(".star")) toggleFavorite(name); else chooseModel(name);
-      });
-      button.addEventListener("pointermove", () => { if (at !== i) { at = i; mark(); } });
-      list.append(button);
+      list.append(modelRow(name, listed, null, i));
     });
     if (view.models && !view.models.length && !typed) {
       list.append(el("p", "empty", "This service does not list its models. Type a model's name to use it."));
     }
-    at = q ? (shown.length ? 0 : -1) : Math.max(shown.indexOf(now), shown.length ? 0 : -1);
+    // The same filter over the other connections' groups, each fetched on its own below. Groups are drawn in the
+    // order their answers arrived, the still-loading ones below: a late answer appends its rows, it never inserts
+    // them above rows already shown (a click aimed at one row then cannot land on another).
+    groups.replaceChildren();
+    const settled = groupOrder.filter((connection) => groupData.get(connection.id)?.state !== "loading");
+    settled.sort((x, y) => groupData.get(x.id).seq - groupData.get(y.id).seq);
+    const loading = groupOrder.filter((connection) => groupData.get(connection.id)?.state === "loading");
+    const order = [...settled, ...loading];
+    order.forEach((connection) => {
+      const data = groupData.get(connection.id);
+      const group = el("div", "model-group");
+      group.setAttribute("role", "group");
+      if (data.state === "loading") {
+        group.append(el("p", "empty", "Loading models…"));
+      } else if (data.state === "setup") {
+        group.append(el("p", "empty", "Add a key or sign in under Settings → Models."));
+      } else if (data.state === "error") {
+        group.append(el("p", "empty", data.message));   // the server's message, not a silent disappearance
+      } else {
+        const listed = new Set(data.models);
+        if (!listed.size && data.current) listed.add(data.current);
+        group.append(...[...listed].filter(matches).map((name) => {
+          const index = shown.length;
+          shown.push({ name, connection });
+          return modelRow(name, listed.has(name), connection, index);
+        }));
+        if (!data.models.length && !q) group.append(el("p", "empty", "This connection lists no models."));
+      }
+      if (!group.childElementCount) return;              // the search filtered the group out, heading included
+      const heading = el("h3", "model-heading", connection.name);
+      heading.id = `model-group-${connection.id}`;      // the group is named by its heading, so a screen reader
+      group.prepend(heading);                            // tells apart the same model id in different groups
+      group.setAttribute("aria-labelledby", heading.id);
+      groups.append(group);
+    });
+    // The highlight is the row it was on (name and connection) across same-query redraws. Otherwise — the query
+    // changed, the row is gone, or nothing was highlighted yet — the initial rule: a namesake in another
+    // connection's group is never what Enter picks right after opening the panel.
+    at = prev ? shown.findIndex((row) => row.name === prev.name && row.connection === prev.connection) : -1;
+    if (at < 0) {
+      // An exact id the default connection lists keeps main's behaviour (Enter picks it there); only without
+      // one does an exact id another connection lists win — still over "Use “id”" and prefix matches.
+      const exactMain = q ? shown.findIndex((row) => !row.connection && available.has(row.name)
+        && row.name.toLowerCase() === q) : -1;
+      const exactGroup = q ? shown.findIndex((row) => row.connection && row.name.toLowerCase() === q) : -1;
+      if (exactMain >= 0) at = exactMain;
+      else if (exactGroup >= 0) at = exactGroup;
+      else {
+        const first = shown.findIndex((row) => !row.connection);
+        at = q ? (shown.length ? 0 : -1)
+          : Math.max(shown.findIndex((row) => row.name === now && !row.connection), first >= 0 ? first : -1);
+      }
+    }
+    lastQuery = q;
     mark();
   };
   search.addEventListener("input", draw);
@@ -4353,10 +4519,15 @@ function pickModelAndEffort() {
       mark();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      if (shown[at]) chooseModel(shown[at]);
+      const pick = shown[at];
+      if (pick) {
+        if (pick.connection) chooseConnectionModel(pick.connection, pick.name);
+        else chooseModel(pick.name);
+      }
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
       event.preventDefault();
-      if (shown[at] && list.querySelectorAll("button")[at]?.querySelector(".star")) toggleFavorite(shown[at]);
+      const button = [...list.querySelectorAll("button"), ...groups.querySelectorAll("button")][at];
+      if (shown[at] && button?.querySelector(".star")) toggleFavorite(shown[at].name, shown[at].connection);
     }
   });
   const efforts = el("div", "efforts");
@@ -4365,8 +4536,10 @@ function pickModelAndEffort() {
     const row = el("div", "seg");
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "Reasoning effort");
-    for (const effort of view.overview.efforts) {
-      const button = el("button", effort === effortNow() ? "on" : "", effortName(effort));
+    const offered = effortsFor(modelNow());
+    if (!offered.length) row.append(el("span", "sub", "Set by the model"));
+    for (const effort of offered) {
+      const button = el("button", effort === effortNow() ? "on" : "", effortName(effort, offered));
       button.type = "button";
       button.setAttribute("aria-pressed", String(effort === effortNow()));
       button.addEventListener("click", () => { closeMenus(); setEffort(effort); });
@@ -4375,27 +4548,96 @@ function pickModelAndEffort() {
     efforts.append(row);
   }
   pop.append(search, list, efforts);
-  draw();
-  document.body.append(pop);
   const place = () => {
     const box = anchor.getBoundingClientRect();
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;
-    list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
+    if (groupOrder.length) {
+      // With groups, both boxes share the room: the list keeps at least 120px and the groups get the rest, up to
+      // 220px. Their heights are fixed from here on, so the panel's size and position stay put while the groups
+      // load and answers only fill the reserved space.
+      const fixed = pop.offsetHeight - list.offsetHeight - groups.offsetHeight;
+      const budget = room - fixed;
+      groups.style.height = `${Math.max(0, Math.min(220, budget - 120))}px`;
+      list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
+    } else {
+      list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
+    }
     const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
     const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
     growFrom(pop, box, left, below);
   };
+  draw();
+  document.body.append(pop);
   place();
   search.focus({ preventScroll: true });
   watchMenu(pop, anchor);
   prefetchModels().then(() => { if (pop.isConnected) { draw(); place(); } });
+  if (!view.session) {
+    // The other saved connections' models, one request per connection so a slow one does not hold the others
+    // back — the default list's own request included. Only this panel's latest answers are drawn (guarded like
+    // prefetchModels is), so an answer arriving after the panel was closed or reopened, or after the context
+    // changed, is dropped.
+    const context = modelsContext();
+    const loadGroups = async () => {
+      const current = () => pop.isConnected && modelsContext() === context;
+      const appendGroups = () => {
+        groups.setAttribute("role", "listbox");
+        groups.setAttribute("aria-label", "Other connections' models");
+        pop.insertBefore(groups, efforts);
+        search.setAttribute("aria-controls", "model-list model-groups");
+      };
+      let overview;
+      try {
+        overview = await api("/api/workbench/connections");
+      } catch (err) {
+        if (current()) {
+          appendGroups();
+          groups.append(el("p", "empty", err.message));
+          place();
+        }
+        return;
+      }
+      if (!current()) return;
+      // Every overview item is a real connection (Settings' "Your connections" lists them all, the legacy
+      // "current" profile included); only the active one is already the default list above.
+      const others = (overview.items || []).filter((item) => item.id !== overview.active);
+      if (!others.length) return;                     // one connection: the panel is exactly as before
+      groupOrder = others;
+      others.forEach((connection) => {
+        // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists
+        // without a key (the same rule ui._fetch_models uses; its route error, if any, shows inline).
+        const canList = connection.credential?.ready || connection.config.provider === "openai-chat";
+        groupData.set(connection.id, canList ? { state: "loading" } : { state: "setup", seq: seq++ });
+      });
+      appendGroups();
+      draw();
+      place();
+      others.forEach((connection) => {
+        if (groupData.get(connection.id).state !== "loading") return;
+        const own = () => current() && groupData.get(connection.id)?.state === "loading";
+        fetchConnectionModels(connection.id).then((got) => {
+          if (!own()) return;
+          groupData.set(connection.id, { state: "ready", models: got.models || [], current: got.current,
+                                         seq: seq++ });
+          draw();                                      // the layout is fixed: answers only fill their group's rows
+        }).catch((err) => {
+          if (!own()) return;
+          groupData.set(connection.id, { state: "error", message: err.message, seq: seq++ });
+          draw();
+        });
+      });
+    };
+    loadGroups();
+  }
 }
 
 function pickEffort(anchor) {
-  popMenu(anchor, ["reasoning effort", ...view.overview.efforts.map((effort) => [
-    effort + (effort === effortNow() ? "  ✓" : ""), () => setEffort(effort)])]);
+  const offered = effortsFor(modelNow());
+  if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
+  popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
+    effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""), () => setEffort(effort)])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
