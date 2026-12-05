@@ -2547,16 +2547,26 @@ class Interactive:
         store and is never printed, logged or put in the input's history. *default*: the service was picked by
         name, so new sessions use it without a second question."""
         label, provider, name = cli.KEY_SERVICES[service]
-        region = session.service_region(service)
-        if region:
-            answer = self.ask(f"{label} region", "Where its models are called, like us-east-1 or eu-west-1.",
-                              default=region)
+        hints = {"region": "Where its models are called, like us-east-1 or eu-west-1.",
+                 "resource": "Your resource's name, as it appears in its endpoint address."}
+        places: dict[str, str] = {}
+        for place, offered in session.service_places(service).items():
+            answer = self.ask(f"{label} {place}", hints.get(place, ""), default=offered)
             if answer is None:                                       # Esc: nothing asked for is saved
                 return
-            region = answer.strip()
-            if not session.REGION.fullmatch(region):
-                self.say(f"{region!r} is not a region name like us-east-1; nothing was saved.", "dim")
+            places[place] = answer.strip()
+            problem = session.place_problem(place, places[place])
+            if problem:
+                self.say(f"{problem} Nothing was saved.", "dim")
                 return
+        preset = session.SERVICES.get(service) or {}
+        model = None
+        if preset.get("deployment"):
+            model = self.ask(f"{label} deployment name", "The name the model was given when it was deployed.",
+                             default=str(preset.get("model") or ""))
+            if not (model or "").strip():
+                return
+            model = model.strip()
         where = short_path(auth.Store().path)
         key = self.secret(f"{label} API key", f"Paste or type it; it is not shown. It is saved in {where}, which "
                                               "only your account can read.")
@@ -2564,7 +2574,7 @@ class Interactive:
             self.say("No key given; nothing was saved.", "dim")
             return
         said, other_default = cli.save_key(label, provider, name, key, default=default, service=service,
-                                           region=region or None)
+                                           places=places, model=model)
         del key
         self.say(f"{label} API key saved in {where}.", "ok")
         for line in said[1:]:
@@ -2575,7 +2585,7 @@ class Interactive:
                 ("Yes", f"new sessions use {label} and its models"),
                 ("No", f"keep the provider you have; `freehand --provider {provider}` uses this key")],
                 filterable=False) == 0:
-            dropped = session.set_default_provider(str(provider), session.service_settings(service, region or None))
+            dropped = session.set_default_provider(str(provider), session.service_settings(service, places, model))
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
             self.say(f"New sessions use {label}{gone}.", "dim")

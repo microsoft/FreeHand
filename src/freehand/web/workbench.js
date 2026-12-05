@@ -1607,12 +1607,23 @@
           rows.push(card(tr("Address", "地址"), tr("Where it runs on this computer.", "它在本机运行的地址。"),
             fieldsOf.api_base));
         }
-        // a regional service (Amazon Bedrock) is reached at an address in the region its models are enabled in
-        const region = preset.region ? textBox(preset.region, "text", "us-east-1") : null;
-        if (region) {
-          region.setAttribute("aria-label", tr("Region", "区域"));
-          rows.push(card(tr("Region", "区域"), tr("Where your account's models are enabled, like us-east-1.",
-            "账户中模型已启用的区域，例如 us-east-1。"), region));
+        // what a service's address leaves open (Amazon Bedrock's region, an Azure resource), and the name Azure
+        // calls a model by: asked here and filled in when the connection is added
+        const placeNames = { region: [tr("Region", "区域"), tr("Where your account's models are enabled, like us-east-1.",
+          "账户中模型已启用的区域，例如 us-east-1。")], resource: [tr("Resource", "资源名"),
+          tr("Your resource's name, as it appears in its endpoint address.", "资源名称，即端点地址中的那一段。")] };
+        const places = Object.entries(preset.places || {}).map(([place, spec]) => {
+          const [title, hint] = placeNames[place] || [place, ""];
+          const box = textBox(spec.value || "", "text", place === "region" ? "us-east-1" : "my-resource");
+          box.setAttribute("aria-label", title);
+          rows.push(card(title, hint, box));
+          return { place, spec, title, box };
+        });
+        const deployment = preset.deployment ? textBox(config.model || "", "text", config.model || "") : null;
+        if (deployment) {
+          deployment.setAttribute("aria-label", tr("Deployment", "部署名"));
+          rows.push(card(tr("Deployment", "部署名"), tr("The name the model was given when it was deployed.",
+            "部署模型时为它起的名称。"), deployment));
         }
         const key = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
         key.autocomplete = "new-password";
@@ -1635,11 +1646,19 @@
         };
         const create = async () => {
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
-          if (region) {
-            const where = region.value.trim() || preset.region;
-            if (!/^[a-z]{2}(-[a-z]+)+-\d{1,2}$/.test(where)) throw new Error(tr("Enter a region like us-east-1.",
-              "请填写区域，例如 us-east-1。"));
-            config.api_base = preset.address.replace("{region}", where);
+          if (places.length) {
+            let address = preset.address;
+            for (const { place, spec, title, box } of places) {
+              const value = box.value.trim();
+              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr(`Enter ${spec.what}.`,
+                `请填写有效的${title}。`));
+              address = address.replace(`{${place}}`, value);
+            }
+            config.api_base = address;
+          }
+          if (deployment) {
+            if (!deployment.value.trim()) throw new Error(tr("Enter the deployment's name.", "请填写部署名。"));
+            config.model = deployment.value.trim();
           }
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));

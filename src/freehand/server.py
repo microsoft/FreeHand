@@ -483,8 +483,8 @@ class Hub:
         base = str(s.get("api_base") or own).rstrip("/")
         if name == providers.COPILOT:
             return "copilot"
-        if name == providers.RESPONSES:
-            return None if base != own else "chatgpt" if plan_signs(s) else "openai"
+        if name == providers.RESPONSES and base == own:
+            return "chatgpt" if plan_signs(s) else "openai"
         return session.service_of(name, base)
 
     def settings(self, cwd: Path | None) -> dict[str, Any]:
@@ -516,9 +516,10 @@ class Hub:
         store = auth.Store()
         from freehand.runtime import copilot
         others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEYS.values())
+        preset = self.preset(service) if make_default or not others else None
         store.set_api_key(env, key.strip())
-        if make_default or not others:
-            session.set_default_provider(provider, self.preset(service))
+        if preset is not None:
+            session.set_default_provider(provider, preset)
 
     def use_service(self, service: str) -> None:
         """Make an already-configured built-in service (or chatgpt) the default for new sessions."""
@@ -540,7 +541,10 @@ class Hub:
             return {"auth": "auto"}
         if service == "openai":
             return {"auth": "api_key"}
-        return session.service_settings(service)
+        try:
+            return session.service_settings(service)
+        except ValueError as exc:            # an Azure resource's name: asked for where a connection is added
+            raise ApiError(400, f"{exc} Add it in Settings → Models.") from None
 
     def sign_out(self, service: str) -> None:
         store = auth.Store()

@@ -109,15 +109,25 @@ def credential(config: dict) -> dict:
             "saved": bool(auth.Store().api_keys().get(env))}
 
 
+def service_preset(name: str, spec: dict) -> dict:
+    """A built-in service as the page offers it. An address that leaves places open ("{region}") comes with them,
+    their patterns and the template, filled in with what is known so far; the page asks for the rest and fills the
+    template itself (validate() refuses an address left open)."""
+    config = {k: v for k, v in spec.items() if k not in ("label", "region", "deployment")}
+    try:
+        config.update(session.service_settings(name))
+    except ValueError:                                  # an Azure resource: only the person knows its name
+        pass
+    places = {place: {"value": value, "pattern": session.PLACES[place][0].pattern, "what": session.PLACES[place][1]}
+              for place, value in session.service_places(name).items()}
+    return {"id": name, "name": spec["label"], "config": {**config, "auth": "api_key"},
+            **({"places": places, "address": spec["api_base"]} if places else {}),
+            **({"deployment": True} if spec.get("deployment") else {})}
+
+
 def overview() -> dict:
     data = materialize(session.read_settings())
-    # a regional service's address comes filled in with its first region; the page asks for another and fills
-    # the template itself
-    presets = [{"id": name, "name": spec["label"],
-                "config": {**{k: v for k, v in spec.items() if k not in ("label", "region")},
-                           **session.service_settings(name), "auth": "api_key"},
-                **({"region": session.service_region(name), "address": spec["api_base"]} if spec.get("region") else {})}
-               for name, spec in session.SERVICES.items()]
+    presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
     presets[:0] = [
         {"id": "custom", "name": "Custom compatible service", "config": {"provider": providers.CHAT,
          "auth": "api_key"}},
@@ -154,7 +164,7 @@ def validate(config: Any) -> dict:
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
                 == "https://api.openai.com/v1", "ChatGPT sign-in requires the official OpenAI Responses endpoint.")
     if config.get("api_base"):
-        require("{" not in str(config["api_base"]), "Fill in the region in the service's address.")
+        require("{" not in str(config["api_base"]), "Fill in the region or resource name in the service's address.")
         config["api_base"] = endpoint(config["api_base"])
     return config
 

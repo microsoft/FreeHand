@@ -56,7 +56,7 @@ def test_the_region_comes_from_the_aws_tools_setting_and_a_wrong_one_saves_nothi
     assert "not a region name" in capsys.readouterr().err
     assert "AWS_BEARER_TOKEN_BEDROCK" not in auth.Store().api_keys()
     with pytest.raises(ValueError):
-        session.service_settings("bedrock", "us-east-1.evil.com")
+        session.service_settings("bedrock", {"region": "us-east-1.evil.com"})
 
 
 def test_a_bedrock_connection_is_named_for_its_service_in_any_region_and_only_on_amazons_host():
@@ -77,10 +77,10 @@ def test_a_bedrock_connection_is_named_for_its_service_in_any_region_and_only_on
 def test_the_page_offers_bedrock_with_a_region_and_refuses_an_address_left_unfilled():
     presets = {p["id"]: p for p in connections.overview()["presets"]}
     bedrock = presets["bedrock"]
-    assert bedrock["region"] == "us-east-1" and bedrock["address"].count("{region}") == 1
+    assert bedrock["places"]["region"]["value"] == "us-east-1" and bedrock["address"].count("{region}") == 1
     assert bedrock["config"]["api_base"] == "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic"
     assert "region" not in bedrock["config"] and connections.validate(bedrock["config"])
-    assert "region" not in presets["deepseek"]
+    assert "places" not in presets["deepseek"] and "deployment" not in bedrock
     with pytest.raises(WorkbenchError, match="region"):
         connections.validate({**bedrock["config"], "api_base": bedrock["address"]})
     saved = connections.mutate({"name": "Amazon Bedrock", "key": KEY, "default": True, "config": {

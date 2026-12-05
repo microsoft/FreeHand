@@ -10,6 +10,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Amazon Bedrock is a service preset: `freehand login bedrock` reaches Claude and `freehand login bedrock-openai`
   reaches Bedrock's OpenAI-compatible models (such as gpt-oss) with one Bedrock API key, in the region asked for at
   sign-in (`--region`, or `AWS_REGION`). The browser's Models settings ask for the region too.
+- Azure is a service preset: `freehand login azure` reaches Azure OpenAI (Responses) and `freehand login
+  azure-claude` reaches Claude in Microsoft Foundry, each with an API key, the resource's name (`--resource`) and
+  the deployment the model is called by (`--deployment`), also asked for in the browser's Models settings.
 
 ### Changed
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words

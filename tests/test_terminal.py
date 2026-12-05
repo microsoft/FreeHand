@@ -425,6 +425,31 @@ def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, iso
     drv.quit()
 
 
+def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deployment(tmp_path, isolated_home,
+                                                                                 monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("azure openai\r")
+    drv.asked("Azure OpenAI resource")
+    drv.send("contoso-ai\r")
+    drv.asked("Azure OpenAI deployment name")
+    drv.send("\x15prod-gpt\r")                                     # in place of the model offered
+    drv.asked("Azure OpenAI API key")
+    drv.send("azure-key-never-shown\r")
+    drv.back()
+    assert providers.api_key("AZURE_OPENAI_API_KEY") == "azure-key-never-shown"
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "openai-responses" and cfg["model"] == "prod-gpt"
+    assert cfg["api_base"] == "https://contoso-ai.openai.azure.com/openai/v1"
+    assert "azure-key-never-shown" not in drv.out
+    drv.quit()
+
+
 def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back(tmp_path, monkeypatch):
     # Copied off the screen, a link with the thread's indent in every wrapped line does not open.
     url = "https://auth.example/authorize?" + "&".join(f"p{i}=value{i}" for i in range(30))

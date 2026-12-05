@@ -41,6 +41,8 @@ KEY_SERVICES = {
     "mistral": ("Mistral", providers.CHAT, "MISTRAL_API_KEY"),
     "bedrock": ("Amazon Bedrock", providers.ANTHROPIC, "AWS_BEARER_TOKEN_BEDROCK"),
     "bedrock-openai": ("Bedrock (OpenAI API)", providers.CHAT, "AWS_BEARER_TOKEN_BEDROCK"),
+    "azure": ("Azure OpenAI", providers.RESPONSES, "AZURE_OPENAI_API_KEY"),
+    "azure-claude": ("Azure Foundry Claude", providers.ANTHROPIC, "ANTHROPIC_FOUNDRY_API_KEY"),
 }
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
@@ -96,7 +98,8 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
 
 
 def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
-             service: str | None = None, region: str | None = None) -> tuple[list[str], bool]:
+             service: str | None = None, places: dict[str, str] | None = None,
+             model: str | None = None) -> tuple[list[str], bool]:
     """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
     *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
     person, and whether another provider/service is still the default."""
@@ -109,7 +112,7 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
             f"{name} is not set in the environment."]
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
-    extra = session.service_settings(service or "", region)
+    extra = session.service_settings(service or "", places, model)
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
     same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
@@ -121,22 +124,31 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     return said, not same_service
 
 
+def read_line(prompt: str, offered: str = "") -> str:
+    """A line typed at a terminal, or *offered* when nothing is typed or nobody is there to type it."""
+    if not sys.stdin.isatty():
+        return offered
+    print(f"{prompt} [{offered}]: " if offered else f"{prompt}: ", end="", flush=True)
+    return sys.stdin.readline().strip() or offered
+
+
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
     from freehand import session
-    region = None
-    if not args.key_env and session.service_region(args.service):
-        region = args.region
-        if not region and sys.stdin.isatty():
-            try:
-                print(f"{label} region [{session.service_region(args.service)}]: ", end="", flush=True)
-                region = sys.stdin.readline().strip()
-            except KeyboardInterrupt:
-                print()
+    preset = {} if args.key_env else session.SERVICES.get(args.service) or {}
+    places: dict[str, str] = {}
+    model = None
+    try:
+        for place, offered in ({} if args.key_env else session.service_places(args.service)).items():
+            places[place] = (getattr(args, place, None) or read_line(f"{label} {place}", offered)).strip()
+            problem = session.place_problem(place, places[place])
+            if problem:
+                print(problem + (f" Pass --{place}." if not places[place] else ""), file=sys.stderr)
                 return 1
-        region = region or session.service_region(args.service)
-        if not session.REGION.fullmatch(region):
-            print(f"{region!r} is not a region name like us-east-1.", file=sys.stderr)
-            return 1
+        if preset.get("deployment"):
+            model = (args.deployment or read_line(f"{label} deployment name", str(preset.get("model") or ""))).strip()
+    except KeyboardInterrupt:
+        print()
+        return 1
     try:
         key = read_secret(f"{label} API key (not shown): ")
     except (EOFError, KeyboardInterrupt):
@@ -146,12 +158,13 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
     said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
-                                   region=region)
+                                   places=places, model=model)
     print("\n".join(said))
     if other_default:
-        extra = session.service_settings(args.service or "", region)
+        extra = session.service_settings(args.service or "", places, model)
         flags = f"--provider {provider}" + (
-            f" --api-base {extra['api_base']} --api-key-env {name}" if extra.get("api_base") else "")
+            f" --api-base {extra['api_base']} --api-key-env {name}" if extra.get("api_base") else "") + (
+            f" --model {extra['model']}" if preset.get("deployment") else "")
         print(f"Use it with `freehand {flags}`, or make it the default: `freehand login {args.service} --default`.")
     return 0
 
@@ -377,7 +390,13 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"  {'✓' if passed else '✗'} {text}")
 
     service = getattr(args, "service", None) or ""
-    preset = {**(sess.SERVICES.get(service) or {}), **sess.service_settings(service)}
+    try:
+        preset = {**(sess.SERVICES.get(service) or {}), **sess.service_settings(service)}
+    except ValueError as exc:                               # an Azure resource: only the person can name it
+        if not getattr(args, "api_base", None):
+            print(f"{exc} Pass --api-base with the service's address.", file=sys.stderr)
+            return 2
+        preset = {k: v for k, v in (sess.SERVICES.get(service) or {}).items() if k != "api_base"}
     model_arg = getattr(args, "model", None) or getattr(args, "session_model", None)
     overrides = {k: v for k, v in (
         ("provider", getattr(args, "provider", None) or preset.get("provider")),
@@ -1133,6 +1152,8 @@ def main(argv: list[str] | None = None) -> int:
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
+    p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
+    p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")

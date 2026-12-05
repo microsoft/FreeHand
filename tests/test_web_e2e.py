@@ -305,7 +305,8 @@ def test_web_e2e_amazon_bedrock_is_added_in_the_region_named(tmp_path, isolated_
             document.querySelector('#dialog input[type=password]').value = 'bedrock-test-key';
             [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
         }})()""")
-        chrome_page.wait_for("document.getElementById('notice').textContent.includes('Enter a region like us-east-1')")
+        chrome_page.wait_for("document.getElementById('notice').textContent"
+                             ".includes('Enter a region name like us-east-1')")
         assert session.load_settings().get("provider") != providers.ANTHROPIC
         chrome_page.eval(f"""(() => {{
             document.querySelector('{region}').value = 'eu-west-1';
@@ -317,6 +318,46 @@ def test_web_e2e_amazon_bedrock_is_added_in_the_region_named(tmp_path, isolated_
         assert settings["provider"] == providers.ANTHROPIC and settings["api_key_env"] == "AWS_BEARER_TOKEN_BEDROCK"
         assert settings["api_base"] == "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic"
         assert settings["model"] == "global.anthropic.claude-opus-5-5"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path, isolated_home, chrome_page,
+                                                                        monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=azure]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        resource, deployment = "#dialog input[aria-label=Resource]", "#dialog input[aria-label=Deployment]"
+        chrome_page.wait_for(f"document.querySelector('{deployment}')?.value === '{session.DEFAULT_MODEL}'")
+        add = ("[...document.querySelectorAll('#dialog button.ink')]"
+               ".find(b => b.textContent === 'Add connection').click()")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('#dialog input[type=password]').value = 'azure-test-key';
+            {add};
+        }})()""")
+        chrome_page.wait_for("document.getElementById('notice').textContent"
+                             ".includes('Enter a resource name like my-resource')")
+        assert session.load_settings().get("api_base") is None
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{resource}').value = 'contoso-ai';
+            document.querySelector('{deployment}').value = 'prod-gpt';
+            {add};
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Azure OpenAI') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.RESPONSES and settings["api_key_env"] == "AZURE_OPENAI_API_KEY"
+        assert settings["api_base"] == "https://contoso-ai.openai.azure.com/openai/v1"
+        assert settings["model"] == "prod-gpt"
     finally:
         httpd.shutdown()
         httpd.server_close()
