@@ -863,7 +863,11 @@ class Handler(BaseHTTPRequestHandler):
                 every.append(None)
             self.json(hub.overview(hub.location(query), limit, every))
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
-            cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
+            cid = query.get("connection")
+            if cid:                                   # another saved connection's models, grouped in the picker
+                cfg = connections.picker_config(cid, hub.location(query) or hub.cwd)
+            else:
+                cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
             try:
                 self.json({"models": ui.models_now(cfg), "current": cfg.get("model"),
                            "models_scope": ui.models_scope(cfg)})

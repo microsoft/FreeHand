@@ -6,6 +6,12 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- On the new-session page the model picker groups the other connections' models under their connection
+  names; picking one makes that connection the default and uses the model for the new conversation, as Settings'
+  "Make default" does. Existing conversations keep their own connection's picker. In the browser's model pickers,
+  typing a model's full ID now highlights that model instead of the first match (#46).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
