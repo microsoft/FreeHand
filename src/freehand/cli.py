@@ -1061,16 +1061,6 @@ def cmd_update(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else list(argv)
-    if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
-        print(
-            "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
-            "Run Freehand inside WSL2 instead:\n"
-            "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2: "
-            "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
-            file=sys.stderr,
-        )
-        return 2
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")
@@ -1208,6 +1198,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command:
         return int(args.func(args))
     cwd = Path.cwd()
+    if not (shutil.which("bash") or shutil.which("sh")):
+        print("Freehand needs bash or sh on PATH. On Windows, install Git for Windows and add its "
+              "usr/bin directory to PATH, or run Freehand inside WSL2.", file=sys.stderr)
+        return 2
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                     ("provider", args.provider), ("api_base", args.api_base),
                                     ("api_key_env", args.api_key_env)) if v}

@@ -47,8 +47,11 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
+Supported platforms: **macOS, Linux, and Windows (CLI and headless)**. On Windows, the CLI and headless mode
+(`freehand -p`) run natively when a POSIX shell is on PATH — install Git for Windows and add its `usr/bin`
+directory to PATH, or use the shell bundled with WorkBuddy. Integrated terminals in the web and desktop interfaces
+still require macOS or Linux, and WSL2 remains the recommended environment for those.
+Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
 see [desktop/README.md](desktop/README.md) for build details.
 
 On macOS or Linux:

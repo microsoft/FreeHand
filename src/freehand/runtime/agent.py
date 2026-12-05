@@ -45,6 +45,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from freehand.runtime.procutil import SIGKILL, kill_process_tree
+
 try:
     import fcntl
 except ImportError:
@@ -798,10 +800,7 @@ class Agent:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            kill_process_tree(proc, SIGKILL)
         if abort is not None:
             try:
                 abort()
@@ -1517,26 +1516,17 @@ class Agent:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                kill_process_tree(p, SIGKILL)
             killed = False
             try:
                 rc = p.wait(timeout=timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                kill_process_tree(p, SIGKILL)
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
                 killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                kill_process_tree(p, SIGKILL)
                 rc = p.wait()
             finally:
                 with self._cancel_lock:

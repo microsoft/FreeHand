@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Native Windows support for the CLI and headless mode (`freehand -p`) when a POSIX shell such as Git Bash is on PATH.
+  Process-tree termination now uses `taskkill /T /F` on Windows instead of `os.killpg`. Integrated terminals in the
+  web and desktop interfaces remain macOS/Linux only.
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
