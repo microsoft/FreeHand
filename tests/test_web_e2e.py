@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
 from freehand import server, session
 from freehand.runtime import providers, wsclient
@@ -282,6 +283,123 @@ def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_web_e2e_amazon_bedrock_is_added_in_the_region_named(tmp_path, isolated_home, chrome_page, monkeypatch):
+    for name in ("AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=bedrock]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        region = "#dialog input[aria-label=Region]"
+        chrome_page.wait_for(f"document.querySelector('{region}')?.value === 'us-east-1'")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{region}').value = 'nowhere';
+            document.querySelector('#dialog input[type=password]').value = 'bedrock-test-key';
+            [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("document.getElementById('notice').textContent"
+                             ".includes('Enter a region name like us-east-1')")
+        assert session.load_settings().get("provider") != providers.ANTHROPIC
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{region}').value = 'eu-west-1';
+            [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Amazon Bedrock') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.ANTHROPIC and settings["api_key_env"] == "AWS_BEARER_TOKEN_BEDROCK"
+        assert settings["api_base"] == "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic"
+        assert settings["model"] == "global.anthropic.claude-opus-5-5"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path, isolated_home, chrome_page,
+                                                                        monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=azure]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        resource, deployment = "#dialog input[aria-label=Resource]", "#dialog input[aria-label=Deployment]"
+        chrome_page.wait_for(f"document.querySelector('{deployment}')?.value === '{session.DEFAULT_MODEL}'")
+        add = ("[...document.querySelectorAll('#dialog button.ink')]"
+               ".find(b => b.textContent === 'Add connection').click()")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('#dialog input[type=password]').value = 'azure-test-key';
+            {add};
+        }})()""")
+        chrome_page.wait_for("document.getElementById('notice').textContent"
+                             ".includes('Enter a resource name like my-resource')")
+        assert session.load_settings().get("api_base") is None
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{resource}').value = 'contoso-ai';
+            document.querySelector('{deployment}').value = 'prod-gpt';
+            {add};
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Azure OpenAI') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.RESPONSES and settings["api_key_env"] == "AZURE_OPENAI_API_KEY"
+        assert settings["api_base"] == "https://contoso-ai.openai.azure.com/openai/v1"
+        assert settings["model"] == "prod-gpt"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_web_e2e_vertex_ai_is_added_with_its_project_and_no_key(tmp_path, isolated_home, chrome_page, monkeypatch):
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path / "gcloud"))
+    monkeypatch.setattr("freehand.runtime.auth.google_installed", lambda: True)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=vertex]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        assert chrome_page.eval(f"document.querySelector('{tile}').textContent"
+                                ".includes('Google Cloud sign-in, no key')")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        project = "#dialog input[aria-label=Project]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{project}'))")
+        assert chrome_page.eval("!document.querySelector('#dialog input[type=password]')")
+        assert chrome_page.eval("document.getElementById('dialog').textContent"
+                                ".includes('gcloud auth application-default login')")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{project}').value = 'my-project';
+            [...document.querySelectorAll('#dialog button.ink')]
+                .find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')].some(c => "
+                             "c.textContent.includes('Google Vertex AI') && c.textContent.includes('Needs you to sign in'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.CHAT and settings["auth"] == "google"
+        assert settings["api_base"] == ("https://aiplatform.googleapis.com/v1/projects/my-project/locations/global"
+                                        "/endpoints/openapi")
+        assert "api_key_env" not in settings
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_web_e2e_state_machine_fuzz_invariants(tmp_path, isolated_home, chrome_page):
@@ -800,7 +918,29 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         chrome_page.eval("search(true)")                  # ⌘K: words of the reply, not of the name
         chrome_page.call("Input.insertText", {"text": "nothing else"})
         chrome_page.wait_for("Boolean(document.querySelector('#sessions .row.hit .line'))", timeout=10)
-        assert "nothing else" in chrome_page.eval("document.querySelector('#sessions .row.hit .line').textContent")
+        assert chrome_page.eval("[...document.querySelectorAll('#sessions .row.hit .line')]"
+                                ".map((n) => [n.textContent, n.querySelector('mark')?.textContent])") == [
+            ["All done, nothing else.", "nothing else"]]
+        review_screenshots(chrome_page, "sidebar-content-hit")
+        # Go anywhere shows the same line under the title, with the words found marked
+        chrome_page.eval("search(false); commandPalette()")
+        chrome_page.wait_for("document.activeElement.matches('.palette-search')")
+        chrome_page.call("Input.insertText", {"text": "Nothing else"})
+        chrome_page.wait_for("Boolean(document.querySelector('.palette-option.hit .line mark'))", timeout=10)
+        assert chrome_page.eval("[...document.querySelectorAll('.palette-option.hit .line')]"
+                                ".map((n) => [n.textContent, n.querySelector('mark').textContent])") == [
+            ["All done, nothing else.", "nothing else"]]
+        review_screenshots(chrome_page, "palette-content-hit")
+        assert chrome_page.eval("document.querySelector('.palette-option.hit .name').textContent") == \
+            "find the haystack"
+        # a match far into a long line is brought into view rather than cut off behind the ellipsis
+        long = chrome_page.eval("(() => { const n = hitLine('x'.repeat(200) + ' Needle at the end', 'needle'); "
+                                "return [n.textContent, n.querySelector('mark').textContent]; })()")
+        assert long == ["…" + "x" * 23 + " Needle at the end", "Needle"]
+        # the sidebar, narrower, leads up to the match with less
+        short = chrome_page.eval("(() => { const n = hitLine('x'.repeat(200) + ' Needle', 'needle', 12); "
+                                 "return [n.textContent, n.querySelector('mark').textContent]; })()")
+        assert short == ["…" + "x" * 11 + " Needle", "Needle"]
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, session, workbench_state
+from freehand import __version__, limits, session, workbench_state
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -211,7 +211,7 @@ def validate_advanced(values: dict) -> None:
             from freehand.runtime import providers
             require(value in providers.PROVIDERS, "Unknown provider.")
         elif key == "auth":
-            require(value in ("auto", "chatgpt", "api_key", "none"), "Unknown authentication method.")
+            require(value in ("auto", "chatgpt", "api_key", "google", "none"), "Unknown authentication method.")
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
@@ -324,6 +324,7 @@ class Workbench:
                              "partial": cut, "owners": owners})
             return {"items": rows, "free": shutil.disk_usage(auth.home()).free}
         if action in ("usage", "tasks"):
+            from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
             for s in self.hub.listed_sessions():
@@ -335,9 +336,12 @@ class Workbench:
                 state = outcome or meta.get("status", "")
                 if not row["busy"] and meta.get("status") == "running":
                     state = "interrupted"
+                config = read_json(s["path"] / "config.json")
+                service = ui.service_text(config, str(meta.get("auth") or ""))
                 row.update({"updated": s["updated"], "cost": meta.get("cost_usd", 0),
-                            "cost_known": meta.get("cost_known",
-                              True), "model": read_json(s["path"] / "config.json").get("model", ""),
+                            "cost_known": meta.get("cost_known", True), "model": config.get("model", ""),
+                            # a plan is not billed by the token: its cost is what the same use would cost by key
+                            "service": service, "plan": service in ui.PLAN_SERVICES,
                             "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
@@ -350,6 +354,13 @@ class Workbench:
                 rows.append(row)
             return {"items": rows,
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
+        if action == "limits":
+            rows = []
+            for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up
+                found = limits.read(cred["id"], data.get("fresh") == "1") if cred["present"] else None
+                if found:
+                    rows.append({"id": cred["id"], "name": cred["name"], **found})
+            return {"items": rows}
         if action == "model-metadata":
             model = data.get("model", "")
             require(isinstance(model, str) and len(model) <= 500, "Invalid model ID.")
@@ -444,7 +455,7 @@ class Workbench:
         return None
 
     def post(self, action: str, data: dict) -> dict:
-        if action in ("state", "endpoint-key", "advanced", "connection", "connection-models"):
+        if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
             return self._post(action, data)
@@ -455,6 +466,9 @@ class Workbench:
             if action == "connection-models":
                 return connections.models(data, self.hub.cwd)
             return connections.mutate(data)
+        if action == "limits-install":           # minutes of npm: not under the lock the other actions share
+            require(data.get("confirm") is True, "Confirm the installation first.")
+            return limits.install(str(data.get("service") or ""))
         if action == "state":
             return workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
         if action == "restore":

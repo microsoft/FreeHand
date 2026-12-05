@@ -141,6 +141,38 @@ def test_large_files_and_what_can_be_made_again_are_left_out_and_stay_out(tmp_pa
     assert (work / "data [1].bin").read_bytes() == b"small now" and (work / "code.py").read_text() == "print(1)"
 
 
+def test_a_nested_repository_with_no_commit_yet_is_left_out_and_undo_stays_on(tmp_path):
+    work = tmp_path / "work"
+    (work / "docs").mkdir(parents=True)
+    git(work / "docs", "init", "-q")                                   # no commit yet: `git add -A` fails on it
+    (work / "docs" / "notes.md").write_text("draft")
+    (work / "lib").mkdir()
+    git(work / "lib", "init", "-q")
+    (work / "lib" / "a.txt").write_text("a")
+    git(work / "lib", "add", "a.txt")
+    git(work / "lib", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+    (work / "code.py").write_text("print(1)")
+    (tmp_path / "session").mkdir()
+    snaps = Snapshots(tmp_path / "session", work)
+    commit = snaps.checkpoint("first")
+    assert commit and snaps.disabled is None
+    tracked = subprocess.run(["git", f"--git-dir={snaps.git_dir}", "ls-tree", "-r", "--name-only", commit],
+                             capture_output=True, text=True).stdout.split()
+    assert tracked == ["code.py", "lib"]                               # one with commits stays a gitlink
+    (work / "code.py").write_text("print(2)")
+    (work / "docs" / "notes.md").write_text("edited")
+    (work / "fresh").mkdir()                                           # made during the turn: undo leaves it be
+    git(work / "fresh", "init", "-q")
+    (work / "fresh" / "f.txt").write_text("f")
+    assert snaps.changes_since(commit) == [("M", "code.py")]
+    assert snaps.checkpoint("second") and snaps.disabled is None
+    snaps.undo()
+    snaps.undo()
+    assert (work / "code.py").read_text() == "print(1)"
+    assert (work / "docs" / "notes.md").read_text() == "edited" and (work / "lib" / "a.txt").read_text() == "a"
+    assert (work / "fresh" / "f.txt").read_text() == "f"
+
+
 def test_the_first_model_call_does_not_wait_for_the_snapshot_but_commands_do(tmp_path, monkeypatch):
     from freehand import control, snapshots
     real = snapshots.Snapshots.checkpoint

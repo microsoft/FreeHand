@@ -283,6 +283,9 @@ not start (no credentials, no task) and 130 when interrupted.
   `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
+- A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
+  skill, `/init`, `/review`) is sent as the text it stands for, as in the terminal. Freehand's own commands
+  (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:
 
