@@ -505,6 +505,18 @@
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
   );
+  // the notice under the composer: the first message is held because the default connection changed elsewhere,
+  // naming the new default and the model it would use (or the fallback when settings predate saved connections)
+  patterns.push(
+    [new RegExp("^The default connection changed to “(.+)” elsewhere: this message would start the session there "
+      + "with (.+), not (.+)\\. Press Enter again to send it there, or pick another model\\.$"),
+     "默认连接已在别处更改为“$1”：这条消息会在那里以 $2 开始会话，而不是 $3。"
+      + "再按一次 Enter 就会在那里发送，或重新选择模型。"],
+    [new RegExp("^The default connection changed to another connection elsewhere: this message would start the "
+      + "session there with (.+), not (.+)\\. Press Enter again to send it there, or pick another model\\.$"),
+     "默认连接已在别处更改为另一连接：这条消息会在那里以 $1 开始会话，而不是 $2。"
+      + "再按一次 Enter 就会在那里发送，或重新选择模型。"],
+  );
   const originals = new WeakMap();
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
