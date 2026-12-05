@@ -172,7 +172,7 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
         working-directory: desktop
-      - run: npm audit --audit-level=moderate
+      - run: python3 ../.github/scripts/npm_audit.py
         working-directory: desktop
       - run: npm run test:build-deps
         working-directory: desktop
