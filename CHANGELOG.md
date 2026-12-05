@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
+  marked, so sessions with similar titles can be told apart.
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
