@@ -801,7 +801,10 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         chrome_page.eval("search(true)")                  # ⌘K: words of the reply, not of the name
         chrome_page.call("Input.insertText", {"text": "nothing else"})
         chrome_page.wait_for("Boolean(document.querySelector('#sessions .row.hit .line'))", timeout=10)
-        assert "nothing else" in chrome_page.eval("document.querySelector('#sessions .row.hit .line').textContent")
+        assert chrome_page.eval("[...document.querySelectorAll('#sessions .row.hit .line')]"
+                                ".map((n) => [n.textContent, n.querySelector('mark')?.textContent])") == [
+            ["All done, nothing else.", "nothing else"]]
+        review_screenshots(chrome_page, "sidebar-content-hit")
         # Go anywhere shows the same line under the title, with the words found marked
         chrome_page.eval("search(false); commandPalette()")
         chrome_page.wait_for("document.activeElement.matches('.palette-search')")
@@ -817,6 +820,10 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         long = chrome_page.eval("(() => { const n = hitLine('x'.repeat(200) + ' Needle at the end', 'needle'); "
                                 "return [n.textContent, n.querySelector('mark').textContent]; })()")
         assert long == ["…" + "x" * 23 + " Needle at the end", "Needle"]
+        # the sidebar, narrower, leads up to the match with less
+        short = chrome_page.eval("(() => { const n = hitLine('x'.repeat(200) + ' Needle', 'needle', 12); "
+                                 "return [n.textContent, n.querySelector('mark').textContent]; })()")
+        assert short == ["…" + "x" * 11 + " Needle", "Needle"]
     finally:
         httpd.shutdown()
         httpd.server_close()
