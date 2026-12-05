@@ -1393,12 +1393,14 @@ class Anthropic:
             "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
-        if not old:
+        effort = str(cfg.get("reasoning_effort") or "medium")
+        if not old and effort in ("none", "off"):    # Claude has no "none" effort: thinking is turned off instead
+            params["thinking"] = {"type": "disabled"}
+        elif not old:
             thinking: dict[str, Any] = {"type": "adaptive"}
             if cfg.get("reasoning_summary"):
                 thinking["display"] = "summarized"
             params["thinking"] = thinking
-            effort = str(cfg.get("reasoning_effort") or "medium")
             params["output_config"] = {"effort": effort}
         if not cfg.get("parallel_tool_calls", True):
             params["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}

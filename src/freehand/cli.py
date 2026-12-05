@@ -1174,8 +1174,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=["low", "medium", "high", "xhigh", "max"],
-                        help="reasoning effort for this session")
+    parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
+                        help="reasoning effort for this session, among those the model takes (none: thinking off)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "
@@ -1310,6 +1310,14 @@ def main(argv: list[str] | None = None) -> int:
         print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
               "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)
         return 2
+    if args.session_effort and not (args.cont or args.resume is not None):
+        probe = session.new_config(cwd, interactive=False,
+                                   overrides={k: v for k, v in overrides.items() if k != "reasoning_effort"})
+        offered = session.model_efforts(probe)
+        if args.session_effort not in offered:
+            print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
+                  f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
+            return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
     return run_interactive(cwd, args, overrides)

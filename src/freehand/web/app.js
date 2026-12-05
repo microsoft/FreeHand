@@ -300,7 +300,21 @@ const when = (ts) => {
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
-const effortName = (effort) => ({ xhigh: "Extra high" })[effort] || cap(effort);
+// "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
+const effortName = (effort, offered) => (effort === "none" ? "Off"
+  : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
+  : ({ xhigh: "Extra high" })[effort] || cap(effort));
+// The levels in order, as the server has them (session.fit_effort): the nearest offered one, a higher one on a tie,
+// and thinking is never turned off in place of a level.
+const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+function fitEffort(effort, offered) {
+  if (!offered?.length || offered.includes(effort)) return effort;
+  const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
+  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
+  const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
+  return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
+    && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
+}
 
 function applyTheme(theme = "dark") {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -2606,7 +2620,8 @@ function drawModel() {
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
   chip.replaceChildren(modelName(model, modelLabel(model)));
-  if (effort) chip.append(el("span", "effort", effortName(effort)));
+  const offered = effortsFor(model);
+  if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
@@ -4230,6 +4245,7 @@ function prefetchModels() {
         return;
       }
       view.models = got.models || [];
+      view.modelEfforts = got.efforts || {};
       view.modelsError = null;
     })
     .catch((err) => { if (current() && !view.models) view.modelsError = err.message; })
@@ -4243,12 +4259,16 @@ const modelNow = () => (view.state ? view.state.pending?.model || view.state.mod
 const chooseModel = guard(async (picked) => {
   closeMenus();
   input.focus();                                      // back to writing the message the model was picked for
+  const before = effortNow();
   if (!view.session) {
     chooseNext("model", picked);
-    toast(`model: ${picked}, for this new session`);
+    const fitted = fitEffort(before, effortsFor(picked));
+    if (fitted !== before) chooseNext("reasoning_effort", fitted);
+    toast(`model: ${picked}, for this new session${effortChange(before, picked)}`);
   } else if (picked !== modelNow() || view.state.pending?.model) {
     setState((await api(at("config"), { key: "model", value: picked })).state);
-    toast(view.state.busy ? `model: ${picked}, from your next message` : `model: ${picked}`);
+    toast((view.state.busy ? `model: ${picked}, from your next message` : `model: ${picked}`)
+      + (view.state.busy ? "" : effortChange(before, picked)));
   }
   const recent = recall("freehand.recentModels", []).filter((n) => n !== picked);
   keep("freehand.recentModels", [picked, ...recent].slice(0, 8));
@@ -4261,6 +4281,21 @@ const setEffort = guard(async (effort) => {
 });
 const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
   : nextModel().reasoning_effort);
+// The efforts a model takes at this service. The server lists them for the open session's model, the default one
+// and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
+function effortsFor(model) {
+  if (view.state && model === modelNow() && view.state.efforts) return view.state.efforts;
+  if (view.modelEfforts?.[model]) return view.modelEfforts[model];
+  if (!view.state && model === view.overview?.model && view.overview?.efforts) return view.overview.efforts;
+  return view.overview?.default_efforts || ["low", "medium", "high", "xhigh", "max"];
+}
+// Said, not done quietly: a model that does not take the effort set gets the nearest one it does.
+function effortChange(before, model) {
+  const after = effortNow(), offered = effortsFor(model);
+  if (!before || !after || after === before || !offered.length) return "";
+  return ` · reasoning effort ${effortName(before)} → ${effortName(after, offered)} (${model} takes `
+    + `${offered.map((e) => effortName(e, offered)).join(", ")})`;
+}
 
 function pickModelAndEffort() {
   syncModels();
@@ -4365,8 +4400,10 @@ function pickModelAndEffort() {
     const row = el("div", "seg");
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "Reasoning effort");
-    for (const effort of view.overview.efforts) {
-      const button = el("button", effort === effortNow() ? "on" : "", effortName(effort));
+    const offered = effortsFor(modelNow());
+    if (!offered.length) row.append(el("span", "sub", "Set by the model"));
+    for (const effort of offered) {
+      const button = el("button", effort === effortNow() ? "on" : "", effortName(effort, offered));
       button.type = "button";
       button.setAttribute("aria-pressed", String(effort === effortNow()));
       button.addEventListener("click", () => { closeMenus(); setEffort(effort); });
@@ -4394,8 +4431,10 @@ function pickModelAndEffort() {
 }
 
 function pickEffort(anchor) {
-  popMenu(anchor, ["reasoning effort", ...view.overview.efforts.map((effort) => [
-    effort + (effort === effortNow() ? "  ✓" : ""), () => setEffort(effort)])]);
+  const offered = effortsFor(modelNow());
+  if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
+  popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
+    effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""), () => setEffort(effort)])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------

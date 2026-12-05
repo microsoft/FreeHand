@@ -18,6 +18,10 @@ All notable changes to Freehand are recorded here. The format follows
   (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
 
 ### Changed
+- Reasoning effort offers only the levels a model takes at its service, as the models.dev catalog lists them:
+  three for Kimi K3 or GLM-5.3, Off and On for a model that can only turn thinking on or off, none for one whose
+  effort is fixed. Models it does not list keep every level. A model that does not take the effort set gets the
+  nearest level, and Freehand says so. Off (`--effort none`) turns thinking off where the model allows it.
 - Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
   marked, so sessions with similar titles can be told apart.
 - The sidebar's search marks the words found in a session's matching line and keeps them in view in a long line,

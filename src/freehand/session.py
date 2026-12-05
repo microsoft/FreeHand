@@ -252,18 +252,43 @@ def sync_connection(data: dict[str, Any]) -> None:
         profiles[cid]["config"] = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
 
 
+def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]:
+    """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
+    publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
+    name = str(model if model is not None else config.get("model") or "")
+    cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
+    found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
+    return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+
+
+def fit_effort(effort: Any, efforts: list[str]) -> Any:
+    """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place."""
+    if not efforts or effort in efforts:
+        return effort
+    levels = modelmetadata.LEVELS
+    at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
+    choices = [e for e in efforts if e != "none"] or efforts
+    return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
+
+
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
-    """Only explicitly configured per-model options override connection defaults."""
+    """Only explicitly configured per-model options override connection defaults. An effort the model does not take
+    becomes the nearest one it does."""
     options = config.get("model_options") or {}
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        return {"context_window": window or context_window(model)}
-    defaults = config.get("model_defaults") or {}
-    changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
-    changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
-    changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-    if not changed.get("context_window"):
-        changed["context_window"] = context_window(model)
+        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+    else:
+        defaults = config.get("model_defaults") or {}
+        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
+        changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
+        changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
+        if not changed.get("context_window"):
+            changed["context_window"] = context_window(model)
+    effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
+    fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
+    if fitted != effort:
+        changed["reasoning_effort"] = fitted
     return changed
 
 
@@ -416,7 +441,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             for m in data.get("data") or [] if isinstance(m, dict)
         ]
     with _settings_lock():
-        known = models_cache().get("models") or {}         # one cache for every provider: keep the others' entries
+        previous = models_cache()
+        known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
         for m in models:
             if not m.get("slug"):
                 continue
@@ -425,6 +451,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                                                        "input_modalities") if m.get(k) is not None}}
             known[m["slug"]] = merged
         cache = {"fetched": time.time(), "models": known}
+        if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
+            cache["efforts"] = previous["efforts"]
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
 
@@ -441,6 +469,7 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
     if not isinstance(raw, dict):
         return 0
     updates: dict[str, dict[str, Any]] = modelmetadata.build(raw)
+    efforts = modelmetadata.build_efforts(raw)
     for prov in raw.values():
         models = prov.get("models") if isinstance(prov, dict) else None
         if not isinstance(models, dict):
@@ -471,7 +500,8 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
         _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known})
+                                                          "models": known,
+                                                          "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
 
 
@@ -534,6 +564,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
+    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     return config
 
 

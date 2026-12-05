@@ -46,7 +46,7 @@ from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, im
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
     ("Conversation", {
@@ -67,7 +67,7 @@ COMMAND_GROUPS = [
     }),
     ("Model", {
         "/model": "switch the model",
-        "/effort": "reasoning effort: low, medium, high, xhigh or max",
+        "/effort": "reasoning effort, among those the model takes",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
     ("Setup", {
@@ -2329,23 +2329,37 @@ class Interactive:
                         self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
                                  "was converted and earlier reasoning left out.", "dim")
             if arg:
+                effort = self.agent.cfg.get("reasoning_effort")
                 self.set_config("model", arg)
                 for key, value in session.model_changes(self.agent.cfg, arg).items():
                     self.set_session_config(key, value)
                 self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
                 self.set_session_config("context_window", self.agent.cfg["context_window"])
+                offered = session.model_efforts(self.agent.cfg)
+                if self.agent.cfg.get("reasoning_effort") != effort and offered:
+                    self.say(f"Reasoning effort: {effort_label(effort, offered)} → "
+                             f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
+                             f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
         elif cmd == "/effort":
+            offered = session.model_efforts(self.agent.cfg)
+            model = self.agent.cfg.get("model")
+            if not offered:
+                self.say(f"The reasoning effort of {model} cannot be set.", "dim")
+                return None
+            if arg == "off" or (arg == "on" and offered == ["none", "high"]):    # the names the picker shows
+                arg = "none" if arg == "off" else "high"
             if not arg:
                 current = str(self.agent.cfg.get("reasoning_effort"))
-                pick = self.select("Reasoning effort", [(e, "current" if e == current else "") for e in EFFORTS],
-                                   initial=EFFORTS.index(current) if current in EFFORTS else 2, filterable=False)
-                arg = EFFORTS[pick] if pick is not None else ""
-            if arg in EFFORTS:
+                pick = self.select("Reasoning effort", [(effort_label(e, offered), "current" if e == current else "")
+                                                        for e in offered],
+                                   initial=offered.index(current) if current in offered else 0, filterable=False)
+                arg = offered[pick] if pick is not None else ""
+            if arg in offered:
                 self.set_config("reasoning_effort", arg)
             elif arg:
-                self.say(f"effort must be one of {', '.join(EFFORTS)}", "err")
-            self.say(f"Reasoning effort: {self.agent.cfg.get('reasoning_effort')}")
+                self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
+            self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
@@ -2950,6 +2964,25 @@ def list_models(cfg: dict[str, Any]) -> list[str]:
     with _models_lock:
         _models_seen[models_key(cfg)] = (time.time(), list(got))
     return got
+
+
+def effort_label(effort: Any, offered: list[str]) -> str:
+    """How a level is called: "none" is thinking off, and a model that only turns thinking on or off has on/off."""
+    if effort == "none":
+        return "off"
+    return "on" if offered == ["none", "high"] and effort == "high" else str(effort)
+
+
+def efforts_text(offered: list[str]) -> str:
+    names = [effort_label(e, offered) for e in offered]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
+def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
+    """A model list for the browser, with the reasoning efforts each listed model takes at this service."""
+    models = models_now(cfg)
+    return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
+            "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
 
 
 def models_now(cfg: dict[str, Any]) -> list[str]:
