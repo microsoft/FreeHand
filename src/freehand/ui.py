@@ -2926,6 +2926,14 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
                                                 f"(or set ${cfg.get('api_key_env')}).")
         return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5)]
+    if provider == "openai-responses" and not key and cfg.get("auth") != "none":
+        # #44: a Responses connection without a usable key must say so, not answer "no models" after 0 requests.
+        env = cfg.get("api_key_env") or providers.get(providers.RESPONSES).api_key_env
+        if official:
+            raise connections.DiscoveryGuidance(f"No OpenAI API key: `freehand login openai` saves one "
+                                                f"(or set ${env}).")
+        raise connections.DiscoveryGuidance(f"No API key for this connection: add one in Settings → Models "
+                                            f"(or set ${env}).")
     can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
     return [m["slug"] for m in auth.list_models(key, cfg["api_base"])] if can_list else []
 

@@ -19,6 +19,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Saving a session image preserves existing attachments when earlier image files have been removed.
 - Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
 - MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- The connection check and the model pickers of an OpenAI connection with no key or ChatGPT sign-in say how to
+  add a key, instead of reporting that no models are listed (#44).
 
 ## [0.1.2] - 2026-12-04
 
