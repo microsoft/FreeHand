@@ -72,6 +72,30 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+@pytest.mark.parametrize("host", ["api.minimax.io", "api.minimax.cn", "api.minimaxi.com"])
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
+def test_minimax_m4_direct_chat_effort(host, effort):
+    agent = _dummy_agent("MiniMax-M4", "https://" + host + "/v1", effort=effort)
+    body = providers.Chat().body(agent)
+    if effort in ("off", "none", None):
+        assert "reasoning_effort" not in body
+    else:
+        assert body["reasoning_effort"] == effort
+    assert "thinking" not in body
+
+
+def test_minimax_m4_keeps_gateway_routing_and_request_overrides():
+    chat = providers.Chat()
+    router = _dummy_agent("minimax/minimax-m4", "https://openrouter.ai/api/v1", effort="xhigh")
+    assert chat.body(router)["reasoning"] == {"effort": "xhigh"}
+    assert "reasoning_effort" not in chat.body(router)
+    proxy = _dummy_agent("MiniMax-M4", "https://proxy.example/v1", effort="xhigh")
+    assert "reasoning_effort" not in chat.body(proxy)
+    direct = _dummy_agent("MiniMax-M4", "https://api.minimax.io/v1", effort="xhigh")
+    direct.cfg["request_extra"] = {"reasoning_effort": "low"}
+    assert chat.body(direct)["reasoning_effort"] == "low"
+
+
 def test_future_model_generations_preserve_capabilities_without_hardcoded_bumps():
     # OpenAI GPT-7+ stays steerable
     assert providers.Responses().steerable(_dummy_agent("gpt-7-astra", "https://api.openai.com/v1")) is True
