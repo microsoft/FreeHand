@@ -8,11 +8,14 @@ do the same.
 ```bash
 uv sync --extra dev                                # set up
 uv run pyflakes src tests .github/scripts          # lint; must print nothing
-uv run pytest -q                                   # all tests, offline, about one minute
-uv run pytest -q --suite=core                      # fast non-browser tests
-uv run pytest -q --suite=browser --require-browser # real-browser UI tests
-uv run pytest -q tests/test_runtime.py -k <name>   # one test
+uv run pytest -q tests/test_runtime.py -k <name>   # targeted test (fast: run this while iterating)
+uv run pytest -q tests/test_web_e2e.py --require-browser  # targeted real-browser test file
+# Broad local core check (3 parallel shards, ~1.5-2 min); avoid single-threaded `pytest -q` (~15 min with Chrome):
+uv run --no-sync python .github/scripts/ci.py parallel --shards 3 -- uv run --no-sync pytest -q --suite=core
 ```
+
+While iterating locally, run `pyflakes` and only the directly affected test file(s); leave the full cross-OS and full
+browser suite to GitHub CI rather than running single-threaded `uv run pytest -q` after every edit.
 
 When changing `src/freehand/runtime/`, verify stdlib-only Python 3.9 imports:
 
@@ -21,8 +24,8 @@ uv run --no-project --python 3.9 python -I -c \
   "import sys; sys.path.insert(0, 'src/freehand/runtime'); import agent, providers, auth, shellenv, wsclient, calltrace"
 ```
 
-When changing `desktop/`, run `npm audit --audit-level=moderate`, `npm run test:build-deps`, and `npm run test:updates`
-inside `desktop/`.
+When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm run test:build-deps`, and
+`npm run test:updates` inside `desktop/`.
 
 ## Layout
 
