@@ -144,6 +144,11 @@ def validate(config: Any) -> dict:
                 and not config.get("request_extra") and not config.get("max_output_tokens")
                 and (config.get("api_base") or providers.Copilot.api_base)
                 .rstrip("/") == providers.Copilot.api_base, "Copilot uses the official SDK sign-in, not a custom API.")
+        # The provider refuses these in every request, so a stored override would fail every new conversation.
+        require(not any(options.get(key) for options in (config.get("model_options") or {}).values()
+                        for key in ("max_output_tokens", "request_extra")),
+                "Copilot uses the official SDK sign-in; per-model max_output_tokens and request_extra are not "
+                "supported.")
     if config.get("auth") == "chatgpt":
         require(config["provider"] == providers.RESPONSES and not config.get("gateway")
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
