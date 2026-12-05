@@ -749,14 +749,10 @@ class Controller:
             self.emit({"type": "changes", "files": found["files"][:200], "commit": commit, "to": found["to"]})
 
     def messages(self) -> list[dict[str, Any]]:
-        try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            return []
+        return session.read_messages(self.dir)
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
-        """messages.json, as the terminal interface keeps it: what a rewind and an undo go back to."""
-        session._atomic_write_json(self.dir / "messages.json", records)
+        session.save_messages(self.dir, records)
 
     def interrupt(self) -> None:
         with self.lock:
@@ -889,14 +885,7 @@ class Controller:
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
-        """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
+        return ui.cut_point(self.agent.items, record, text, nth)
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()

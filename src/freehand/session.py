@@ -206,6 +206,19 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     os.replace(tmp, path)
 
 
+def read_messages(d: Path) -> list[dict[str, Any]]:
+    """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
+    try:
+        return json.loads((d / "messages.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_messages(d: Path, records: list[dict[str, Any]]) -> None:
+    """messages.json, atomically: what a rewind and an undo go back to."""
+    _atomic_write_json(d / "messages.json", records)
+
+
 def write_settings(data: dict[str, Any]) -> None:
     """Through a temporary file, so that an interrupted write leaves the old settings."""
     _atomic_write_json(settings_path(), data)
