@@ -35,6 +35,7 @@ All notable changes to Freehand are recorded here. The format follows
   instead of leaving them behind the ellipsis.
 
 ### Fixed
+- MiniMax-M3.1-Flash gets the reasoning effort chosen instead of always thinking at the service's default (max).
 - GLM-5.4 and GLM-5.2 (Z.ai, Zhipu) get the reasoning effort chosen, as GLM-5.3 already did, instead of always
   thinking at the service's default.
 - The browser's @ file suggestions list and find files with non-ASCII, quote or backslash characters by their real

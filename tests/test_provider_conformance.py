@@ -72,10 +72,12 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+@pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M3.1-Flash"])
 @pytest.mark.parametrize("host", ["api.minimax.io", "api.minimax.cn", "api.minimaxi.com"])
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
-def test_minimax_m4_direct_chat_effort(host, effort):
-    agent = _dummy_agent("MiniMax-M4", "https://" + host + "/v1", effort=effort)
+def test_minimax_direct_chat_effort(model, host, effort):
+    # MiniMax-M4 and MiniMax-M3.1-Flash always think and take low to max (default max); none is rejected.
+    agent = _dummy_agent(model, "https://" + host + "/v1", effort=effort)
     body = providers.Chat().body(agent)
     if effort in ("off", "none", None):
         assert "reasoning_effort" not in body

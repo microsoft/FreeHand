@@ -703,8 +703,8 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         # M4 always reasons adaptively; off/none are not valid effort values.
         return {"reasoning_effort": eff} if eff in ("low", "medium", "high", "xhigh", "max") else {}
     if host.endswith(("minimax.io", "minimax.cn", "minimaxi.com")) or slug.startswith(("minimax-m2", "minimax-m3")):
-        if slug.startswith("minimax-m3.1"):
-            return {}                                          # MiniMax-M3.1-Flash always thinks; disabled/none -> 400
+        if slug.startswith("minimax-m3.1"):                # always thinks, low to max; disabled/none -> 400
+            return {} if off else {"reasoning_effort": eff}
         if slug.startswith("minimax-m3"):
             return {"thinking": {"type": "disabled" if off else "adaptive"}}
         return {}                                              # MiniMax-M2.x always thinks
