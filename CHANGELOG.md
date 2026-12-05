@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- A connection can keep its own model list: in Settings → Models, tick the models to offer (discovered names plus
+  ones typed by hand) and save. The composer's picker and the terminal's `/model` then offer exactly that list
+  without asking the service; removing it goes back to live discovery (#93).
+
 ### Fixed
 - WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
 - MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.

@@ -865,7 +865,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
             try:
-                self.json({"models": ui.models_now(cfg), "current": cfg.get("model"),
+                self.json({"models": ui.offered_models(cfg), "current": cfg.get("model"),
                            "models_scope": ui.models_scope(cfg)})
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
@@ -983,7 +983,7 @@ class Handler(BaseHTTPRequestHandler):
             c = hub.controller(parts[2])
             try:
                 cfg = c.agent.cfg.copy()
-                self.json({"models": ui.models_now(cfg), "current": cfg.get("model"),
+                self.json({"models": ui.offered_models(cfg), "current": cfg.get("model"),
                            "models_scope": ui.models_scope(cfg)})
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
