@@ -36,9 +36,11 @@ Issues = "https://github.com/microsoft/FreeHand/issues"
 freehand = "freehand.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pyflakes>=3"]
+dev = ["pytest>=8", "pyflakes>=3", "boto3>=1.28.57,<2"]
 copilot = ["microsoft-copilot-sdk==2.0.6; python_version >= '3.11'"]
 vertex = ["google-auth[requests]>=2,<3"]
+# Claude on Bedrock signed with an AWS profile or the current AWS login (the Anthropic SDK's own Bedrock extra)
+bedrock = ["boto3>=1.28.57,<2", "botocore>=1.31.57,<2"]
 
 [tool.setuptools.dynamic]
 version = { attr = "freehand.__version__" }

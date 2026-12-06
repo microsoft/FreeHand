@@ -9,6 +9,7 @@ import re
 from typing import Any
 import uuid
 import urllib.error
+import urllib.parse
 
 from freehand import session
 from freehand.runtime import auth, providers
@@ -39,7 +40,7 @@ def identity(config: dict) -> tuple:
     if mode == "auto" and (name != providers.RESPONSES or base != prov.api_base.rstrip("/")):
         mode = "api_key"
     return (name, base, config.get("api_key_env") or prov.api_key_env, mode,
-            config.get("gateway"))
+            config.get("gateway"), config.get("aws_profile") or None)
 
 
 def materialize(settings: dict) -> dict:
@@ -96,8 +97,8 @@ def credential(config: dict) -> dict:
         return {"source": "sign-in" if copilot.ready() else "", "variable": "COPILOT_GITHUB_TOKEN",
                 "ready": copilot.ready(), "saved": False}
     mode = config.get("auth") or "auto"
-    if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
-        ready = auth.google_problem() is None
+    if mode in ("google", "aws"):                # Vertex AI or Bedrock: the cloud's own sign-in, never a saved key
+        ready = (auth.google_problem() if mode == "google" else auth.aws_problem(config.get("aws_profile"))) is None
         return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
     env = (config.get("gateway") or {}).get("api_key_env") or config.get("api_key_env") or prov.api_key_env
     source = ""
@@ -129,7 +130,8 @@ def service_preset(name: str, spec: dict) -> dict:
     return {"id": name, "name": spec["label"], "config": {**config, "auth": spec.get("auth", "api_key")},
             **({"places": places, "address": spec["api_base"]} if places else {}),
             **({"deployment": True} if spec.get("deployment") else {}),
-            **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {})}
+            **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {}),
+            **({"signin": auth.aws_problem() or ""} if spec.get("auth") == "aws" else {})}
 
 
 def overview() -> dict:
@@ -173,6 +175,13 @@ def validate(config: Any) -> dict:
         require(config["provider"] != providers.ANTHROPIC or providers.VERTEX.fullmatch(str(config.get("api_base"))),
                 "Claude on Vertex AI is reached at https://aiplatform.googleapis.com/v1/projects/<project>/locations/"
                 "<location>.")
+    require(config.get("aws_profile") is None or config.get("auth") == "aws",
+            "An AWS profile is used only by the AWS sign-in.")
+    if config.get("auth") == "aws":
+        require(config["provider"] == providers.ANTHROPIC and not config.get("gateway")
+                and providers.BEDROCK_REGION.search(urllib.parse.urlsplit(str(config.get("api_base") or "")).hostname
+                                                    or ""),
+                "The AWS sign-in is for Claude on Bedrock, at https://bedrock-runtime.<region>.amazonaws.com.")
     if config.get("auth") == "chatgpt":
         require(config["provider"] == providers.RESPONSES and not config.get("gateway")
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
@@ -260,7 +269,7 @@ def mutate(request: dict) -> dict:
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
-                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
+                    and config["provider"] != providers.COPILOT and config.get("auth") not in ("google", "aws")):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)

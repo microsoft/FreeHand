@@ -43,13 +43,12 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
-USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
-                 "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
-                 "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "aws_profile", "api_key_env", "bash_timeout_s",
+                 "request_extra", "shell_environment_policy", "retry_budget_s", "request_max_retries",
+                 "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
+                 "progress_updates", "next_question", "context_window", "max_output_tokens", "model_options", "service_tier")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "aws_profile", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "model_options", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
@@ -95,6 +94,11 @@ SERVICES: dict[str, dict[str, Any]] = {
                        "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
                        "api_base": "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "region": "us-east-1",
                        "model": "openai.gpt-oss-120b-1:0"},
+    # Claude on Bedrock signed with the person's AWS sign-in (auth "aws": a profile, or the AWS CLI's default) instead
+    # of an API key, through the SDK's Bedrock client, which puts the model in the path after this address.
+    "bedrock-aws": {"label": "Amazon Bedrock (AWS sign-in)", "provider": providers.ANTHROPIC, "auth": "aws",
+                    "api_base": "https://bedrock-runtime.{region}.amazonaws.com", "region": "us-east-1",
+                    "model": "global.anthropic.claude-opus-5-5"},
     # Azure names a model by the deployment the person made of it, so the model is asked for ("deployment") and the
     # preset's is only the name offered first. Each key variable is the one its vendor's own SDK reads.
     "azure": {"label": "Azure OpenAI", "provider": providers.RESPONSES, "api_key_env": "AZURE_OPENAI_API_KEY",
@@ -397,6 +401,8 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     env = str(cfg.get("api_key_env") or prov.api_key_env)
     if mode == "google":
         return auth.google_problem()
+    if mode == "aws":
+        return auth.aws_problem(cfg.get("aws_profile") or None)
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):

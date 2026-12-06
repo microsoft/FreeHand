@@ -402,6 +402,45 @@ def test_web_e2e_vertex_ai_is_added_with_its_project_and_no_key(tmp_path, isolat
         httpd.server_close()
 
 
+def test_web_e2e_bedrock_is_added_with_an_aws_profile_and_no_key(tmp_path, isolated_home, chrome_page, monkeypatch):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    config = tmp_path / "aws-config"
+    config.write_text("[profile work]\nregion = eu-west-1\n")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.setattr("freehand.runtime.auth.aws_installed", lambda: True)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=bedrock-aws]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        assert chrome_page.eval(f"document.querySelector('{tile}').textContent"
+                                ".includes('AWS profile or current login, no key')")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        profile = '#dialog input[aria-label="AWS profile"]'
+        chrome_page.wait_for(f"Boolean(document.querySelector('{profile}'))")
+        assert chrome_page.eval("!document.querySelector('#dialog input[type=password]')")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('#dialog input[aria-label=Region]').value = 'eu-west-1';
+            document.querySelector('{profile}').value = 'work';
+            [...document.querySelectorAll('#dialog button.ink')]
+                .find(b => b.textContent === 'Add connection').click();
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')].some(c => "
+                             "c.textContent.includes('Amazon Bedrock (AWS sign-in)') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.ANTHROPIC and settings["auth"] == "aws"
+        assert settings["api_base"] == "https://bedrock-runtime.eu-west-1.amazonaws.com"
+        assert settings["aws_profile"] == "work" and "api_key_env" not in settings
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_web_e2e_state_machine_fuzz_invariants(tmp_path, isolated_home, chrome_page):
     """Randomized UI stress across multiple sessions: switch, send, open/close drawers & settings, reload, stop."""
     replies = [[say(f"reply-{i}")] for i in range(60)]

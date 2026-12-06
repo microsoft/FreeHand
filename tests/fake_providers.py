@@ -1,8 +1,11 @@
 """Scripted stand-ins for the Anthropic Messages API and an OpenAI-compatible Chat Completions service."""
 from __future__ import annotations
 
+import base64
 import json
+import struct
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fakes import SERVER_POLL_INTERVAL, send_json
@@ -15,6 +18,23 @@ def _sse(handler, events, content_type="text/event-stream"):
     for name, payload in events:
         line = f"event: {name}\n" if name else ""
         handler.wfile.write(f"{line}data: {payload if isinstance(payload, str) else json.dumps(payload)}\n\n".encode())
+    handler.wfile.flush()
+
+
+def _eventstream(handler, events):
+    """The events as Bedrock's InvokeModelWithResponseStream sends them: AWS event-stream frames, each a "chunk"
+    whose payload carries the Messages API event, base64-encoded, the way the SDK's Bedrock client decodes them."""
+    handler.send_response(200)
+    handler.send_header("Content-Type", "application/vnd.amazon.eventstream")
+    handler.end_headers()
+    for _, payload in events:
+        body = json.dumps({"bytes": base64.b64encode(json.dumps(payload).encode()).decode()}).encode()
+        headers = b"".join(bytes([len(k)]) + k.encode() + b"\x07" + struct.pack(">H", len(v)) + v.encode()
+                           for k, v in ((":event-type", "chunk"), (":content-type", "application/json"),
+                                        (":message-type", "event")))
+        prelude = struct.pack(">II", 12 + len(headers) + len(body) + 4, len(headers))
+        frame = prelude + struct.pack(">I", zlib.crc32(prelude)) + headers + body
+        handler.wfile.write(frame + struct.pack(">I", zlib.crc32(frame)))
     handler.wfile.flush()
 
 
@@ -63,11 +83,15 @@ class FakeAnthropic(_Server):
     ("cut", blocks) for a stream that ends cleanly but early (no signatures, no message_delta or message_stop, as a
     dropped upstream behind a proxy looks), or a callable taking the request body and returning one of those. Streams the Messages API events the SDK accumulates."""
 
-    def __init__(self, script, usage=None):
+    def __init__(self, script, usage=None, bedrock=False):
+        """*bedrock*: answer as Bedrock's runtime does, the model in the path and the events in AWS frames."""
         self.script = list(script)
         self.usage = usage or {"input_tokens": 100, "cache_creation_input_tokens": 50, "cache_read_input_tokens": 850}
+        stream = _eventstream if bedrock else _sse
 
         def respond(handler, k, body):
+            if bedrock:
+                body = {**body, "model": handler.path.split("/")[2]}
             entry = self.script[k] if k < len(self.script) else [text("script exhausted")]
             if callable(entry):
                 entry = entry(body)
@@ -75,13 +99,13 @@ class FakeAnthropic(_Server):
                 send_json(handler, entry[1], entry[2])
                 return
             if isinstance(entry, tuple) and entry and entry[0] == "cut":
-                _sse(handler, [e for e in self.events(entry[1], "end_turn", body.get("model"))
+                stream(handler, [e for e in self.events(entry[1], "end_turn", body.get("model"))
                                if e[0] not in ("message_delta", "message_stop")
                                and (e[1].get("delta") or {}).get("type") != "signature_delta"])
                 return
             blocks, stop, details = (tuple(entry) + (None,))[:3] if isinstance(entry, tuple) else (entry, None, None)
             stop = stop or ("tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn")
-            _sse(handler, self.events(blocks, stop, body.get("model"), details))
+            stream(handler, self.events(blocks, stop, body.get("model"), details))
 
         super().__init__(respond)
 
