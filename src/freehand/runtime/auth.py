@@ -96,7 +96,9 @@ def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str
 
 
 def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
-    headers = {"Accept": "application/json"}
+    # urllib's own "Python-urllib/3.x" is refused by some services' firewalls: opencode.ai answers it with a
+    # Cloudflare 403 (error 1010) even on its public model list (2026-12-06)
+    headers = {"Accept": "application/json", "User-Agent": "freehand"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
@@ -422,7 +424,27 @@ def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> lis
     if isinstance(data.get("models"), list):
         return [{"slug": m.get("slug"), "name": m.get("display_name") or m.get("slug")}
                 for m in data["models"] if m.get("visibility", "list") == "list" and m.get("slug")]
-    return [{"slug": m.get("id"), "name": m.get("id")} for m in data.get("data") or [] if m.get("id")]
+    return [{"slug": m.get("id"), "name": m.get("id")} for m in data.get("data") or []
+            if isinstance(m, dict) and m.get("id") and offered(m, api_base)]
+
+
+def offered(model: dict[str, Any], api_base: str) -> bool:
+    """Whether a listed model can be a session's model. OpenCode lists its embedding, image and decision models with
+    the chat models, and Zen's free models answer only OpenCode's own app: any other client gets HTTP 429
+    FreeUsageLimitError (2026-12-06). Go's free models take other clients."""
+    where = urllib.parse.urlparse(str(api_base or ""))
+    host = (where.hostname or "").lower()
+    if host != "opencode.ai" and not host.endswith(".opencode.ai"):
+        return True
+    if model.get("type", "chat") != "chat":
+        return False
+    if "/go/" in where.path + "/":
+        return True
+    text = (model.get("cost") or {}).get("text") if isinstance(model.get("cost"), dict) else None
+    if not isinstance(text, dict):
+        return True
+    prices = [(text.get(k) or {}).get("price") if isinstance(text.get(k), dict) else None for k in ("input", "output")]
+    return not all(p == 0 for p in prices)
 
 
 # ---- Google Cloud (Vertex AI) -------------------------------------------------------------------------------------- #
