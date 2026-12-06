@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import session
+from freehand.runtime import osutil
 
 EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
@@ -79,11 +80,33 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
                     tempfile.TemporaryFile() as stderr:
                 stdin.write(body)
                 stdin.seek(0)
-                done = subprocess.run(
-                    spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
-                    timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
-                )
-                reason = _hook_reason(stderr, stdout) if blocking and done.returncode != 0 else ""
+                run_cwd = str(cwd) if cwd and cwd.is_dir() else None
+                if osutil.IS_WINDOWS:
+                    argv, tmp_script = osutil.prepare_shell_command(spec["command"])
+                    job = osutil.create_process_job()
+                    try:
+                        proc = subprocess.Popen(
+                            argv, stdin=stdin, stdout=stdout, stderr=stderr, cwd=run_cwd,
+                            **osutil.popen_group_kwargs(),
+                        )
+                        osutil.assign_process_job(job, proc)
+                        try:
+                            rc = proc.wait(timeout=spec["timeout_s"])
+                        except subprocess.TimeoutExpired:
+                            osutil.kill_process_tree(proc, job)
+                            proc.wait()
+                            raise
+                    finally:
+                        osutil.close_process_job(job)
+                        if tmp_script is not None:
+                            tmp_script.unlink(missing_ok=True)
+                else:
+                    done = subprocess.run(
+                        spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
+                        timeout=spec["timeout_s"], cwd=run_cwd,
+                    )
+                    rc = done.returncode
+                reason = _hook_reason(stderr, stdout) if blocking and rc != 0 else ""
         except subprocess.TimeoutExpired:
             if blocking:
                 return f"hook timed out after {spec['timeout_s']:g}s"
@@ -92,8 +115,8 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
             if blocking:
                 return f"hook could not run ({exc})"
             continue
-        if blocking and done.returncode != 0:
-            return reason or f"hook exited with status {done.returncode}"
+        if blocking and rc != 0:
+            return reason or f"hook exited with status {rc}"
     return None
 
 

@@ -64,7 +64,7 @@ def test_a_new_session_records_whether_its_folder_is_trusted(tmp_path):
 
 @pytest.mark.parametrize("projects", [{"KEY": {"trusted": True}}, {"KEY": ["trusted"]}, ["KEY"], "KEY"])
 def test_a_trust_entry_edited_by_hand_into_something_else_is_asked_again(tmp_path, projects):
-    projects = json.loads(json.dumps(projects).replace("KEY", session.project_key(tmp_path)))
+    projects = json.loads(json.dumps(projects).replace('"KEY"', json.dumps(session.project_key(tmp_path))))
     session.save_setting("projects", projects)
     assert session.trust(tmp_path) is None
     session.create(tmp_path, interactive=True)

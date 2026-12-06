@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from fake_providers import FakeAnthropic, text, thinking, tool_use
-from fakes import load_runtime, make_session, meta, transcript
+from fakes import load_runtime, make_session, meta, py_cmd, transcript
 from freehand.runtime import providers
 
 
@@ -145,10 +145,13 @@ def test_strict_gateway_accepts_path_images_without_rewriting_transcript(
     if readable:
         path.write_bytes(PNG)
     additions = messages({"type": "image", "path": str(path)}, nested)
-    edit = "\n".join([
-        "python3 - <<'PY'", "import json, os", "from pathlib import Path",
-        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'", "t = json.loads(p.read_text())",
-        f"t['items'].extend(json.loads({json.dumps(additions)!r}))", "p.write_text(json.dumps(t))", "PY"])
+    edit = py_cmd(
+        "import json, os\nfrom pathlib import Path\n"
+        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'\n"
+        "t = json.loads(p.read_text(encoding='utf-8'))\n"
+        f"t['items'].extend(json.loads({json.dumps(additions)!r}))\n"
+        "p.write_text(json.dumps(t), encoding='utf-8')"
+    )
     def strict(body):
         if any(b.get("type") == "image" and "source" not in b
                for b in blocks(body["messages"])):

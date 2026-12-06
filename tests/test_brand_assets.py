@@ -49,24 +49,29 @@ def test_signature_and_original_spectrum_match_in_both_themes_and_readme():
 
 
 def test_desktop_rasters_are_current_and_have_the_expected_canvas():
-    manifest = json.loads((ROOT / "desktop/build/icons.json").read_text())
-    outputs = {"desktop/build/icon.png", "desktop/build/icon-mac.png"}
+    manifest = json.loads((ROOT / "desktop/build/icons.json").read_text(encoding="utf-8"))
+    pngs = {"desktop/build/icon.png", "desktop/build/icon-mac.png"}
+    outputs = pngs | {"desktop/build/icon.ico"}
     assert set(manifest["sha256"]) == outputs | {"src/freehand/web/favicon.svg"}
     assert manifest["size"] == 1024 and manifest["mac_tile"] == 824
     for name, digest in manifest["sha256"].items():
         data = (ROOT / name).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == digest, f"Regenerate desktop icons: {name} has changed"
-        if name in outputs:
+        hashed = data.replace(b"\r\n", b"\n") if name.endswith(".svg") else data
+        assert hashlib.sha256(hashed).hexdigest() == digest, f"Regenerate desktop icons: {name} has changed"
+        if name in pngs:
             assert data[:8] == b"\x89PNG\r\n\x1a\n"
             assert data[12:16] == b"IHDR"
             assert struct.unpack(">IIBB", data[16:26]) == (1024, 1024, 8, 6)
+        elif name.endswith(".ico"):
+            assert data[:4] == b"\x00\x00\x01\x00"
 
 
 def test_desktop_packages_use_the_current_icons():
-    build = json.loads((ROOT / "desktop/package.json").read_text())["build"]
+    build = json.loads((ROOT / "desktop/package.json").read_text(encoding="utf-8"))["build"]
     assert build["mac"]["icon"] == "build/icon-mac.png"
     assert build["linux"]["icon"] == "build/icon.png"
-    assert {"build/icon.png", "build/icon-mac.png"} <= set(build["files"])
+    assert build["win"]["icon"] == "build/icon.ico"
+    assert {"build/icon.png", "build/icon-mac.png", "build/icon.ico"} <= set(build["files"])
 
 
 def test_web_serves_the_same_brand_assets_that_ship_on_disk():
@@ -77,7 +82,7 @@ def test_web_serves_the_same_brand_assets_that_ship_on_disk():
 
 
 def test_readme_references_both_updated_headers_with_a_shared_cache_version():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     urls = re.findall(r'(?:srcset|src)="(docs/assets/readme-header-(?:light|dark)\.svg\?v=[^"]+)"', readme)
     assert len(urls) == 2
     assert {url.split("?")[0] for url in urls} == {
@@ -88,7 +93,7 @@ def test_readme_references_both_updated_headers_with_a_shared_cache_version():
 
 
 def test_readme_shows_the_benchmark_chart_after_the_title():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     chart = "docs/assets/readme-header-benchmarks.png"
     assert readme.index("\n# Freehand\n") < readme.index(chart) < readme.index("\n## The idea\n")
     assert (ROOT / chart).is_file()

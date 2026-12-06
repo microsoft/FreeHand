@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 CODEX_TIMEOUT_S = 15
 INSTALL_TIMEOUT_S = 300
@@ -44,12 +44,17 @@ def find_codex() -> str | None:
     if found:
         return found
     places = [Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    if osutil.IS_WINDOWS and os.environ.get("APPDATA"):
+        places.insert(0, Path(os.environ["APPDATA"]) / "npm")
     node = shutil.which("node")
     if node:
         places.insert(0, Path(os.path.realpath(node)).parent)
+    names = ("codex.cmd", "codex.exe", "codex") if osutil.IS_WINDOWS else ("codex",)
     for place in places:
-        if os.access(place / "codex", os.X_OK):
-            return str(place / "codex")
+        for name in names:
+            cand = place / name
+            if cand.is_file() and (osutil.IS_WINDOWS or os.access(cand, os.X_OK)):
+                return str(cand)
     return None
 
 
@@ -58,8 +63,14 @@ def find_npm() -> str | None:
     if found:
         return found
     node = shutil.which("node")
-    beside = Path(os.path.realpath(node)).parent / "npm" if node else None
-    return str(beside) if beside and os.access(beside, os.X_OK) else None
+    if not node:
+        return None
+    parent = Path(os.path.realpath(node)).parent
+    for name in (("npm.cmd", "npm.exe", "npm") if osutil.IS_WINDOWS else ("npm",)):
+        beside = parent / name
+        if beside.is_file() and (osutil.IS_WINDOWS or os.access(beside, os.X_OK)):
+            return str(beside)
+    return None
 
 
 def install_codex() -> dict[str, Any]:
@@ -81,9 +92,11 @@ def install_codex() -> dict[str, Any]:
 
 def _rpc(command: list[str], calls: list[tuple[str, dict[str, Any] | None]], timeout: float) -> list[dict[str, Any]]:
     """Run an app server over standard input and output (a JSON object a line) and return the reply to each call."""
+    job = osutil.create_process_job()
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, encoding="utf-8")
-    timer = threading.Timer(timeout, proc.kill)         # a server that never answers must not hold the request
+                            text=True, encoding="utf-8", **osutil.popen_group_kwargs())
+    osutil.assign_process_job(job, proc)
+    timer = threading.Timer(timeout, lambda: osutil.kill_process_tree(proc, job))
     timer.start()
     try:
         def send(obj: dict[str, Any]) -> None:
@@ -113,7 +126,8 @@ def _rpc(command: list[str], calls: list[tuple[str, dict[str, Any] | None]], tim
         return out
     finally:
         timer.cancel()
-        proc.kill()
+        osutil.kill_process_tree(proc, job)
+        osutil.close_process_job(job)
         proc.wait()
 
 

@@ -55,7 +55,10 @@ def test_typing_inside_a_collapsed_paste_preserves_the_original_and_the_new_text
 
 
 def test_editor_receives_the_pasted_body_to_edit_not_its_placeholder(tmp_path, monkeypatch):
-    monkeypatch.setenv("VISUAL", "sh -c 'printf EDITED >> \"$0\"'")
+    import sys
+    editor = tmp_path / "append_edited.py"
+    editor.write_text("import sys\nwith open(sys.argv[1], 'a', encoding='utf-8') as f: f.write('EDITED')\n")
+    monkeypatch.setenv("VISUAL", f'"{sys.executable}" "{editor}"')
     srv, drv = started(tmp_path, [[say("received")]])
     try:
         body = "\n".join(f"line {i}" for i in range(30))

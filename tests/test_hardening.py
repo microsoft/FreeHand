@@ -318,9 +318,9 @@ def test_gc_keeps_a_recent_snapshot_of_a_missing_workdir_and_the_trace_of_a_tras
 
 @pytest.mark.parametrize("has_lock_file", [True, False], ids=["ran", "never-ran"])
 def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, isolated_home, monkeypatch):
-    import fcntl
+    from freehand.runtime import osutil
     folder = session.create(None, interactive=True)
-    lock = folder / ".state" / "session.lock"
+    lock = osutil.session_lock_path(folder)
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.unlink(missing_ok=True)
     if has_lock_file:
@@ -329,13 +329,11 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
     real_move = shutil.move
 
     def move(src, dst):
-        with open(lock, "a+") as f:                               # what a turn starting in another Freehand does
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with osutil.file_lock(lock, exclusive=True, blocking=False):
                 held.append(False)
-                fcntl.flock(f, fcntl.LOCK_UN)
-            except BlockingIOError:
-                held.append(True)
+        except BlockingIOError:
+            held.append(True)
         return real_move(src, dst)
 
     monkeypatch.setattr(shutil, "move", move)
@@ -345,23 +343,21 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
 
 @pytest.mark.parametrize("kind", ["title", "messages"])
 def test_an_interrupted_save_leaves_the_previous_session_files(kind, tmp_path, isolated_home, monkeypatch):
+    from freehand.runtime import osutil
     hub = server.Hub(tmp_path)
     c = hub.create(None)
     c.save_messages([{"text": "first"}])
     session.set_title(c.dir, "Before")
-    real_write = Path.write_text
 
-    def cut_off(self, data, *args, **kwargs):                     # killed halfway through the write
-        real_write(self, data[: len(data) // 2], *args, **kwargs)
+    def cut_off(src, dst):                                        # killed right before atomic replace
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(Path, "write_text", cut_off)
+    monkeypatch.setattr(osutil, "replace_file", cut_off)
     with pytest.raises(KeyboardInterrupt):
         if kind == "title":
             session.set_title(c.dir, "After")
         else:
             c.save_messages([{"text": "first"}, {"text": "second"}])
-    monkeypatch.setattr(Path, "write_text", real_write)
     assert session.info(c.dir).get("title") == "Before"
     assert c.messages() == [{"text": "first"}]
 

@@ -36,9 +36,19 @@ def _find_chrome() -> str | None:
         shutil.which("google-chrome-stable") or "",
         shutil.which("chromium") or "",
         shutil.which("chromium-browser") or "",
+        shutil.which("chrome") or "",
     ]
+    if sys.platform == "win32":
+        for root in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"),
+                     os.environ.get("LOCALAPPDATA")):
+            if root:
+                candidates += [
+                    os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(root, "Chromium", "Application", "chrome.exe"),
+                    os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+                ]
     for path in candidates:
-        if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        if path and os.path.isfile(path) and (sys.platform == "win32" or os.access(path, os.X_OK)):
             return path
     return None
 
@@ -52,7 +62,7 @@ class CDPPage:
         self.user_dir = tempfile.mkdtemp(prefix="freehand-cdp-")
         args = [chrome, "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*",
                 f"--user-data-dir={self.user_dir}", "--no-first-run", "--no-default-browser-check",
-                "--disable-gpu", "--disable-extensions", "--window-size=1280,860",
+                "--disable-gpu", "--disable-extensions", "--window-size=1280,860", "--lang=en-US",
                 # Linux headless runners have no pointer device and default to (hover: none); emulate desktop pointer
                 # unless a test explicitly enables touch emulation.
                 "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
@@ -61,7 +71,10 @@ class CDPPage:
         if sys.platform.startswith("linux") and (os.environ.get("CI") or os.environ.get("FREEHAND_CHROME_NO_SANDBOX")):
             args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
         args.append("about:blank")
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        # A 4 KB Windows pipe buffer fills under Chrome's verbose logs and deadlocks Chrome; write stderr to a file.
+        self._stderr_path = Path(self.user_dir) / "chrome-stderr.log"
+        self._stderr_file = open(self._stderr_path, "wb")
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=self._stderr_file)
         try:
             ws_url = self._wait_ws_url()
             self.ws = wsclient.WebSocket(ws_url, {}, timeout=45.0)
@@ -76,6 +89,8 @@ class CDPPage:
             self.call("Emulation.setEmulatedMedia", {
                 "features": [{"name": "prefers-reduced-motion", "value": "no-preference"}],
             })
+            # Non-English developer machines format Intl numbers with commas unless locale is pinned.
+            self.call("Emulation.setLocaleOverride", {"locale": "en-US"})
             self.live.add(self)
         except Exception:
             self.close()
@@ -88,12 +103,18 @@ class CDPPage:
         port = 0
         while time.time() < deadline:
             if port_file.is_file():
-                lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                try:
+                    lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    lines = []
                 if lines and lines[0].strip().isdigit():
                     port = int(lines[0].strip())
                     break
             if self.proc.poll() is not None:
-                err = self.proc.stderr.read().decode("utf-8", "replace") if self.proc.stderr else ""
+                try:
+                    err = self._stderr_path.read_bytes().decode("utf-8", "replace")
+                except OSError:
+                    err = ""
                 raise RuntimeError(f"Chrome exited early: {err[:500]}")
             time.sleep(0.05)
         if not port:
@@ -201,6 +222,11 @@ class CDPPage:
             self.proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
             self.proc.kill()
+        if getattr(self, "_stderr_file", None):
+            try:
+                self._stderr_file.close()
+            except OSError:
+                pass
         shutil.rmtree(self.user_dir, ignore_errors=True)
 
 

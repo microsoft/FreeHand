@@ -11,14 +11,19 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const ICON = path.join(__dirname, "build", "icon.png");
+const ICON = path.join(__dirname, "build", process.platform === "win32" ? "icon.ico" : "icon.png");
 // macOS draws an icon as it is given, so the Dock's has the margin every Mac icon has; the full one would look large
 const DOCK_ICON = path.join(__dirname, "build", "icon-mac.png");
 const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehandDevelopment);
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
+const INSTALL = process.platform === "win32"
+  ? "irm https://raw.githubusercontent.com/microsoft/FreeHand/main/install.ps1 | iex"
+  : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
+if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
+  app.setAppUserModelId("com.microsoft.freehand");
+}
 let win = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
@@ -28,25 +33,30 @@ let allowedOrigin = null;                             // updated whenever keepSe
 // An app started from the Finder or a launcher does not get the shell's PATH, so the usual install locations are
 // looked at too. FREEHAND_BIN names the command outright.
 function findFreehand() {
+  const isWin = process.platform === "win32";
+  const exe = isWin ? "freehand.exe" : "freehand";
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
   if (!app.isPackaged) {
-    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
-      process.platform === "win32" ? "freehand.exe" : "freehand");
+    const local = path.join(__dirname, "..", ".venv", isWin ? "Scripts" : "bin", exe);
     try { fs.accessSync(local, fs.constants.X_OK); return local; } catch { /* use the installed CLI */ }
   }
-  const bundled = path.join(process.resourcesPath || __dirname, "freehand", "freehand");
+  const bundled = path.join(process.resourcesPath || __dirname, "freehand", exe);
   try { fs.accessSync(bundled, fs.constants.X_OK); return bundled; } catch { /* development checkout */ }
   const chosen = readState().cli;
   if (chosen) { try { fs.accessSync(chosen, fs.constants.X_OK); return chosen; } catch { /* moved */ } }
   const dirs = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"),
-                "/opt/homebrew/bin", "/usr/local/bin"];
+    ...(isWin ? [] : ["/opt/homebrew/bin", "/usr/local/bin"])];
+  const names = isWin ? ["freehand.exe", "freehand.cmd", "freehand"] : ["freehand"];
   for (const dir of dirs) {
-    const candidate = path.join(dir, "freehand");
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // not here
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // not here
+      }
     }
   }
   return null;
@@ -91,7 +101,15 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
-    const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
+    const isWinBatch = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+    const run = isWinBatch
+      // cmd.exe /s strips the outer quote pair so paths containing spaces or shell metacharacters stay quoted.
+      ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${bin}" web --background"`], {
+          cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true,
+        })
+      : spawn(bin, ["web", "--background"], {
+          cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });

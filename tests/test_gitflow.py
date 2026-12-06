@@ -41,8 +41,8 @@ def many_branches(cwd: Path, count: int = 205) -> list[str]:
     head = git(cwd, "rev-parse", "HEAD").strip()
     branches = [f"feature/{i:03d}" for i in range(count)]
     subprocess.run(["git", "update-ref", "--stdin"], cwd=cwd,
-                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches),
-                   text=True, capture_output=True, check=True)
+                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches).encode("utf-8"),
+                   capture_output=True, check=True)
     git(cwd, "switch", branches[0])
     return [*branches, "main"]
 
@@ -140,16 +140,18 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
 
 
 def test_project_scripts_are_the_persons_and_run_in_a_terminal(client):
+    from fakes import py_cmd
     cwd = client.hub.cwd
+    cmd = py_cmd("print('hi-' + 'there')")
     status, saved = post(client, "scripts", None, folder=str(cwd),
-                         items=[{"name": "Say hi", "command": "printf 'hi-%s\\n' there", "setup": True}])
+                         items=[{"name": "Say hi", "command": cmd, "setup": True}])
     assert status == 200 and saved["items"][0]["setup"] is True
     assert post(client, "scripts", None, folder="/")[0] == 404                  # only a project of the sidebar
     assert post(client, "scripts", None, folder=str(cwd), items=[{"name": "x", "command": "a\nb"}])[0] == 400
     sid = create(client)
     assert get(client, "scripts", sid)[1]["items"][0]["name"] == "Say hi"
-    assert session.load_settings()["project_scripts"][str(cwd)][0]["command"] == "printf 'hi-%s\\n' there"
-    status, term = post(client, "terminal", sid, action="start", command="printf 'hi-%s\\n' there", name="Say hi")
+    assert session.load_settings()["project_scripts"][str(cwd)][0]["command"] == cmd
+    status, term = post(client, "terminal", sid, action="start", command=cmd, name="Say hi")
     assert status == 200 and term["name"] == "Say hi"
 
     def output():

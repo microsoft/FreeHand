@@ -215,7 +215,7 @@
     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
   }
   async function saveAs(path, sid) {
-    const name = path.split("/").pop();
+    const name = baseName(path);
     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
@@ -556,15 +556,18 @@
         items = data.items;
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
-          const paths = new Set(changes.files.map((f) => data.root + "/" + f.path));
-          items = items.filter((f) => f.directory || paths.has(f.path));
+          const paths = new Set(changes.files.map((f) => normPath(joinPath(data.root, f.path))));
+          items = items.filter((f) => f.directory || paths.has(normPath(f.path)));
         }
         // the folder as the steps from the top one, each a way back up
         const steps = [];
-        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split("/").filter(Boolean) : [];
+        const winRoot = isWinPath(data.root);
+        const rootLen = data.root.replace(winRoot ? /[\\/]+$/ : /\/+$/, "").length;
+        const inside = pathInside(folder, data.root)
+          ? folder.slice(rootLen).split(winRoot ? /[\\/]/ : "/").filter(Boolean) : [];
         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
-          const target = [data.root, ...inside.slice(0, i)].join("/");
+          const target = joinPath(data.root, ...inside.slice(0, i));
           if (i) steps.push(el("span", "crumb-sep", "/"));
           const step = button(name, () => { folder = target; return load(); }, "crumb");
           step.title = target;
@@ -682,9 +685,9 @@
             if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
-              button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
+              button("Preview", () => previewFile(sid, joinPath(data.root, file.path))),
               button("Feedback", () => feedback(file.path)),
-              button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
+              button("Editor", () => editor(joinPath(data.root, file.path), 1, sid))), patch);
           };
           for (const f of data.files) {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);

@@ -413,7 +413,7 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("read it")]])
     notes = tmp_path / "notes.py"
-    notes.write_text("print('```')\n")
+    notes.write_text("print('```')\n", newline="\n")
     pdf = tmp_path / "paper.pdf"
     pdf.write_bytes(b"%PDF-1.4 binary")
     httpd, hub = serve(tmp_path, srv.url, page)

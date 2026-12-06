@@ -6,7 +6,6 @@ import importlib.util
 import json
 import os
 import queue
-import signal
 import subprocess
 import sys
 import threading
@@ -15,8 +14,10 @@ from typing import Any, Callable
 
 try:
     from . import auth
+    from . import osutil as _osutil
 except ImportError:
     import auth
+    import osutil as _osutil
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
@@ -44,15 +45,7 @@ def cached_status() -> dict[str, Any]:
 def remember(status: dict[str, Any]) -> None:
     # Only display metadata lives here. Credentials remain in the official runtime's credential store.
     data = {"authenticated": bool(status.get("authenticated")), "login": str(status.get("login") or "")}
-    path = auth.home() / "copilot-status.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with temp.open("w", encoding="utf-8") as f:
-            json.dump(data, f)
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    _osutil.atomic_write_text(auth.home() / "copilot-status.json", json.dumps(data))
 
 
 def ready() -> bool:
@@ -63,6 +56,7 @@ def ready() -> bool:
 class Bridge:
     def __init__(self) -> None:
         self.process: Any = None
+        self.job: int | None = None
         self.events: Any = queue.Queue()
         self.lock = threading.Lock()
         self.identity: Any = None
@@ -87,13 +81,18 @@ class Bridge:
             if key.startswith("COPILOT_PROVIDER") or key in ("GITHUB_COPILOT_API_TOKEN", "COPILOT_API_URL"):
                 env.pop(key)
         python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
+        job = _osutil.create_process_job()
         try:
             proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+                                    text=True, encoding="utf-8", env=_osutil.prepare_shell_env(env),
+                                    **_osutil.popen_group_kwargs())
         except OSError:
+            _osutil.close_process_job(job)
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
+        _osutil.assign_process_job(job, proc)
         self.process = proc
+        self.job = job
         atexit.register(self.close)
         events: Any = queue.Queue()
         self.events = events
@@ -172,17 +171,18 @@ class Bridge:
             self.idle.cancel()
         atexit.unregister(self.close)
         proc, self.process = self.process, None
+        job, self.job = self.job, None
         if proc is None:
+            _osutil.close_process_job(job)
             return
         try:
             if proc.poll() is None:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                _osutil.kill_process_tree(proc, job)
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
+        finally:
+            _osutil.close_process_job(job)
         for pipe in (proc.stdin, proc.stdout):
             if pipe:
                 pipe.close()

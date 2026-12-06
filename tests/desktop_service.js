@@ -71,7 +71,7 @@ function harness(first) {
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
       };
       if (name === "node:fs") return { readFileSync(file) {
-        assert.equal(file, "/unused/state.json");
+        assert.equal(file, path.join("/unused", "state.json"));
         return JSON.stringify({ session: "#session/s1" });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
@@ -217,6 +217,51 @@ async function check() {
     h.close();
     await h.tick();
     assert.equal(h.pings, 1, "closing the window leaves running tasks alone");
+  }
+
+  {
+    // Windows .cmd/.bat launchers with spaces in the path must be quoted for cmd.exe /d /s /c.
+    const calls = [];
+    const binPath = "C:\\Users\\Jane Doe\\tools\\freehand.cmd";
+    const winCtx = vm.createContext({
+      __dirname: root, URL, AbortSignal,
+      process: { env: { FREEHAND_BIN: binPath, ComSpec: "C:\\Windows\\System32\\cmd.exe" }, platform: "win32" },
+      setTimeout() { return 1; }, clearTimeout() {}, setInterval() {},
+      require(name) {
+        if (name === "electron") return {
+          app: { isPackaged: false, getPath: () => "C:\\unused", requestSingleInstanceLock: () => false, quit() {} },
+          BrowserWindow: class extends EventEmitter {}, ipcMain: { on() {}, handle() {} },
+        };
+        if (name === "node:fs") return { readFileSync: () => "{}" };
+        if (name === "node:os") return { homedir: () => "C:\\Users\\Jane Doe" };
+        if (name === "node:path") return path;
+        if (name === "./package.json") return { freehandDevelopment: true };
+        if (name === "./notice") return { createNotices: () => ({}) };
+        if (name === "./recovery") return { read: () => ({}), ack() {} };
+        if (name === "node:child_process") return {
+          spawn(cmd, args, options) {
+            calls.push({ cmd, args: Array.from(args), options });
+            const child = new EventEmitter();
+            child.stdout = new EventEmitter();
+            child.stderr = new EventEmitter();
+            queueMicrotask(() => {
+              child.stdout.emit("data", JSON.stringify({ url: NEW, stale: false }) + "\n");
+              child.emit("exit", 0);
+            });
+            return child;
+          },
+        };
+        throw new Error(`Unexpected dependency: ${name}`);
+      },
+    });
+    vm.runInContext(source, winCtx, { timeout: 1000 });
+    const started = await winCtx.startServer(binPath);
+    assert.equal(started.url, NEW);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].cmd, "C:\\Windows\\System32\\cmd.exe");
+    assert.deepEqual(calls[0].args, ["/d", "/s", "/c", `""${binPath}" web --background"`]);
+    assert.equal(calls[0].options.windowsVerbatimArguments, true);
+    assert.equal(calls[0].options.shell, undefined);
   }
 }
 check().then(() => console.log("ok")).catch((error) => { console.error(error); process.exitCode = 1; });

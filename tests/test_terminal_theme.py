@@ -4,9 +4,13 @@ from __future__ import annotations
 import io
 import os
 import re
-import termios
 import threading
 from types import SimpleNamespace
+
+try:
+    import termios
+except ImportError:
+    termios = None  # type: ignore[assignment]
 
 import pytest
 from prompt_toolkit.document import Document
@@ -277,6 +281,7 @@ class ColorTerminal(Pty):
             pending = pending[end:][-64:]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX PTY mode 2031 and termios check")
 @pytest.mark.parametrize("notifications", [False, True])
 def test_fullscreen_cli_follows_or_rechecks_background_and_restores_terminal(tmp_path, isolated_home, notifications):
     configure(tmp_path)
@@ -348,6 +353,7 @@ def test_no_response_keeps_the_current_palette_and_input_usable(tmp_path, monkey
         drv.quit()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX PTY mode 2031 check")
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_explicit_theme_at_startup_never_subscribes(tmp_path, isolated_home, theme):
     configure(tmp_path, theme)

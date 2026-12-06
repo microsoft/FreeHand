@@ -46,6 +46,7 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter
+from freehand.runtime import osutil
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -519,11 +520,79 @@ class LogControl(UIControl):
         return False
 
 
+def _win32_copy(text: str) -> bool:
+    """Write UTF-16LE text directly to the Windows clipboard via user32/kernel32 (no subprocess flash)."""
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    u32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    u32.CreateWindowExW.restype = wintypes.HWND
+    u32.DestroyWindow.argtypes = [wintypes.HWND]
+    u32.DestroyWindow.restype = wintypes.BOOL
+    u32.OpenClipboard.argtypes = [wintypes.HWND]
+    u32.OpenClipboard.restype = wintypes.BOOL
+    u32.EmptyClipboard.argtypes = []
+    u32.EmptyClipboard.restype = wintypes.BOOL
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    u32.CloseClipboard.argtypes = []
+    u32.CloseClipboard.restype = wintypes.BOOL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.restype = wintypes.BOOL
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.restype = wintypes.HGLOBAL
+    raw = text.encode("utf-16-le") + b"\x00\x00"
+    # SetClipboardData requires a non-NULL owner HWND after EmptyClipboard; a message-only window works headlessly.
+    hwnd = u32.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, wintypes.HWND(-3), None, None, None)
+    if not hwnd:
+        return False
+    try:
+        if not u32.OpenClipboard(hwnd):
+            return False
+        try:
+            if not u32.EmptyClipboard():
+                return False
+            hmem = k32.GlobalAlloc(0x0002, len(raw))  # GMEM_MOVEABLE
+            if not hmem:
+                return False
+            ptr = k32.GlobalLock(hmem)
+            if not ptr:
+                k32.GlobalFree(hmem)
+                return False
+            try:
+                ctypes.memmove(ptr, raw, len(raw))
+            finally:
+                k32.GlobalUnlock(hmem)
+            if not u32.SetClipboardData(13, hmem):  # CF_UNICODETEXT
+                k32.GlobalFree(hmem)
+                return False
+            return True
+        finally:
+            u32.CloseClipboard()
+    finally:
+        u32.DestroyWindow(hwnd)
+
+
 def copy_to_clipboard(text: str, output: Any) -> None:
-    """pbcopy, xclip or wl-copy when there is one; otherwise OSC 52, which asks the terminal itself (also over ssh)."""
+    """Native clipboard (Win32, pbcopy, wl-copy or xclip); otherwise OSC 52, which asks the terminal itself."""
     import base64
     import shutil
     import subprocess
+    if osutil.IS_WINDOWS and not os.environ.get("SSH_CONNECTION"):
+        try:
+            if _win32_copy(text):
+                return
+        except Exception:  # noqa: BLE001
+            pass
     for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
@@ -550,18 +619,30 @@ class ShellMark(Processor):
                               display_to_source=lambda i: min(i, n) if i <= n else i - 1)
 
 
-def editor_command(path: str, text: str) -> list[str]:
-    """$VISUAL or $EDITOR (else nano or vi) on *path*, told to put the cursor at the end of *text* where its
-    command line takes a place to start at: going on from where the input left off."""
+def split_editor(raw: str) -> list[str]:
+    """Split an editor command line without eating Windows path backslashes."""
     import shlex
+    if not osutil.IS_WINDOWS:
+        return shlex.split(raw)
+    return [tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"') else tok
+            for tok in shlex.split(raw, posix=False)]
+
+
+def editor_command(path: str, text: str) -> list[str]:
+    """$VISUAL or $EDITOR (else nano/vi on POSIX, code/notepad on Windows) on *path*, placing the cursor at the end."""
     import shutil
-    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    argv = shlex.split(raw) or ["vi"]
+    if osutil.IS_WINDOWS:
+        default = "code --wait" if shutil.which("code") else "notepad"
+    else:
+        default = "nano" if shutil.which("nano") else "vi"
+    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or default
+    argv = split_editor(raw) or split_editor(default)
+    argv[0] = osutil.resolve_executable(argv[0])
     lines = text.split("\n")
     line, col = len(lines), len(lines[-1]) + 1
     found = shutil.which(argv[0])
     # by what it is: macOS's nano is pico under another name, and takes a line but no column
-    name = os.path.basename(os.path.realpath(found) if found else argv[0]).split(".")[0]   # vim.basic is vim
+    name = os.path.basename(os.path.realpath(found) if found else argv[0]).split(".")[0].lower()   # vim.basic is vim
     if name in ("vim", "nvim", "gvim", "mvim"):
         argv.append("+normal! G$")
     elif name in ("vi", "nvi", "pico"):
@@ -831,7 +912,10 @@ class InputArea:
                     new = new[:-1] if new.endswith("\n") else new
                     self.buffer.restore_document(Document(new, len(new)))
             finally:
-                os.unlink(path)
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
                 self.app.renderer.clear()
                 self.app.invalidate()
         self.app.create_background_task(edit())
@@ -859,6 +943,7 @@ class InputArea:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
         self.buffer.history.append_string(self.buffer.text)
         self.buffer.reset()
+        self.buffer.load_history_if_not_yet_loaded()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:

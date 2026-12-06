@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
 
 
@@ -173,9 +173,41 @@ def endpoint(value: Any) -> str:
     return value.rstrip("/")
 
 
+def _split_tokens(raw: str) -> list[str]:
+    if not osutil.IS_WINDOWS:
+        return shlex.split(raw)
+    # Split on whitespace while honoring quotes inside tokens (e.g. DATA="C:\My Data") without escaping backslashes.
+    tokens: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    in_token = False
+    for ch in raw:
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            else:
+                buf.append(ch)
+        elif ch in ("'", '"'):
+            quote = ch
+            in_token = True
+        elif ch.isspace():
+            if in_token:
+                tokens.append("".join(buf))
+                buf = []
+                in_token = False
+        else:
+            buf.append(ch)
+            in_token = True
+    if quote is not None:
+        raise ValueError("No closing quotation")
+    if in_token:
+        tokens.append("".join(buf))
+    return tokens
+
+
 def parse_mcp(command: str, pairs: str) -> tuple[list[str], dict[str, str]]:
     try:
-        argv, entries = shlex.split(command), shlex.split(pairs)
+        argv, entries = _split_tokens(command), _split_tokens(pairs)
     except ValueError as exc:
         raise WorkbenchError(f"Check the quotes: {exc}") from None
     require(all("=" in item and item.split("=", 1)[0] for item in entries), "Use NAME=VALUE for each entry.")
@@ -273,17 +305,7 @@ def validate_advanced(values: dict) -> None:
 
 
 def locked(path: Path) -> bool:
-    try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
-            except BlockingIOError:
-                return True
-    except (ImportError, OSError):
-        pass
-    return False
+    return osutil.is_file_locked(osutil.session_lock_path(path))
 
 
 class Workbench:
@@ -444,7 +466,7 @@ class Workbench:
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
-            path = str(inside(root, data.get("path") or ".", exists=False).relative_to(root))
+            path = inside(root, data.get("path") or ".", exists=False).relative_to(root).as_posix()
             staged = data.get("staged") == "1"
             if data.get("untracked") == "1":
                 file = inside(root, path)
@@ -572,10 +594,7 @@ class Workbench:
                   "Skill text is empty or too large.")
                 require(not target.exists() or data.get("replace") is True,
                   "This skill exists. Confirm replacement.", 409)
-                path.mkdir(parents=True, exist_ok=True)
-                temp = path / ".SKILL.md.tmp"
-                temp.write_text(text, encoding="utf-8")
-                os.replace(temp, target)
+                osutil.atomic_write_text(target, text)
             return {"ok": True}
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
@@ -617,23 +636,31 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if sys.platform == "win32":
+                try:
+                    os.startfile(str(cwd))
+                except OSError:
+                    raise WorkbenchError("Could not open this folder.", 409) from None
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            args = [editor, str(target)]
+            exe = osutil.resolve_executable(editor)
+            args = [exe, str(target)]
             if target.is_file() and editor != "zed":
-                args = [editor, "--goto", f"{target}:{max(1, line)}"]
+                args = [exe, "--goto", f"{target}:{max(1, line)}"]
             run(cwd, args)
             return {"ok": True}
         if action in ("save-as", "promote"):
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            is_abs = isinstance(raw, str) and (raw.startswith(("~", "/")) or Path(raw).is_absolute())
+            require(is_abs, "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)
@@ -671,7 +698,7 @@ class Workbench:
             operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
-            paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
+            paths = [inside(root, p, exists=False).relative_to(root).as_posix() for p in paths]
             ref = str(data.get("branch") or "")
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")

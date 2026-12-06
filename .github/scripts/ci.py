@@ -120,15 +120,15 @@ def main():
         return run_parallel(shards, command)
     if sys.argv[1:] == ['chrome']:
         binary = prepare_chrome(os.environ['CHROME_BINARY'], os.environ['RUNNER_OS'], os.environ['RUNNER_TEMP'])
-        with open(os.environ['GITHUB_ENV'], 'a') as output:
+        with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
             output.write(f'FREEHAND_CHROME={binary}\n')
         print(f'Test browser: {binary}')
         return 0
     if sys.argv[1:] == ['scope']:
-        event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+        event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
         full = full_checks(os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'], os.environ['GITHUB_WORKFLOW'],
                            event, changed_files)
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             output.write(f'full={str(full).lower()}\n')
         print('Full checks required' if full else 'Documentation-only: quick checks are sufficient')
         return 0
@@ -143,7 +143,7 @@ def main():
         summary = '\n'.join(rows) + '\n'
         print(summary)
         if os.environ.get('GITHUB_STEP_SUMMARY'):
-            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
                 output.write(summary)
         return int(bool(errors))
     raise SystemExit('Usage: ci.py scope|result|chrome|parallel')

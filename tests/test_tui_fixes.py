@@ -77,8 +77,10 @@ def started(tmp_path, script, **settings):
 
 # ---- 1. what a running command writes, as it comes ------------------------------------------------------------------
 def test_the_models_command_shows_the_end_of_its_output_while_it_runs_and_ctrl_o_all_of_it(tmp_path):
-    srv, drv = started(tmp_path, [[call("bash", 1, command="for i in 1 2 3 4 5 6; do echo line$i; done; "
-                                                         "echo $$ > pid; sleep 30")]])
+    from fakes import py_cmd
+    cmd = py_cmd("import os, time\nfor i in range(1, 7): print(f'line{i}', flush=True)\n"
+                 "open('pid', 'w').write(str(os.getpid()))\ntime.sleep(30)")
+    srv, drv = started(tmp_path, [[call("bash", 1, command=cmd)]])
     try:
         drv.send("run it\r")
         wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
@@ -356,9 +358,11 @@ def test_rows_with_wide_characters_line_up_in_pickers_and_the_menu():
 
 # ---- 8. the editor --------------------------------------------------------------------------------------------------
 def test_the_editor_opens_at_the_end_of_what_is_typed(tmp_path, monkeypatch):
+    from freehand.runtime import osutil
+    monkeypatch.setattr(osutil, "resolve_executable", lambda p: p)
     for name, arg in (("nano", "+2,6"), ("vim", "+normal! G$"), ("emacs", "+2:6"), ("vi", "+2")):
         exe = tmp_path / name
-        exe.write_text("#!/bin/sh\n")
+        exe.write_text("#!/bin/sh\n", encoding="utf-8")
         exe.chmod(0o755)
         monkeypatch.setenv("VISUAL", str(exe))
         assert tui.editor_command("/tmp/x.md", "first\nabcde") == [str(exe), arg, "/tmp/x.md"]

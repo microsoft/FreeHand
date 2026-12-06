@@ -6,10 +6,16 @@ for people who ask for that, so the model does not see them in a command's outpu
 from __future__ import annotations
 
 import fnmatch
+import os
 from typing import Any
 
 CORE_ENV = {"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ",
             "FREEHAND_HOME", "FREEHAND_SESSION"}
+WINDOWS_CORE_ENV = CORE_ENV | {
+    "APPDATA", "COMPUTERNAME", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "NUMBER_OF_PROCESSORS",
+    "OS", "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "PSMODULEPATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR",
+}
 DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
 
 
@@ -25,7 +31,10 @@ def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) ->
     if inherit == "none":
         out: dict[str, str] = {}
     elif inherit == "core":
-        out = {k: v for k, v in env.items() if k in CORE_ENV}
+        if os.name == "nt":
+            out = {k: v for k, v in env.items() if k.upper() in WINDOWS_CORE_ENV}
+        else:
+            out = {k: v for k, v in env.items() if k in CORE_ENV}
     else:
         out = dict(env)
     ignore_defaults = env_policy.get("ignore_default_excludes", True)
@@ -39,5 +48,9 @@ def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) ->
         out = {k: v for k, v in out.items() if any(fnmatch.fnmatchcase(k.upper(), p) for p in only)}
     for k, v in (env_policy.get("set") or {}).items():
         if isinstance(k, str) and v is not None:
+            if os.name == "nt":
+                # Avoid case-duplicate keys (e.g. Path and PATH) in the Windows environment block.
+                for existing in [e for e in out if e.upper() == k.upper() and e != k]:
+                    del out[existing]
             out[k] = str(v)
     return out

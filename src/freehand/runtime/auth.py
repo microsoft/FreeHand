@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:
-    import fcntl
-except ImportError:  # Windows: refreshes are not serialized across processes
-    fcntl = None  # type: ignore[assignment]
+    from . import osutil as _osutil
+except ImportError:
+    import osutil as _osutil
 
 AGENT_NAME = "Freehand"
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
@@ -121,15 +121,7 @@ class Store:
         return data
 
     def _write_private(self, path: Path, text: str) -> None:
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-        os.chmod(path, 0o600)
+        _osutil.atomic_write_text(path, text, private=True, fsync=True)
 
     def save(self, data: dict[str, Any]) -> None:
         self._write_private(self.path, json.dumps(data, indent=1) + "\n")
@@ -182,15 +174,8 @@ class Store:
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(self.root / "auth.lock", "a") as f:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                if fcntl:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+        with _osutil.file_lock(self.root / "auth.lock", exclusive=True, blocking=True):
+            yield
 
     def access_token(self, force_refresh: bool = False, timeout: float = 60) -> str:
         """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""
@@ -443,10 +428,12 @@ def google_credentials_file() -> Path | None:
     named = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     if named:
         return Path(named).expanduser()
-    if os.name == "nt":
+    if os.environ.get("CLOUDSDK_CONFIG"):
+        root = Path(os.environ["CLOUDSDK_CONFIG"])
+    elif os.name == "nt":
         root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "gcloud"
     else:
-        root = Path(os.environ.get("CLOUDSDK_CONFIG") or Path.home() / ".config" / "gcloud")
+        root = Path.home() / ".config" / "gcloud"
     found = root / "application_default_credentials.json"
     return found if found.is_file() else None
 

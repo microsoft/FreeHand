@@ -136,21 +136,36 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
     return h
 
 
+def py_cmd(code: str) -> str:
+    """Run a Python snippet inside the platform shell (bash on POSIX, PowerShell on Windows)."""
+    from freehand.runtime import osutil
+    encoded = base64.b64encode(code.encode("utf-8")).decode("ascii")
+    runner = f"import base64; exec(compile(base64.b64decode({encoded!r}).decode('utf-8'), '<test>', 'exec'))"
+    exe = osutil.quote_shell_arg(sys.executable)
+    arg = osutil.quote_shell_arg(runner)
+    return f"& {exe} -c {arg}" if osutil.IS_WINDOWS else f"{exe} -c {arg}"
+
+
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env={**os.environ, "FREEHAND_SESSION": str(h)},
-                          capture_output=True, text=True, timeout=timeout)
+    env = {**os.environ, "FREEHAND_SESSION": str(h)}
+    if os.name == "nt":
+        return subprocess.run([sys.executable, str(h / "src" / "agent.py")], cwd=h, env=env,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return subprocess.run(["bash", str(h / "src" / "run.sh")], env=env,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
-    return PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
+    text = PROMPT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return text.replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
 
 
 def transcript(h: Path):
-    return json.loads((h / "transcript.json").read_text())["items"]
+    return json.loads((h / "transcript.json").read_text(encoding="utf-8"))["items"]
 
 
 def meta(h: Path):
-    return json.loads((h / ".state" / "meta.json").read_text())
+    return json.loads((h / ".state" / "meta.json").read_text(encoding="utf-8"))
 
 
 def developer_texts(items):
@@ -243,3 +258,20 @@ def signed_in_store(home: Path, *, access="access-0", expires_in=3600.0, client_
               "scopes": ["chatgpt.tokens.use.direct"] if plan else []}
     (home / "auth.json").write_text(json.dumps({"active": "user-1", "accounts": {"user-1": record}}))
     return home / "auth.json"
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether process *pid* is still alive (cross-platform)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    return subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
