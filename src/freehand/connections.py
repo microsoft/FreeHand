@@ -42,6 +42,15 @@ def identity(config: dict) -> tuple:
             config.get("gateway"))
 
 
+def same_service(a: dict, b: dict) -> bool:
+    """Whether two connection configs reach the same service, as a saved model list sees it: the same gateway, and
+    without one the same identity(). A gateway's route replaces the connection's own provider, address, key variable
+    and authentication (session.gateway_route), so with a gateway only the gateway counts."""
+    if a.get("gateway") != b.get("gateway"):
+        return False
+    return bool(a.get("gateway")) or identity(a) == identity(b)
+
+
 def materialize(settings: dict) -> dict:
     """Migration happens only on an explicit write; merely opening Settings changes no files."""
     data = deepcopy(settings)
@@ -218,9 +227,7 @@ def saved_models(cfg: dict) -> list[str] | None:
     config = profile.get("config") if isinstance(profile, dict) else None
     if not isinstance(config, dict):
         return None
-    if cfg.get("gateway") != config.get("gateway"):
-        return None
-    if not cfg.get("gateway") and identity(cfg) != identity(config):
+    if not same_service(cfg, config):
         return None
     return list(models)
 
@@ -257,6 +264,7 @@ def mutate(request: dict) -> dict:
                         "Choose a default model before using this connection for new conversations.")
             require(cid or len(profiles) < 100, "At most 100 connections may be saved.")
             cid = cid or uuid.uuid4().hex[:12]
+            sent = dict(config)                 # the service as the person named it, before a variable is filled in
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
@@ -274,8 +282,11 @@ def mutate(request: dict) -> dict:
                     data.pop(setting, None)
                 data.update(deepcopy(config))
             profile = {"name": name.strip(), "config": config}
-            # a rename or model save keeps a saved list; any other hand-edited value is dropped here
-            if previous and isinstance(previous.get("models"), list) and previous["models"]:
+            # A saved list names one service's models, so it stays through a rename or a change of model, effort,
+            # limits or key, and goes when same_service() sees another service (the key variable filled in above is
+            # not one the person chose). A hand-edited value that is not a list goes too.
+            if (previous and isinstance(previous.get("models"), list) and previous["models"]
+                    and (same_service(previous["config"], sent) or same_service(previous["config"], config))):
                 profile["models"] = list(previous["models"])
             profiles[cid] = profile
             if request.get("default") is True:
