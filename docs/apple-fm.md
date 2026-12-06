@@ -21,7 +21,7 @@ long autonomous runs.
    from Terminal, including Freehand running elsewhere.
 
 2. Connect Freehand:
-   - **Browser or desktop app:** Settings → Models → Add a connection → **Apple Intelligence (fm serve)**. This sets
+   - **Browser or desktop app:** Settings → Models → Add a connection → **Apple Intelligence**. This sets
      the model to `pcc` and the context window to 32,768. The option appears only on macOS.
    - **Command line:**
 

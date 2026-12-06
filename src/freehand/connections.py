@@ -152,7 +152,7 @@ def overview() -> dict:
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
         # `fm serve` (macOS 27) on its default port. PCC answers only when that server was started from
         # Terminal.app; its 32,768-token window was measured, models.dev does not list it.
-        *([{"id": "applefm", "name": "Apple Intelligence (fm serve)", "config": {"provider": providers.CHAT,
+        *([{"id": "applefm", "name": "Apple Intelligence", "config": {"provider": providers.CHAT,
             "api_base": "http://127.0.0.1:1976/v1", "auth": "none", "model": "pcc", "context_window": 32768}}]
           if sys.platform == "darwin" else []),
     ]
