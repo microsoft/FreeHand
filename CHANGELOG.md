@@ -6,7 +6,12 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-06
+
 ### Added
+- ChatGPT plan limits appear in Settings → Usage and on the sidebar's service label when the Codex CLI is installed
+  and signed in. Limits come from the account signed in to Codex; installing that CLI from Settings requires
+  confirmation. Usage opens on the service in use and distinguishes plan-covered usage from money spent (#166).
 - On the new-session page the model picker groups the other connections' models under their connection
   names; picking one makes that connection the default and uses the model for the new conversation, as Settings'
   "Make default" does. Existing conversations keep their own connection's picker. In the browser's model pickers,
@@ -35,6 +40,17 @@ All notable changes to Freehand are recorded here. The format follows
   instead of leaving them behind the ellipsis.
 
 ### Fixed
+- Session listings and forks accept wrapped and bare-list transcripts. Malformed transcript entries, non-string
+  text parts and context-only messages no longer crash untitled-session fallback titles or hide other sessions (#192).
+- Session metadata, messages and titles are saved atomically. Moving a session to Trash holds its lock throughout
+  the move; garbage collection keeps traces for restorable Trash entries and respects retention for snapshots whose
+  project folders are missing, including temporarily unmounted drives (#165).
+- Undo stays available when a project contains a nested Git repository with no commit yet, without removing the
+  protection against overwriting nested repositories during a restore (#168).
+- Chat Completions sends tool results as strings without rewriting the transcript, avoiding HTTP 422 rejections
+  from gateways that require string tool content (#99).
+- MiniMax M4 receives supported reasoning efforts on its direct Chat Completions endpoints, without sending
+  unsupported Off/None settings or changing gateway routing (#181).
 - MiniMax-M3.1-Flash gets the reasoning effort chosen instead of always thinking at the service's default (max).
 - GLM-5.4 and GLM-5.2 (Z.ai, Zhipu) get the reasoning effort chosen, as GLM-5.3 already did, instead of always
   thinking at the service's default.
