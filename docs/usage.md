@@ -18,6 +18,7 @@ freehand --provider anthropic        # Claude through the Anthropic API (ANTHROP
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
 freehand skills           # the skills a session here is told about
+freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`

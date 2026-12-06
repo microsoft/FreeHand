@@ -233,6 +233,8 @@ class Controller:
         self.elsewhere_since: float | None = None
         self.journal_size = self._journal_size()          # how much of the journal this process has accounted for
         self.closed = False
+        self.mcp_names: list[str] | None = None
+        self.mcp_refresh: str | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
         try:
             marker = json.loads((self.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
@@ -680,8 +682,11 @@ class Controller:
             parts.append(image_part(data))
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted) + text
+            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
             self.fresh = False
+        elif self.mcp_refresh is not None:
+            text = self.mcp_refresh + "\n\n" + text
+        self.mcp_refresh = None
         t0 = time.time()
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)

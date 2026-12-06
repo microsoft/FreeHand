@@ -151,6 +151,7 @@ context size, tokens (with the cached share), cost and elapsed time.
 The model-facing side stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
 browser interface (`freehand web`) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
 per-turn undo, model switching, cost and context display, and HTML export.
+[`freehand acp`](docs/acp.md) also exposes the same agent over ACP v1 for editors and other local clients.
 
 ## Results
 

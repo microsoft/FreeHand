@@ -1049,7 +1049,8 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
-def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> str:
+def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
+                  mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
@@ -1068,7 +1069,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
-    names = list(mcp.servers(load_settings()))
+    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
