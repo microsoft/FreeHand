@@ -1161,7 +1161,8 @@ class Agent:
                 return self._send_once(token, kind)
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
-                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or attempt == limit:
+                # Some servers (Apple's `fm serve`) report an overflow as a 5xx; resending cannot make it fit.
+                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or _compaction.overflow(err) or attempt == limit:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
@@ -1289,7 +1290,7 @@ class Agent:
             except StreamFailure as exc:
                 self._check_cancel()
                 last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
-                if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body)
+                if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body) or _compaction.overflow(last)
                         or (self.edited_pending and last.rejects_transcript_edit())):
                     raise last from None
                 retry_after = exc.retry_after
@@ -1764,7 +1765,8 @@ class Agent:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
                 if exc.code == "context_length_exceeded" or re.search(
-                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds",
+                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
+                        r"exceeded the model's context size",
                         exc.body, re.I):
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
