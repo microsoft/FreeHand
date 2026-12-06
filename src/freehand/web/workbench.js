@@ -1301,8 +1301,9 @@
       if (!active(body)) return;
       body.classList.add("models-simple");
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
-        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
-        ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
+        ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio", "applefm"].includes(p.id)),
+        ...["ollama", "lmstudio", "applefm", "custom"].map((id) => data.presets.find((p) => p.id === id))
+          .filter(Boolean)];
       // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
       // the endpoint left beside it
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
@@ -1709,6 +1710,7 @@
             const hint = preset.id === "copilot" ? tr("Your Copilot subscription, official SDK", "Copilot 订阅，官方 SDK")
               : preset.id === "chatgpt" ? tr("Your ChatGPT plan, no key", "用 ChatGPT 订阅，无需密钥")
               : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
+              : preset.id === "applefm" ? tr("Private Cloud Compute, no key", "私有云计算，无需密钥")
                 : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口")
                   : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
                     : tr("API key", "API 密钥");
