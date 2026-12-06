@@ -243,6 +243,9 @@ class Snapshots:
         now = self._commit("before safe restore")
         changed = {p for _, p in self._pairs(self._git(
             "diff", "--name-status", "--no-renames", "-z", last["end"], now))}
+        for previous, following in zip(entries, entries[1:]):
+            changed.update(p for _, p in self._pairs(self._git(
+                "diff", "--name-status", "--no-renames", "-z", previous["end"], following["commit"])))
         conflict = owned & changed
         if conflict:
             raise SnapshotError("These files changed after this session's turn: " + ", ".join(sorted(conflict)[:10])

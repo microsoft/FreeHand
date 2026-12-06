@@ -7,10 +7,11 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import Snapshots
+from freehand.snapshots import SnapshotError, Snapshots
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -250,3 +251,56 @@ def test_a_session_from_before_the_shared_store_keeps_its_own(tmp_path):
     (work / "a.txt").write_text("a2")
     snaps.undo()
     assert (work / "a.txt").read_text() == "a1"
+
+
+def test_multi_turn_rewind_refuses_to_overwrite_manual_edits_between_turns(tmp_path):
+    work, sess = tmp_path / "work", tmp_path / "home" / "sessions" / "s1"
+    work.mkdir()
+    sess.mkdir(parents=True)
+    (work / "a.txt").write_text("a0\n")
+    (work / "b.txt").write_text("b0\n")
+    (work / "notes.txt").write_text("n0\n")
+    snaps = Snapshots(sess, work)
+
+    c1 = snaps.checkpoint("turn 1")
+    (work / "a.txt").write_text("a1-agent\n")
+    snaps.finish(c1, snaps.diff(c1, max_chars=0)["to"])
+
+    # Manual edit between turns must block a multi-turn rewind from overwriting it.
+    (work / "a.txt").write_text("a1-human\n")
+
+    c2 = snaps.checkpoint("turn 2")
+    (work / "b.txt").write_text("b1-agent\n")
+    snaps.finish(c2, snaps.diff(c2, max_chars=0)["to"])
+
+    with pytest.raises(SnapshotError, match=r"a\.txt"):
+        snaps.preview_restore_to(c1)
+    with pytest.raises(SnapshotError, match=r"a\.txt"):
+        snaps.restore_to(c1, require_end=True)
+    assert (work / "a.txt").read_text() == "a1-human\n"
+
+
+def test_multi_turn_rewind_allows_unrelated_edits_between_turns_and_preserves_them(tmp_path):
+    work, sess = tmp_path / "work", tmp_path / "home" / "sessions" / "s2"
+    work.mkdir()
+    sess.mkdir(parents=True)
+    (work / "a.txt").write_text("a0\n")
+    (work / "b.txt").write_text("b0\n")
+    (work / "notes.txt").write_text("n0\n")
+    snaps = Snapshots(sess, work)
+
+    c1 = snaps.checkpoint("turn 1")
+    (work / "a.txt").write_text("a1-agent\n")
+    snaps.finish(c1, snaps.diff(c1, max_chars=0)["to"])
+
+    (work / "notes.txt").write_text("n1-human\n")
+
+    c2 = snaps.checkpoint("turn 2")
+    (work / "b.txt").write_text("b1-agent\n")
+    snaps.finish(c2, snaps.diff(c2, max_chars=0)["to"])
+
+    assert {f["path"] for f in snaps.preview_restore_to(c1)} == {"a.txt", "b.txt"}
+    snaps.restore_to(c1, require_end=True)
+    assert (work / "a.txt").read_text() == "a0\n"
+    assert (work / "b.txt").read_text() == "b0\n"
+    assert (work / "notes.txt").read_text() == "n1-human\n"
