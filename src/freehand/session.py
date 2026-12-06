@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +24,8 @@ except ImportError:
 
 from freehand import modelmetadata
 from freehand.runtime import auth, providers
+from freehand import remotehost as _remotehost
+from freehand.runtime import remote as _remote
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -569,12 +572,14 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
+           remote: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
     if cwd is None:
         project = False
+        remote = None                             # project=False sessions never come with remote
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
         cwd.mkdir(parents=True)
@@ -582,6 +587,11 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if remote:
+        if not _remotehost.is_remote(cwd):              # a mixed state (local workdir + remote config) breaks bash
+            raise ValueError(f"a remote session needs a remote location as its cwd, got {str(cwd)!r}")
+        config["workdir"] = str(cwd)              # the canonical HOST:/path; the folder itself is on the remote
+        config["remote"] = dict(remote)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
@@ -742,6 +752,20 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
+def schedule_remote_cleanup(d: Path) -> None:
+    """Start the thread that removes a remote session's transcript mirror from the host, for every way a session
+    is deleted: the CLI's trash() and the web's Hub.remove. One try, errors ignored, and never in this thread:
+    an unreachable host must not freeze the request or the UI."""
+    cfg: dict[str, Any] = {}
+    try:
+        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return
+    remote_cfg = cfg.get("remote") if isinstance(cfg, dict) else None
+    if isinstance(remote_cfg, dict) and remote_cfg.get("host"):
+        threading.Thread(target=_remote_mirror_cleanup, args=(remote_cfg, d.name), daemon=True).start()
+
+
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
@@ -764,10 +788,20 @@ def _move_to_trash(d: Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         target = target.with_name(f"{d.name}-{int(time.time())}")
+    schedule_remote_cleanup(d)      # reads the config first: after the move the old path is gone
     # Write the timestamp before the session becomes visible to gc.
     (d / TRASHED_AT).touch()
     shutil.move(str(d), str(target))
     return target
+
+
+def _remote_mirror_cleanup(info: dict[str, Any], sid: str) -> None:
+    if not re.fullmatch(r"[0-9A-Za-z._-]+", sid):
+        return
+    try:
+        _remote.run_fixed(info["host"], f"rm -rf \"$HOME\"/.cache/freehand/sessions/{sid}", timeout=10)
+    except Exception:  # noqa: BLE001  (offline or gone: the mirror stays behind and is harmless)
+        pass
 
 
 def set_title(d: Path, title: str) -> None:
@@ -931,8 +965,12 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
 # (core.fsmonitor) that `git ls-files` or `git status` would run, so opening a folder would run code from it.
 GIT = ("git", "-c", "core.fsmonitor=false")
 
+_remote_roots: dict[str, Path | None] = {}    # git root per HOST:PATH, for the process lifetime
+
 
 def git_root(cwd: Path) -> Path | None:
+    if _remotehost.is_remote(cwd):
+        return _remote_git_root(cwd)
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
                              timeout=5)
@@ -941,8 +979,36 @@ def git_root(cwd: Path) -> Path | None:
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
 
 
+def _remote_git_root(cwd: Path) -> Path | None:
+    loc = _remote.parse(str(cwd))
+    key = str(loc)
+    if key in _remote_roots:
+        return _remote_roots[key]
+    info = _remotehost.known_host(loc.host)
+    if info.get("path") == loc.path and info.get("root"):
+        root = Path(f"{loc.host}:{info['root']}")     # the probe of this very folder already asked git
+        _remote_roots[key] = root
+        return root
+    git = (info.get("git") or "git")
+    root: Path | None = None
+    try:
+        out = _remotehost.run(loc.host, loc.path, [git, "-c", "core.fsmonitor=false", "rev-parse",
+                                               "--show-toplevel"], timeout=20)
+        text = out.stdout.decode("utf-8", errors="replace").strip()
+        if out.returncode == 0 and text.startswith("/"):
+            root = Path(f"{loc.host}:{text}")
+        _remote_roots[key] = root                    # a git that ran answers; a RemoteError or timeout is not
+    except (OSError, subprocess.SubprocessError, _remote.RemoteError):
+        pass                                         # a transient failure: the next caller asks again
+    return root
+
+
 def project_key(cwd: Path) -> str:
     """What a trust decision is recorded for: the repository a folder is in, or the folder itself."""
+    if _remotehost.is_remote(cwd):
+        loc = _remote.parse(str(cwd))
+        root = _remote_git_root(cwd)
+        return str(root) if root is not None else str(loc)
     return str(git_root(cwd.resolve()) or cwd.resolve())
 
 
@@ -963,8 +1029,11 @@ def set_trust(cwd: Path, trusted: bool) -> None:
         write_settings(data)
 
 
-def project_files(cwd: Path) -> list[Path]:
-    """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, outermost first."""
+def project_files(cwd: Path, remote: dict[str, Any] | None = None) -> list[Path]:
+    """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, outermost first. Remote is decided by the
+    cwd alone: it never depends on a probe having run in this process."""
+    if _remotehost.is_remote(cwd):
+        return [Path(p) for p, _ in _remote_project_files(cwd)]
     cwd = cwd.resolve()
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
@@ -977,7 +1046,47 @@ def project_files(cwd: Path) -> list[Path]:
     return found
 
 
-def environment(cwd: Path) -> str:
+def _dirs_to_root(path: str, root: str) -> list[str]:
+    """*path* and its parents down to *root* (pure string paths: nothing touches a filesystem)."""
+    p = Path(path)
+    return [path] + [str(x) for x in p.parents if str(x) == root or str(x).startswith(root + "/")]
+
+
+def _remote_project_files(cwd: Path) -> list[tuple[str, bytes]]:
+    """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, with its contents, in one ssh call."""
+    loc = _remote.parse(str(cwd))
+    root = _remote_git_root(cwd)
+    root_path = str(root).split(":", 1)[1] if root is not None else loc.path
+    dirs = list(reversed(_dirs_to_root(loc.path, root_path)))
+    try:
+        return _remotehost.read_first_of(loc.host, dirs, PROJECT_FILES)
+    except _remote.RemoteError:
+        return []
+
+
+def environment(cwd: Path, remote: dict[str, Any] | None = None) -> str:
+    """Five lines about the machine the session's commands run on. For a remote cwd the values come from the
+    given probe dict, else the last probe of that host, else one probe now; the cwd line is the cwd's own path
+    (the host's last probe may have been another folder)."""
+    if _remotehost.is_remote(cwd):
+        loc = _remote.parse(str(cwd))
+        info = remote or _remotehost.known_host(loc.host) or None
+        if info is None:
+            try:
+                info = _remotehost.probe(loc.host, loc.path)
+            except _remote.RemoteError:
+                info = {}
+        if info.get("os") == "Darwin":
+            os_name = f"macOS {info.get('macos')}".strip()
+        else:
+            os_name = f"{info.get('os')} {info.get('release')}".strip()
+        shell = Path(str(info.get("shell") or "sh")).name
+        lines = [f"cwd: {loc.path}", f"os: {os_name} ({info.get('machine')})",
+                 f"shell: {shell} (commands run in bash -lc)", f"date: {time.strftime('%Y-%m-%d')}"]
+        root = _remote_git_root(cwd)
+        if root is not None:
+            lines.append(f"git repository: {str(root).split(':', 1)[1]}")
+        return "\n".join(lines)
     system = platform.system()
     os_name = f"macOS {platform.mac_ver()[0]}" if system == "Darwin" else f"{system} {platform.release()}"
     shell = Path(os.environ.get("SHELL") or "sh").name
@@ -1027,9 +1136,13 @@ def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+def skills(cwd: Path, project: bool = True, remote: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
-    description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
+    description. One entry per name; a later directory (the project's) replaces an earlier one (the person's).
+    In a remote session only the project's skills exist: the person's own files are local and the model cannot
+    read them there. Remote is decided by the cwd alone."""
+    if _remotehost.is_remote(cwd):
+        return _remote_skills(cwd, project)
     found: dict[str, dict[str, str]] = {}
     for root in skill_dirs(cwd, project):
         for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
@@ -1049,29 +1162,68 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
+def _remote_skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+    if not project:
+        return []
+    loc = _remote.parse(str(cwd))
+    root = _remote_git_root(cwd)
+    root_path = str(root).split(":", 1)[1] if root is not None else loc.path
+    dirs: list[str] = []
+    for base in dict.fromkeys([root_path, loc.path]):
+        dirs += [f"{base}/.agents/skills", f"{base}/.freehand/skills"]
+    try:
+        entries = _remotehost.list_skills(loc.host, dirs)
+    except _remote.RemoteError:
+        return []
+    found: dict[str, dict[str, str]] = {}
+    for path, data in entries:
+        meta = front_matter(data[:8000].decode("utf-8", errors="replace"))
+        name = meta.get("name") or Path(path).parent.name
+        found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                       "path": path,
+                       "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
+    return list(found.values())
+
+
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None) -> str:
+                  remote: dict[str, Any] | None = None, mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
-    Nothing is added for what is not there, so a session without these files starts as it always did."""
-    parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
+    Nothing is added for what is not there, so a session without these files starts as it always did. In a remote
+    session the project's instructions and skills are read over ssh (one or two calls); the person's own skills and
+    the MCP note are left out: both live on this machine, which the model cannot read."""
+    parts = [f"<environment>\n{environment(cwd, remote)}\n</environment>"]
     mine = user_file()
-    for f, tag in ([(mine, "user_instructions")] if mine else []) + [
-            (f, "project_instructions") for f in (project_files(cwd) if project else [])]:
-        text = f.read_text(encoding="utf-8", errors="replace")
+    instructions: list[tuple[str, str, str]] = []     # (tag, path shown, text)
+    if mine:
+        instructions.append(("user_instructions", str(mine),
+                             mine.read_text(encoding="utf-8", errors="replace")))
+    if _remotehost.is_remote(cwd):
+        if project:
+            for path, data in _remote_project_files(cwd):
+                instructions.append(("project_instructions", path,
+                                     data.decode("utf-8", errors="replace")))
+        listed = _remote_skills(cwd, project)
+    else:
+        for f in project_files(cwd) if project else []:
+            instructions.append(("project_instructions", str(f),
+                                 f.read_text(encoding="utf-8", errors="replace")))
+        listed = skills(cwd, project)
+    for tag, path, text in instructions:
         if len(text) > max_chars:
-            text = text[:max_chars] + f"\n…[truncated; full file: {f}]"
-        parts.append(f'<{tag} path="{f}">\n{text.strip()}\n</{tag}>')
-    listed = [s for s in skills(cwd, project) if s["model_invocation"]]
+            text = text[:max_chars] + f"\n…[truncated; full file: {path}]"
+        parts.append(f'<{tag} path="{path}">\n{text.strip()}\n</{tag}>')
+    listed = [s for s in listed if s["model_invocation"]]
     if listed:
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
-    from freehand import mcp
-    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
-    if names:
-        parts.append(mcp.note(names, own_command() + " mcp"))
+    if not _remotehost.is_remote(cwd):                 # no MCP note in a remote session: freehand mcp is local
+        from freehand import mcp
+        names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
+        if names:
+            parts.append(mcp.note(names, own_command() + " mcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 

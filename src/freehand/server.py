@@ -38,6 +38,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
+from freehand import remotehost
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
 
@@ -308,11 +309,17 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
+                # the web workbench comes in the next change; until then the page must not open an SSH conversation
+                if remotehost.is_remote(session.info(d).get("cwd") or ""):
+                    raise ApiError(400, f"This conversation runs over SSH; continue it from the terminal with "
+                                        f"`freehand --resume {sid}`.")
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd))
             return self.controllers[sid]
 
     def listed_sessions(self) -> list[dict[str, Any]]:
         found = session.all_sessions()
+        # the web workbench comes in the next change; until then the page lists no SSH conversation
+        found = [s for s in found if not remotehost.is_remote(s.get("cwd") or "")]
         known = {s["id"] for s in found}
         with self.lock:                     # a first message being set up (snapshot, files) is not on disk yet
             starting = [c for c in self.controllers.values() if c.busy and c.dir.name not in known]
@@ -395,6 +402,8 @@ class Hub:
         for s in session.all_sessions():
             if not (s.get("interactive") and s.get("cwd")):
                 continue
+            if remotehost.is_remote(s.get("cwd") or ""):
+                continue                                 # the web workbench comes in the next change
             title = s.get("title") or ""
             line = ""
             project = self.row(s)["project"]
@@ -935,7 +944,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()
-                                if s.get("archived") and s.get("interactive") and session.project_path(s) == project]})
+                                if s.get("archived") and s.get("interactive") and session.project_path(s) == project
+                                and not remotehost.is_remote(s.get("cwd") or "")]})  # the web workbench comes next
         elif parts == ["api", "commands"]:
             sid = str(query.get("session") or "")
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})

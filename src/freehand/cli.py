@@ -16,6 +16,8 @@ from typing import Any
 from freehand import __version__
 from freehand.runtime import agent as runtime
 from freehand.runtime import auth, providers
+from freehand import remotehost
+from freehand.runtime import remote
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -567,7 +569,7 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None) -> int:
+              resume: str | None = None, probe: dict[str, Any] | None = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
@@ -601,10 +603,12 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
                                       overrides={k: v for k, v in overrides.items() if k not in bound})
     else:
         trusted = session.trust(cwd) is True
-        if not trusted and (session.project_files(cwd) or session.skills(cwd) != session.skills(cwd, project=False)):
+        if not trusted and (session.project_files(cwd, remote=probe)
+                            or session.skills(cwd, remote=probe)
+                            != session.skills(cwd, project=False, remote=probe)):
             # Nobody is asked here, so without this line the project's instructions would just quietly be missing.
             print(UNTRUSTED_HEADLESS, file=sys.stderr)
-        d = session.create(cwd, interactive=False, overrides=overrides)
+        d = session.create(cwd, interactive=False, overrides=overrides, remote=probe)
         agent = runtime.Agent(d)
         agent.load_config()
         problem = session.credentials_problem(agent.cfg)
@@ -619,7 +623,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
-        (d / "task.md").write_text(session.context_block(cwd, project=trusted)
+        (d / "task.md").write_text(session.context_block(cwd, project=trusted, remote=probe)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
@@ -628,7 +632,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env",
+                "--ssh"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -684,7 +689,8 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
     return found[pick]["path"] if pick is not None else None
 
 
-def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any]) -> int:
+def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any],
+                    probe: dict[str, Any] | None = None) -> int:
     if not sys.stdin.isatty():
         print("The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.", file=sys.stderr)
         return 2
@@ -698,7 +704,7 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     if d is None:
         if session.trust(cwd) is None and ask_trust(cwd) is None:
             return 0
-        d = session.create(cwd, interactive=True, overrides=overrides)
+        d = session.create(cwd, interactive=True, overrides=overrides, remote=probe)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
@@ -1190,8 +1196,19 @@ def cmd_update(args: argparse.Namespace) -> int:
     return subprocess.call(cmd)
 
 
+def _ssh_takes_location(argv: list[str]) -> list[str]:
+    """`--ssh -bad:/x`: argparse reads -bad:/x as an option; a location after --ssh is its value, even when it
+    starts with '-' (parse() then rejects it with its own message)."""
+    out = list(argv)
+    for i, a in enumerate(out):
+        if a == "--ssh" and i + 1 < len(out) and out[i + 1].startswith("-") and ":" in out[i + 1]:
+            out[i] = "--ssh=" + out[i + 1]
+            out[i + 1] = ""
+    return [a for a in out if a]
+
+
 def main(argv: list[str] | None = None) -> int:
-    raw = sys.argv[1:] if argv is None else list(argv)
+    raw = _ssh_takes_location(sys.argv[1:] if argv is None else list(argv))
     if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
         print(
             "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
@@ -1211,6 +1228,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(text, tool_start, tool_end, context_edit, ..., then result)")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true",
                         help="continue the most recent session in this directory (with -p: TASK is its next message)")
+    parser.add_argument("--ssh", metavar="HOST:PATH", help="work in a folder on another machine over SSH; "
+                        "HOST is an alias from ~/.ssh/config or user@host")
     parser.add_argument("--resume", nargs="?", const="", metavar="SESSION",
                         help="resume a session by ID (prefix), or pick one from this directory")
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
@@ -1333,7 +1352,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="reasoning effort (default low)")
     p.set_defaults(func=cmd_check)
     commands = set(sub.choices)
-    rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
+    rest, first = first_message(raw, commands)
     args = parse(parser, rest)
     args.first = first
     if first is not None and args.task is not None:
@@ -1348,6 +1367,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command:
         return int(args.func(args))
     cwd = Path.cwd()
+    remote_probe: dict[str, Any] | None = None
+    if args.ssh:                                      # the probe fails before anything else happens
+        try:
+            loc = remote.parse(args.ssh)
+            remote_probe = remotehost.probe(loc.host, loc.path)
+            cwd = Path(remotehost.canonical(loc.host, remote_probe["path"]))
+        except (ValueError, remote.RemoteError) as exc:
+            print(exc, file=sys.stderr)
+            return 2
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                     ("provider", args.provider), ("api_base", args.api_base),
                                     ("api_key_env", args.api_key_env)) if v}
@@ -1364,8 +1392,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
             return 2
     if args.task is not None:
-        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
-    return run_interactive(cwd, args, overrides)
+        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, probe=remote_probe)
+    return run_interactive(cwd, args, overrides, probe=remote_probe)
 
 if __name__ == "__main__":
     sys.exit(main())

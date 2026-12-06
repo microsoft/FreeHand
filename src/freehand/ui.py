@@ -42,6 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
+from freehand import remotehost
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -1327,6 +1328,22 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        # The session's own location, read from its record before the agent starts, so the hooks (attached before
+        # start(), as upstream does) see it: a remote session moves to its canonical HOST:/path; a local session
+        # moves only when the UI is in a remote location (a session picked after --ssh), to its own folder, or
+        # back to this process's folder when its own is gone. Otherwise upstream behaviour: a local session
+        # resumed from another local folder keeps the folder Freehand was started in.
+        cfg_cwd = None
+        try:
+            cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+            cfg_cwd = cfg.get("workdir") if isinstance(cfg, dict) else None
+        except (OSError, ValueError):
+            pass
+        location = Path(cfg_cwd) if cfg_cwd else None
+        if location is not None and remotehost.is_remote(location):
+            self.cwd = location
+        elif location is not None and remotehost.is_remote(self.cwd):
+            self.cwd = location if location.is_dir() else Path.cwd()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
@@ -1831,16 +1848,18 @@ class Interactive:
             return
         limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
         procs: list[Any] = []
+        info = self.agent.cfg.get("remote")
+        kwargs = {"remote": info} if info else {}
         try:
             if self.prompt is None:                       # no screen to keep alive (a test, a pipe)
-                rc, output = inputs.run_shell(command, self.cwd, limit)
+                rc, output = inputs.run_shell(command, self.cwd, limit, **kwargs)
             else:
                 # in a thread, with a line saying it runs: the screen froze, and Esc could not stop it
                 # (it has no keyboard: an editor or a password prompt waits until Esc)
                 chunks: list[bytes] = []
                 done, got = self.wait(f"Running {command.splitlines()[0][:48]}",
                                       lambda: inputs.run_shell(command, self.cwd, limit, started=procs.append,
-                                                               output=chunks),
+                                                               output=chunks, **kwargs),
                                       tail=lambda: inputs.shown_so_far(chunks))
                 if not done:
                     if procs:
@@ -1987,7 +2006,8 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = session.context_block(self.cwd, project=self.trusted(),
+                                         remote=self.agent.cfg.get("remote")) + text
             self.fresh = False
         t0 = time.time()
         try:
@@ -2534,7 +2554,8 @@ class Interactive:
                 grid.add_row(s["name"], s["description"])
             self.renderer.info(grid if found else Text("No skills: `freehand skills` says where they go.", style="dim"))
         elif cmd == "/new":
-            self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()}))
+            self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()},
+                                     remote=self.agent.cfg.get("remote")))
             self.forget_inputs()
             self.start_over()
             self.say(f"New session {self.dir.name}", "dim")
@@ -2547,7 +2568,8 @@ class Interactive:
             else:
                 self.say("Usage: /rename <title>", "dim")
         elif cmd == "/export":
-            target = Path(arg).expanduser() if arg else self.cwd / f"freehand-{self.dir.name}.html"
+            base = self.cwd if not remotehost.is_remote(self.cwd) else Path.cwd()
+            target = Path(arg).expanduser() if arg else base / f"freehand-{self.dir.name}.html"
             text = session.export_markdown(self.dir) if target.suffix.lower() in (".md", ".markdown") else export.export_html(self.dir)
             target.write_text(text, encoding="utf-8")
             link = Text("Saved ")
@@ -2747,7 +2769,8 @@ class Interactive:
         if self.agent.items or self.busy:
             return False
         before = self.dir
-        d = session.create(self.cwd, interactive=True, overrides=self.permissions())
+        d = session.create(self.cwd, interactive=True, overrides=self.permissions(),
+                           remote=self.agent.cfg.get("remote"))
         cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
@@ -2987,14 +3010,15 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
+            where = Path(str(chosen.get("cwd") or self.cwd))
+            # a remote location counts as a move too, without any local is_dir() on it
+            moved = where != self.cwd and (remotehost.is_remote(where) or where.is_dir())
             self.open(chosen["path"])
             self.forget_inputs()
-            where = Path(str(chosen.get("cwd") or self.cwd))
-            moved = where != self.cwd and where.is_dir()
             if moved:                                        # its folder: commands and @ files are there
                 self.cwd = where
                 if self.prompt is not None:
-                    self.prompt.files = inputs.FileIndex(where)
+                    self.prompt.files = inputs.FileIndex(where)   # remote-aware for a remote location
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
