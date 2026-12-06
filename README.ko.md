@@ -22,6 +22,10 @@
 > 🧭 **Freehand는 AgentOpt 시리즈의 일부입니다**. 이 시리즈는 에이전트 시스템의 각 부분을 다룹니다: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. 자세한 내용은 [AgentOpt 시리즈 페이지](https://microsoft.github.io/SkillOpt/agentopt/)를 참고하세요.
 <!-- agentopt-series-line:end -->
 
+<p align="center">
+  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
+</p>
+
 **결정을 모델에게 맡기는 에이전트 하네스입니다.**
 
 Freehand는 프런티어 모델에게 약 200단어 분량의 실행 환경 설명과 `bash` 도구 하나를 제공하고, 자신의 컨텍스트를 직접

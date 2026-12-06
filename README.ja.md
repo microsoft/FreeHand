@@ -22,6 +22,10 @@
 > 🧭 **Freehand は AgentOpt シリーズの一つです**。シリーズはエージェントシステムの各部分を扱います：[SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**。詳しくは [AgentOpt シリーズのページ](https://microsoft.github.io/SkillOpt/agentopt/) をご覧ください。
 <!-- agentopt-series-line:end -->
 
+<p align="center">
+  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
+</p>
+
 **判断をモデルに委ねるエージェントハーネスです。**
 
 Freehand は、フロンティアモデルに約 200 語の実行環境の説明と
