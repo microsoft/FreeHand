@@ -2496,8 +2496,9 @@ class Interactive:
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
-            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES) if k not in ("openai", "anthropic")]
-            rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
+            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES, *cli.AWS_SERVICES)
+                     if k not in ("openai", "anthropic")]
+            rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES.get(k) or cli.AWS_SERVICES[k])[0],
                      str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
             got = self.select("Which service?", rows, subtitle="Its API key (for Vertex AI, the project) is asked for "
@@ -2507,6 +2508,8 @@ class Interactive:
             if got < len(other):
                 if other[got] in cli.GOOGLE_SERVICES:
                     self.login_google(other[got])
+                elif other[got] in cli.AWS_SERVICES:
+                    self.login_aws(other[got])
                 else:
                     self.login_key(other[got], default=True)
                 return self.adopt_credentials()
@@ -2596,6 +2599,29 @@ class Interactive:
         self.say(f"New sessions use {label} in the project {places['project']}{gone}.", "ok")
         if problem:
             self.say(problem, "dim")
+
+    def login_aws(self, service: str) -> None:
+        """Point new sessions at Claude on Bedrock signed with an AWS profile: the region and the profile are asked
+        for, and nothing secret is saved."""
+        label, provider = cli.AWS_SERVICES[service]
+        if auth.aws_problem() == auth.AWS_INSTALL:
+            self.say(auth.AWS_INSTALL, "dim")
+            return
+        places = self.ask_places(service, label)
+        if places is None:
+            return
+        profile = self.ask("AWS profile", "A profile in ~/.aws/config; leave it empty for your current AWS login "
+                                          "(AWS_PROFILE, `aws sso login`).")
+        if profile is None:
+            return
+        problem = auth.aws_problem(profile.strip() or None)
+        if problem:
+            self.say(f"{problem} Nothing was saved.", "dim")
+            return
+        dropped = session.set_default_provider(provider, cli.aws_settings(service, places, profile.strip()))
+        gone = f" (removed the previous provider's {', '.join(dropped)})" if dropped else ""
+        who = f"the AWS profile {profile.strip()}" if profile.strip() else "your current AWS login"
+        self.say(f"New sessions use {label} in {places['region']} with {who}{gone}.", "ok")
 
     def login_key(self, service: str, default: bool = False) -> None:
         """Ask for an API key without showing it and save it in auth.json: it goes from the masked field to the
@@ -3040,6 +3066,9 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
+    if cfg.get("auth") == "aws":                     # Bedrock's runtime address lists no models
+        raise connections.DiscoveryGuidance(auth.aws_problem(cfg.get("aws_profile")) or "Bedrock does not list its "
+                                            "models here; enter a model ID, like global.anthropic.claude-opus-5-5.")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a
