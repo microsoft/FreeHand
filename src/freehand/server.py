@@ -100,8 +100,8 @@ TEXT_PREVIEW_MAX = 2_000_000
 def linked_file(c: Controller, raw: str) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
-    Resolve symlinks before checking the same roots used for reply images. A link in a reply is not permission
-    to read or open unrelated files elsewhere on the machine.
+    Resolve symlinks before checking the same roots and registered Git worktrees used for reply images.
+    A link in a reply is not permission to read or open unrelated files elsewhere on the machine.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
@@ -126,8 +126,10 @@ def linked_file(c: Controller, raw: str) -> Path:
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        if not any(path == r or r in path.parents for r in roots):
-            raise ApiError(404, "This file is outside the session's working, session and temporary directories.")
+        if (not any(path == r or r in path.parents for r in roots)
+                and not workbench.in_related_worktree(workdir, path)):
+            raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                           "and the session or temporary directories.")
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")
         return path
