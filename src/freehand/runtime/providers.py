@@ -721,6 +721,8 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
             return {"reasoning_effort": "none" if off else eff}
         return {}
+    if slug == "pcc":                                  # Apple's `fm serve`: other levels -> 400
+        return {"reasoning_effort": eff} if eff in ("low", "medium", "high") else {}
     if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
         if off:
             return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}

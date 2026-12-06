@@ -47,6 +47,19 @@ def test_read_only_migration_and_legacy_settings_are_preserved(client):
     assert session.new_config(client.hub.cwd, interactive=True)["model"] == "legacy"
 
 
+def test_apple_fm_preset_saves_as_a_keyless_pcc_connection(client, monkeypatch):
+    monkeypatch.setattr(connections.sys, "platform", "linux")
+    assert "applefm" not in [p["id"] for p in state(client)["presets"]]     # `fm` ships only with macOS
+    monkeypatch.setattr(connections.sys, "platform", "darwin")
+    preset = next(p for p in state(client)["presets"] if p["id"] == "applefm")
+    assert preset["config"]["api_base"] == "http://127.0.0.1:1976/v1" and preset["config"]["auth"] == "none"
+    cid = add(client, preset["name"], preset["config"], default=True)
+    row = next(p for p in state(client)["items"] if p["id"] == cid)
+    assert row["credential"]["ready"] and row["credential"]["source"] == "none"
+    cfg = session.new_config(client.hub.cwd, interactive=True)
+    assert (cfg["provider"], cfg["model"], cfg["context_window"]) == ("openai-chat", "pcc", 32768)
+
+
 def test_same_model_in_two_connections_is_not_ambiguous(client):
     a = add(client, "A", {"provider": "openai-chat", "api_base": "https://a.example/v1", "model": "shared"},
             key="fake-a")

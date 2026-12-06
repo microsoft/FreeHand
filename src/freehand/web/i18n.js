@@ -7,6 +7,7 @@
     "Override context_window": "覆盖上下文窗口", "Override max_output_tokens": "覆盖输出 Token 上限",
     "Override request_extra": "覆盖请求参数", "Custom compatible service": "自定义兼容服务",
     "ChatGPT sign-in": "ChatGPT 登录", "Ollama (local)": "Ollama（本地）", "LM Studio (local)": "LM Studio（本地）",
+    "Apple Intelligence (fm serve)": "Apple 智能（fm serve）",
     "Current connection": "当前连接", "Gateway": "网关",
     "Through your gateway": "通过你的网关", "Authentication": "认证方式",
     "Endpoint key": "接口密钥", "Available models": "可用模型",
