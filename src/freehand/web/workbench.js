@@ -302,7 +302,8 @@
       const span = d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
       return tr(`Resets in ${span}`, `${span} 后重置`);
     };
-    const name = (w) => w.minutes >= 10080 ? tr("Weekly limit", "每周限额")
+    const name = (w) => w.minutes >= 40320 ? tr("Monthly limit", "每月限额")
+      : w.minutes >= 10080 ? tr("Weekly limit", "每周限额")
       : w.minutes >= 1440 ? tr(`${Math.round(w.minutes / 1440)}-day limit`, `${Math.round(w.minutes / 1440)} 天限额`)
         : w.minutes ? tr(`${Math.round(w.minutes / 60)}h limit`, `${Math.round(w.minutes / 60)} 小时限额`)
           : tr("Limit", "限额");
@@ -359,8 +360,10 @@
         group.append(hint);
       }
       const foot = el("p", "lede fine-print", item.state === "ok"
-        ? tr(`Reported by the ${item.source} for the account it is signed in to. `,
-          `由 ${item.source} 按其登录的账号报告。`) : "");
+        ? (item.source === "Codex CLI"
+          ? tr(`Reported by the ${item.source} for the account it is signed in to. `,
+            `由 ${item.source} 按其登录的账号报告。`)
+          : tr(`Reported by the ${item.source}. `, `由 ${item.source} 报告。`)) : "");
       if (item.manage) {
         const link = el("a", "", tr("Manage usage ↗", "管理用量 ↗"));
         link.href = item.manage; link.target = "_blank"; link.rel = "noopener noreferrer";

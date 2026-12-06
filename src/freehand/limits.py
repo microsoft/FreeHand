@@ -12,28 +12,38 @@ or a state that says why there is nothing: "missing" (the program that knows is 
 ChatGPT: the sign-in's own token cannot read the plan's limits (api.openai.com reports none, checked 2026-12-05), but
 the Codex CLI can, through its app server (`account/rateLimits/read`). So that is asked, when it is installed and
 signed in; its numbers are those of the account Codex is signed in to.
+
+OpenCode Go: its usage API reports the subscription's 5-hour, weekly and monthly allowances for the saved key.
 """
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 import shutil
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__
-from freehand.runtime import auth
+from freehand import __version__, session
+from freehand.runtime import auth, providers
 
 CODEX_TIMEOUT_S = 15
 INSTALL_TIMEOUT_S = 300
 CACHE_S = 60                    # the page may be opened often; the service is asked at most this often
 CODEX_INSTALL = "npm install -g @openai/codex"
 CODEX_LOGIN = "codex login"
+OPENCODE_USAGE = "https://opencode.ai/inference/go/v1/usage"
+OPENCODE_CONSOLE = "https://opencode.ai/console"
+OPENCODE_TIMEOUT_S = 10
+# the usage API's meters and their lengths; the monthly one follows the billing period, a month long
+OPENCODE_WINDOWS = (("rolling", 300), ("weekly", 10080), ("monthly", 43200))
 
-_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
 _lock = threading.Lock()
 
 
@@ -157,7 +167,48 @@ def chatgpt() -> dict[str, Any]:
     return {**base, "state": "ok", "plan": str(snapshot.get("planType") or ""), "windows": windows}
 
 
-READERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": chatgpt}
+def _instant(value: Any) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:                                       # fromisoformat takes a trailing Z only from Python 3.11
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def opencode_go() -> dict[str, Any] | None:
+    """The OpenCode Go subscription's allowances, as its usage API reports them for the saved key."""
+    base = {"source": "OpenCode Go usage API", "manage": OPENCODE_CONSOLE, "service": "OpenCode Go plan"}
+    key = providers.api_key(session.SERVICES["opencode-go"]["api_key_env"])
+    if not key:
+        return {**base, "state": "error", "detail": "No OpenCode API key is saved or set."}
+    request = urllib.request.Request(OPENCODE_USAGE, headers={
+        "Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": f"freehand/{__version__}"})
+    try:
+        with urllib.request.urlopen(request, timeout=OPENCODE_TIMEOUT_S) as response:
+            data = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:                                     # Zen-only key: no Go subscription to show
+            return None
+        if exc.code == 401:
+            return {**base, "state": "error", "detail": "OpenCode did not accept the saved API key."}
+        return {**base, "state": "error", "detail": f"HTTP {exc.code}"}
+    except (OSError, ValueError) as exc:
+        return {**base, "state": "error", "detail": str(exc)[:200]}
+    usage = data.get("usage") if isinstance(data, dict) else None
+    windows = []
+    for name, minutes in OPENCODE_WINDOWS:
+        meter = (usage or {}).get(name) if isinstance(usage, dict) else None
+        if not isinstance(meter, dict) or not isinstance(meter.get("percent"), (int, float)):
+            continue
+        windows.append({"id": name, "minutes": minutes, "used_percent": max(0.0, min(100.0, float(meter["percent"]))),
+                        "resets_at": _instant(meter.get("resetsAt"))})
+    if not windows:
+        return {**base, "state": "error", "detail": "OpenCode returned no allowances for this key."}
+    return {**base, "state": "ok", "windows": windows}
+
+
+READERS: dict[str, Callable[[], dict[str, Any] | None]] = {"chatgpt": chatgpt, "opencode-go": opencode_go}
 
 
 INSTALLERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": install_codex}
@@ -184,7 +235,8 @@ def read(service: str, fresh: bool = False) -> dict[str, Any] | None:
         hit = _cache.get(service)
         if hit and not fresh and now - hit[0] < CACHE_S:
             return hit[1]
-    value = {**reader(), "checked": now}
+    raw = reader()
+    value = None if raw is None else {**raw, "checked": now}
     with _lock:
         _cache[service] = (now, value)
     return value
