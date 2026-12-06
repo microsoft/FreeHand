@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -71,13 +71,18 @@ class Stdio:
     """A server started as a process: one JSON message per line, in and out."""
 
     def __init__(self, spec: dict[str, Any]) -> None:
-        env = {**os.environ, **{str(k): expand(v) for k, v in (spec.get("env") or {}).items()}}
-        argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
+        extra = {str(k): expand(v) for k, v in (spec.get("env") or {}).items()}
+        env = osutil.prepare_shell_env({**os.environ, **extra})
+        argv = [osutil.resolve_executable(str(spec["command"])), *map(str, spec.get("args") or [])]
+        self.job = osutil.create_process_job()
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=env, cwd=spec.get("cwd") or None)
+                                         env=env, cwd=spec.get("cwd") or None, **osutil.popen_group_kwargs())
         except OSError as exc:
+            osutil.close_process_job(self.job)
+            self.job = None
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
+        osutil.assign_process_job(self.job, self.proc)
         self.inbox: queue.Queue[Any] = queue.Queue()
         self.errors: deque[str] = deque(maxlen=40)
         threading.Thread(target=self._read, daemon=True).start()
@@ -135,7 +140,14 @@ class Stdio:
                 self.proc.stdin.close()
             self.proc.wait(3)
         except (OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
+            osutil.kill_process_tree(self.proc, self.job)
+            try:
+                self.proc.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        finally:
+            osutil.close_process_job(self.job)
+            self.job = None
 
 
 class Http:
@@ -380,9 +392,10 @@ class PersistentClient:
                 return
             except (OSError, McpError, ValueError):
                 self.sock.unlink(missing_ok=True)
-        subprocess.Popen([sys.executable, "-m", "freehand", "mcp", "_daemon", self.name],
+        prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
+        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         **osutil.detached_popen_kwargs())
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():

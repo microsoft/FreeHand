@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -96,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -152,12 +152,24 @@ jobs:
   install-script:
     needs: [scope, quality]
     if: needs.scope.outputs.full == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: FREEHAND_INSTALL_SPEC="$PWD" sh install.sh
-      - run: ~/.local/bin/freehand --version
+      - if: runner.os != 'Windows'
+        run: FREEHAND_INSTALL_SPEC="$PWD" sh install.sh
+      - if: runner.os != 'Windows'
+        run: ~/.local/bin/freehand --version
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:FREEHAND_INSTALL_SPEC = (Get-Location).Path
+          .\install.ps1
+          & "$HOME\.local\bin\freehand.exe" --version
 
   desktop-dependencies:
     needs: [scope, quality]

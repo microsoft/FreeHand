@@ -30,8 +30,6 @@ import json
 import os
 import random
 import re
-import shutil
-import signal
 import socket
 import ssl
 import subprocess
@@ -45,15 +43,11 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
+    from . import osutil as _osutil
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
@@ -62,6 +56,7 @@ except ImportError:                    # run as a script (container mode): its o
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
+    import osutil as _osutil  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
@@ -296,15 +291,26 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
 
 
 def _tool_specs(user: str) -> list[dict[str, Any]]:
+    if _osutil.IS_WINDOWS:
+        shell = _osutil.shell_name()
+        desc = (
+            f"Run a PowerShell command ({shell}) as {user} in the workdir from config.json. Returns combined "
+            "stdout+stderr and the exit code; the process tree is killed after timeout_s seconds (default from "
+            "config.json). For a job that should keep running, start it detached and log to a file: "
+            "Start-Process -NoNewWindow -FilePath CMD -RedirectStandardOutput LOG -RedirectStandardError ERR  "
+            "then read LOG later."
+        )
+    else:
+        desc = (
+            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
+            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
+            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+        )
     return [
     {
         "type": "function",
         "name": "bash",
-        "description": (
-            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
-            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
-        ),
+        "description": desc,
         "parameters": {
             "type": "object",
             "properties": {
@@ -339,17 +345,14 @@ def read_json(path: Path, default: Any) -> Any:
 
 def write_json(path: Path, data: Any) -> bytes:
     raw = (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(raw)
-    os.replace(tmp, path)
-    return raw
+    return _osutil.atomic_write_bytes(path, raw)
 
 
 def src_hash(src: Path) -> str:
     h = hashlib.sha256()
     for p in sorted(src.rglob("*")):
         if p.is_file() and "__pycache__" not in p.parts:
-            h.update(str(p.relative_to(src)).encode())
+            h.update(p.relative_to(src).as_posix().encode())
             h.update(p.read_bytes())
     return h.hexdigest()
 
@@ -606,8 +609,10 @@ def refused_here(exc: BaseException, api_base: Any) -> bool:
     """A connection refused by an address on this machine (localhost, 127.x, ::1): nothing listens there."""
     from urllib.parse import urlparse
     reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-    refused = isinstance(reason, ConnectionRefusedError) or "connection refused" in str(exc).lower() \
-        or "errno 61" in str(exc).lower() or "errno 111" in str(exc).lower()
+    text = str(exc).lower()
+    refused = (isinstance(reason, ConnectionRefusedError) or "connection refused" in text
+               or "errno 61" in text or "errno 111" in text
+               or "winerror 10061" in text or "actively refused" in text)
     host = (urlparse(str(api_base or "")).hostname or "").lower()
     return refused and (host in ("localhost", "::1", "0.0.0.0") or host.startswith("127."))
 
@@ -733,6 +738,7 @@ class Agent:
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
+        self._job: int | None = None                  # Windows Job Object grouping _proc and its descendants
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
@@ -765,7 +771,7 @@ class Agent:
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
         line = f"{time.strftime('%H:%M:%S')} {msg}"
-        with open(self.log_dir / "harness.log", "a", encoding="utf-8") as f:
+        with open(self.log_dir / "harness.log", "a", encoding="utf-8", newline="\n") as f:
             f.write(line + "\n")
         if self.log_to_stderr:
             print(line, file=sys.stderr, flush=True)
@@ -797,21 +803,29 @@ class Agent:
         """Stop the running turn: cut the model response, kill the running command; submit() raises Cancelled."""
         with self._cancel_lock:
             self._cancel.set()
-            proc, resp, abort = self._proc, self._resp, self._abort
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            proc, job, resp, abort = self._proc, self._job, self._resp, self._abort
+        if proc is not None or job is not None:
+            _osutil.kill_process_tree(proc, job)
         if abort is not None:
             try:
                 abort()
             except Exception:  # noqa: BLE001
                 pass
         elif resp is not None:
-            try:
-                resp.fp.raw._sock.shutdown(socket.SHUT_RDWR)   # unblocks a read that is waiting on the network
-            except Exception:  # noqa: BLE001
+            raw_sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+            if raw_sock is not None:
+                try:
+                    raw_sock.shutdown(socket.SHUT_RDWR)   # unblocks a read that is waiting on the network
+                except Exception:  # noqa: BLE001
+                    pass
+                if _osutil.IS_WINDOWS:
+                    try:
+                        # sock.close() defers while makefile() holds _io_refs; _real_close() calls closesocket().
+                        real_close = getattr(raw_sock, "_real_close", None)
+                        (real_close if callable(real_close) else raw_sock.close)()
+                    except Exception:  # noqa: BLE001
+                        pass
+            else:
                 try:
                     resp.close()
                 except Exception:  # noqa: BLE001
@@ -884,7 +898,7 @@ class Agent:
 
     def journal(self, kind: str, **fields: Any) -> None:
         rec = {"ts": round(now(), 3), "turn": self.meta["turn"], "kind": kind, **fields}
-        with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8") as f:
+        with open(self.log_dir / "journal.jsonl", "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def load_config(self) -> None:
@@ -916,7 +930,8 @@ class Agent:
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
         # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+        self.prompt = (text.replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -1001,7 +1016,7 @@ class Agent:
         self.meta["transcript_sha"] = self.transcript_sha
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
         if good and not self.edited_pending:
-            shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
+            _osutil.atomic_write_bytes(self.state_dir / "transcript.last_good.json", raw)
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
@@ -1499,51 +1514,55 @@ class Agent:
             return f"bash: timeout_s must be a number of seconds, got {json.dumps(raw_timeout)[:200]}; the command was not run"
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
-        cwd = self.cfg.get("workdir") or "/app"
+        cwd = self.cfg.get("workdir") or _osutil.default_workdir()
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
-        env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
+        env = _osutil.prepare_shell_env(
+            _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
+        )
         env["FREEHAND_SESSION"] = str(self.h)
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
-        with open(outfile, "wb") as f:
-            f.write(f"$ {cmd}\n".encode())
-            f.flush()
-            argv = [shell, "-lc", cmd]
-            p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
-            with self._cancel_lock:
-                self._proc = p
-                cancelled = self._cancel.is_set()
-            if cancelled:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            killed = False
-            try:
-                rc = p.wait(timeout=timeout)
-            except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                p.wait()
-                raise
-            except subprocess.TimeoutExpired:
-                killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                rc = p.wait()
-            finally:
+        argv, tmp_script = _osutil.prepare_shell_command(cmd)
+        job = _osutil.create_process_job()
+        try:
+            with open(outfile, "wb") as f:
+                f.write(f"$ {cmd}\n".encode())
+                f.flush()
+                p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, env=env, **_osutil.popen_group_kwargs())
+                _osutil.assign_process_job(job, p)
                 with self._cancel_lock:
-                    self._proc = None
+                    self._proc = p
+                    self._job = job
+                    cancelled = self._cancel.is_set()
+                if cancelled:
+                    _osutil.kill_process_tree(p, job)
+                killed = False
+                try:
+                    rc = p.wait(timeout=timeout)
+                except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
+                    _osutil.kill_process_tree(p, job)
+                    p.wait()
+                    raise
+                except subprocess.TimeoutExpired:
+                    killed = True
+                    _osutil.kill_process_tree(p, job)
+                    rc = p.wait()
+                finally:
+                    with self._cancel_lock:
+                        self._proc = None
+                        self._job = None
+        finally:
+            _osutil.close_process_job(job)
+            if tmp_script is not None:
+                try:
+                    tmp_script.unlink()
+                except OSError:
+                    pass
         self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
         dur = now() - t1
         if self.post_bash_hook:
@@ -1559,7 +1578,7 @@ class Agent:
                 raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
                 f.seek(size - 2_000_000)
                 raw += f.read()
-        text = raw.decode("utf-8", errors="replace")
+        text = _osutil.normalize_output(raw.decode("utf-8", errors="replace"))
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
@@ -1571,19 +1590,12 @@ class Agent:
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
         """Advisory lock per session directory so two processes (e.g. CLI and Web) cannot corrupt one session."""
-        if fcntl is None:
-            yield
-            return
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.state_dir / "session.lock", "a+") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
-            try:
+        lock_path = _osutil.session_lock_path(self.h)
+        try:
+            with _osutil.file_lock(lock_path, exclusive=True, blocking=False):
                 yield
-            finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+        except BlockingIOError:
+            raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:
@@ -1597,7 +1609,7 @@ class Agent:
     def finish(self, status: str, summary: str) -> None:
         self.meta["status"] = status
         self.meta["finish_summary"] = summary
-        (self.log_dir / "result.md").write_text(f"# {status}\n\n{summary}\n", encoding="utf-8")
+        (self.log_dir / "result.md").write_bytes(f"# {status}\n\n{summary}\n".encode("utf-8"))
         self.journal("finish", status=status, summary=summary[:2000])
         self.save_transcript()
         self.save_meta()
@@ -1867,7 +1879,7 @@ def main() -> int:
             agent.save_meta()
         except Exception:  # noqa: BLE001
             pass
-        (agent.state_dir / "last_error.txt").write_text(tb, encoding="utf-8")
+        (agent.state_dir / "last_error.txt").write_bytes(tb.encode("utf-8"))
         return 1
 
 

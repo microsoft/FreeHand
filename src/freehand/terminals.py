@@ -14,23 +14,34 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import osutil
+
 
 class Terminal:
     def __init__(self, cwd: Path, owner: str) -> None:
-        if os.name != "posix":
-            raise ValueError("Integrated terminals currently require macOS or Linux.")
-        import fcntl
-        import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
         self.output, self.offset = "", 0
         self.started = time.time()
+        self._conpty: Any = None
+        self.fd: int = -1
+        env = osutil.prepare_shell_env({**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"})
+        if os.name == "nt":
+            from freehand.winpty import ConPtyProcess
+            shell = osutil.find_shell()
+            self._conpty = ConPtyProcess([shell, "-NoLogo"], cwd=cwd, env=env, rows=30, cols=100)
+            self.process: Any = self._conpty
+            threading.Thread(target=self._read_winpty, daemon=True, name="freehand-terminal").start()
+            return
+        if os.name != "posix":
+            raise ValueError("Integrated terminals are not supported on this platform.")
+        import fcntl
+        import termios
         self.fd, slave = os.openpty()
         try:
             os.set_blocking(self.fd, False)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
             shell = os.environ.get("SHELL") or "/bin/bash"
-            env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
             command = ([sys.executable, "__terminal__", shell] if getattr(sys, "frozen", False)
                        else [sys.executable, "-m", "freehand.terminal_child", shell])
             self.process = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
@@ -41,6 +52,30 @@ class Terminal:
         finally:
             os.close(slave)
         threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
+
+    def _append(self, text: str) -> None:
+        with self.lock:
+            self.output += text
+            cut = max(0, len(self.output) - 1_000_000)
+            self.output = self.output[cut:]
+            self.offset += cut
+
+    def _read_winpty(self) -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        try:
+            while True:
+                data = self._conpty.read(16384)
+                if not data:
+                    break
+                self._append(decoder.decode(data))
+        except OSError:
+            pass
+        finally:
+            try:
+                self._conpty.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            self._conpty.close()
 
     def _read(self) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -53,11 +88,7 @@ class Terminal:
                     continue
                 if not data:
                     break
-                with self.lock:
-                    self.output += decoder.decode(data)
-                    cut = max(0, len(self.output) - 1_000_000)
-                    self.output = self.output[cut:]
-                    self.offset += cut
+                self._append(decoder.decode(data))
         except OSError:
             pass
         finally:
@@ -76,6 +107,16 @@ class Terminal:
         data = text.encode()
         if len(data) > 65536:
             raise ValueError("Terminal input is limited to 64 KB.")
+        if self._conpty is not None:
+            try:
+                while data:
+                    written = self._conpty.write(data)
+                    if written <= 0:
+                        raise ValueError("This terminal has closed.")
+                    data = data[written:]
+            except OSError:
+                raise ValueError("This terminal has closed.") from None
+            return
         deadline = time.monotonic() + 2
         while data:
             if time.monotonic() >= deadline:
@@ -88,6 +129,9 @@ class Terminal:
                 raise ValueError("This terminal has closed.") from None
 
     def resize(self, rows: int, cols: int) -> None:
+        if self._conpty is not None:
+            self._conpty.resize(rows, cols)
+            return
         import fcntl
         import termios
         if self.process.poll() is None:
@@ -96,6 +140,9 @@ class Terminal:
             os.killpg(self.process.pid, signal.SIGWINCH)
 
     def close(self) -> None:
+        if self._conpty is not None:
+            self._conpty.close()
+            return
         if self.process.poll() is not None:
             return
         try:

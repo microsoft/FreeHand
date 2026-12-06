@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -58,7 +59,8 @@ def test_state_survives_server_ports_and_merges_separate_drafts(client, tmp_path
         assert other.request("/api/workbench/state", token=False)[0] == 403
         assert other.request("/api/workbench/state", {"changes": {}}, headers={"Origin": "https://bad.test"})[0] == 403
         assert post(other, "state", changes={"not-a-preference": "x"})[0] == 400
-        assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
+        if os.name != "nt":
+            assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
     finally:
         other.close()
     assert post(client, "state", changes={"freehand.drafts": {"a": None}})[0] == 200
@@ -188,20 +190,27 @@ def test_git_operations_and_isolated_worktree(client):
 
 
 def test_terminal_interaction_interrupt_and_owner_isolation(client):
+    from fakes import py_cmd
     sid, other = create(client), create(client, True)
     status, terminal = post(client, "terminal", sid, action="start")
     assert status == 200, terminal
     tid = terminal["id"]
-    assert post(client, "terminal", other, action="input", id=tid, text="echo wrong\n")[0] == 404
-    assert post(client, "terminal", sid, action="input", id=tid, text="printf 'term-%s\\n' ready\n")[0] == 200
+    eol = "\r" if os.name == "nt" else "\n"
+    assert post(client, "terminal", other, action="input", id=tid, text=f"echo wrong{eol}")[0] == 404
+    assert post(client, "terminal", sid, action="input", id=tid,
+                text=py_cmd("print('term-' + 'ready')") + eol)[0] == 200
     def output():
         return get(client, "terminals", sid, id=tid)[1]["items"][0]["output"]
     wait_until(lambda: "term-ready" in output(), what="interactive terminal output")
     assert post(client, "terminal", sid, action="resize", id=tid, rows=40, cols=110)[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="sleep 30\n")
-    time.sleep(0.2)
+    sleep_cmd = "Start-Sleep 30" if os.name == "nt" else "sleep 30"
+    post(client, "terminal", sid, action="input", id=tid, text=sleep_cmd + eol)
+    time.sleep(0.4)
     assert post(client, "terminal", sid, action="input", id=tid, text="\x03")[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="printf 'after-%s\\n' interrupt\n")
+    if os.name == "nt":
+        time.sleep(0.4)
+    post(client, "terminal", sid, action="input", id=tid,
+         text=py_cmd("print('after-' + 'interrupt')") + eol)
     wait_until(lambda: "after-interrupt" in output(), what="terminal interrupt")
     assert post(client, "terminal", sid, action="close", id=tid)[0] == 200
     assert not get(client, "terminals", sid)[1]["items"]
@@ -326,8 +335,9 @@ def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
     (c.cwd / "a space.py").write_text("pass\n")
     calls = []
     monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20: calls.append(args) or "")
+    from freehand.runtime import osutil
     assert post(client, "editor", sid, editor="code", path="a space.py", line=7)[0] == 200
-    assert calls == [["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
+    assert calls == [[osutil.resolve_executable("code"), "--goto", str(c.cwd / "a space.py") + ":7"]]
     assert post(client, "editor", sid, editor="arbitrary-executable")[0] == 400
     c.busy = True
     try:

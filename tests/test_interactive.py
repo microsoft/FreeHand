@@ -14,7 +14,7 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, pid_alive, py_cmd, say, transcript
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
 from freehand.runtime import agent as runtime, progress
@@ -105,20 +105,22 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
 
 
 def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    cmd = py_cmd("import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(30)")
+    srv = FakeResponses([[call("bash", 1, command=cmd)]])
     try:
         h = make_session(tmp_path, srv.url)
         agent = load_runtime(h).Agent(h)
         agent.start()
-        threading.Timer(1.5, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+        sig_fn = (lambda: signal.raise_signal(signal.SIGINT)) if os.name == "nt" else (
+            lambda: os.kill(os.getpid(), signal.SIGINT))
+        threading.Timer(1.5, sig_fn).start()
         with pytest.raises(KeyboardInterrupt):
             agent.submit("sleep")
     finally:
         srv.close()
     pid = int((tmp_path / "work" / "pid").read_text())
     time.sleep(0.2)
-    alive = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
-    assert not alive
+    assert not pid_alive(pid)
 
 
 def test_reasoning_items_rejected_after_a_model_switch_are_dropped(tmp_path):
@@ -318,7 +320,8 @@ def test_typing_while_the_model_works_is_delivered_at_its_next_step(tmp_path):
 
 
 def test_esc_stops_a_running_command_and_the_session_goes_on(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")], [say("Stopped, as you asked.")]])
+    cmd = py_cmd("import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(30)")
+    srv = FakeResponses([[call("bash", 1, command=cmd)], [say("Stopped, as you asked.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -330,8 +333,7 @@ def test_esc_stops_a_running_command_and_the_session_goes_on(tmp_path):
         assert time.time() - t0 < 5
         assert "Interrupted" in drv.out
         pid = int((tmp_path / "pid").read_text())
-        wait_until(lambda: subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode != 0,
-                   what="the command's process to exit")
+        wait_until(lambda: not pid_alive(pid), what="the command's process to exit")
         drv.turn("ok, what happened?")
         drv.quit()
     finally:
@@ -422,9 +424,12 @@ def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_
         drv.turn("second message")
         assert (work / "made.txt").exists()
         for _ in range(2):                              # a lone Esc from a pipe waits for more input: press it
-            app = drv.app.prompt.app
-            app.loop.call_soon_threadsafe(lambda: (app.key_processor.feed(KeyPress(Keys.Escape)),
-                                                   app.key_processor.process_keys()))
+            if os.name == "nt":
+                drv.send("\x1b")
+            else:
+                app = drv.app.prompt.app
+                app.loop.call_soon_threadsafe(lambda: (app.key_processor.feed(KeyPress(Keys.Escape)),
+                                                       app.key_processor.process_keys()))
             time.sleep(0.3)
         wait_until(lambda: not drv.app.prompt.app.is_running, what="the rewind list")
         time.sleep(0.5)

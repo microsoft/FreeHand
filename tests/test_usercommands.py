@@ -23,7 +23,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
     assert usercommands.expand(project, "/fix-issue 42", project=False) == "Fix issue 42, with a test."
-    assert "deploy/SKILL.md first" in usercommands.expand(project, "/deploy staging", project=True)
+    assert "deploy/SKILL.md first" in usercommands.expand(project, "/deploy staging", project=True).replace("\\", "/")
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert "Do not change any file." in usercommands.expand(project, "/review", project=False)

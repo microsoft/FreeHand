@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, ubuntu-24.04]
+        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -55,18 +55,20 @@ jobs:
       - run: uv sync --locked
       - run: npm ci
         working-directory: desktop
-      - run: python3 ../.github/scripts/npm_audit.py
+      - run: uv run --no-sync python ../.github/scripts/npm_audit.py
         working-directory: desktop
       - run: npm run test:build-deps
         working-directory: desktop
       - run: npm run test:updates
         working-directory: desktop
       - name: Validate release channel
+        shell: bash
         working-directory: desktop
         run: |
           node -e 'require("./scripts/release-updates").settings(require("./package.json").version,
             process.env.RELEASE_CHANNEL, process.env.MAC_SIGNED === "true")'
       - name: Require matching release versions
+        shell: bash
         run: |
           uv run python -c "import json; from freehand import __version__; \
           assert __version__ == json.load(open('desktop/package.json'))['version'], \
@@ -88,6 +90,7 @@ jobs:
           (umask 077; printf '%s' "$APPLE_API_KEY_CONTENT" > "$key")
           echo "APPLE_API_KEY=$key" >> "$GITHUB_ENV"
       - name: Build self-contained CLI and installers
+        shell: bash
         working-directory: desktop
         run: |
           npm run bundle:cli
@@ -122,6 +125,7 @@ jobs:
             desktop/dist/*.AppImage
             desktop/dist/*.deb
             desktop/dist/*.rpm
+            desktop/dist/*.exe
             desktop/dist/*.yml
             desktop/dist/*.blockmap
 

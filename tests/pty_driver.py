@@ -2,13 +2,11 @@
 hands the UI a console and so never reaches that mode; what a terminal is left in afterwards only shows here."""
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import struct
 import subprocess
 import sys
-import termios
 import threading
 import time
 from pathlib import Path
@@ -16,20 +14,31 @@ from pathlib import Path
 
 class Pty:
     def __init__(self, args: list[str], cwd: Path, env: dict[str, str], cols: int = 100, rows: int = 30) -> None:
+        self._buf = bytearray()
+        self._lock = threading.Lock()
+        self._conpty = None
+        self.master = -1
+        if os.name == "nt":
+            from freehand.winpty import ConPtyProcess
+            self._conpty = ConPtyProcess([sys.executable, "-m", "freehand", *args], cwd=cwd, env=env,
+                                         rows=rows, cols=cols)
+            self.proc = self._conpty
+            threading.Thread(target=self._read, daemon=True).start()
+            return
+        import fcntl
+        import termios
         master, slave = os.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.master = master
         self.proc = subprocess.Popen([sys.executable, "-m", "freehand", *args], cwd=cwd, env=env, stdin=slave,
                                      stdout=slave, stderr=slave, start_new_session=True, close_fds=True)
         os.close(slave)
-        self._buf = bytearray()
-        self._lock = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
         while True:
             try:
-                chunk = os.read(self.master, 65536)
+                chunk = self._conpty.read(65536) if self._conpty is not None else os.read(self.master, 65536)
             except OSError:
                 return
             if not chunk:
@@ -37,7 +46,7 @@ class Pty:
             with self._lock:
                 self._buf += chunk
             if b"\x1b[6n" in chunk:              # answer prompt_toolkit's cursor position query as a terminal would
-                os.write(self.master, b"\x1b[1;1R")
+                self.send("\x1b[1;1R")
 
     @property
     def raw(self) -> str:
@@ -51,7 +60,11 @@ class Pty:
                       "", self.raw)
 
     def send(self, keys: str) -> None:
-        os.write(self.master, keys.encode())
+        data = keys.encode()
+        if self._conpty is not None:
+            self._conpty.write(data)
+        else:
+            os.write(self.master, data)
 
     def wait_for(self, words: str, timeout: float = 20.0) -> None:
         end = time.time() + timeout
@@ -70,6 +83,9 @@ class Pty:
             time.sleep(0.2)                     # the reader drains what was written last
 
     def close(self) -> None:
+        if self._conpty is not None:
+            self._conpty.close()
+            return
         if self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait()

@@ -51,14 +51,19 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
-see [desktop/README.md](desktop/README.md) for build details.
+Supported platforms: **macOS, Linux, and Windows**. Desktop builds target macOS (Apple Silicon and Intel),
+Linux (x64), and Windows (x64); see [desktop/README.md](desktop/README.md) for build details.
 
 On macOS or Linux:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
+```
+
+On Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/microsoft/FreeHand/main/install.ps1 | iex
 ```
 
 Or install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):

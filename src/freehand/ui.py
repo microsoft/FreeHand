@@ -41,7 +41,7 @@ from rich.text import Text
 
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -1460,13 +1460,16 @@ class Interactive:
         a clipboard image, which nothing can bring back, is left out."""
         text = self.expand_pastes(text)
         for n, path in self.image_paths.items():
-            text = text.replace(f"[Image #{n}]", shlex.quote(path))
+            quoted = f'"{path}"' if osutil.IS_WINDOWS and any(c.isspace() for c in path) else (
+                path if osutil.IS_WINDOWS else shlex.quote(path))
+            text = text.replace(f"[Image #{n}]", quoted)
         return re.sub(r"\[Image #\d+\] ?", "", text)
 
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
         if not data:
-            self.flash("No image on the clipboard (Cmd+V pastes text)")
+            hint = "Cmd+V pastes text" if sys.platform == "darwin" else "Ctrl+Shift+V pastes text"
+            self.flash(f"No image on the clipboard ({hint})")
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
@@ -1600,7 +1603,9 @@ class Interactive:
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
 
     def run(self) -> int:
+        from prompt_toolkit.application import create_app_session
         from prompt_toolkit.patch_stdout import patch_stdout
+        osutil.enable_windows_console()
         if self.log is not None:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
@@ -1614,7 +1619,7 @@ class Interactive:
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
-            with self.pt_input.raw_mode():
+            with create_app_session(input=self.pt_input, output=self.pt_output), self.pt_input.raw_mode():
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
                     return self.loop(patch_stdout)
@@ -2418,10 +2423,14 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            import shutil
+            default = ("code --wait" if shutil.which("code") else "notepad") if osutil.IS_WINDOWS else "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or default
+            argv = tui.split_editor(editor) or tui.split_editor(default)
+            argv[0] = osutil.resolve_executable(argv[0])
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(argv + [str(path)])
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2455,7 +2464,7 @@ class Interactive:
             text = session.export_markdown(self.dir) if target.suffix.lower() in (".md", ".markdown") else export.export_html(self.dir)
             target.write_text(text, encoding="utf-8")
             link = Text("Saved ")
-            link.append(short_path(target), style=f"accent link file://{target.resolve()}")
+            link.append(short_path(target), style=f"accent link {target.resolve().as_uri()}")
             self.renderer.info(link)
         elif cmd == "/usage":
             m = self.agent.meta

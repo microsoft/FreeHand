@@ -71,7 +71,7 @@ function harness(first) {
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
       };
       if (name === "node:fs") return { readFileSync(file) {
-        assert.equal(file, "/unused/state.json");
+        assert.equal(file, path.join("/unused", "state.json"));
         return JSON.stringify({ session: "#session/s1" });
       } };
       if (name === "node:os") return { homedir: () => "/home" };

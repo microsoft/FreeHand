@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import osutil
+
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -58,7 +60,8 @@ class Snapshots:
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
         self._held = 0                               # how deep this process is inside the file lock
         home = Path.home().resolve()
-        if workdir.resolve() in (home, Path("/")):
+        resolved = workdir.resolve()
+        if resolved == home or osutil.is_root_dir(resolved):
             self.disabled = f"undo is off when working directly in {workdir}"
 
     @contextlib.contextmanager
@@ -73,13 +76,7 @@ class Snapshots:
                 finally:
                     self._held -= 1
                 return
-            self.git_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.git_dir / "freehand.lock", "a+") as f:
-                try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
-                    pass
+            with osutil.file_lock(self.git_dir / "freehand.lock", exclusive=True, blocking=True, dir_mode=0o777):
                 self._held = 1
                 try:
                     yield
@@ -116,8 +113,24 @@ class Snapshots:
             if not (self.git_dir / "HEAD").exists():
                 self._git("init", "-q")
                 (self.git_dir / "info").mkdir(exist_ok=True)
+                excludes = list(ALWAYS_LEFT_OUT)
+                # Never snapshot our own git_dir or FREEHAND_HOME if a user/test works in an ancestor folder.
+                roots = [self.git_dir]
+                try:
+                    from freehand.runtime.auth import home
+                    roots.append(home())
+                except ImportError:
+                    pass
+                work_resolved = self.workdir.resolve()
+                for candidate in roots:
+                    try:
+                        rel = candidate.resolve().relative_to(work_resolved).as_posix().rstrip("/")
+                        if rel and rel != ".":
+                            excludes.append(f"/{rel}/")
+                    except ValueError:
+                        pass
                 with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
-                    f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
+                    f.write("\n".join(excludes) + "\n")
                 (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
                 self._borrow_objects()
             # A nested repository with no commit yet cannot be a gitlink, and `add -A` fails on it (which turned undo
@@ -132,14 +145,14 @@ class Snapshots:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
-                                 text=True, timeout=TIMEOUT_S, env=env)
+                                 text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S, env=env)
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
         objects = (self.workdir / common).resolve() / "objects" if common else None
         if objects and objects.is_dir() and objects.resolve() != (self.git_dir / "objects").resolve():
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
-            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
+            (self.git_dir / "objects" / "info" / "alternates").write_bytes((objects.as_posix() + "\n").encode("utf-8"))
 
     def _has_commit(self, path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -374,24 +387,27 @@ class Snapshots:
             changes = self.changes_since(commit)
         self._check_restore(changes)
         to_checkout: list[str] = []
-        for status, path in changes:
-            target = self.workdir / path
-            if status == "A":
-                try:
+        try:
+            for status, path in changes:
+                target = self.workdir / path
+                if status == "A":
+                    try:
+                        if target.is_dir() and not target.is_symlink():
+                            shutil.rmtree(target)
+                        else:
+                            target.unlink()
+                    except FileNotFoundError:
+                        pass
+                    parent = target.parent
+                    while parent != self.workdir and parent.is_dir() and not any(parent.iterdir()):
+                        parent.rmdir()
+                        parent = parent.parent
+                else:
                     if target.is_dir() and not target.is_symlink():
                         shutil.rmtree(target)
-                    else:
-                        target.unlink()
-                except FileNotFoundError:
-                    pass
-                parent = target.parent
-                while parent != self.workdir and parent.is_dir() and not any(parent.iterdir()):
-                    parent.rmdir()
-                    parent = parent.parent
-            else:
-                if target.is_dir() and not target.is_symlink():
-                    shutil.rmtree(target)
-                to_checkout.append(path)
+                    to_checkout.append(path)
+        except OSError as exc:
+            raise SnapshotError(f"Cannot restore {path}: {exc}") from None
         for i in range(0, len(to_checkout), 200):
             self._git("checkout", commit, "--", *to_checkout[i:i + 200])
         return changes

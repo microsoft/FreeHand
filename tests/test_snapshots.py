@@ -43,7 +43,7 @@ def test_a_diff_names_a_file_with_chinese_in_its_name_as_it_is(tmp_path):
     (tmp_path / "session").mkdir()
     snaps = Snapshots(tmp_path / "session", work)
     assert snaps.checkpoint("write docs")
-    (work / "docs" / "说明.md").write_text("这个文件\n")
+    (work / "docs" / "说明.md").write_text("这个文件\n", encoding="utf-8")
     d = snaps.diff(snaps.entries()[-1]["commit"])
     assert [f["path"] for f in d["files"]] == ["docs/说明.md"]
     assert "b/docs/说明.md" in d["patch"] and "\\350" not in d["patch"]      # git quotes it as "\350\257…" else
@@ -224,7 +224,7 @@ def test_sessions_in_one_folder_share_one_store_and_a_repository_lends_its_objec
     a, b = Snapshots(one, work), Snapshots(two, work)
     assert a.git_dir == b.git_dir and not (one / "snapshots.git").exists()
     assert a.checkpoint("first")
-    assert (a.git_dir / "objects" / "info" / "alternates").read_text().strip() == str((work / ".git" / "objects").resolve())
+    assert Path((a.git_dir / "objects" / "info" / "alternates").read_text().strip()) == (work / ".git" / "objects").resolve()
     stored = objects_in(a.git_dir)
     assert stored <= 4                                                  # the changed file, a tree, a commit: no copies
     assert b.checkpoint("second session")

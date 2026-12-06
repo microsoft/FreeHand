@@ -76,6 +76,12 @@ def pytest_runtest_makereport(item, call):
                 page.capture_failure(directory, f"{item.nodeid}-{index}")
             except Exception as error:
                 warnings.warn(f"Could not capture UI failure artifacts: {type(error).__name__}")
+    if call.when == "teardown":
+        import sys as _sys
+        mod = _sys.modules.get("repl_driver")
+        if mod is not None:
+            for drv in list(mod.Driver.live):
+                drv.close()
 
 
 @pytest.fixture(autouse=True)

@@ -62,17 +62,18 @@ def test_update_uses_the_installer(tmp_path):
     assert cli.update_command(tmp_path, Path(freehand.__file__)) is None     # this source checkout
 
 
+import subprocess
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX install.sh test")
 def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path(tmp_path):
     # uv's installer puts its directory on PATH for new shells only; "next: freehand login" in this one would fail.
-    import os
-    import subprocess
     fake = tmp_path / "fake-bin"
     tools = tmp_path / "tools-bin"
     fake.mkdir()
     tools.mkdir()
-    (tools / "env").write_text("export PATH=...\n")
+    (tools / "env").write_text("export PATH=...\n", encoding="utf-8")
     uv = fake / "uv"
-    uv.write_text(f'#!/bin/sh\n[ "$1 $2" = "tool dir" ] && echo "{tools}"\nexit 0\n')
+    uv.write_text(f'#!/bin/sh\n[ "$1 $2" = "tool dir" ] && echo "{tools}"\nexit 0\n', encoding="utf-8")
     uv.chmod(0o755)
     script = Path(__file__).resolve().parents[1] / "install.sh"
     run = lambda path: subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True,
@@ -82,22 +83,49 @@ def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path
     assert "not on" not in run(f"{fake}:{tools}:/usr/bin:/bin")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX install.sh test")
 def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path):
     # Freehand is not on PyPI yet, so the one-line install must not ask uv for a package it cannot find there.
-    import os
-    import subprocess
     fake = tmp_path / "fake-bin"
     fake.mkdir()
     log = tmp_path / "uv-args"
     uv = fake / "uv"
-    uv.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1 $2" = "tool dir" ] && echo "{tmp_path}"\nexit 0\n')
+    uv.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1 $2" = "tool dir" ] && echo "{tmp_path}"\nexit 0\n',
+                  encoding="utf-8")
     uv.chmod(0o755)
     script = Path(__file__).resolve().parents[1] / "install.sh"
     env = {k: v for k, v in os.environ.items() if k != "FREEHAND_INSTALL_SPEC"}
     run = lambda **extra: subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, check=True,
                                          env={**env, "PATH": f"{fake}:/usr/bin:/bin", **extra})
     run()
-    assert "tool install --upgrade --python 3.12 git+https://github.com/microsoft/FreeHand" in log.read_text()
+    assert "tool install --upgrade --python 3.12 git+https://github.com/microsoft/FreeHand" in log.read_text(encoding="utf-8")
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
-    assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+    assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell install.ps1 test")
+def test_install_ps1_builds_from_github_source_and_honors_override(tmp_path):
+    from freehand.runtime import osutil
+    fake = tmp_path / "fake-bin"
+    fake.mkdir()
+    log = tmp_path / "uv-args.txt"
+    (fake / "uv.cmd").write_text(
+        f'@echo off\r\necho %*>> "{log}"\r\nif "%1 %2"=="tool dir" echo {tmp_path}\r\nexit /b 0\r\n',
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[1] / "install.ps1"
+    env = {k: v for k, v in os.environ.items() if k.upper() != "FREEHAND_INSTALL_SPEC"}
+    path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    env[path_key] = f"{fake};{env.get(path_key, '')}"
+    shell = osutil.find_shell()
+    subprocess.run([shell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                   env=env, capture_output=True, text=True, encoding="utf-8", check=True)
+    expected_default = "tool install --upgrade --python 3.12 git+https://github.com/microsoft/FreeHand"
+    assert expected_default in log.read_text(encoding="utf-8")
+    log.unlink()
+    subprocess.run([shell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                   env={**env, "FREEHAND_INSTALL_SPEC": str(tmp_path / "checkout")},
+                   capture_output=True, text=True, encoding="utf-8", check=True)
+    expected_override = f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}"
+    assert expected_override in log.read_text(encoding="utf-8")

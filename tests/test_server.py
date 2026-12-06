@@ -247,8 +247,9 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
     import signal
     import subprocess
     import sys
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**os.environ})
+                            stderr=subprocess.PIPE, text=True, env={**os.environ}, **kw)
     try:
         started = json.loads(proc.stdout.readline())
         assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
@@ -262,7 +263,7 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                 assert asset.status == 200 and asset.read()
         with opener.open(started["url"].split("/?")[0] + "/api/state", timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
@@ -803,7 +804,7 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
         pytest.skip("node is not installed")
     md = (P(server.__file__).parent / "web" / "md.js").read_text(encoding="utf-8")
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node"], input=script, capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
     # the picture on the web is not fetched; the link carries only its site's icon
     web = out.split(" and ")[1]

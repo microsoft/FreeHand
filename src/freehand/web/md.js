@@ -857,7 +857,7 @@ const EXT_LANG = {
   html: "html", htm: "html", xml: "xml", svg: "xml",
 };
 const langOf = (path) => {
-  const name = path.split("/").pop().toLowerCase();
+  const name = path.split(/[\\/]/).pop().toLowerCase();
   return EXT_LANG[name] || EXT_LANG[name.split(".").pop()] || "";
 };
 

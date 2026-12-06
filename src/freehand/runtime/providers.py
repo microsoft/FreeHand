@@ -41,9 +41,11 @@ from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
     from . import auth as _auth
+    from . import osutil as _osutil
     from .calltrace import mark_cache_points
 except ImportError:                    # run as a script (container mode)
     import auth as _auth  # noqa: E402
+    import osutil as _osutil  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
@@ -493,9 +495,21 @@ def _abort_socket(sock: Any) -> None:
     """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
     if sock is None:
         return
+    closed = False
     try:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
+        closed = True
+    # On Windows, shutdown() does not wake a blocking recv(), and sock.close() defers while makefile() holds _io_refs.
+    if _osutil.IS_WINDOWS:
+        real_close = getattr(sock, "_real_close", None)
+        if callable(real_close):
+            try:
+                real_close()
+                return
+            except OSError:
+                pass
+    if closed or _osutil.IS_WINDOWS:
         try:
             sock.close()
         except OSError:
@@ -1384,7 +1398,7 @@ class Anthropic:
         model = cfg["model"]
         old = claude_name(model).startswith(NO_ADAPTIVE_THINKING)
         max_tokens = int(cfg.get("max_output_tokens") or (64000 if old else MAX_TOKENS))
-        messages = self.materialize_images(self.sendable(agent.items), cfg.get("workdir") or "/app")
+        messages = self.materialize_images(self.sendable(agent.items), cfg.get("workdir") or _osutil.default_workdir())
         system = takes_system(model)
         # A system message must precede an assistant message or end the list. One that does not (the person's next
         # message, or an item the model appended to its transcript, follows it), and every one on a model that takes

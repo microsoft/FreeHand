@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from html import escape
+import os
 import subprocess
 import threading
 from types import SimpleNamespace
@@ -225,8 +226,10 @@ def test_files_resolve_against_current_workdir_and_survive_reload(client, tmp_pa
 def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches):
     sid = client.request("/api/sessions", {})[1]["id"]
     cwd = client.hub.cwd
-    (cwd / "escape.pdf").symlink_to("/etc/hosts")
-    invalid = ["missing.pdf", "escape.pdf", "/etc/hosts", "../../../../../../etc/hosts", "file://remote/etc/hosts",
+    outside = (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
+               if os.name == "nt" else Path("/etc/hosts"))
+    (cwd / "escape.pdf").symlink_to(outside)
+    invalid = ["missing.pdf", "escape.pdf", str(outside), "../../../../../../etc/hosts", "file://remote/etc/hosts",
                "//remote/etc/hosts", "https://example.com/a.pdf", "\x00a.pdf", "a%00.pdf", "file://[bad/a.pdf", ""]
     for path in invalid:
         query = quote(path, safe="")
@@ -260,7 +263,10 @@ def test_native_actions_are_authenticated_post_only_and_use_argv(client, launche
 def test_programs_cannot_be_opened_and_html_downloads_cannot_execute(client, launches, monkeypatch):
     sid = client.request("/api/sessions", {})[1]["id"]
     at = f"/api/sessions/{sid}"
-    for name in ("run.sh", "run.command", "evil.app", "evil.desktop", "evil.html", "macro.docm", "exec.pdf"):
+    names = ["run.sh", "run.command", "evil.app", "evil.desktop", "evil.html", "macro.docm"]
+    if os.name != "nt":
+        names.append("exec.pdf")
+    for name in names:
         path = client.hub.cwd / name
         path.write_text("<script>alert(1)</script>")
         if name == "exec.pdf":

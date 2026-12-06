@@ -283,6 +283,12 @@ async def serve(emit: Callable[[dict], Any]) -> None:
 
 
 def main() -> None:
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     output = sys.stdout
     # SDK diagnostics must not share the protocol stream, and may contain service-provided sensitive details.
     with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):

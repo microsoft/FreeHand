@@ -9,7 +9,7 @@ import time
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, py_cmd, say
 from freehand import session, tui, ui
 from freehand.inputs import FileIndex
 from repl_driver import Driver, wait_until
@@ -70,16 +70,21 @@ def test_your_own_command_shows_most_of_its_output():
 
 
 def test_context_says_whether_it_was_edited(tmp_path, monkeypatch):
+    import sys
+    noop = tmp_path / "noop_ed.py"
+    noop.write_text("pass\n")
+    touch = tmp_path / "touch_ed.py"
+    touch.write_text("import sys\nwith open(sys.argv[1], 'a', encoding='utf-8') as f: f.write(' ')\n")
     srv = FakeResponses([[say("Hi.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.turn("hello")
-        monkeypatch.setenv("VISUAL", "true")                         # an editor left without a change
+        monkeypatch.setenv("VISUAL", f'"{sys.executable}" "{noop}"')     # an editor left without a change
         drv.send("/context\r")
         wait_until(lambda: "The context is unchanged." in drv.out, what="the unchanged note")
         assert "Your edits are sent" not in drv.out
-        monkeypatch.setenv("VISUAL", """sh -c 'printf " " >> "$0"'""")   # an edit (still valid JSON)
+        monkeypatch.setenv("VISUAL", f'"{sys.executable}" "{touch}"')    # an edit (still valid JSON)
         drv.send("/context\r")
         wait_until(lambda: "Your edits are sent" in drv.out, what="the edited note")
         drv.quit()
@@ -139,7 +144,8 @@ def test_esc_esc_clears_the_input_and_up_brings_it_back(tmp_path):
 
 
 def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    cmd = py_cmd("import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(30)")
+    srv = FakeResponses([[call("bash", 1, command=cmd)]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -164,7 +170,8 @@ def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed
 
 
 def test_up_on_an_empty_input_takes_back_a_queued_message_before_the_model_reads_it(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 3")], [say("done")]])
+    cmd = py_cmd("import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(3)")
+    srv = FakeResponses([[call("bash", 1, command=cmd)], [say("done")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
@@ -217,10 +224,14 @@ def test_ctrl_r_searches_what_was_sent_and_puts_the_pick_in_the_input(tmp_path):
 
 
 def test_ctrl_g_writes_the_message_in_the_editor_and_shift_enter_is_a_new_line(tmp_path, monkeypatch):
-    editor = tmp_path / "editor.sh"
-    editor.write_text('#!/bin/sh\nprintf "first line\\nwritten in the editor\\n" > "$1"\n')
-    editor.chmod(0o755)
-    monkeypatch.setenv("VISUAL", str(editor))
+    import sys
+    editor = tmp_path / "editor.py"
+    editor.write_text(
+        'import sys\nfrom pathlib import Path\n'
+        'Path(sys.argv[1]).write_text("first line\\nwritten in the editor\\n", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VISUAL", f'"{sys.executable}" "{editor}"')
     srv = FakeResponses([])
     try:
         session.save_setting("api_base", srv.url)

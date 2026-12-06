@@ -20,14 +20,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import export, hooks, inputs, session, ui
+from freehand.runtime import osutil
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
-
-try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -367,21 +363,9 @@ class Controller:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
         could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        if self.busy:
             return False
-        try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
-        except OSError:
-            return False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        finally:
-            os.close(fd)
+        return osutil.is_file_locked(osutil.session_lock_path(self.dir))
 
     def mine(self) -> None:
         """What this process wrote to the journal is not another's work."""
@@ -818,7 +802,7 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        if cancel.is_set() or (box and box[0].returncode is not None and box[0].returncode < 0):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
@@ -1029,11 +1013,20 @@ class Controller:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, the session or the temp directories, so a reply cannot put any other
         file of the machine on the page."""
+        import re
         import tempfile
+        import urllib.parse
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError
         workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
-        path = Path(raw.removeprefix("file://")).expanduser()
+        cleaned = raw
+        if cleaned.lower().startswith("file://"):
+            url = urllib.parse.urlsplit(cleaned)
+            cleaned = url.path
+            if os.name == "nt" and re.match(r"^/[a-zA-Z]:/", cleaned):
+                cleaned = cleaned[1:]
+            cleaned = urllib.parse.unquote(cleaned)
+        path = Path(cleaned).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
         roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
         if not any(path == r or r in path.parents for r in roots) or not path.is_file():

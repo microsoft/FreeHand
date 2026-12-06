@@ -77,7 +77,7 @@ async function check() {
 
   const main = fs.readFileSync(path.join(__dirname, "..", "desktop", "main.js"), "utf8");
   const accessible = new Set(["/repo/.venv/bin/freehand", "/resources/freehand/freehand", "/installed/freehand"]);
-  const context = vm.createContext({ __dirname: "/repo/desktop", path, os, app: { isPackaged: false },
+  const context = vm.createContext({ __dirname: "/repo/desktop", path: path.posix, os, app: { isPackaged: false },
     process: { env: { PATH: "/installed" }, platform: "darwin", resourcesPath: "/resources" },
     fs: { constants: { X_OK: 1 }, accessSync(file) { if (!accessible.has(file)) throw new Error("missing"); } },
     readState: () => ({}),
@@ -94,6 +94,27 @@ async function check() {
   accessible.delete("/repo/.venv/bin/freehand");
   accessible.delete("/resources/freehand/freehand");
   assert.equal(cli(), "/installed/freehand");
+
+  const winAccessible = new Set([
+    "C:\\repo\\.venv\\Scripts\\freehand.exe",
+    "C:\\resources\\freehand\\freehand.exe",
+    "C:\\installed\\freehand.exe",
+  ]);
+  const winContext = vm.createContext({ __dirname: "C:\\repo\\desktop", path: path.win32, os, app: { isPackaged: false },
+    process: { env: { PATH: "C:\\installed", LOCALAPPDATA: "C:\\Users\\test\\AppData\\Local" },
+      platform: "win32", resourcesPath: "C:\\resources" },
+    fs: { constants: { F_OK: 0 }, accessSync(file) { if (!winAccessible.has(file)) throw new Error("missing"); } },
+    readState: () => ({}),
+  });
+  vm.runInContext(main.slice(main.indexOf("function findFreehand()"), main.indexOf("const statePath =")), winContext);
+  const winCli = () => vm.runInContext("findFreehand()", winContext);
+  assert.equal(winCli(), "C:\\repo\\.venv\\Scripts\\freehand.exe");
+  winContext.app.isPackaged = true;
+  assert.equal(winCli(), "C:\\resources\\freehand\\freehand.exe");
+  winContext.app.isPackaged = false;
+  winAccessible.delete("C:\\repo\\.venv\\Scripts\\freehand.exe");
+  winAccessible.delete("C:\\resources\\freehand\\freehand.exe");
+  assert.equal(winCli(), "C:\\installed\\freehand.exe");
 
   let setShortcuts, remembered;
   const shortcuts = vm.createContext({ trusted: () => true, buildMenu() {},

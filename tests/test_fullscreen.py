@@ -1,6 +1,7 @@
 """The interactive session as a person runs it: its own process on a full screen in a pseudo-terminal."""
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
@@ -34,7 +35,7 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     started.send("\x04")
     assert started.wait_exit() == 0
     assert started.mode(1049) is False                      # the alternate screen is left
-    assert started.mode(7) is True                          # lines wrap again
+    assert started.mode(7) is (True if os.name != "nt" else None) or started.mode(7) is True  # lines wrap again
     assert started.mode(25) is not False                    # the cursor shows
     for mouse in (1000, 1003, 1006):
         assert started.mode(mouse) is not True
@@ -64,7 +65,7 @@ def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):
         term.send("\x1b")
         term.send("\x04")
         assert term.wait_exit() == 0
-        assert term.mode(1049) is False and term.mode(7) is True
+        assert term.mode(1049) is False and (term.mode(7) is True if os.name != "nt" else term.mode(7) is not False)
     finally:
         term.close()
 

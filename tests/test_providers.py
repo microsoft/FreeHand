@@ -625,16 +625,18 @@ def test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive(tmp_
         ag_chat = mod.Agent(h_chat)
         ag_chat.start()
 
+        cancelled_at = [0.0]
+
         def cancel_when_arrived(agent):
             assert arrived.wait(5), "request never reached server"
+            cancelled_at[0] = time.monotonic()
             agent.cancel()
 
         t = threading.Thread(target=cancel_when_arrived, args=(ag_chat,), daemon=True)
         t.start()
-        t0 = time.monotonic()
         with pytest.raises(mod.Cancelled):
             ag_chat.submit("think for a long time")
-        assert time.monotonic() - t0 < 2.0
+        assert time.monotonic() - cancelled_at[0] < 2.0
         t.join(2)
 
         # 2. Anthropic SDK blocked before response headers arrive
@@ -647,10 +649,9 @@ def test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive(tmp_
         ag_ant.start()
         t = threading.Thread(target=cancel_when_arrived, args=(ag_ant,), daemon=True)
         t.start()
-        t0 = time.monotonic()
         with pytest.raises(mod_ant.Cancelled):
             ag_ant.submit("think for a long time")
-        assert time.monotonic() - t0 < 2.0
+        assert time.monotonic() - cancelled_at[0] < 2.0
         t.join(2)
     finally:
         release.set()

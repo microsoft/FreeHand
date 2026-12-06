@@ -302,8 +302,24 @@ async function copy(text, said = "copied", button = null) {
 
 const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
   : String(n || 0);
-const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
-  ? "~" + path.slice(view.overview.home.length) : path;
+const pathSep = (p) => String(p || "").includes("\\") ? "\\" : "/";
+const joinPath = (base, ...parts) => {
+  const sep = pathSep(base);
+  const head = String(base || "").replace(/[\\/]+$/, "");
+  const tail = parts.flatMap((p) => String(p || "").split(/[\\/]/).filter(Boolean));
+  if (!tail.length) return head || sep;
+  return head ? `${head}${sep}${tail.join(sep)}` : `${sep}${tail.join(sep)}`;
+};
+const normPath = (p) => {
+  const s = String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-zA-Z]:/.test(s) ? s.toLowerCase() : s;
+};
+const pathInside = (p, root) => {
+  const a = normPath(p), b = normPath(root);
+  return Boolean(b) && (a === b || a.startsWith(b + "/"));
+};
+const short = (path) => path === null ? "No project" : view.overview && pathInside(path, view.overview.home)
+  ? "~" + path.slice(view.overview.home.replace(/[\\/]+$/, "").length) : path;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function duration(s) {
@@ -318,7 +334,7 @@ const when = (ts) => {
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
+const baseName = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "/";
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
 const effortName = (effort, offered) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
@@ -5577,14 +5593,14 @@ async function openSettings(tab = null, adding = null) {
       },
       skills() {
         // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
-        const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        const mine = joinPath(data.home, "skills");
+        const project = data.skills.filter((skill) => !pathInside(skill.path, mine));
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
         }
         pane.append(el("h3", "", "Instructions for every conversation"));
-        const where = data.instructions || `${data.home}/AGENTS.md`;
+        const where = data.instructions || joinPath(data.home, "AGENTS.md");
         const copyPath = el("button", "btn", "Copy path");
         copyPath.type = "button";
         copyPath.addEventListener("click", () => copy(where, "path copied"));

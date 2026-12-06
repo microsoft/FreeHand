@@ -16,13 +16,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -217,23 +212,12 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
 @contextlib.contextmanager
 def _settings_lock() -> Iterator[None]:
     """Serialize config.json / models.json read-modify-write across concurrent CLI and Web processes."""
-    home = auth.home()
-    home.mkdir(parents=True, exist_ok=True)
-    with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+    with osutil.file_lock(auth.home() / "config.lock", exclusive=True, blocking=True, dir_mode=0o777):
+        yield
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    osutil.atomic_write_text(path, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -578,9 +562,9 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
         cwd.mkdir(parents=True)
-    prompt = PROMPT.read_text(encoding="utf-8")
+    prompt = PROMPT.read_text(encoding="utf-8").replace("\r\n", "\n")
     prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
+    (d / "prompt.md").write_bytes((prompt + (INTERACTIVE_NOTE if interactive else "")).encode("utf-8"))
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
@@ -589,13 +573,13 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
-    (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
+    (d / "config.json").write_bytes((json.dumps(config, indent=1) + "\n").encode("utf-8"))
     info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
-    (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    (d / "session.json").write_bytes((json.dumps(info, indent=1) + "\n").encode("utf-8"))
     return d
 
 
@@ -745,17 +729,15 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
     # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
     # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                               "first") from None
-        return _move_to_trash(d)
+    lock_path = osutil.session_lock_path(d)
+    try:
+        with osutil.file_lock(lock_path, exclusive=True, blocking=False, dir_mode=0o777):
+            return _move_to_trash(d)
+    except BlockingIOError:
+        raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                           "first") from None
 
 
 def _move_to_trash(d: Path) -> Path:
@@ -818,6 +800,9 @@ def auto_title(d: Path) -> str | None:
             _, calls, reply = agent.provider.digest(agent.call_model(), False)
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
+        finally:
+            if hasattr(agent.provider, "close"):
+                agent.provider.close()
     title = clean_title(reply)
     if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
         return None                                   # named by the person meanwhile: theirs stays
@@ -922,7 +907,9 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
+    want = osutil.norm_path_key(cwd)
+    return sorted((s for s in found if s.get("cwd") and osutil.norm_path_key(s["cwd"]) == want
+                   and (s.get("turns") or s.get("has_messages"))
                    and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
 
 
@@ -935,10 +922,10 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 def git_root(cwd: Path) -> Path | None:
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+                             encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
-    return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    return Path(out.stdout.strip()).resolve() if out.returncode == 0 and out.stdout.strip() else None
 
 
 def project_key(cwd: Path) -> str:
@@ -949,7 +936,11 @@ def project_key(cwd: Path) -> str:
 def trust(cwd: Path) -> bool | None:
     """True or False once the person has said whether they trust this folder (`projects` in config.json), else None."""
     projects = load_settings().get("projects")
-    level = projects.get(project_key(cwd)) if isinstance(projects, dict) else None
+    key = project_key(cwd)
+    level = projects.get(key) if isinstance(projects, dict) else None
+    if level is None and osutil.IS_WINDOWS and isinstance(projects, dict):
+        norm = os.path.normcase(key)
+        level = next((v for k, v in projects.items() if isinstance(k, str) and os.path.normcase(k) == norm), None)
     # a value edited by hand into something else is asked about again, rather than stopping every session
     return {"trusted": True, "untrusted": False}.get(level) if isinstance(level, str) else None
 
@@ -980,8 +971,10 @@ def project_files(cwd: Path) -> list[Path]:
 def environment(cwd: Path) -> str:
     system = platform.system()
     os_name = f"macOS {platform.mac_ver()[0]}" if system == "Darwin" else f"{system} {platform.release()}"
-    shell = Path(os.environ.get("SHELL") or "sh").name
-    lines = [f"cwd: {cwd}", f"os: {os_name} ({platform.machine()})", f"shell: {shell} (commands run in bash -lc)",
+    shell = osutil.shell_name()
+    shell_line = (f"shell: {shell} (commands run in PowerShell)" if osutil.IS_WINDOWS
+                  else f"shell: {shell} (commands run in bash -lc)")
+    lines = [f"cwd: {cwd}", f"os: {os_name} ({platform.machine()})", shell_line,
              f"date: {time.strftime('%Y-%m-%d')}"]
     root = git_root(cwd)
     if root:
@@ -1071,10 +1064,15 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
 def own_command() -> str:
     """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
     else this interpreter (a source checkout, or a PATH without the installation's directory)."""
-    import shlex
     import shutil
     import sys
     found = shutil.which("freehand")
-    if found and Path(found).resolve().parent == Path(sys.executable).parent:
-        return "freehand"
-    return f"{shlex.quote(sys.executable)} -m freehand"
+    exe_dir = Path(sys.executable).resolve().parent
+    if found:
+        found_dir = Path(found).resolve().parent
+        if osutil.same_path(found_dir, exe_dir) or (
+            osutil.IS_WINDOWS and osutil.same_path(found_dir, exe_dir / "Scripts")
+        ):
+            return "freehand"
+    quoted = osutil.quote_shell_arg(sys.executable)
+    return f"& {quoted} -m freehand" if osutil.IS_WINDOWS else f"{quoted} -m freehand"

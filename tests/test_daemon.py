@@ -37,7 +37,8 @@ def test_a_background_server_is_started_reused_and_replaced_by_a_newer_build(
     state = daemon.read_state()
     try:
         assert first["reused"] is False and state["build"] == "build-a"
-        assert oct(daemon.state_path().stat().st_mode)[-3:] == "600"           # it holds the token
+        if os.name != "nt":
+            assert oct(daemon.state_path().stat().st_mode)[-3:] == "600"           # it holds the token
         assert daemon.ensure(tmp_path) == {**first, "reused": True}             # the app opened again: same server
         assert daemon.ping(state)["busy"] is False
         monkeypatch.setenv("FREEHAND_WEB_BUILD", "build-b")                     # an update, while it is idle

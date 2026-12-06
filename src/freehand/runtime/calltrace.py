@@ -85,7 +85,7 @@ class Trace:
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
-            with open(self.blobs, "a", encoding="utf-8") as f:
+            with open(self.blobs, "a", encoding="utf-8", newline="\n") as f:
                 f.write(f'{{"h":"{h}","v":{text}}}\n')
             self.seen.add(h)
         return h
@@ -125,7 +125,7 @@ class Trace:
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
-        with open(self.requests, "a", encoding="utf-8") as f:
+        with open(self.requests, "a", encoding="utf-8", newline="\n") as f:
             f.write(_json(rec) + "\n")
 
 

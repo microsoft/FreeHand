@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from fakes import call, load_runtime, make_session, meta, say, send_sse, stream_events, transcript
+from fakes import call, load_runtime, make_session, meta, py_cmd, say, send_sse, stream_events, transcript
 
 
 NORMALIZATION_ERROR = (
@@ -17,18 +17,15 @@ NORMALIZATION_ERROR = (
 
 
 def append_image(url):
-    return "\n".join([
-        "python3 - <<'PY'",
-        "import json, os",
-        "from pathlib import Path",
-        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
-        "t = json.loads(p.read_text())",
-        "t['items'].append({'type': 'message', 'role': 'user', 'content': [",
-        "    {'type': 'input_text', 'text': 'Keep the completed investigation.'},",
-        "    {'type': 'input_image', 'image_url': " + repr(url) + "}]})",
-        "p.write_text(json.dumps(t))",
-        "PY",
-    ])
+    return py_cmd(
+        "import json, os\nfrom pathlib import Path\n"
+        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'\n"
+        "t = json.loads(p.read_text(encoding='utf-8'))\n"
+        "t['items'].append({'type': 'message', 'role': 'user', 'content': [\n"
+        "    {'type': 'input_text', 'text': 'Keep the completed investigation.'},\n"
+        "    {'type': 'input_image', 'image_url': " + repr(url) + "}]})\n"
+        "p.write_text(json.dumps(t), encoding='utf-8')"
+    )
 
 
 def images(items):

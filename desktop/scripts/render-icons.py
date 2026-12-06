@@ -15,7 +15,8 @@ import resvg_py
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "src/freehand/web/favicon.svg"
-OUTPUTS = ("desktop/build/icon.png", "desktop/build/icon-mac.png")
+OUTPUTS = ("desktop/build/icon.png", "desktop/build/icon-mac.png", "desktop/build/icon.ico")
+ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 
 
 def main():
@@ -23,6 +24,7 @@ def main():
     icon = Image.open(io.BytesIO(data)).convert("RGBA")
     (ROOT / OUTPUTS[0]).parent.mkdir(parents=True, exist_ok=True)
     icon.save(ROOT / OUTPUTS[0])
+    icon.save(ROOT / OUTPUTS[2], format="ICO", sizes=ICO_SIZES)
 
     # macOS does not add its own safe area; preserve the 824 px tile and its 100 px margins.
     tile = icon.resize((824, 824), Image.Resampling.LANCZOS)

@@ -1,8 +1,9 @@
 {
   "sha256": {
-    "src/freehand/web/favicon.svg": "d1dc05d0a29946bf085045cfd2bbff9a8d1a21503de9ae9b83263462e5611077",
+    "src/freehand/web/favicon.svg": "0b0c313413caec86c745bebdea3e692e4c74b9daae627f60c499f141825bd2f6",
     "desktop/build/icon.png": "a816643aa537e270922de28685060d959a71d5aa43bb7f72e4e242ed746fc648",
-    "desktop/build/icon-mac.png": "2fbb1d8b3ef1f93c21486af0e635e9ad31182d646907098e5a5a80390f05928e"
+    "desktop/build/icon-mac.png": "2fbb1d8b3ef1f93c21486af0e635e9ad31182d646907098e5a5a80390f05928e",
+    "desktop/build/icon.ico": "1fbb9d32ebfe51b6fbc6a4ffa4845156b781b14a7933693ea432ccc33b50fc1a"
   },
   "size": 1024,
   "mac_tile": 824

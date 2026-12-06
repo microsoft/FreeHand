@@ -167,6 +167,10 @@ class FreehandAgent(BaseAgent):
             # predictable mode, instead of inheriting whatever the checkout's umask left behind.
             src = tmp / "harness"
             shutil.copytree(RUNTIME, src, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            # Linux bash rejects CRLF in run.sh if the host checkout on Windows converted line endings.
+            run_sh = src / "run.sh"
+            if run_sh.is_file():
+                run_sh.write_bytes(run_sh.read_bytes().replace(b"\r\n", b"\n"))
             src.chmod(0o755)  # copytree preserves a checkout's private root mode; non-root task users must read it.
             shutil.copy2(PROMPT, tmp / "prompt.md")
             for f in src.rglob("*"):

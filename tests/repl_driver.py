@@ -23,9 +23,13 @@ def wait_until(cond, timeout=20.0, what="condition"):
 
 
 class Driver:
+    live: list["Driver"] = []
+
     def __init__(self, session_dir, cwd, width=120):
         self._pipe = create_pipe_input()
         self.inp = self._pipe.__enter__()
+        self._closed = False
+        Driver.live.append(self)
         self.buf = io.StringIO()
         self.app = ui.Interactive(session_dir, cwd, console=Console(file=self.buf, force_terminal=False, width=width),
                                   pt_input=self.inp, pt_output=DummyOutput())
@@ -55,8 +59,32 @@ class Driver:
         wait_until(lambda: not self.app.busy and not (self.app.worker and self.app.worker.is_alive()), timeout, "idle")
         wait_until(lambda: self.app.prompt.app.is_running, timeout, "the prompt to return")
 
+    def close(self):
+        """Best-effort teardown so a failed test never leaves Win32PipeInput's executor thread blocking exit."""
+        if self._closed:
+            return
+        self._closed = True
+        if self in Driver.live:
+            Driver.live.remove(self)
+        try:
+            self.app.agent.cancel()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.send("\x03\x04")
+        except Exception:  # noqa: BLE001
+            pass
+        self.thread.join(3)
+        try:
+            self._pipe.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001
+            pass
+
     def quit(self):
         self.send("\x04")
         self.thread.join(20)
+        self._closed = True
+        if self in Driver.live:
+            Driver.live.remove(self)
         self._pipe.__exit__(None, None, None)
         assert self.rc == 0, f"exit code {self.rc}"
