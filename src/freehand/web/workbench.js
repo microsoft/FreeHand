@@ -513,11 +513,15 @@
       // a row's other actions are in its menu, under the pointer, instead of a row of buttons above the list
       const rowMenu = (anchor, item, f) => {
         select1(item);
+        const ssh = listingRemote;                  // the server says it: local-app actions are not offered there
         if (f.directory) {
           popMenu(anchor, [f.name, ["Open", () => { folder = f.path; guard(load)(); }],
-            ["Open in editor", () => editor(f.path, 1, sid)], "-", ["Copy path", () => copy(f.path, "path copied")]]);
+            ...(!ssh ? [["Open in editor", () => editor(f.path, 1, sid)]] : []),
+            "-", ["Copy path", () => copy(f.path, "path copied")]]);
         } else {
-          const extra = [["Save as…", () => saveAs(f.path, sid)], ["Feedback", () => feedback(f.path)]];
+          // Feedback works everywhere; only Save as… needs the local disk
+          const extra = [["Feedback", () => feedback(f.path)]];
+          if (!ssh) extra.unshift(["Save as…", () => saveAs(f.path, sid)]);
           void fileMenu(anchor, sid, f.path, extra);
         }
       };
@@ -552,6 +556,7 @@
         const data = await request("files", { root, path: folder }, sid);
         if (!active(body)) return;
         folder = data.folder;
+        listingRemote = data.ssh === true;
         filesAt.set(sid, { folder, root, order, mode });
         items = data.items;
         if (mode === "changed") {
@@ -592,6 +597,7 @@
         toast("Project ready. Start a new conversation there; the original conversation history is preserved.");
       };
       const tools = el("button", "icon");
+      let listingRemote = false;                     // the server's flag for the last listing
       tools.type = "button";
       tools.title = tr("View options and actions", "显示选项与操作");
       tools.setAttribute("aria-label", tr("Folder actions", "文件夹操作"));
@@ -602,8 +608,11 @@
         tr("Show", "显示"),
         [tick(root === "work" && mode === "all", tr("All files", "全部文件")), () => {
           root = "work"; mode = "all"; folder = "."; guard(load)(); }],
-        [tick(root === "work" && mode === "changed", tr("Changed files", "改动的文件")), () => {
-          root = "work"; mode = "changed"; folder = "."; guard(load)(); }],
+        // the changed mode is built from file checkpoints, which are off in SSH workspaces: nothing to show there
+        ...(!listingRemote
+          ? [[tick(root === "work" && mode === "changed", tr("Changed files", "改动的文件")), () => {
+              root = "work"; mode = "changed"; folder = "."; guard(load)(); }]]
+          : []),
         [tick(root === "session", tr("Conversation data", "会话数据")), () => {
           root = "session"; mode = "all"; folder = "."; guard(load)(); }],
         "-",
@@ -612,10 +621,10 @@
           mode }); render(); }],
         [tick(order === "modified", tr("Recently modified", "最近修改")), () => { order = "modified";
           filesAt.set(sid, { folder, root, order, mode }); render(); }],
-        "-",
+        ...(!listingRemote ? ["-",
         [tr("Open working folder", "打开工作文件夹"), () => post("open-folder", {}, sid)],
         [tr("Open in editor", "在编辑器中打开"), () => editor(".", 1, sid)],
-        [tr("Move to project…", "迁移到项目…"), guard(promote)],
+        [tr("Move to project…", "迁移到项目…"), guard(promote)]] : []),
       ]));
       const bar = row(bread, tools);
       bar.classList.add("files-bar");
@@ -654,7 +663,8 @@
       summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
-        [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
+        ...(!data.ssh
+          ? [[tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()]] : []),
         "-",
         [tr("Stash (including untracked)", "贮藏（含未跟踪文件）"), () => guard(op)("stash")],
         [tr("Pop stash", "恢复最近的贮藏"), () => guard(op)("stash-pop")],
@@ -681,10 +691,11 @@
             if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
             if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
+            const ssh = data.ssh === true;   // the server's flag: local-app actions are not offered there
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
               button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
               button("Feedback", () => feedback(file.path)),
-              button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
+              ...(!ssh ? [button("Editor", () => editor(data.root + "/" + file.path, 1, sid))] : [])), patch);
           };
           for (const f of data.files) {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
@@ -791,6 +802,8 @@
         },
       };
       for (const [name, draw] of Object.entries(views)) {
+        // worktrees live on the local disk; an SSH workspace has none and the server refuses to make them
+        if (data.ssh && name === "Worktrees") continue;
         const tab = button(name, () => {
           tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name)); draw();
         });

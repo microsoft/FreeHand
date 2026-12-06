@@ -319,20 +319,25 @@ freehand --ssh me@gpu-box:/srv/app -p "run the tests"
 freehand --ssh devbox:~/proj -c              # continue the last session there
 ```
 
-`HOST` is an alias from `~/.ssh/config` or `user@host`: ports, keys and jump hosts come from your SSH
-configuration. With `--ssh`, `PATH` is absolute, `~/…` or relative to the remote home directory, and must
-already exist.
+In the browser and the desktop app, **Add project** does the same: pick the host at the top right, or
+**Add SSH host…** to give a new one, then search the folders there, type a path and move through its
+folders, or create a **New folder**. The search lists folder names under the host's home directory, read
+in one ssh call with `find`: hidden folders and build or dependency folders (`node_modules`, `build`,
+`dist` and the like) are left out, it goes at most 8 levels deep and 20,000 folders, and the list is kept
+for a minute. `HOST` is an alias from `~/.ssh/config` or `user@host`: ports, keys and jump hosts come from
+your SSH configuration. With `--ssh`, `PATH` is absolute, `~/…` or relative to the remote home directory,
+and must already exist.
 
 Freehand itself, the model calls, your credentials, the sessions, hooks and MCP servers stay on this machine. On
-the other one run the model's commands and your `!` commands. Nothing is installed there: it needs `sshd` and a
-POSIX `sh`, ideally bash and git. The web workbench leaves SSH conversations out for now: continue one from the
-terminal, with `freehand --resume <session id>` or `freehand --ssh HOST:PATH -c`.
+the other one run the model's commands, your `!` commands, the built-in terminal, the git and gh behind the Git
+panel, and the reads behind the file tree and previews. Nothing is installed there: it needs `sshd` and a POSIX
+`sh`, ideally bash and git.
 
 - **Connecting.** Freehand runs the system `ssh` with `BatchMode=yes`, so nothing can ask for a password, a
   passphrase or a new host key: the host must accept a key from ssh-agent or one without a passphrase, and must
   already be in `known_hosts` (run `ssh HOST` once in a terminal). When it cannot connect, you see ssh's own
-  message. One connection is shared by the commands (`ControlMaster`, its socket in `~/.freehand/ssh/`) and
-  closes after 10 idle minutes.
+  message. One connection is shared by commands, panels and terminals (`ControlMaster`, its socket in
+  `~/.freehand/ssh/`) and closes after 10 idle minutes.
 - **Commands** run as they do locally: `bash -lc` in the folder (`sh -lc` without bash), with the same timeout,
   live output and result line. They get the remote account's login environment; your local environment variables
   are not sent. Stopping a command, or its timeout, kills its whole process group on the remote, also when
@@ -344,11 +349,12 @@ terminal, with `freehand --resume <session id>` or `freehand --ssh HOST:PATH -c`
   removes that directory when the host can be reached; otherwise delete it yourself.
 - **Trust** works as for a local folder; the answer is kept for `HOST:/repository/root`.
 
-Not available in SSH workspaces yet: `/undo` and restoring files when going back (rewinding the conversation
-still works); MCP servers and your
+Not available in SSH workspaces yet: `/undo`, restoring files when going back, and the file tree's Changed files
+view, which all come from the same file checkpoints (rewinding the conversation still works); MCP servers and your
 own skills, which are on this machine where the model's commands cannot reach them (your own `AGENTS.md` still
 applies); a project's own slash commands in `.freehand/commands/` (your personal commands work); passwords and
-two-factor logins; forwarding a remote port (run `ssh -L` yourself). This machine must run macOS or Linux.
+two-factor logins; new worktrees; opening remote files in an editor or Finder, Save As and Move to project;
+forwarding a remote port (run `ssh -L` yourself). This machine must run macOS or Linux.
 
 When the connection drops mid-command, Freehand gives up on a silent connection within about a minute
 (`ServerAliveInterval=15`, `ServerAliveCountMax=3`) and says so in the command's result — `[ssh connection lost
@@ -366,7 +372,8 @@ Worth knowing:
   it, so a `PATH` set only in `~/.bashrc` is missing, as it would be locally.
 - A background job that keeps writing to a command's output after the command returned gets SIGPIPE: send its
   output to a file (`nohup CMD > LOG 2>&1 &`).
-- The remote `sshd`'s `MaxSessions` (10 by default) caps how many commands share the connection at once.
+- The remote `sshd`'s `MaxSessions` (10 by default) caps how many commands, panel reads and terminals share the
+  connection at once.
 
 ## Trust and permissions
 

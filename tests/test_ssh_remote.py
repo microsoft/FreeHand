@@ -19,11 +19,12 @@ from pathlib import Path
 
 import pytest
 
-from freehand import cli, inputs, server, session, usercommands
+from freehand import cli, control, inputs, session, usercommands
 from freehand import remotehost
 from freehand.runtime import auth, remote
 from freehand.runtime.agent import Agent, Cancelled, common_prefix
 from freehand.snapshots import SnapshotError, Snapshots
+from freehand.terminals import Terminal
 from fakes import FakeResponses, TEST_PRICING, call, say
 from repl_driver import Driver, wait_until
 from ssh_helpers import FakeSsh, probe
@@ -1212,54 +1213,6 @@ def test_trash_deletes_the_remote_mirror(fake_ssh, tmp_path):
                for e in fake_ssh.entries())
 
 
-def test_remote_sessions_stay_out_of_the_web_lists(fake_ssh, tmp_path):
-    p = probe(fake_ssh)
-    rcwd = Path(remotehost.canonical("devbox", p["path"]))
-    d_remote = session.create(rcwd, interactive=True, web=True, remote=p)
-    local = tmp_path / "local-proj"
-    local.mkdir()
-    d_local = session.create(local, interactive=True, web=True)
-    for d in (d_remote, d_local):                        # a session appears in the lists once a message exists
-        (d / "messages.json").write_text(json.dumps([{"text": "hi", "time": time.time()}]), encoding="utf-8")
-    hub = server.Hub(local)
-    listed = {s["id"] for s in hub.listed_sessions()}
-    assert d_remote.name not in listed and d_local.name in listed
-    assert d_remote.name not in {s["id"] for s in hub.search(d_remote.name, limit=10)}
-    # archive both (not hub.flag(): it goes through hub.controller(), which refuses a remote session)
-    for d in (d_remote, d_local):
-        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
-        data["archived"] = True
-        (d / "session.json").write_text(json.dumps(data), encoding="utf-8")
-    overview = hub.overview(local)
-    assert overview["projects"][0]["archived"] == 1       # the local project's archived session counts
-    assert d_remote.name not in json.dumps(overview)
-    # the archived route: the remote project's archive is empty, the local one has the local session
-    remote_project = session.project_path(session.info(d_remote))
-    assert remote_project                               # the value the route compares with
-    client = Client(tmp_path)
-    try:
-        import urllib.parse
-        q_remote = urllib.parse.quote(remote_project, safe="")
-        q_local = urllib.parse.quote(str(local), safe="")
-        status, got = client.request(f"/api/archived?path={q_remote}")
-        assert status == 200 and got["hits"] == []
-        status, got = client.request(f"/api/archived?path={q_local}")
-        assert status == 200 and d_local.name in [h["id"] for h in got["hits"]]
-    finally:
-        client.close()
-
-
-def test_the_web_controller_refuses_a_remote_session(fake_ssh, tmp_path):
-    p = probe(fake_ssh)
-    cwd = Path(remotehost.canonical("devbox", p["path"]))
-    d = session.create(cwd, interactive=True, web=True, remote=p)
-    hub = server.Hub(tmp_path)
-    with pytest.raises(server.ApiError) as exc:
-        hub.controller(d.name)
-    message = str(exc.value)
-    assert "runs over SSH" in message and f"freehand --resume {d.name}" in message
-
-
 def test_trash_of_an_unreachable_remote_session_returns_fast(fake_ssh, tmp_path):
     """the remote cleanup runs in a thread; a host that does not answer must not freeze trash."""
     p = probe(fake_ssh)
@@ -1642,6 +1595,48 @@ def test_forced_undo_and_rewind_stay_off_in_a_remote_session(fake_ssh, tmp_path,
         snaps.preview_restore_to("a" * 40)
     assert snaps.overwritten is None
     assert list(work.iterdir()) == []
+
+
+def test_remote_undo_is_off_and_the_tools_gate_opens(fake_ssh, tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        p = probe(fake_ssh)
+        cwd = Path(remotehost.canonical("devbox", p["path"]))
+        d = session.create(cwd, interactive=True, remote=p)
+        snaps = Snapshots(d, cwd)
+        assert snaps.disabled == "undo is off in SSH workspaces"
+        assert snaps.checkpoint("before") is None
+        gate = snaps.checkpoint_async("before", lambda commit: None)
+        assert gate.wait(5)                              # the gate must open promptly: no git runs
+
+        ctl = control.Controller(d, cwd)
+        assert ctl.snaps.disabled == "undo is off in SSH workspaces"
+        assert ctl.state()["undo_off"] == "undo is off in SSH workspaces"
+        assert ctl.send("hello") == "started"
+        wait_until(lambda: not ctl.busy, 20, "the turn to finish")
+    finally:
+        srv.close()
+
+
+# ---- desktop app's terminals ---- #
+def test_terminal_child_execs_the_shell_with_dash_i(monkeypatch):
+    import sys as _sys
+
+    from freehand import terminal_child
+    calls = []
+    monkeypatch.setattr("fcntl.ioctl", lambda *a, **k: None)
+    monkeypatch.setattr("os.execv", lambda prog, argv: calls.append((prog, argv)) or (_ for _ in ()).throw(SystemExit))
+    for argv in (["/Applications/Freehand.app/Contents/MacOS/Freehand", "__terminal__", "/bin/zsh"],
+                 ["/x/terminal_child.py", "/bin/zsh"]):
+        calls.clear()
+        monkeypatch.setattr(_sys, "argv", argv)
+        try:
+            terminal_child.main()
+        except SystemExit:
+            pass
+        assert calls == [("/bin/zsh", ["/bin/zsh", "-i"])]
+
 # ---- fd leak ---- #
 def test_commands_do_not_leak_file_descriptors(fake_ssh, tmp_path):
     (fake_ssh.home / "work").mkdir()
@@ -1790,6 +1785,86 @@ def test_a_local_command_that_prints_note_keeps_it(fake_ssh, tmp_path):
         assert "{note}" in out["output"]
     finally:
         srv.close()
+
+# ---- read_path exact bytes and timeout ---- #
+def test_preview_and_download_return_exact_bytes_through_login_noise(fake_ssh, tmp_path, monkeypatch):
+    probe(fake_ssh)
+    work = fake_ssh.home / "work"
+    blob = b"line one\n\r\nline two\n" + bytes(range(256)) + b"no final newline"
+    (work / "blob.bin").write_bytes(blob)
+    monkeypatch.setenv("FAKE_SSH_NOISE", "noise-from-login\n")
+    assert remotehost.read_path("devbox", str(work / "blob.bin"), 10_000) == blob
+    (work / "plain.txt").write_bytes(b"ends without newline")
+    assert remotehost.read_path("devbox", str(work / "plain.txt"), 10_000) == b"ends without newline"
+
+
+def test_read_path_timeout_grows_with_the_limit(fake_ssh, monkeypatch):
+    probe(fake_ssh)
+    seen = {}
+    real_call = remotehost.call
+
+    def spy(host, script, **kw):
+        seen["timeout"] = kw.get("timeout")
+        return real_call(host, script, **kw)
+
+    monkeypatch.setattr(remotehost, "call", spy)
+    (fake_ssh.home / "work" / "x.txt").write_text("x")
+    remotehost.read_path("devbox", str(fake_ssh.home / "work" / "x.txt"), 20_000_000)
+    assert seen["timeout"] == 50                      # 30 s plus 1 s per MB of the limit
+
+# ---- physical roots ---- #
+def test_resolve_roots_follows_a_symlinked_root(fake_ssh):
+    home = fake_ssh.home
+    real = home / "realdir"
+    real.mkdir()
+    (real / "f.txt").write_text("x")
+    link = home / "linkdir"
+    link.symlink_to(real)
+    status, path = remotehost.resolve_roots("devbox", str(real), "f.txt", [str(link)])
+    assert status == "ok" and path == str(real / "f.txt")
+
+# ---- which() caching ---- #
+def test_which_does_not_cache_a_transient_failure(fake_ssh, monkeypatch):
+    expected = remotehost.which("devbox", "gh")           # the probe's answer, cached
+    remotehost._probes.clear()
+    remotehost._remote_which.clear()
+    real_call = remotehost.call
+    calls = {"n": 0}
+
+    def flaky(host, script, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise remote.RemoteError("connection dropped")
+        return real_call(host, script, **kw)
+
+    monkeypatch.setattr(remotehost, "call", flaky)
+    assert remotehost.which("devbox", "gh") == ""          # the failure is not cached
+    assert remotehost.which("devbox", "gh") == expected    # the next call asks again and answers
+
+
+def test_which_ignores_login_noise(fake_ssh, monkeypatch):
+    probe(fake_ssh)
+    remotehost._probes.clear()
+    remotehost._remote_which.clear()
+    monkeypatch.setenv("FAKE_SSH_NOISE", "junk-noise-from-login\n")
+    got = remotehost.which("devbox", "gh")
+    assert "junk" not in got and (not got or got.startswith("/"))
+
+# ---- resolve_path without readlink -f ---- #
+def test_resolve_path_without_readlink_f(fake_ssh):
+    p = probe(fake_ssh)
+    work = fake_ssh.home / "work"
+    (work / "plain.txt").write_text("x")
+    (work / "linked.txt").symlink_to(work / "plain.txt")
+    shim = fake_ssh.log.parent / "bin" / "readlink"
+    shim.write_text("#!/bin/sh\nif [ \"$1\" = \"-f\" ]; then echo no -f >&2; exit 1; fi\n"
+                    "exec /usr/bin/readlink \"$@\"\n")
+    shim.chmod(0o755)
+    status, path = remotehost.resolve_path("devbox", p["path"], "plain.txt")
+    assert status == "ok" and path == str(work / "plain.txt")
+    status, path = remotehost.resolve_path("devbox", p["path"], "linked.txt")
+    assert status == "missing"                          # a final symlink is refused without readlink -f
+
 # ---- @ completion ---- #
 def test_file_index_lists_a_remote_repository(fake_ssh):
     p = probe(fake_ssh)
@@ -1800,6 +1875,29 @@ def test_file_index_lists_a_remote_repository(fake_ssh):
     index = inputs.FileIndex(Path(remotehost.canonical("devbox", p["path"])))
     wait_until(lambda: "src/main.py" in index.list(), 10, "the remote listing")
     assert "readme.md" in index.list() and "src/" in index.dirs
+
+
+def test_remote_file_listings_ignore_login_noise(fake_ssh, tmp_path, monkeypatch):
+    p = probe(fake_ssh)
+    (fake_ssh.home / "work" / "real.txt").write_text("x")
+    monkeypatch.setenv("FAKE_SSH_NOISE", "noise-file.txt\n")
+    assert "real.txt" in remotehost.list_files("devbox", p["path"])
+    index = inputs.FileIndex(Path(remotehost.canonical("devbox", p["path"])))
+    wait_until(lambda: index.list(), 10, "the remote listing")
+    assert not any("noise" in f for f in index.list())
+    # the page's endpoint for @ mentions, the other caller (it sends the remote cwd it is in)
+    import urllib.parse
+    session.create(Path(remotehost.canonical("devbox", p["path"])), interactive=True, web=True, remote=p)
+    client = Client(tmp_path)
+    try:
+        client.request("/api/projects", {"ssh": "devbox:~/work"})   # a project of the sidebar, as the page has it
+        cwd = urllib.parse.quote(f"devbox:{fake_ssh.home / 'work'}", safe="")
+        status, got = client.request(f"/api/files?q=real&cwd={cwd}")
+        assert status == 200 and "real.txt" in got["files"] and "noise" not in " ".join(got["files"])
+    finally:
+        client.close()
+
+
 def test_file_index_list_returns_at_once_while_the_host_is_slow(fake_ssh, monkeypatch):
     p = probe(fake_ssh)
     (fake_ssh.home / "work" / "a.txt").write_text("x")
@@ -1952,3 +2050,34 @@ def test_file_index_waits_after_a_failed_scan(fake_ssh, monkeypatch):
     index.list()
     wait_until(lambda: calls["n"] == 2, 10, "the retry after the cooldown")
     assert calls["n"] == 2
+
+# ---- newline names ---- #
+def test_list_dir_skips_a_name_with_a_newline(fake_ssh):
+    p = probe(fake_ssh)
+    (fake_ssh.home / "work" / "foo\nbar").write_text("x")
+    listing = remotehost.list_dir("devbox", p["path"], p["path"], p["os"])
+    names = [r["name"] for r in listing["items"]]
+    assert "bar" not in names and "foo" not in names   # the split line is not an entry
+
+# ---- Terminal remote by cwd ---- #
+def test_terminal_decides_remote_from_the_cwd_alone(fake_ssh):
+    p = probe(fake_ssh)
+    t = Terminal(Path(remotehost.canonical("devbox", p["path"])), "owner")   # no probe dict at all
+    wait_until(lambda: any("-tt" in e["argv"] for e in fake_ssh.entries()), 10, "the ssh line")
+    t.close()
+
+# ---- the listing keeps literal file names ---- #
+@pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py", "中文.py"])
+@pytest.mark.parametrize("tracked", [False, True])
+def test_remote_file_listing_preserves_the_actual_filename(fake_ssh, name, tracked):
+    """Upstream's test_file_index_paths cases, on the remote: Git's quoting must not enter an @ suggestion."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git is not installed")
+    probe(fake_ssh)
+    work = fake_ssh.home / "work"
+    subprocess.run([git, "init", "-q"], cwd=work, check=True)
+    (work / name).write_text("content")
+    if tracked:
+        subprocess.run([git, "add", "--", name], cwd=work, check=True)
+    assert name in remotehost.list_files("devbox", str(work))
