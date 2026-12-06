@@ -23,6 +23,10 @@ All notable changes to Freehand are recorded here. The format follows
 - Google Vertex AI is a service preset: `freehand login vertex` reaches Gemini and `freehand login vertex-claude`
   reaches Claude in the project named (`--project`, or `GOOGLE_CLOUD_PROJECT`), signed with the Google Cloud sign-in
   (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
+- Linux x86_64 RPM desktop packages for installation with dnf on Fedora, built and published alongside AppImage and deb.
+- An optional `service_tier` setting for the `openai-responses` provider: forwarded on every request when set
+  (e.g. `priority` or `flex`, including with a ChatGPT sign-in) and omitted when unset — a service rejects a tier
+  it does not offer. The connection editor exposes the field, so saving it no longer clears a configured tier.
 
 ### Changed
 - Reasoning effort offers only the levels a model takes at its service, as the models.dev catalog lists them:
