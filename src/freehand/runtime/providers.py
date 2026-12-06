@@ -645,6 +645,29 @@ _INTERLEAVED_RE = re.compile(
 _MISTRAL_MODELS = ("mistral", "codestral", "devstral", "ministral", "pixtral")
 
 
+def _split_content(value: Any) -> tuple[str, str]:
+    """(text, thinking) of a Chat Completions `content`. Mistral reasoning models send a list of parts instead of a
+    string: {"type": "text", "text": ...} and {"type": "thinking", "thinking": [{"type": "text", "text": ...}]}.
+    The thinking goes to the reasoning, like `reasoning_content` from other services."""
+    if isinstance(value, str):
+        return value, ""
+    if not isinstance(value, list):
+        return "", ""
+    text, thinking = [], []
+    for part in value:
+        if isinstance(part, str):
+            text.append(part)
+        elif isinstance(part, dict) and part.get("type") == "thinking":
+            inner = part.get("thinking")
+            if isinstance(inner, str):
+                thinking.append(inner)
+            elif isinstance(inner, list):
+                thinking.extend(str(p.get("text") or "") for p in inner if isinstance(p, dict))
+        elif isinstance(part, dict) and isinstance(part.get("text"), str):
+            text.append(part["text"])
+    return "".join(text), "".join(thinking)
+
+
 def _chat_target(api_base: Any, model: Any) -> tuple[str, str, str]:
     host = (urllib.parse.urlparse(str(api_base or "")).hostname or "").lower()
     raw = str(model or "").lower()
@@ -976,11 +999,12 @@ class Chat:
     def from_json(self, data: dict[str, Any]) -> dict[str, Any]:
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
-        out: dict[str, Any] = {"role": "assistant", "content": msg.get("content") or ""}
+        text, thought = _split_content(msg.get("content"))
+        out: dict[str, Any] = {"role": "assistant", "content": text}
         if msg.get("tool_calls"):
             out["tool_calls"] = msg["tool_calls"]
-        if msg.get("reasoning_content") or msg.get("reasoning"):
-            out["reasoning_content"] = msg.get("reasoning_content") or msg.get("reasoning")
+        if msg.get("reasoning_content") or msg.get("reasoning") or thought:
+            out["reasoning_content"] = msg.get("reasoning_content") or msg.get("reasoning") or thought
         if msg.get("reasoning_details"):
             out["reasoning_details"] = msg["reasoning_details"]
         return {"output": out, "usage": self.usage(data.get("usage") or {}), "model": data.get("model"),
@@ -1041,8 +1065,16 @@ class Chat:
                         reasoning += piece
                         agent._on_stream("response.reasoning_summary_text.delta", {"delta": piece})
                 if delta.get("content"):
-                    content += delta["content"]
-                    agent._on_stream("response.output_text.delta", {"delta": delta["content"]})
+                    text, thought = _split_content(delta["content"])
+                    if thought:
+                        if not started_reasoning:
+                            started_reasoning = True
+                            agent._on_stream("response.reasoning_summary_part.added", {})
+                        reasoning += thought
+                        agent._on_stream("response.reasoning_summary_text.delta", {"delta": thought})
+                    if text:
+                        content += text
+                        agent._on_stream("response.output_text.delta", {"delta": text})
                 for tc in delta.get("tool_calls") or []:
                     slot = calls.setdefault(int(tc.get("index", len(calls))),
                                             {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
