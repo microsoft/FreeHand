@@ -3048,12 +3048,13 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
     key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
-    if provider == "anthropic":
-        if not key:
+    if provider in (providers.ANTHROPIC, providers.CHAT):
+        if provider == providers.ANTHROPIC and not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
                                                 f"(or set ${cfg.get('api_key_env')}).")
-        return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5)]
-    can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
+        return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5)
+                if m.get("visibility", "list") == "list"]
+    can_list = key or cfg.get("auth") == "none"
     return [m["slug"] for m in auth.list_models(key, cfg["api_base"])] if can_list else []
 
 
