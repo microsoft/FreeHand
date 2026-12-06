@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
@@ -14,6 +15,7 @@ from typing import Any, Iterable
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
+from freehand.runtime import remote
 from freehand.runtime.agent import image_part, truncate_middle
 from freehand.session import GIT
 
@@ -70,21 +72,51 @@ def _image_file(raw: str, cwd: Path, *, shell_escaped: bool) -> Path | None:
 
 class FileIndex:
     """The project's files for @ completion: `git ls-files` (tracked and untracked, not ignored) in a repository,
-    otherwise a walk that skips hidden and dependency directories. Refreshed at most every 15 seconds."""
+    otherwise a walk that skips hidden and dependency directories. Refreshed at most every 15 seconds. A remote
+    root is listed over ssh in a background thread, so typing never waits on the connection: the last list is
+    served meanwhile."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.files: list[str] = []
         self.dirs: list[str] = []
         self.loaded = 0.0
+        self._remote_busy = False
+        self._remote_lock = threading.Lock()
 
     def list(self) -> list[str]:
+        if remote.is_remote(self.root):
+            self._refresh_remote()
+            return self.files
         if time.time() - self.loaded > 15:
             self.files, self.loaded = self._scan(), time.time()
             # the folders the files are in, as "src/" ("look at @src/" is asked as often as about one file)
             self.dirs = sorted({f.rsplit("/", i)[0] + "/" for f in self.files
                                 for i in range(1, f.count("/") + 1)})
         return self.files
+
+    def _refresh_remote(self) -> None:
+        with self._remote_lock:
+            if self._remote_busy or time.time() - self.loaded < 15:
+                return
+            self._remote_busy = True
+        threading.Thread(target=self._scan_remote, name="freehand-files", daemon=True).start()
+
+    def _scan_remote(self) -> None:
+        try:
+            loc = remote.parse(str(self.root))
+            names = [f for f in remote.list_files(loc.host, loc.path) if not GENERATED.search(f)][:MAX_FILES]
+            with self._remote_lock:
+                self.files = names
+                self.dirs = sorted({f.rsplit("/", i)[0] + "/" for f in self.files
+                                    for i in range(1, f.count("/") + 1)})
+                self.loaded = time.time()
+        except (remote.RemoteError, ValueError):
+            with self._remote_lock:
+                self.loaded = time.time()        # a failure also waits the usual 15 s before the next attempt
+        finally:
+            with self._remote_lock:
+                self._remote_busy = False
 
     def _scan(self) -> list[str]:
         try:
@@ -251,10 +283,14 @@ def image_path(text: str, cwd: Path) -> Path | None:
 
 
 def run_shell(command: str, cwd: Path, max_chars: int = 40000,
-              started: Any = None, output: list[bytes] | None = None) -> tuple[int, str]:
+              started: Any = None, output: list[bytes] | None = None,
+              remote: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
-    stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
+    stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live.
+    With *remote* (a remote session's probe dict) the command runs on that machine, the same way the model's do."""
+    if remote is not None:
+        return _run_remote_shell(command, cwd, remote, max_chars, started, output)
     proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)
     if started:
@@ -274,6 +310,21 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
 
 
+def _run_remote_shell(command: str, cwd: Path, info: dict[str, Any], max_chars: int,
+                      started: Any, output: list[bytes] | None) -> tuple[int, str]:
+    loc = remote.parse(str(cwd))
+    chunks = output if output is not None else []
+    proc = remote.Command(loc.host, loc.path, command, sink=chunks.append, shell=info.get("bash") or "sh")
+    if started:
+        started(proc)
+    try:
+        rc = proc.wait()
+    except BaseException:                         # Esc stops it the way it stops a local command
+        stop_shell(proc)
+        raise
+    return rc, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
+
+
 def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
     """The end of what a running command has written, as text, for its live tail: a line a progress bar redraws
     with carriage returns as it now stands."""
@@ -282,6 +333,9 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
+    if isinstance(proc, remote.Command):          # a remote !command: close stdin (the watchdog kills the group)
+        proc.kill()
+        return
     import signal
     try:
         os.killpg(proc.pid, signal.SIGTERM)

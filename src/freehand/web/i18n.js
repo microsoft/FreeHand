@@ -149,6 +149,29 @@
     "Export as a web page": "导出为网页",
     "Export as Markdown": "导出为 Markdown",
     "Add a project…": "添加项目…",
+    "Add project": "添加项目", "Existing": "已有", "New folder": "新建文件夹",
+    "Search folders or enter a path": "搜索文件夹或输入路径",
+    "Search folders": "搜索文件夹", "Browse": "浏览",
+    "Up one level": "上一级", "Show its folders": "查看里面的文件夹", "Browse…": "浏览…",
+    "Only the first 500 folders are shown. Type more of the name to narrow them.":
+      "只显示前 500 个文件夹。多输入几个字可以缩小范围。",
+    "Open the system's folder window": "打开系统的文件夹窗口",
+    "Open project": "打开项目", "Open this path": "打开这个路径",
+    "Searching…": "正在搜索…", "No matching folders": "没有匹配的文件夹",
+    "No folders yet": "还没有文件夹",
+    "Name": "名称", "Location": "位置", "Use this folder": "使用这个文件夹",
+    "Create project": "创建项目", "Enter a folder name": "请输入文件夹名",
+    "Use a name without slashes": "名称里不能有斜杠",
+    "Use a name without a drive letter": "名称里不能有盘符",
+    "Move": "移动", "Switch": "切换",
+    "Host": "主机", "This computer": "这台电脑",
+    "Add SSH host…": "添加 SSH 主机…", "SSH host": "SSH 主机",
+    "my-server or user@192.168.1.10": "my-server 或 user@192.168.1.10",
+    ["An alias from ~/.ssh/config, or user@host. It must accept your SSH key without a password prompt. "
+      + "Nothing is installed there."]:
+      ("~/.ssh/config 里的别名，或 user@host。它要能用你的 SSH 密钥免密码登录。"
+        + "那台电脑上不会安装任何东西。"),
+    "Connect": "连接", "Connecting…": "正在连接…", "Folder not found": "找不到这个文件夹",
     "What the files changed": "文件改动",
     "Undo those changes": "撤销这些改动",
     "Go back to an earlier message": "回到更早的消息",
@@ -507,6 +530,20 @@
     [/^New conversations will use (.+)$/, "新会话将使用 $1"], [/^Paste ([A-Z][A-Z0-9_]*)…$/, "粘贴 $1…"],
     [/^(.+) saved; new conversations will use it$/, "$1 已保存，新会话将使用它"],
     [/^Remove (.+)\?$/, "移除 $1？"], [/^(.+) removed$/, "已移除 $1"], [/^(.+) added$/, "已添加 $1"],
+    [/^no folder (.+) on (.+)$/, "$2 上没有文件夹 $1"],
+    [/^folder (.+) on (.+) cannot be read$/, "$2 上的文件夹 $1 无法读取"],
+    [/^no answer from (.+) within (.+)s$/, "$1 在 $2 秒内没有响应"],
+    [/^(.+) does not exist\.$/, "$1 不存在。"], [/^(.+) is not a folder\.$/, "$1 不是文件夹。"],
+    [/^(.+) already exists\.$/, "$1 已经存在。"],
+    [/^(.+) cannot be created: (.+)\.$/, "$1 无法创建：$2。"],
+    [/^(.+) cannot be read\.$/, "$1 无法读取。"],
+    [new RegExp("^([\\s\\S]*\\n)Freehand connects with `ssh -o BatchMode=yes`: the host must accept a key "
+      + "from ssh-agent or a key without a passphrase, and its host key must already be known "
+      + "\\(run `ssh HOST` once in a terminal\\)\\.$"),
+      "$1Freehand 用 `ssh -o BatchMode=yes` 连接：这台主机要能接受 ssh-agent 里的密钥"
+      + "或没有口令的密钥，而且它的主机密钥要已经在本机登记过"
+      + "（先在终端里运行一次 `ssh HOST`）。"],
+    [/^… and (.+) more: type to narrow$/, "……还有 $1 个：继续输入来缩小范围"],
     [/^Put every file back as it was since “(.+)”$/, "把所有文件恢复到“$1”之前"],
     [/^No file has changed since “(.+)”\. What the model edits shows up here, to review before you keep it\.$/,
       "自“$1”以来没有文件改动。模型编辑的内容会显示在这里，供你检查后保留。"],
