@@ -12,6 +12,7 @@ import urllib.error
 
 from freehand import session
 from freehand.runtime import auth, providers
+from freehand.runtime.agent import DEFAULT_CONFIG
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
 
 
@@ -90,7 +91,9 @@ def switch_provider(settings: dict, name: str, extra: dict) -> tuple[dict, list[
 
 
 def credential(config: dict) -> dict:
-    prov = providers.get(config.get("provider") or providers.RESPONSES)
+    prov = providers.PROVIDERS.get(config.get("provider") or providers.RESPONSES)
+    if prov is None:
+        return {"source": "", "variable": "", "ready": False, "saved": False}
     if prov.name == providers.COPILOT:
         from freehand.runtime import copilot
         return {"source": "sign-in" if copilot.ready() else "", "variable": "COPILOT_GITHUB_TOKEN",
@@ -133,9 +136,11 @@ def service_preset(name: str, spec: dict) -> dict:
 
 
 def overview() -> dict:
+    from freehand import ui
     data = materialize(session.read_settings())
     presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
     items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
+              "service": ui.service_text(p["config"]),
               "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
              for cid, p in data["connections"].items()]
@@ -335,6 +340,59 @@ def picker_config(cid: str | None, cwd: Path) -> dict:
         cfg.update(session.gateway_route(str(config.get("model") or session.DEFAULT_MODEL), gw))
     cfg["connection_id"] = cid
     return cfg
+
+
+def session_switch(cid: str) -> tuple[dict[str, Any], set[str], str]:
+    """Resolved config updates, obsolete keys to pop, and profile name for moving a session to connection *cid*."""
+    data = materialize(session.read_settings())
+    profile = data["connections"].get(cid)
+    if not isinstance(profile, dict):
+        raise ValueError("Connection not found.")
+    name = str(profile["name"])
+    conn_cfg = deepcopy(profile["config"])
+    raw_provider = conn_cfg.get("provider") or providers.RESPONSES
+    prov = providers.PROVIDERS.get(raw_provider)
+    if prov is None:
+        # Unknown provider: pass through to switch_api() so it fails with the standard "start a new one with /new".
+        return {"provider": raw_provider, "model": str(conn_cfg.get("model") or raw_provider),
+                "connection_id": cid}, set(), name
+    target_model = conn_cfg.get("model") or session.DEFAULT_MODELS.get(prov.name)
+    if not target_model:
+        raise ValueError("Choose a default model before using this connection.")
+    changes: dict[str, Any] = {
+        "provider": prov.name,
+        "model": target_model,
+        "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"],
+        "auth": "auto",
+        "api_key_env": prov.api_key_env,
+        "api_base": prov.api_base or None,
+        "gateway": None,
+        "accounts": None,
+        "request_extra": None,
+        "context_window": None,
+        "max_output_tokens": None,
+        "service_tier": None,
+        "model_options": None,
+    }
+    changes.update(conn_cfg)
+    if not changes.get("model"):
+        changes["model"] = target_model
+    gw = changes.get("gateway")
+    if gw:
+        changes.update(session.gateway_route(str(changes["model"]), gw))
+    changes["connection_id"] = cid
+    changes["model_defaults"] = {
+        k: changes.get(k) for k in ("reasoning_effort", "context_window", "max_output_tokens",
+                                    "request_extra", "service_tier")
+    }
+    changes.update(session.model_changes(changes, str(changes["model"])))
+    if not changes.get("context_window"):
+        changes["context_window"] = session.context_window(str(changes["model"]))
+    changes["reasoning_effort"] = session.fit_effort(
+        changes.get("reasoning_effort"), session.model_efforts(changes)
+    )
+    removed = {k for k in ("accounts", "model_options") if changes.get(k) is None}
+    return changes, removed, name
 
 
 def models(request: dict, cwd: Path) -> dict:

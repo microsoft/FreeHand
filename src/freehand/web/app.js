@@ -2478,6 +2478,18 @@ function setState(state) {
   $("composer").classList.toggle("busy", busy);
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
+  const connBtn = $("head-connection");
+  if (connBtn) {
+    connBtn.hidden = !state;
+    if (state) {
+      const pendingConn = state.pending?.connection;
+      const label = state.connection_name || state.service || "";
+      const pendingLabel = pendingConn ? (view.connectionNames?.get(pendingConn) || pendingConn) : "";
+      connBtn.textContent = pendingLabel ? `${label} → ${pendingLabel}` : label;
+      connBtn.title = [label, state.service, pendingConn ? "Switching connection after this turn"
+        : "Switch connection (/connection)"].filter(Boolean).join(" · ");
+    }
+  }
   drawModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
@@ -4071,6 +4083,8 @@ const runShell = async (text) => {
 const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
   ["/model", "switch the model", () => pickModelAndEffort()],
+  ["/connection", "switch this session's connection",
+   () => pickConnection(view.session && !$("head-connection")?.hidden ? $("head-connection") : $("model"))],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
@@ -4583,6 +4597,16 @@ function pickModelAndEffort() {
     efforts.append(row);
   }
   pop.append(search, list, efforts);
+  if (view.session) {
+    const bar = el("div", "model-connection");
+    const name = view.state?.connection_name || view.state?.service || "Current";
+    bar.append(el("span", "conn-name", `Connection: ${name}`));
+    const btn = el("button", "", "Switch…");
+    btn.type = "button";
+    btn.addEventListener("click", () => { closeMenus(); pickConnection(anchor); });
+    bar.append(btn);
+    pop.append(bar);
+  }
   const place = () => {
     const box = anchor.getBoundingClientRect();
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;
@@ -4674,6 +4698,104 @@ function pickEffort(anchor) {
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
     effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""), () => setEffort(effort)])]);
+}
+
+const chooseSessionConnection = guard(async (connection) => {
+  closeMenus();
+  input.focus();
+  if (!view.session) return;
+  const current = view.state?.pending?.connection || view.state?.connection;
+  if (connection.id === current && !view.state?.pending?.connection) {
+    toast(`connection: ${connection.name}`);
+    return;
+  }
+  view.connectionNames = view.connectionNames || new Map();
+  view.connectionNames.set(connection.id, connection.name);
+  const data = await api(at("config"), { key: "connection", value: connection.id });
+  setState(data.state);
+  toast(view.state.busy ? `connection: ${connection.name}, from your next message`
+    : `connection: ${connection.name} · ${data.state.model}`);
+});
+
+function pickConnection(anchor = $("head-connection")) {
+  if (!view.session) {
+    toast("Start a conversation or pick a connection in the model picker");
+    return;
+  }
+  if (!anchor || anchor.hidden) anchor = $("model");
+  if (toggleMenuClosed(anchor)) return;
+  closeMenus();
+  view.menuFrom = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const pop = el("div", "pop connections");
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Connection");
+  pop.tabIndex = -1;
+  pop.append(el("div", "sub", "Switch this session's connection"), el("p", "empty", "Loading connections…"));
+  const place = () => {
+    const box = anchor.getBoundingClientRect();
+    const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+    const alignedRight = box.right > innerWidth / 2;
+    const rawLeft = alignedRight ? box.right - pop.offsetWidth : box.left;
+    const left = Math.min(Math.max(rawLeft, 8), innerWidth - pop.offsetWidth - 8);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+    growFrom(pop, box, left, below);
+  };
+  pop.addEventListener("keydown", (event) => {
+    if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Tab") { leaveMenu(); return; }
+    const items = [...pop.querySelectorAll('button:not(:disabled)')];
+    const at = items.indexOf(document.activeElement);
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) && items.length) {
+      event.preventDefault();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+        : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)
+           + (at < 0 && event.key === "ArrowUp" ? 1 : 0)) % items.length;
+      items[next]?.focus();
+    }
+  });
+  document.body.append(pop);
+  place();
+  watchMenu(pop, anchor);
+  const currentSession = view.session;
+  api("/api/workbench/connections").then((overview) => {
+    if (!pop.isConnected || view.session !== currentSession) return;
+    const current = view.state?.pending?.connection || view.state?.connection;
+    const items = overview.items || [];
+    view.connectionNames = view.connectionNames || new Map();
+    items.forEach((item) => view.connectionNames.set(item.id, item.name));
+    pop.replaceChildren(el("div", "sub", "Switch this session's connection"));
+    if (!items.length) {
+      pop.append(el("p", "empty", "No saved connections."));
+      place();
+      return;
+    }
+    for (const item of items) {
+      const isCurrent = item.id === current;
+      const button = el("button", isCurrent ? "current" : "");
+      button.type = "button";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", String(isCurrent));
+      button.dataset.connection = item.id;
+      button.append(el("span", "name", item.name));
+      if (isCurrent) button.append(icon("check"));
+      const model = item.config?.model || item.default_model || "";
+      const detail = [item.service, model].filter(Boolean).join(" · ");
+      if (detail) button.append(el("span", "source", detail));
+      button.title = [item.name, detail].filter(Boolean).join(" · ");
+      button.addEventListener("click", () => chooseSessionConnection(item));
+      pop.append(button);
+    }
+    place();
+    const active = pop.querySelector("button.current") || pop.querySelector("button");
+    if (active) active.focus({ preventScroll: true });
+    else pop.focus({ preventScroll: true });
+  }).catch((err) => {
+    if (!pop.isConnected) return;
+    pop.replaceChildren(el("div", "sub", "Switch this session's connection"), el("p", "empty", err.message));
+    place();
+  });
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
@@ -5889,6 +6011,7 @@ for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
 $("model").addEventListener("click", () => pickModelAndEffort());
+$("head-connection")?.addEventListener("click", () => pickConnection($("head-connection")));
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }

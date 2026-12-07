@@ -306,6 +306,7 @@ class Controller:
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
                 "connection": cfg.get("connection_id") or "current",
+                "connection_name": ui.connection_name(cfg),
                 "account": self.account(), "service": ui.service_text(cfg, str(m.get("auth") or "")),
                 "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
@@ -650,9 +651,10 @@ class Controller:
                 self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
 
     def apply_pending(self) -> str | None:
-        """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        """The connection, model, or effort chosen while the turn ran, set now that it is over."""
         pending, self.pending = self.pending, {}
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        order = {"connection": 0, "model": 1, "reasoning_effort": 2}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 3)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
@@ -1086,11 +1088,26 @@ class Controller:
                 "path": str(self.dir / "transcript.json")}
 
     def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
-        if key == "reasoning_effort":
-            model = self.pending.get("model") or self.agent.cfg.get("model")
-            offered = session.model_efforts(self.agent.cfg, model)
+        """The connection, model, reasoning effort, or global option of this session. Chosen while the model works,
+        connection/model/effort changes are set when the turn is over: a turn does not change halfway."""
+        from freehand import connections
+        pending_conn: dict[str, Any] | None = None
+        if key == "connection":
+            if not isinstance(value, str) or not value:
+                raise ControlError(f"{key} cannot be set here.")
+            try:
+                connections.session_switch(value)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
+        elif key == "reasoning_effort":
+            if self.busy and "connection" in self.pending:
+                try:
+                    pending_conn = connections.session_switch(self.pending["connection"])[0]
+                except ValueError as exc:
+                    raise ControlError(str(exc)) from None
+            base_cfg = pending_conn or self.agent.cfg
+            model = self.pending.get("model") or base_cfg.get("model")
+            offered = session.model_efforts(base_cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
@@ -1103,15 +1120,26 @@ class Controller:
                 value = validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
-        elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
+        elif key not in ("connection", "model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
             if self.busy:
+                if key == "connection":
+                    self.pending.pop("model", None)
+                    self.pending.pop("reasoning_effort", None)
                 self.pending[key] = value
                 return
         self.suggestions.cancel()
         changes: dict[str, Any] = {key: value}
-        if key == "model":
+        removed: set[str] = set()
+        if key == "connection":
+            try:
+                changes, removed, _ = connections.session_switch(value)
+                extra = {k: v for k, v in changes.items() if k not in ("model", "provider")}
+                self.agent.switch_api(changes["model"], changes["provider"], drop_reasoning=True, **extra)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
+        elif key == "model":
             gw = self.agent.cfg.get("gateway")
             route = session.gateway_route(value, gw) if gw else None
             if route and route["provider"] != self.agent.provider.name:
@@ -1123,12 +1151,16 @@ class Controller:
             changes.update(session.model_changes(self.agent.cfg, value))
         cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
         cfg.update(changes)
+        for k in removed:
+            cfg.pop(k, None)
         session._atomic_write_json(self.dir / "config.json", cfg)
         self.agent.cfg.update(changes)
+        for k in removed:
+            self.agent.cfg.pop(k, None)
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
-        if key in ("model", "reasoning_effort"):
+        if key == "model":
             session.save_session_setting(self.agent.cfg, key, value)
-        else:
+        elif key not in ("connection", "reasoning_effort"):
             session.save_setting(key, value)

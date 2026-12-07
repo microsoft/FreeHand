@@ -67,6 +67,7 @@ COMMAND_GROUPS = [
     }),
     ("Model", {
         "/model": "switch the model",
+        "/connection": "switch this session's saved connection",
         "/effort": "reasoning effort, among those the model takes",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
@@ -251,6 +252,17 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
     if kind == "chatgpt" or (not kind and plan_signs(cfg)):
         return "ChatGPT plan"
     return "OpenAI API"
+
+
+def connection_name(cfg: dict[str, Any]) -> str:
+    """The saved connection's name for *cfg*, falling back to its service label."""
+    cid = cfg.get("connection_id")
+    profiles = session.load_settings().get("connections")
+    if isinstance(cid, str) and isinstance(profiles, dict) and isinstance(profiles.get(cid), dict):
+        name = profiles[cid].get("name")
+        if isinstance(name, str) and name:
+            return name
+    return service_text(cfg)
 
 
 def plan_text(agent: Agent) -> str:
@@ -1537,11 +1549,13 @@ class Interactive:
         sign-in, and the folder. Where the row is too short the sign-in goes first, then the provider: the model is
         what a glance is for. A long folder keeps its end, which is what tells it apart."""
         cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
+        conn = connection_name(cfg)
         provider = str(cfg.get("provider") or "openai-responses")
         drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the f needs braille, and some room
         room = c.width - (brand.WIDTH + 5 if drawn else 2) - 1
         parts = [str(cfg.get("model")), str(cfg.get("reasoning_effort"))]
-        extra = ([provider] if provider != "openai-responses" else []) + [plan]
+        extra = ([conn] if conn and conn not in plan else []) + (
+            [provider] if provider != "openai-responses" else []) + [plan]
         while extra and tui.get_cwidth(" · ".join(parts + extra)) > room:
             extra.pop()
         about = Text(" · ".join(parts + extra), style="dim")
@@ -2008,10 +2022,17 @@ class Interactive:
 
     # ---- commands --------------------------------------------------------------------------------------------------- #
     def set_session_config(self, key: str, value: Any) -> None:
-        self.agent.cfg[key] = value
+        self.apply_session_config({key: value})
+
+    def apply_session_config(self, changes: dict[str, Any], removed: set[str] | None = None) -> None:
+        self.agent.cfg.update(changes)
+        for key in removed or ():
+            self.agent.cfg.pop(key, None)
         path = self.dir / "config.json"
         cfg = json.loads(path.read_text(encoding="utf-8"))
-        cfg[key] = value
+        cfg.update(changes)
+        for key in removed or ():
+            cfg.pop(key, None)
         session._atomic_write_json(path, cfg)
 
     def set_config(self, key: str, value: Any) -> None:
@@ -2311,6 +2332,9 @@ class Interactive:
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+        conn = connection_name(cfg)
+        svc = service_text(cfg, str(m.get("auth") or ""))
+        grid.add_row("Connection", f"{conn} · {svc}" if conn != svc else conn)
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
@@ -2391,6 +2415,8 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
+        elif cmd == "/connection":
+            self.switch_connection(arg)
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -2530,6 +2556,54 @@ class Interactive:
     def permissions(self) -> dict[str, Any]:
         """The boundary this session runs in, for a session that takes its place (/new, a new sign-in)."""
         return {k: self.agent.cfg.get(k) for k in PERMISSION_KEYS if k in self.agent.cfg}
+
+    def switch_connection(self, arg: str = "") -> None:
+        """Move this session to another saved connection (between turns), converting transcript.json if needed."""
+        items = connections.overview()["items"]
+        current_cid = str(self.agent.cfg.get("connection_id") or "current")
+        if not arg:
+            rows = []
+            for item in items:
+                model_label = str(item["config"].get("model") or item.get("default_model") or "no default model")
+                mark = " · current" if item["id"] == current_cid else ""
+                rows.append((item["name"], f"{item['service']} · {model_label}{mark}"))
+            initial = next((i for i, item in enumerate(items) if item["id"] == current_cid), 0)
+            pick = self.select("Connection", rows, initial=initial,
+                               subtitle="Moves this session to another saved connection")
+            if pick is None:
+                return
+            cid = items[pick]["id"]
+        else:
+            by_id = [item for item in items if item["id"] == arg]
+            matches = by_id or [item for item in items if item["name"].lower() == arg.lower()]
+            if len(matches) > 1:
+                self.say(f"{arg!r} matches more than one connection.", "err")
+                return
+            if not matches:
+                self.say(f"No saved connection matches {arg!r}.", "err")
+                return
+            cid = matches[0]["id"]
+        if cid == current_cid:
+            self.say(f"Connection: {connection_name(self.agent.cfg)} · {self.agent.cfg['model']}")
+            return
+        try:
+            changes, removed, conn_name = connections.session_switch(cid)
+            had_items, old_provider = bool(self.agent.items), self.agent.provider.name
+            extra = {k: v for k, v in changes.items() if k not in ("model", "provider")}
+            self.agent.switch_api(changes["model"], changes["provider"], drop_reasoning=True, **extra)
+        except ValueError as exc:
+            self.say(str(exc), "err")
+            return
+        self.apply_session_config(changes, removed)
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        if had_items:
+            if old_provider != changes["provider"]:
+                fmt = providers.FORMAT_NAMES.get(changes["provider"], changes["provider"])
+                self.say(f"Switched to {conn_name} ({fmt}); the transcript was converted and "
+                         "earlier reasoning left out.", "dim")
+            else:
+                self.say(f"Switched to {conn_name}; earlier reasoning was left out.", "dim")
+        self.say(f"Connection: {conn_name} · {self.agent.cfg['model']}")
 
     # ---- signing in and out ---------------------------------------------------------------------------------------- #
     def login(self) -> bool:

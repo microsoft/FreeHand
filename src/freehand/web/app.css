@@ -270,9 +270,16 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 #head { display: flex; align-items: center; gap: 12px; padding: 10px 24px; min-height: 62px; flex: none;
         container-type: inline-size; }
 .head-context { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.head-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #crumb { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden;
          text-overflow: ellipsis; }
 #crumb:empty { display: none; }
+#head-connection { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px;
+                   padding: 1px 5px; margin: -1px -5px; border-radius: 4px; white-space: nowrap;
+                   overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 240px; }
+#head-connection[hidden] { display: none; }
+#head-connection:hover { color: var(--ink); background: var(--hover); }
+#crumb:not(:empty) + #head-connection::before { content: "·"; color: var(--faint); margin-right: 2px; }
 #head h1 { font-size: 14px; font-weight: 500; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
            cursor: text; border-radius: 6px; padding: 2px 6px; margin-left: -6px; min-width: 0; flex: 0 1 auto; }
 #head h1:hover { background: var(--hover); }
@@ -684,6 +691,22 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
                           color: var(--muted); }
 .pop.models .seg button:hover { background: none; color: var(--ink); }
 .pop.models .seg button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.pop.models .model-connection { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                                border-top: 1px solid var(--hair); padding: 6px 8px 2px; font-size: 12px;
+                                color: var(--muted); }
+.pop.models .model-connection .conn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                                           white-space: nowrap; }
+.pop.models .model-connection button { flex: none; padding: 2px 8px; font-size: 12px; color: var(--ink);
+                                       border-radius: 6px; }
+.pop.connections { width: min(340px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column;
+                   gap: 2px; max-height: min(360px, calc(100vh - 24px)); overflow-y: auto; }
+.pop.connections button { justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 7px; }
+.pop.connections button .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop.connections button.current { font-weight: 600; }
+.pop.connections button .source { flex: none; font-size: 11.5px; color: var(--faint); margin-left: auto;
+                                  max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop.connections button > .i { width: 15px; height: 15px; flex: none; color: var(--violet); margin-left: -2px; }
+.pop.connections .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
 
 /* ---- the drawer: diffs, the model's context ---- */
 #drawer { border-left: 1px solid var(--hair); background: var(--bg); display: flex; flex-direction: column;

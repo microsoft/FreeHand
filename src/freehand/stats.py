@@ -75,6 +75,17 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
             model = json.loads((s["path"] / "config.json").read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError):
             model = None
+        events = [ev for ev in _lines(s["path"] / "log" / "journal.jsonl")
+                  if ev.get("kind") in ("model_call", "api_switch")]
+        if any(ev.get("kind") == "api_switch" for ev in events):
+            for ev in events:
+                if ev.get("kind") == "model_call":
+                    call_model = ev.get("request_model") or ev.get("model") or model
+                    by.setdefault(f"Freehand|{call_model}", Totals()).add(
+                        s["id"], call_model, 1, int(ev.get("input_tokens") or 0),
+                        int(ev.get("cached_tokens") or 0), int(ev.get("cache_write_tokens") or 0),
+                        int(ev.get("output_tokens") or 0), ev.get("cost_usd"))
+            continue
         cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
