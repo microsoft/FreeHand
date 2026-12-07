@@ -272,7 +272,7 @@
     const key = (t) => { const d = new Date(t * 1000);
       return byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
     const buckets = [], now = new Date();
-    const name = (d) => d.toLocaleDateString(undefined, byMonth ? { month: "short" }
+    const name = (d) => d.toLocaleDateString(document.documentElement.lang || undefined, byMonth ? { month: "short" }
       : { month: "short", day: "numeric" });
     if (byMonth) {                                  // the whole year, the months still to come drawn empty
       for (let m = 0; m < 12; m++) { const d = new Date(now.getFullYear(), m, 1);
@@ -2686,8 +2686,8 @@
         }
       }, "danger"));
       body.replaceChildren(el("h3", "", tr("Local service", "本机服务")),
-        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString()}`,
-          `启动于 ${new Date(data.started * 1000).toLocaleString()}`), value(data.busy ? tr("Working", "运行中")
+        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString(document.documentElement.lang || undefined)}`,
+          `启动于 ${new Date(data.started * 1000).toLocaleString(document.documentElement.lang || undefined)}`), value(data.busy ? tr("Working", "运行中")
           : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
@@ -2735,6 +2735,7 @@
     }
     input.placeholder = tr("Ask anything, or describe a task", "问个问题，或描述你想完成的任务");
     input.setAttribute("aria-label", tr("Message to the model", "发给模型的消息"));
+    document.querySelector(".term-input")?.setAttribute("aria-label", tr("Terminal input", "终端输入"));
     if (!view.state?.title && !$("title").isContentEditable) $("title").textContent = tr("New conversation", "新建会话");
   }
   const inbox = $("inbox");
