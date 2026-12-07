@@ -24,7 +24,7 @@ import pytest
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
 from freehand import server, session
-from freehand.runtime import providers, wsclient
+from freehand.runtime import auth, providers, wsclient
 
 
 def _find_chrome() -> str | None:
@@ -358,6 +358,29 @@ def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path
         assert settings["provider"] == providers.RESPONSES and settings["api_key_env"] == "AZURE_OPENAI_API_KEY"
         assert settings["api_base"] == "https://contoso-ai.openai.azure.com/openai/v1"
         assert settings["model"] == "prod-gpt"
+        # Adding a second Azure resource (.services.ai.azure.com/openai/v1) keeps its own isolated key variable.
+        chrome_page.eval("[...document.querySelectorAll('#dialog button')]"
+                         ".find(b => b.textContent === 'Add connection').click()")
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        chrome_page.wait_for(f"Boolean(document.querySelector('{resource}'))")
+        assert not chrome_page.eval("document.querySelector('#dialog')"
+                                    ".textContent.includes('Already on this computer')")
+        chrome_page.eval(f"""(() => {{
+            document.querySelector('{resource}').value = 'https://foundry-ai.services.ai.azure.com/openai/v1';
+            document.querySelector('{deployment}').value = 'foundry-gpt';
+            document.querySelector('#dialog input[type=password]').value = 'azure-second-key';
+            {add};
+        }})()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Azure OpenAI 2') && c.textContent.includes('Ready'))")
+        second = next(p for p in session.load_settings()["connections"].values() if p["name"] == "Azure OpenAI 2")
+        assert second["config"]["api_base"] == "https://foundry-ai.services.ai.azure.com/openai/v1"
+        assert second["config"]["model"] == "foundry-gpt"
+        assert second["config"]["api_key_env"].startswith("FREEHAND_CONNECTION_")
+        keys = auth.Store().api_keys()
+        assert keys["AZURE_OPENAI_API_KEY"] == "azure-test-key"
+        assert keys[second["config"]["api_key_env"]] == "azure-second-key"
     finally:
         httpd.shutdown()
         httpd.server_close()

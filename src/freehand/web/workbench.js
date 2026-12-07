@@ -52,6 +52,20 @@
     node.spellcheck = false;
     return node;
   };
+  const templateRegex = (address, places) => {
+    let pattern = `^${String(address || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+    for (const [place, spec] of Object.entries(places || {})) {
+      pattern = pattern.replace(`\\{${place}\\}`, `(?:${spec.pattern})`);
+    }
+    return new RegExp(pattern);
+  };
+  const matchesPreset = (x, p) => {
+    if (x.id === "custom" || !p.config || x.config.provider !== p.config.provider
+      || (x.config.auth === "chatgpt") !== (p.config.auth === "chatgpt")) return false;
+    const base = (p.config.api_base || "").replace(/\/+$/, "");
+    if ((x.config.api_base || "").replace(/\/+$/, "") === base) return true;
+    return Boolean(x.places) && (x.addresses || [x.address]).some((addr) => templateRegex(addr, x.places).test(base));
+  };
   const iconButton = (glyph, title, run, cls = "") => {
     const node = el("button", `icon ${cls}`.trim());
     node.type = "button";
@@ -1306,9 +1320,7 @@
       // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
       // the endpoint left beside it
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
-        || data.presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config.api_base || "")
-          && x.config.provider === p.config.provider
-          && (x.config.auth === "chatgpt") === (p.config.auth === "chatgpt"));
+        || data.presets.find((x) => matchesPreset(x, p));
       const mark = (p) => {
         const initial = ((p.name || "?").trim() || "?").slice(0, 1).toUpperCase(), service = serviceOf(p);
         if (p.config.gateway) return brandTile([], initial);
@@ -1758,7 +1770,10 @@
         // calls a model by: asked here and filled in when the connection is added
         const placeNames = { region: [tr("Region", "区域"), tr("Where your account's models are enabled, like us-east-1.",
           "账户中模型已启用的区域，例如 us-east-1。")], resource: [tr("Resource", "资源名"),
-          tr("Your resource's name, as it appears in its endpoint address.", "资源名称，即端点地址中的那一段。")],
+          preset.addresses
+            ? tr("Your resource's name, or its /openai/v1 address (openai.azure.com or services.ai.azure.com).",
+              "资源名称，或以 /openai/v1 结尾的端点地址（openai.azure.com 或 services.ai.azure.com）。")
+            : tr("Your resource's name, as it appears in its endpoint address.", "资源名称，即端点地址中的那一段。")],
           project: [tr("Project", "项目"), tr("Your Google Cloud project's ID, as `gcloud config get project` shows it.",
             "Google Cloud 项目 ID，即 `gcloud config get project` 显示的值。")] };
         const places = Object.entries(preset.places || {}).map(([place, spec]) => {
@@ -1801,11 +1816,19 @@
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
           if (places.length) {
             let address = preset.address;
-            for (const { place, spec, title, box } of places) {
-              const value = box.value.trim();
-              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr(`Enter ${spec.what}.`,
-                `请填写有效的${title}。`));
-              address = address.replace(`{${place}}`, value);
+            const templates = preset.addresses || [preset.address];
+            const trimmed = places.length === 1 ? places[0].box.value.trim().replace(/\/+$/, "") : "";
+            const direct = places.length === 1
+              && templates.some((tmpl) => templateRegex(tmpl, preset.places).test(trimmed));
+            if (direct) {
+              address = trimmed;
+            } else {
+              for (const { place, spec, title, box } of places) {
+                const value = box.value.trim();
+                if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr(`Enter ${spec.what}.`,
+                  `请填写有效的${title}。`));
+                address = address.replace(`{${place}}`, value);
+              }
             }
             config.api_base = address;
           }
@@ -1818,7 +1841,8 @@
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
-            && !p.credential?.ready);
+            && !p.credential?.ready
+            && (!p.config.api_base || !config.api_base || p.config.api_base === config.api_base));
           // a local server or a custom endpoint has no model anyone could name in advance: it is saved first, and
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
@@ -1946,7 +1970,8 @@
       };
       // a connection's mark: its service's brand, or for a gateway or a custom endpoint the brand of its model
       const brands = (p) => {
-        const preset = data.presets.find((x) => x.id === p.preset || x.name === p.name);
+        const preset = data.presets.find((x) => x.id === p.preset || x.name === p.name)
+          || (!p.config?.gateway && data.presets.find((x) => matchesPreset(x, p)));
         return [preset && serviceBrand(preset.id), p.config?.model || p.default_model];
       };
       const redraw = async (profile) => {
