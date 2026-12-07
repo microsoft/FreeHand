@@ -7,6 +7,9 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- A failed automatic replacement or restart of the desktop app's background service no longer leaves the interface
+  waiting indefinitely to reconnect. If the service still answers, any pending-update notice returns. Otherwise, if the
+  app's own retry also fails, it shows the same recovery dialog as a failed start at launch, with Retry (#45).
 - Undo and rewind no longer overwrite changes you made after the agent's turn. They take back only the lines the
   agent changed and keep yours, also when you edited a file between two of the turns being rewound (#197). Where you
   changed the same lines, nothing is restored until you choose **Revert anyway**, and **Put them back** (the next
