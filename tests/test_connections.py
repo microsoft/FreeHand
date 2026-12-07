@@ -279,3 +279,31 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
     cfg = session.new_config(client.hub.cwd, interactive=True)
     assert cfg["provider"] == "anthropic" and cfg["context_window"] == 48000
     assert cfg["max_output_tokens"] == 500
+
+
+def test_switching_model_or_effort_in_a_session_keeps_the_new_session_default(client):
+    cid = add(client, "Default", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                                  "auth": "none", "model": "astra", "reasoning_effort": "medium"}, default=True)
+    sid = wb.create(client)
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "sol"})[0] == 200
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "low"})[0] == 200
+    c = client.hub.controller(sid)
+    assert c.agent.cfg["model"] == "sol" and c.agent.cfg["reasoning_effort"] == "low"
+    stored = json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))
+    assert stored["model"] == "sol" and stored["reasoning_effort"] == "low"
+    settings = session.read_settings()
+    assert settings["model"] == "astra" and settings["reasoning_effort"] == "medium"
+    assert settings["connections"][cid]["config"]["model"] == "astra"
+    assert settings["connections"][cid]["config"]["reasoning_effort"] == "medium"
+    new_cfg = session.new_config(client.hub.cwd, interactive=True)
+    assert new_cfg["model"] == "astra" and new_cfg["reasoning_effort"] == "medium"
+
+
+def test_new_session_connection_activation_still_sets_the_default_model(client):
+    add(client, "A", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                      "auth": "none", "model": "astra"}, default=True)
+    b = add(client, "B", {"provider": "openai-chat", "api_base": "http://localhost:9002/v1", "auth": "none"})
+    assert post(client, operation="activate", id=b, model="sol")[0] == 200
+    settings = session.read_settings()
+    assert settings["active_connection"] == b and settings["model"] == "sol"
+    assert session.new_config(client.hub.cwd, interactive=True)["model"] == "sol"
