@@ -44,6 +44,15 @@ class Totals:
             self.cost += cost
 
 
+def session_cost(meta: dict[str, Any], model: str | None) -> tuple[float, bool]:
+    """The cost a session recorded, or an estimate from its tokens when its model gained a price since."""
+    if meta.get("cost_known", True):
+        return float(meta.get("cost_usd") or 0), True
+    estimated = estimate(model, int(meta.get("input_tokens") or 0), int(meta.get("cached_tokens") or 0),
+                         int(meta.get("cache_write_tokens") or 0), int(meta.get("output_tokens") or 0))
+    return (round(estimated, 6), True) if estimated is not None else (0.0, False)
+
+
 def estimate(model: str | None, inp: int, cached: int, written: int, out: int) -> float | None:
     name = str(model or "")
     pr = PRICING.get(name) or PRICING.get(base_model(name)) or cached_pricing(name)
@@ -75,10 +84,11 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
             model = json.loads((s["path"] / "config.json").read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError):
             model = None
-        cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
+        cost, known = session_cost(m, model)
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
-            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost)
+            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0),
+            cost if known else None)
 
 
 def codex(since: float, by: dict[str, Totals], root: Path | None = None) -> None:
