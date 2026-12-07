@@ -56,7 +56,7 @@ def test_recent_and_favorites_follow_the_conversations_connection(client, chrome
     assert CLAUDE in picker(page)
     page.eval("document.querySelector('.model-list .star').click()")
     choose(page, CLAUDE)
-    page.wait_for(f"recall('freehand.recentModels', []).includes({json.dumps(CLAUDE)})")
+    page.wait_for(f"modelList('recent').includes({json.dumps(CLAUDE)})")
     activate(client, page, b)
     if existing:
         sid_b = wb.create(client)
@@ -75,7 +75,69 @@ def test_recent_and_favorites_follow_the_conversations_connection(client, chrome
     page.eval(f"openSession({json.dumps(sid_a)})")
     assert picker(page) == [CLAUDE, "shared"]
     assert page.eval("document.querySelector('.model-heading').textContent") == "Favorites"
-    assert page.eval("recall('freehand.favoriteModels', [])") == [CLAUDE]
+    assert page.eval("modelList('favorites')") == [CLAUDE]
+
+
+STAR = ("[...document.querySelectorAll('.model-list button')].find(b => b.title === {name})"
+        ".querySelector('.star').click()")
+HEADINGS = "[...document.querySelectorAll('.model-list .model-heading')].map(h => h.textContent)"
+
+
+def test_recent_and_favorites_are_kept_per_connection(client, chrome_page, monkeypatch):
+    # #46: A and B both list "shared"; picking and starring it on A must not make it recent or starred on B
+    page = chrome_page
+    a, b = services(client, monkeypatch)
+    sid_a = wb.create(client)
+    start(page, client, sid_a)
+    assert page.eval("view.state.connection") == a
+    picker(page)
+    page.eval(STAR.format(name=json.dumps("shared")))
+    choose(page, "shared")
+    assert page.eval("modelList('recent')") == ["shared"] and page.eval("modelList('favorites')") == ["shared"]
+    activate(client, page, b)
+    sid_b = wb.create(client)
+    page.eval(f"openSession({json.dumps(sid_b)})")
+    assert page.eval("view.state.connection") == b
+    assert picker(page) == [*DEEPSEEK, "shared"]
+    assert page.eval(HEADINGS) == ["All models"]
+    assert page.eval("document.querySelectorAll('.model-list .star.on').length") == 0
+    page.eval(STAR.format(name=json.dumps(DEEPSEEK[1])))
+    choose(page, DEEPSEEK[1])
+    # each connection keeps its own: A's star and pick are still there, B's are B's
+    page.eval(f"openSession({json.dumps(sid_a)})")
+    assert picker(page) == ["shared", CLAUDE]
+    assert page.eval(HEADINGS) == ["Favorites", "All models"]
+    assert page.eval(f"modelList('favorites', {json.dumps(b)})") == [DEEPSEEK[1]]
+    # the new-session page uses the default connection's (B's) lists
+    page.eval("newConversation()")
+    page.wait_for("!view.session && Boolean(view.overview)")
+    assert page.eval("view.overview.connection") == b
+    assert picker(page) == [DEEPSEEK[1], DEEPSEEK[0], "shared"]
+    # with A's group below, B's list is named for B instead of Favorites/All models headings
+    page.wait_for(f"{HEADINGS}.join() === 'B · Default'")
+
+
+def test_lists_kept_before_show_on_each_connection_until_it_has_its_own(client, chrome_page, monkeypatch):
+    # one list for every connection, as kept before: nothing starred disappears, and unstarring on one
+    # connection leaves the others as they were
+    page = chrome_page
+    a, b = services(client, monkeypatch)
+    sid_a = wb.create(client)
+    start(page, client, sid_a)
+    page.eval("keep('freehand.favoriteModels', ['shared']); keep('freehand.recentModels', ['shared'])")
+    assert picker(page) == ["shared", CLAUDE]
+    assert page.eval(HEADINGS) == ["Favorites", "All models"]
+    activate(client, page, b)
+    sid_b = wb.create(client)
+    page.eval(f"openSession({json.dumps(sid_b)})")
+    assert picker(page) == ["shared", *DEEPSEEK]
+    page.eval(STAR.format(name=json.dumps("shared")))           # unstarred on B only
+    assert page.eval("modelList('favorites')") == []
+    assert page.eval(HEADINGS) == ["Recent", "All models"]
+    page.eval(f"openSession({json.dumps(sid_a)})")
+    assert picker(page) == ["shared", CLAUDE]
+    assert page.eval(HEADINGS) == ["Favorites", "All models"]
+    assert page.eval("recall('freehand.favoriteModels', [])") == ["shared"]     # the old list is left as it was
 
 
 def test_pending_new_model_does_not_follow_a_default_connection_change(client, chrome_page, monkeypatch):

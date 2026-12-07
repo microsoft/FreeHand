@@ -18,6 +18,7 @@ freehand --provider anthropic        # Claude through the Anthropic API (ANTHROP
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
 freehand skills           # the skills a session here is told about
+freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
@@ -283,6 +284,9 @@ not start (no credentials, no task) and 130 when interrupted.
   `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
+- A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
+  skill, `/init`, `/review`) is sent as the text it stands for, as in the terminal. Freehand's own commands
+  (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:
 

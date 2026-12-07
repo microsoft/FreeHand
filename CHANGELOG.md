@@ -6,6 +6,88 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Undo and rewind no longer overwrite changes you made after the agent's turn. They take back only the lines the
+  agent changed and keep yours, also when you edited a file between two of the turns being rewound (#197). Where you
+  changed the same lines, nothing is restored until you choose **Revert anyway**, and **Put them back** (the next
+  `/undo` in the terminal) restores your version afterwards. The terminal now records each turn's end as the browser
+  does, so it gets the same protection.
+
+## [0.1.3] - 2026-12-06
+
+### Added
+- ChatGPT plan limits appear in Settings → Usage and on the sidebar's service label when the Codex CLI is installed
+  and signed in. Limits come from the account signed in to Codex; installing that CLI from Settings requires
+  confirmation. Usage opens on the service in use and distinguishes plan-covered usage from money spent (#166).
+- On the new-session page the model picker groups the other connections' models under their connection
+  names; picking one makes that connection the default and uses the model for the new conversation, as Settings'
+  "Make default" does. Existing conversations keep their own connection's picker. In the browser's model pickers,
+  typing a model's full ID now highlights that model instead of the first match (#46).
+- A connection can keep its own model list: in Settings → Models, tick the models to offer (discovered names plus
+  ones typed by hand) and save. The composer's picker and the terminal's `/model` then offer exactly that list
+  without asking the service; removing it goes back to live discovery (#93).
+- Amazon Bedrock is a service preset: `freehand login bedrock` reaches Claude and `freehand login bedrock-openai`
+  reaches Bedrock's OpenAI-compatible models (such as gpt-oss) with one Bedrock API key, in the region asked for at
+  sign-in (`--region`, or `AWS_REGION`). The browser's Models settings ask for the region too.
+- Azure is a service preset: `freehand login azure` reaches Azure OpenAI (Responses) and `freehand login
+  azure-claude` reaches Claude in Microsoft Foundry, each with an API key, the resource's name (`--resource`) and
+  the deployment the model is called by (`--deployment`), also asked for in the browser's Models settings.
+- Google Vertex AI is a service preset: `freehand login vertex` reaches Gemini and `freehand login vertex-claude`
+  reaches Claude in the project named (`--project`, or `GOOGLE_CLOUD_PROJECT`), signed with the Google Cloud sign-in
+  (`gcloud auth application-default login`) instead of a key. It needs the optional `freehand-ai[vertex]`.
+
+### Changed
+- Reasoning effort offers only the levels a model takes at its service, as the models.dev catalog lists them:
+  three for Kimi K3 or GLM-5.3, Off and On for a model that can only turn thinking on or off, none for one whose
+  effort is fixed. Models it does not list keep every level. A model that does not take the effort set gets the
+  nearest level, and Freehand says so. Off (`--effort none`) turns thinking off where the model allows it.
+- Go anywhere (⌘K) shows, under a session's title, the line of the conversation a search found, with the words
+  marked, so sessions with similar titles can be told apart.
+- The sidebar's search marks the words found in a session's matching line and keeps them in view in a long line,
+  instead of leaving them behind the ellipsis.
+
+### Fixed
+- Session listings and forks accept wrapped and bare-list transcripts. Malformed transcript entries, non-string
+  text parts and context-only messages no longer crash untitled-session fallback titles or hide other sessions (#192).
+- Session metadata, messages and titles are saved atomically. Moving a session to Trash holds its lock throughout
+  the move; garbage collection keeps traces for restorable Trash entries and respects retention for snapshots whose
+  project folders are missing, including temporarily unmounted drives (#165).
+- Undo stays available when a project contains a nested Git repository with no commit yet, without removing the
+  protection against overwriting nested repositories during a restore (#168).
+- Chat Completions sends tool results as strings without rewriting the transcript, avoiding HTTP 422 rejections
+  from gateways that require string tool content (#99).
+- MiniMax M4 receives supported reasoning efforts on its direct Chat Completions endpoints, without sending
+  unsupported Off/None settings or changing gateway routing (#181).
+- MiniMax-M3.1-Flash gets the reasoning effort chosen instead of always thinking at the service's default (max).
+- GLM-5.4 and GLM-5.2 (Z.ai, Zhipu) get the reasoning effort chosen, as GLM-5.3 already did, instead of always
+  thinking at the service's default.
+- The browser's @ file suggestions list and find files with non-ASCII, quote or backslash characters by their real
+  names instead of Git's escaped form.
+- The browser's model picker keeps Recent and Favorites per connection: a model picked or starred on one
+  connection no longer shows as recent or starred on another that lists the same model ID. Lists kept before
+  still show on every connection until that connection's own list changes. Where the new-session picker lists
+  other connections too, the default connection's models are named for it like every other group, and each group
+  puts that connection's favorites, then its recent models, first.
+- WebSocket HTTP proxy tunnels bracket IPv6 destination addresses correctly in CONNECT requests.
+- MCP ignores non-object JSON diagnostics on standard output while continuing to read valid protocol replies.
+- MCP tool discovery reports cyclic or incomplete pagination instead of returning duplicate or truncated tool lists.
+- Persistent MCP servers use the short socket path when a Unicode home directory exceeds the Unix byte limit.
+- Markdown exports close interrupted command blocks so later messages and usage totals remain readable.
+- Malformed session or runtime metadata no longer prevents other saved conversations from being listed.
+- Integrated terminals release both PTY descriptors if terminal setup fails before the shell starts.
+- MCP reports a transport error when a server closes standard output while its process remains alive.
+- Browser pull request links preserve branch names containing URL-special characters such as `#` and `%`.
+- Saving a session image preserves existing attachments when earlier image files have been removed.
+- Git file completion preserves filenames containing quotes, backslashes, tabs, and newlines.
+- MCP HTTP calls return completed results and errors without waiting for an event stream to close.
+- Headless runs (`freehand -p`, also with `-c` and `--resume`) expand slash commands that are messages
+  (your own, the project's in a trusted folder, skills, `/init`, `/review`) as the terminal and web interfaces
+  do, instead of sending the model the literal `/name` (#120).
+- A hook that starts a background process is no longer treated as timed out: such a `pre_bash` hook no longer refuses
+  the command, and other hooks no longer hold up the session for their timeout (#151).
+
+## [0.1.2] - 2026-12-04
+
 ### Added
 - HTML files render in an isolated local preview with relative assets and a source toggle. File menus offer explicit
   browser/editor actions by type, plus download, copy path, and Finder reveal on macOS.
@@ -18,8 +100,13 @@ All notable changes to Freehand are recorded here. The format follows
 - Optional Responses processing tiers in Settings → Models, with connection defaults and per-model overrides;
   explicitly selected tiers are forwarded unchanged, while an unset tier leaves requests unchanged (#32).
 
+### Upgrade notes
+- Desktop users on 0.1.0 or 0.1.1 must install 0.1.2 manually once. Updating the standalone CLI does not update
+  the desktop application or its bundled CLI. Unsigned macOS previews require manual installation.
+
 ### Fixed
-- Terminal drag-to-copy follows the pointer across wide characters and includes the character where you release.
+- Fresh installations keep the Anthropic SDK on the supported 1.x line so API-key authentication retains
+  the `x-api-key` header required by compatible endpoints.
 - Chat Completions normalizes malformed and alternate image blocks on send without rewriting the transcript;
   unusable images become text notes, and explicit 422 content-schema rejections can restore a pending edit (#70).
 - OpenAI-compatible Chat and Responses HTTP requests identify themselves as `freehand/<version>` instead of
@@ -30,7 +117,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Web and desktop branch pickers show every local branch in a scrollable, searchable list, including older branches
   such as `main`, for both switching branches and choosing a new worktree base.
 - Model discovery in the CLI and terminal/web pickers uses safe error messages instead of raw service responses;
-  CLI discovery requests, including ChatGPT sign-in refresh, use a short timeout (#43).
+  CLI discovery requests use a short timeout, while a ChatGPT sign-in refresh keeps its normal one so that a slow
+  refresh is not cut short by the model-list timeout (#43, #97).
 - Terminal image attachments in WSL accept Windows drive and UNC paths from drag-and-drop or pasted text,
   preserving literal backslashes and using `wslpath` for mount translation.
 - Saving a new connection or changing its endpoint or credentials checks its model list in the background,
@@ -50,9 +138,13 @@ All notable changes to Freehand are recorded here. The format follows
   before stopping the local service. Unsigned Mac previews offer the matching official installer instead.
 - Desktop publishing joins all native builds into one verified release draft with both Mac architectures in the update
   manifest, Linux AppImage/deb/RPM entries and desktop checksums, without overwriting existing releases.
-
 - After a desktop update, a busy older background service is replaced automatically once idle, preserving drafts
   and the selected conversation instead of silently continuing to run the old build (#45).
+- Make `freehand gc` clean up sessions by time spent in Trash. Legacy entries use their modification time (#116).
+- Copilot's Auto model and models without reasoning-effort support no longer fail when a reasoning level is set.
+- Copilot streaming now marks completed output items, so the live connectivity check recognizes successful turns.
+- Copilot tool turns no longer intermittently fail in the terminal after a successful response when the SDK's
+  one-turn limit notification arrives before Freehand finishes handing off the tools (#86).
 
 ### Documentation
 - Credit pi-mono (MIT, Earendil Inc.) for the context compaction that `src/freehand/runtime/compaction.py` adapts from

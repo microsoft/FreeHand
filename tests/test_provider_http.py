@@ -98,3 +98,34 @@ def test_post_user_agent_does_not_hide_unrelated_forbidden_errors(tmp_path):
     assert error.value.status == 403 and "permission denied" in error.value.body
     assert len(srv.requests) == 1
     assert srv.headers[0]["user-agent"] == f"freehand/{__version__}"
+
+
+@pytest.mark.parametrize("effort", ["none", "low"])
+def test_mistral_hosted_deepseek_passes_strict_schema_and_tool_round_trip(tmp_path, monkeypatch, effort):
+    def strict_reply(body):
+        if "thinking" in body:
+            return ("error", 422, {"detail": [{"type": "extra_forbidden", "loc": ["body", "thinking"]}]})
+        assert body["reasoning_effort"] == effort
+        return {"tool_calls": [("bash", {"command": "echo freehand-check"})]}
+
+    srv = FakeChat([strict_reply, {"content": "ok"}])
+    post = providers._post
+
+    def local_post(agent, url, *args, **kwargs):
+        assert url == "https://api.mistral.ai/v1/chat/completions"
+        return post(agent, srv.url + "/v1/chat/completions", *args, **kwargs)
+
+    monkeypatch.setattr(providers, "_post", local_post)
+    try:
+        h = make_session(tmp_path, "https://api.mistral.ai/v1", provider="openai-chat",
+                         model="deepseek-v4-1-flash-1017", reasoning_effort=effort)
+        assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "ok"
+    assert len(srv.requests) == 2
+    assert all("thinking" not in request and request["reasoning_effort"] == effort for request in srv.requests)
+    messages = srv.requests[1]["messages"]
+    tool = next(m for m in messages if m["role"] == "tool")
+    call = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0]
+    assert tool["tool_call_id"] == call["id"] and "freehand-check" in tool["content"]

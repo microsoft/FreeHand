@@ -70,7 +70,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 image_mime = _providers.image_mime
 
-VERSION = "0.1.1"
+VERSION = "0.1.3"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
@@ -230,8 +230,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
         "provider": "openai-responses | anthropic | openai-chat: the API, and the native format of transcript.json",
         "api_key_env": "environment variable holding the API key; unset = no key (e.g. behind a proxy)",
-        "auth": "auto | chatgpt | api_key | none: auto uses the ChatGPT sign-in (`freehand login`) when there is one, "
-                "otherwise the API key from api_key_env, otherwise no Authorization header",
+        "auth": "auto | chatgpt | api_key | google | none: auto uses the ChatGPT sign-in (`freehand login`) when there "
+                "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
+                "access token from the Google Cloud sign-in (Vertex AI)",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
@@ -1088,10 +1089,12 @@ class Agent:
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
     def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "api_key" or "none"."""
+        """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
         mode = str(self.cfg.get("auth") or "auto")
+        if mode == "google":
+            return _auth.google_token(force_refresh), "google"
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
@@ -1158,7 +1161,8 @@ class Agent:
                 return self._send_once(token, kind)
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
-                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or attempt == limit:
+                # Some servers (Apple's `fm serve`) report an overflow as a 5xx; resending cannot make it fit.
+                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or _compaction.overflow(err) or attempt == limit:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
@@ -1271,7 +1275,7 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind == "chatgpt" and not refreshed:
+                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
                 if last.code in NON_RETRYABLE_CODES:
@@ -1286,7 +1290,7 @@ class Agent:
             except StreamFailure as exc:
                 self._check_cancel()
                 last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
-                if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body)
+                if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body) or _compaction.overflow(last)
                         or (self.edited_pending and last.rejects_transcript_edit())):
                     raise last from None
                 retry_after = exc.retry_after
@@ -1761,7 +1765,8 @@ class Agent:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
                 if exc.code == "context_length_exceeded" or re.search(
-                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds",
+                        r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
+                        r"exceeded the model's context size",
                         exc.body, re.I):
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "

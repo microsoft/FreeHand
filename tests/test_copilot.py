@@ -140,13 +140,23 @@ def test_stream_accumulates_tool_calls_and_usage_without_executing_them():
         assert json.loads(result["output"]["tool_calls"][0]["function"]["arguments"])["command"] == "pwd"
         assert result["usage"]["input_tokens_details"]["cached_tokens"] == 4
         assert emitted[-1]["event"] == "response.completed"
+        assert emitted[-2]["event"] == "response.output_item.done"
     asyncio.run(run())
 
 
-def test_service_errors_are_sanitized():
+@pytest.mark.parametrize("error_type", ["service", "max_tool_turns"])
+@pytest.mark.parametrize("response_state", ["absent", "missing_usage", "partial_chunk"])
+def test_service_errors_are_sanitized(error_type, response_state):
     async def run():
         turn = copilot_bridge.Turn(lambda msg: None)
-        turn.event({"type": "session.error", "data": {"message": "Bearer do-not-print", "statusCode": 403}})
+        if response_state != "absent":
+            turn.event({"type": "assistant.turn_start"})
+            if response_state == "partial_chunk":
+                turn.event({"type": "assistant.usage", "data": {"inputTokens": 2, "outputTokens": 1}})
+            turn.event({"type": "assistant.message", "data": {"content": "unfinished",
+                       "chunkIndex": 0, "chunkCount": 2 if response_state == "partial_chunk" else 1}})
+        turn.event({"type": "session.error", "data": {"message": "Bearer do-not-print", "statusCode": 403,
+                   "errorType": error_type}})
         with pytest.raises(copilot.CopilotError) as err:
             turn.result("test")
         assert err.value.status == 403 and "do-not-print" not in str(err.value)
@@ -162,10 +172,19 @@ class Wire:
         return data
 
 
-def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch):
+@pytest.mark.parametrize("error_at", ["send", "policy"])
+@pytest.mark.parametrize("terminal_error", [None, "max_tool_turns", "service"])
+@pytest.mark.parametrize("supports_reasoning", [None, False, True])
+def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch, supports_reasoning,
+                                                               terminal_error, error_at):
     monkeypatch.setitem(sys.modules, "copilot.tools", NS(Tool=Wire))
     async def run():
         imported, created, cleanup = [], [], []
+        policy_calls = 0
+        def finish(where):
+            if terminal_error is not None and error_at == where:
+                callback[0]({"type": "session.error", "data": {"errorType": terminal_error,
+                             "message": "do-not-print"}})
         async def import_history(data):
             imported.append(data)
         async def send(data):
@@ -174,6 +193,7 @@ def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch):
             callback[0]({"type": "assistant.message", "data": {"content": "", "toolRequests": [
                 {"toolCallId": "c", "name": "bash", "arguments": {"command": "pwd"}}]}})
             callback[0]({"type": "assistant.usage", "data": {"inputTokens": 2, "outputTokens": 1}})
+            finish("send")
         async def abort():
             cleanup.append("abort")
         async def delete(sid):
@@ -183,20 +203,34 @@ def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch):
             callback.append(handler)
             return lambda: cleanup.append("unsubscribe")
         async def policy():
+            nonlocal policy_calls
+            policy_calls += 1
+            if policy_calls == 2:
+                finish("policy")
             return {"failClosed": False, "managedKeys": [], "bypassPermissionsDisabled": False}
+        async def models():
+            supports = None if supports_reasoning is None else NS(reasoning_effort=supports_reasoning)
+            return [NS(id="test", capabilities=NS(supports=supports))]
         async def create(**kwargs):
             created.append(kwargs)
             return NS(session_id="disposable", on=on, abort=abort,
                       rpc=NS(history=NS(import_conversation=import_history), send_messages=send,
                              managed_settings=NS(get=policy)))
-        request = {"prompt": "unchanged prompt", "model": "test", "items": [{"role": "user", "content": "hello"}],
+        request = {"prompt": "unchanged prompt", "model": "test", "effort": "low",
+                   "items": [{"role": "user", "content": "hello"}],
                    "tools": [{"name": "bash", "description": "unchanged description",
                               "parameters": {"type": "object"}}]}
-        result = await copilot_bridge.call(NS(create_session=create, delete_session=delete),
-                                          NS(SessionHistoryImportConversationRequest=Wire, SendMessagesRequest=Wire),
-                                          request, lambda msg: None)
-        assert result["output"]["tool_calls"][0]["id"] == "c"
+        async def invoke():
+            return await copilot_bridge.call(NS(create_session=create, delete_session=delete, list_models=models),
+                NS(SessionHistoryImportConversationRequest=Wire, SendMessagesRequest=Wire), request, lambda msg: None)
+        if terminal_error == "service":
+            with pytest.raises(copilot.CopilotError):
+                await invoke()
+        else:
+            result = await invoke()
+            assert result["output"]["tool_calls"][0]["id"] == "c"
         params = created[0]
+        assert params.get("inference") == ({"reasoning_effort": "low"} if supports_reasoning else None)
         assert params["system_message"] == {"mode": "replace", "content": request["prompt"]}
         assert params["tools"]["available_tools"] == ["custom:bash"]
         tool = params["tools"]["definitions"][0]
@@ -424,14 +458,20 @@ def test_organization_controls_fail_closed(snapshot):
         copilot_bridge.check_policy(snapshot)
 
 
-def test_policy_change_during_inference_does_not_release_tool_calls():
+@pytest.mark.parametrize("limit_first", [False, True])
+def test_policy_change_during_inference_does_not_release_tool_calls(limit_first):
     async def run():
         turn = copilot_bridge.Turn(lambda msg: None)
         turn.event({"type": "assistant.turn_start"})
         turn.event({"type": "assistant.message", "data": {"toolRequests": [
             {"toolCallId": "c", "name": "bash", "arguments": {"command": "pwd"}}]}})
+        turn.event({"type": "assistant.usage", "data": {"inputTokens": 2, "outputTokens": 1}})
+        if limit_first:
+            turn.event({"type": "session.error", "data": {"errorType": "max_tool_turns"}})
         turn.event({"type": "session.managed_settings_resolved", "data": {
             "failClosed": False, "managedKeys": ["permissions"]}})
+        if not limit_first:
+            turn.event({"type": "session.error", "data": {"errorType": "max_tool_turns"}})
         assert turn.done.is_set()
         with pytest.raises(copilot.CopilotError, match="managed settings"):
             turn.result("test")

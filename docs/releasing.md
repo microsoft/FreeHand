@@ -15,7 +15,7 @@ The shared checks include:
   Chrome is required, so a missing browser fails rather than silently skipping the suite;
 - standard-library runtime imports on Python 3.9;
 - installation through `install.sh` on Linux;
-- a clean desktop `npm ci`, `npm audit --audit-level=moderate` including build dependencies, and
+- a clean desktop `npm ci`, `npm audit` (`npm_audit.py`) including build dependencies, and
   `npm run test:build-deps` to exercise the patched build libraries, plus `npm run test:updates` for offline
   release discovery, installation guards, real updater architecture selection, metadata merging and draft protection;
 - a final result that rejects failed, cancelled, missing or unexpectedly skipped checks.
@@ -46,12 +46,17 @@ builder schema and validates deb/RPM package metadata through FPM. Run it after 
 the override when the upstream consumers use patched versions themselves. Do not run `npm audit fix --force` blindly:
 it can select a different electron-builder major and change packaging/signing behaviour.
 
+`.github/scripts/npm_audit.py` runs `npm audit` and fails on every moderate or worse advisory except those in its
+`ACCEPTED` table. An exception is only for an advisory whose range covers installed code that does not contain the
+flaw and that no patched release or safe override can replace. It names the reviewed package versions and an expiry
+date. Remove it as soon as the dependency can be updated.
+
 Dependabot checks npm dependencies in `/desktop` weekly. To reproduce the dependency checks locally:
 
 ```sh
 cd desktop
 npm ci
-npm audit --audit-level=moderate
+python3 ../.github/scripts/npm_audit.py
 npm run test:build-deps
 npm run test:updates
 ```

@@ -240,7 +240,9 @@ def test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are
         cfg = session.new_config(client.hub.cwd, interactive=True)
         assert client.request("/api/models") == (200, {"models": ["fake-a", "fake-b"],
                                                        "current": cfg["model"],
-                                                       "models_scope": ui.models_scope(cfg)})
+                                                       "models_scope": ui.models_scope(cfg),
+                                                       "efforts": {"fake-a": list(ui.EFFORTS),
+                                                                   "fake-b": list(ui.EFFORTS)}})
     finally:
         client.close()
         srv.close()

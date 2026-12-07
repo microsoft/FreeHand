@@ -223,14 +223,14 @@ def test_model_recent_and_favorites_keep_effort_and_custom_names(page):
     assert page.eval("document.querySelector('.model-list button .name').textContent") == "Beta"
     assert page.eval("document.querySelector('.model-list button').title") == "beta"
     page.eval("document.querySelector('.model-list .star').click()")          # the row's star, not the row
-    assert page.eval("recall('freehand.favoriteModels',[])") == ["beta"] and page.eval("view.models") is not None
+    assert page.eval("modelList('favorites')") == ["beta"] and page.eval("view.models") is not None
     assert page.eval("document.querySelector('.model-heading').textContent") == "Favorites"
     assert page.eval("document.querySelector('.model-list .star').classList.contains('on')")
     assert page.eval("document.querySelector('.pop.models')") is not None       # still open: nothing was picked
     # from the keyboard: Mod-D stars the highlighted model and unstars it again
     page.eval("document.querySelector('.models input').dispatchEvent(new KeyboardEvent('keydown', "
               "{key: 'd', metaKey: true, ctrlKey: true, bubbles: true}))")
-    assert page.eval("recall('freehand.favoriteModels',[])") == []
+    assert page.eval("modelList('favorites')") == []
     assert page.eval("document.querySelector('.efforts .seg button') !== null")
     page.eval("closeMenus(); pickModelAndEffort(); document.querySelector('.models input').value='custom'; "
               "document.querySelector('.models input').dispatchEvent(new Event('input'))")

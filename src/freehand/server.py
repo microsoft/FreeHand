@@ -76,7 +76,7 @@ SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
-        for name, spec in session.SERVICES.items()}
+        for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
 
 class ApiError(Exception):
@@ -100,8 +100,8 @@ TEXT_PREVIEW_MAX = 2_000_000
 def linked_file(c: Controller, raw: str) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
-    Resolve symlinks before checking the same roots used for reply images. A link in a reply is not permission
-    to read or open unrelated files elsewhere on the machine.
+    Resolve symlinks before checking the same roots and registered Git worktrees used for reply images.
+    A link in a reply is not permission to read or open unrelated files elsewhere on the machine.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
@@ -126,8 +126,10 @@ def linked_file(c: Controller, raw: str) -> Path:
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        if not any(path == r or r in path.parents for r in roots):
-            raise ApiError(404, "This file is outside the session's working, session and temporary directories.")
+        if (not any(path == r or r in path.parents for r in roots)
+                and not workbench.in_related_worktree(workdir, path)):
+            raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                           "and the session or temporary directories.")
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")
         return path
@@ -351,7 +353,7 @@ class Hub:
             data.pop(name, None)
         if name == "archived" and on:
             data.pop("pinned", None)                         # an archived session is out of the list, pins too
-        path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
@@ -428,10 +430,11 @@ class Hub:
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
-                "models_scope": ui.models_scope(fresh),
+                "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
+                "connection": fresh.get("connection_id") or "current",
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
-                "efforts": list(ui.EFFORTS),
+                "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
@@ -468,6 +471,12 @@ class Hub:
             rows.append({"id": name, "label": label, "name": session.SERVICES[name]["label"], "present": bool(source),
                          "source": source, "detail": env, "provider": prov,
                          "primary": name in ("openai", "anthropic")})
+        google = auth.google_problem() is None                  # Vertex AI: the Google Cloud sign-in, no key
+        for name, spec in session.SERVICES.items():
+            if spec.get("auth") == "google":
+                rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
+                             "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
+                             "provider": spec["provider"], "primary": False})
         return rows
 
     @staticmethod
@@ -483,12 +492,9 @@ class Hub:
         base = str(s.get("api_base") or own).rstrip("/")
         if name == providers.COPILOT:
             return "copilot"
-        if name == providers.RESPONSES:
-            return None if base != own else "chatgpt" if plan_signs(s) else "openai"
-        for key, spec in session.SERVICES.items():
-            if spec["provider"] == name and str(spec.get("api_base") or own).rstrip("/") == base:
-                return key
-        return None
+        if name == providers.RESPONSES and base == own:
+            return "chatgpt" if plan_signs(s) else "openai"
+        return session.service_of(name, base)
 
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""
@@ -519,9 +525,10 @@ class Hub:
         store = auth.Store()
         from freehand.runtime import copilot
         others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEYS.values())
+        preset = self.preset(service) if make_default or not others else None
         store.set_api_key(env, key.strip())
-        if make_default or not others:
-            session.set_default_provider(provider, self.preset(service))
+        if preset is not None:
+            session.set_default_provider(provider, preset)
 
     def use_service(self, service: str) -> None:
         """Make an already-configured built-in service (or chatgpt) the default for new sessions."""
@@ -543,10 +550,10 @@ class Hub:
             return {"auth": "auto"}
         if service == "openai":
             return {"auth": "api_key"}
-        preset = session.SERVICES.get(service) or {}
-        if preset.get("provider") != providers.CHAT:
-            return {}
-        return {k: preset[k] for k in ("api_base", "api_key_env", "model") if k in preset}
+        try:
+            return session.service_settings(service)
+        except ValueError as exc:            # an Azure resource's name: asked for where a connection is added
+            raise ApiError(400, f"{exc} Add it in Settings → Models.") from None
 
     def sign_out(self, service: str) -> None:
         store = auth.Store()
@@ -639,14 +646,17 @@ class Hub:
         target = trash / sid
         if target.exists():
             target = trash / f"{sid}-{int(time.time())}"
+        # Write the timestamp before the session becomes visible to gc.
+        (c.dir / session.TRASHED_AT).touch()
         shutil.move(str(c.dir), str(target))
 
     def files(self, cwd: Path, q: str) -> list[str]:
         """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""
         try:
-            out = subprocess.run([*session.GIT, "ls-files", "--cached", "--others", "--exclude-standard"], cwd=cwd,
-                                 capture_output=True, encoding="utf-8", errors="replace", timeout=10)
-            names = out.stdout.splitlines() if out.returncode == 0 else None
+            # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
+            out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                 cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+            names = [n for n in out.stdout.split("\0") if n] if out.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             names = None
         if names is None:
@@ -861,10 +871,13 @@ class Handler(BaseHTTPRequestHandler):
                 every.append(None)
             self.json(hub.overview(hub.location(query), limit, every))
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
-            cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
+            cid = query.get("connection")
+            if cid:                                   # another saved connection's models, grouped in the picker
+                cfg = connections.picker_config(cid, hub.location(query) or hub.cwd)
+            else:
+                cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
             try:
-                self.json({"models": ui.models_now(cfg), "current": cfg.get("model"),
-                           "models_scope": ui.models_scope(cfg)})
+                self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
@@ -981,8 +994,7 @@ class Handler(BaseHTTPRequestHandler):
             c = hub.controller(parts[2])
             try:
                 cfg = c.agent.cfg.copy()
-                self.json({"models": ui.models_now(cfg), "current": cfg.get("model"),
-                           "models_scope": ui.models_scope(cfg)})
+                self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
@@ -1159,6 +1171,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):
                     raise ApiError(400, "Choose the files to put back.")
                 return c.revert_files(paths)
+            if action == "put-back":
+                hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
+                return {**c.put_back(), "state": c.state()}
             if action == "undo":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
                 return {**c.undo(), "state": c.state()}
@@ -1173,7 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "or stop that conversation first.", code="folder_busy") from None
                 n = int(data.get("n", -1))
                 asked = [e for e in history(c.dir) if e["type"] == "user" and e.get("n") == n]
-                done = c.rewind(n, str(data.get("what")))
+                done = c.rewind(n, str(data.get("what")), force=data.get("force") is True)
                 # the message's images, for the input (or to send again): they stay in the session's folder
                 pictures = asked[0].get("pictures", []) if asked and done["conversation"] else []
                 return {**done, "pictures": pictures, "state": c.state(), "history": history(c.dir)}
