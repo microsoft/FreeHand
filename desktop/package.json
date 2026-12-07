@@ -1,6 +1,7 @@
 {
   "name": "freehand-desktop",
   "productName": "Freehand",
+  "desktopName": "com.microsoft.freehand",
   "version": "0.1.3",
   "description": "A local-first AI workbench with a bundled Freehand CLI.",
   "homepage": "https://github.com/microsoft/FreeHand",
@@ -49,6 +50,7 @@
     },
     "linux": {
       "icon": "build/icons",
+      "syncDesktopName": true,
       "category": "Development",
       "maintainer": "Microsoft Corporation",
       "target": [

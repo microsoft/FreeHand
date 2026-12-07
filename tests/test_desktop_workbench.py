@@ -53,7 +53,9 @@ def test_linux_packages_install_icons_at_the_sizes_themes_look_up():
     import struct
 
     data = json.loads((ROOT / "desktop" / "package.json").read_text())
+    assert data["desktopName"] == "com.microsoft.freehand"
     assert data["build"]["linux"]["icon"] == "build/icons"
+    assert data["build"]["linux"]["syncDesktopName"] is True
     folder = ROOT / "desktop" / "build" / "icons"
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
         raw = (folder / f"{size}x{size}.png").read_bytes()
