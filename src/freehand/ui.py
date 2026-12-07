@@ -237,7 +237,7 @@ def cost_text(agent: Agent, long: bool = True) -> str:
 
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
-    cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+    cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
@@ -2363,7 +2363,7 @@ class Interactive:
         grid.add_column()
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
-        cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+        cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
@@ -2570,7 +2570,7 @@ class Interactive:
         elif cmd == "/usage":
             m = self.agent.meta
             stats = usage_stats(self.agent)
-            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
             cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
             speed = f" · {rate_text(stats['speed_tps'])}" if stats["speed_tps"] else ""
             first = f" · first token {stats['ttft_s']:.1f}s average" if stats["ttft_s"] is not None else ""

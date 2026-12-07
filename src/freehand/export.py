@@ -354,7 +354,7 @@ def export_html(d: Path) -> str:
     stats = []
     if meta:
         inp = int(meta.get("input_tokens") or 0)
-        cached = f"{100 * int(meta.get('cached_tokens') or 0) / inp:.0f}%" if inp else "–"
+        cached = f"{100 * int(meta.get('cached_tokens') or 0) / inp:.1f}%" if inp else "–"
         cost = (("≈" if meta.get("auth") == "chatgpt" else "") + f"${float(meta.get('cost_usd') or 0):.2f}"
                 if meta.get("cost_known", True) else "unknown")
         stats = [("Model calls", str(meta.get("model_calls", 0))), ("Tool calls", str(meta.get("tool_calls", 0))),

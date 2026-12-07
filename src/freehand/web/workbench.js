@@ -1252,9 +1252,9 @@
         const input = found.reduce((n, s) => n + (s.input || 0), 0);
         const cached = found.reduce((n, s) => n + (s.cached || 0), 0);
         const output = found.reduce((n, s) => n + (s.output || 0), 0);
-        const cacheShare = input ? Math.round(100 * cached / input) : 0;
+        const cacheShare = input ? (100 * cached / input).toFixed(1) : "";
         const cacheHint = cached ? `${tokens(cached)} ${tr("cached", "来自缓存")}`
-          + (input ? ` · ${cacheShare}%` : "") : "";
+          + (cacheShare ? ` · ${cacheShare}%` : "") : "";
         figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
           stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
           stat(tr("Input tokens", "输入 tokens"), tokens(input), cacheHint),

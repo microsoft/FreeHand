@@ -2676,7 +2676,7 @@ function statCost(value) {
 }
 function statRate(value) { return value >= 10 ? String(Math.round(value)) : value.toFixed(1); }
 function statSeconds(value) { return `${value.toFixed(1)}s`; }
-function statPercent(value) { return `${Math.round(value * 100)}%`; }
+function statPercent(value) { return `${(value * 100).toFixed(1)}%`; }
 
 function drawStats() {
   const button = $("stats");
@@ -2740,8 +2740,9 @@ function statsMenu(anchor) {
   }
   const peak = peakInfo(state.peak);
   if (peak) {
-    const hint = [peak.windows, peak.tz, state.peak.schedule].filter(Boolean).join(" · ");
-    row("Pricing window", peak.active ? "Peak" : "Off-peak", hint);
+    row("Pricing window", peak.active ? "Peak" : "Off-peak",
+        [peak.windows, peak.tz].filter(Boolean).join(" · "));
+    if (state.peak.schedule) pop.append(el("div", "stat-note", state.peak.schedule));
   }
   if (state.context_window) {
     row("Context", `${tokens(state.context_tokens)} of ${tokens(state.context_window)}`,
