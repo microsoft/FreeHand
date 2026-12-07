@@ -1611,6 +1611,7 @@ function showEvent(ev) {
       break;
     }
     case "model_call":
+      if (ev.state) setState(ev.state);
       view.callNodes = new Set();
       view.retry = null;
       drawRetry();
@@ -2479,6 +2480,7 @@ function setState(state) {
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
   drawModel();
+  drawStats();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
@@ -2630,6 +2632,87 @@ async function drawService(name, fresh = false) {
     serviceLimits.at = Date.now();
     paintService();
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
+}
+
+// What this session has spent and how fast its model answers: a small chip that opens the full breakdown.
+function statCost(value) {
+  return !value ? "$0.00" : value >= 0.01 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
+}
+function statRate(value) { return value >= 10 ? String(Math.round(value)) : value.toFixed(1); }
+function statSeconds(value) { return `${value.toFixed(1)}s`; }
+function statPercent(value) { return `${Math.round(value * 100)}%`; }
+
+function drawStats() {
+  const button = $("stats");
+  const u = view.state && view.state.usage;
+  if (!u || !u.model_calls) {
+    button.hidden = true;
+    button.dataset.text = "";
+    button.replaceChildren();
+    return;
+  }
+  button.hidden = false;
+  const parts = [];
+  if (u.cost_known) parts.push(el("span", "cost", statCost(u.cost_usd)));
+  if (u.speed_tps) {
+    if (parts.length) parts.push(el("span", "sep", " · "));
+    parts.push(el("span", "speed", `${statRate(u.speed_tps)} tok/s`));
+  }
+  if (!parts.length) parts.push(el("span", "", `${u.model_calls} calls`));
+  const text = parts.map((part) => part.textContent).join("");
+  if (button.dataset.text !== text) {
+    button.replaceChildren(...parts);
+    button.dataset.text = text;
+  }
+}
+
+function statsMenu(anchor) {
+  if (toggleMenuClosed(anchor)) return;
+  closeMenus();
+  const u = view.state && view.state.usage;
+  if (!u) return;
+  view.menuFrom = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const pop = el("div", "pop stats");
+  pop.append(el("div", "sub", "Session statistics"));
+  const row = (label, value, hint = "") => {
+    const line = el("div", "stat-row");
+    const words = el("span", "stat-value", value);
+    if (hint) words.append(el("small", "", hint));
+    line.append(el("span", "stat-label", label), words);
+    pop.append(line);
+  };
+  const state = view.state;
+  row("Cost", state.cost || statCost(u.cost_usd),
+      u.cost_known ? "estimated at API prices" : "this model has no price");
+  row("Input", `${tokens(u.input_tokens)} tokens`,
+      u.cache_write_tokens ? `${tokens(u.cache_write_tokens)} written to cache` : "");
+  if (u.cache_hit != null) {
+    row("Cache hit", statPercent(u.cache_hit), `${tokens(u.cached_tokens)} of ${tokens(u.input_tokens)} input tokens`);
+  }
+  row("Output", `${tokens(u.output_tokens)} tokens`,
+      u.reasoning_tokens ? `${tokens(u.reasoning_tokens)} reasoning` : "");
+  if (u.speed_tps) row("Speed", `${statRate(u.speed_tps)} tok/s`, "average while generating");
+  if (u.ttft_s != null) {
+    row("First token", statSeconds(u.ttft_s),
+        u.last_ttft_s != null ? `average, last ${statSeconds(u.last_ttft_s)}` : "average");
+  }
+  if (state.context_window) {
+    row("Context", `${tokens(state.context_tokens)} of ${tokens(state.context_window)}`,
+        `${Math.round(100 * state.context_tokens / state.context_window)}% of the window`);
+  }
+  row("Model calls", String(u.model_calls));
+  pop.tabIndex = -1;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Session statistics");
+  document.body.append(pop);
+  const box = anchor.getBoundingClientRect();
+  const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+  const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+  growFrom(pop, box, left, below);
+  watchMenu(pop, anchor);
 }
 
 function drawModel() {
@@ -5951,6 +6034,7 @@ for (const node of [log, $("drawer-body")]) node.addEventListener("click", (even
     restoreReading(reading);
   }
 });
+$("stats").addEventListener("click", () => statsMenu($("stats")));
 $("more").addEventListener("click", () => {
   if (!view.session || !view.state) return;
   const st = view.state;
@@ -5958,6 +6042,7 @@ $("more").addEventListener("click", () => {
     : "";
   popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
     ...(used || st.cost ? [[used, st.cost].filter(Boolean).join(" · ")] : []),
+    ...(st.usage && st.usage.model_calls ? [["Session statistics", () => statsMenu($("more"))]] : []),
     ["Undo those changes", () => undo()],
     ["Go back to an earlier message", () => pickRewind()],
     ["Look inside the model's context", () => showContext()],

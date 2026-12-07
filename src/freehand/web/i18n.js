@@ -153,6 +153,12 @@
     "Undo those changes": "撤销这些改动",
     "Go back to an earlier message": "回到更早的消息",
     "Look inside the model's context": "查看模型上下文",
+    "Session statistics": "会话统计", "Cost": "费用", "Input": "输入", "Output": "输出",
+    "Cache hit": "缓存命中", "Speed": "速度", "First token": "首字延迟", "Model calls": "模型调用",
+    "estimated at API prices": "按 API 价格估算", "this model has no price": "此模型没有价格",
+    "average while generating": "生成期间的平均值", "written to cache": "写入缓存",
+    "input tokens": "输入 Token", "reasoning": "推理", "of the window": "占上下文窗口",
+    "average": "平均", "average, last": "平均，最近", "calls": "次调用",
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
@@ -250,6 +256,11 @@
     [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
     [/^Show (\d+) more$/, "再显示 $1 个"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
+    [/^(\d+)% cached$/, "$1% 来自缓存"], [/^(\d+)% of the window$/, "占窗口 $1%"],
+    [/^([\d.]+[KM]?) of ([\d.]+[KM]?) input tokens$/, "$1 / $2 输入 Token"],
+    [/^([\d.]+[KM]?) tokens$/, "$1 Token"],
+    [/^([\d.]+[KM]?) written to cache$/, "$1 已写入缓存"],
+    [/^average, last ([\d.]+s)$/, "平均，最近 $1"],
   ];
   const translate = (source) => {
     const key = source.trim();

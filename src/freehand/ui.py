@@ -181,6 +181,39 @@ def viewed_note(viewed: list[dict[str, Any]]) -> str:
     return f"{len(viewed)} image{'s' if len(viewed) != 1 else ''} · {shown}"
 
 
+def usage_stats(agent: Agent) -> dict[str, Any]:
+    """What this session has spent and how fast its model answered, for every interface that shows it."""
+    m = agent.meta
+    inp = int(m.get("input_tokens") or 0)
+    cached = int(m.get("cached_tokens") or 0)
+    calls = int(m.get("ttft_calls") or 0)
+    gen_s, gen_tokens = float(m.get("generation_s") or 0.0), int(m.get("generation_tokens") or 0)
+    cost, known = float(m.get("cost_usd") or 0.0), bool(m.get("cost_known", True))
+    if not known:                   # a model whose price arrived after these calls: estimate from its tokens
+        from freehand import stats
+        cost, known = stats.session_cost(m, agent.cfg.get("model"))
+    return {
+        "input_tokens": inp, "cached_tokens": cached,
+        "cache_write_tokens": int(m.get("cache_write_tokens") or 0),
+        "output_tokens": int(m.get("output_tokens") or 0),
+        "reasoning_tokens": int(m.get("reasoning_tokens") or 0),
+        "model_calls": int(m.get("model_calls") or 0),
+        "cost_usd": round(float(cost), 6),
+        "cost_known": known,
+        "cache_hit": (cached / inp) if inp else None,
+        "ttft_s": (float(m.get("ttft_total_s") or 0.0) / calls) if calls else None,
+        "last_ttft_s": float(m["ttft_s"]) if isinstance(m.get("ttft_s"), (int, float)) else None,
+        "speed_tps": (gen_tokens / gen_s) if gen_s > 0 else None,
+    }
+
+
+def rate_text(tps: float | None) -> str:
+    """A model's writing speed, in the words the header and the status line use."""
+    if not tps:
+        return ""
+    return f"{tps:.1f} tok/s" if tps < 10 else f"{tps:.0f} tok/s"
+
+
 def cost_text(agent: Agent, long: bool = True) -> str:
     m = agent.meta
     if not m.get("cost_known", True) or not m["input_tokens"]:
@@ -197,8 +230,11 @@ def status_text(agent: Agent) -> str:
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
+    u = usage_stats(agent)
+    speed = f" · {rate_text(u['speed_tps'])}" if u["speed_tps"] else ""
+    ttft = f" · TTFT {u['ttft_s']:.1f}s" if u["ttft_s"] is not None else ""
     return (f"{cfg['model']} · {cfg.get('reasoning_effort')} · context {used} · "
-            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
+            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{speed}{ttft}{cost}")
 
 
 def context_share(agent: Agent) -> float | None:
@@ -2319,6 +2355,11 @@ class Interactive:
                                      f"{m['transcript_edits']}")
         grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
                      (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
+        stats = usage_stats(self.agent)
+        speed = rate_text(stats["speed_tps"])
+        first = (f"first token {stats['ttft_s']:.1f}s average" if stats["ttft_s"] is not None else "")
+        if speed or first:
+            grid.add_row("Speed", " · ".join(part for part in (speed, first) if part))
         servers = len(mcp.servers(session.load_settings()))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
@@ -2508,11 +2549,14 @@ class Interactive:
             self.renderer.info(link)
         elif cmd == "/usage":
             m = self.agent.meta
+            stats = usage_stats(self.agent)
             cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
             cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
+            speed = f" · {rate_text(stats['speed_tps'])}" if stats["speed_tps"] else ""
+            first = f" · first token {stats['ttft_s']:.1f}s average" if stats["ttft_s"] is not None else ""
             calls = m["model_calls"]
             self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
-                     f"out {m['output_tokens']:,}{cost}")
+                     f"out {m['output_tokens']:,}{cost}{speed}{first}")
             if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
                 self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
         elif cmd == "/login":

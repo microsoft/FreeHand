@@ -309,7 +309,7 @@ class Controller:
                 "account": self.account(), "service": ui.service_text(cfg, str(m.get("auth") or "")),
                 "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
-                "model_calls": m.get("model_calls", 0),
+                "model_calls": m.get("model_calls", 0), "usage": ui.usage_stats(self.agent),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
@@ -424,7 +424,7 @@ class Controller:
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
-            self.emit({"type": "model_call", "turn": data.get("turn")})
+            self.emit({"type": "model_call", "turn": data.get("turn"), "state": self.state()})
         elif kind == "stream":
             if self.retry:
                 self.emit({"type": "retry_end"})

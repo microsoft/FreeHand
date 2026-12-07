@@ -45,7 +45,7 @@ def press_enter(page):
 
 
 def assert_three_header_icons(page):
-    assert page.eval("(() => {const buttons = [...document.querySelectorAll('.head-tools button')]; "
+    assert page.eval("(() => {const buttons = [...document.querySelectorAll('.head-tools button.icon')]; "
                      "const boxes = buttons.map(b => b.getBoundingClientRect()); "
                      "return buttons.length === 3 && buttons.every(b => b.checkVisibility() && !b.textContent) "
                      "&& boxes.every(b => b.width === 30 && b.height === 30 && b.top === boxes[0].top) "

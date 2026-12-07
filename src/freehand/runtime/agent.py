@@ -723,7 +723,9 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
+            "last_context_tokens": 0, "model_latency_s": 0.0, "ttft_s": None, "ttft_total_s": 0.0,
+            "ttft_calls": 0, "generation_s": 0.0, "generation_tokens": 0,
+            "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
@@ -735,6 +737,8 @@ class Agent:
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
         self._resp: Any = None                         # the open model response, so cancel() can cut it
+        self._call_t0: float | None = None             # when the current model call's request went out
+        self._first_token_s: float | None = None       # and when its first token arrived, for TTFT
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
@@ -870,6 +874,10 @@ class Agent:
 
     def _on_stream(self, kind: str, data: dict[str, Any]) -> None:
         self._check_cancel()
+        if self._first_token_s is None and kind in ("response.output_text.delta",
+                                                    "response.reasoning_summary_text.delta"):
+            if self._call_t0 is not None:
+                self._first_token_s = max(0.0, now() - self._call_t0)
         if self._compacting:
             return
         if kind == "response.reasoning_summary_text.delta":
@@ -1134,6 +1142,7 @@ class Agent:
 
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
+        self._call_t0, self._first_token_s = t1, None
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
@@ -1146,6 +1155,8 @@ class Agent:
                           error=str(getattr(exc, "body", None) or exc))
             raise
         out["_latency_s"] = now() - t1
+        out["_ttft_s"] = self._first_token_s
+        out["_gen_s"] = (out["_latency_s"] - self._first_token_s) if self._first_token_s is not None else None
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
@@ -1380,6 +1391,15 @@ class Agent:
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        ttft = resp.get("_ttft_s")
+        if isinstance(ttft, (int, float)):
+            gen = resp.get("_gen_s")
+            m["ttft_s"] = round(float(ttft), 3)
+            m["ttft_total_s"] = round(float(m.get("ttft_total_s") or 0) + float(ttft), 3)
+            m["ttft_calls"] = int(m.get("ttft_calls") or 0) + 1
+            if isinstance(gen, (int, float)) and gen > 0:
+                m["generation_s"] = round(float(m.get("generation_s") or 0) + float(gen), 6)
+                m["generation_tokens"] = int(m.get("generation_tokens") or 0) + out
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
