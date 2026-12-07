@@ -48,7 +48,7 @@
       "entitlements": "build/entitlements.mac.plist"
     },
     "linux": {
-      "icon": "build/icon.png",
+      "icon": "build/icons",
       "category": "Development",
       "maintainer": "Microsoft Corporation",
       "target": [
