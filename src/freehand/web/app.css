@@ -1209,6 +1209,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
               linear-gradient(-45deg, transparent 44%, currentColor 44% 56%, transparent 56%); }
 input[type="search"]::-webkit-search-cancel-button:hover { color: var(--ink); }
 :root:lang(zh-CN) #head h1.archived::after { content: "已归档"; }
+:root:lang(ru-RU) #head h1.archived::after { content: "В архиве"; }
 /* "New session" is where you are only while no session is open; otherwise it is one more place to go */
 .new { background: none; color: var(--soft); }
 .new[aria-current="page"] { background: var(--press); color: var(--ink); }

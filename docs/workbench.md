@@ -50,7 +50,7 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Usage | Aggregates local session tokens and costs by model and period, with unknown-price indicators and custom budgets. Not a provider billing or subscription-balance API. |
 | Activity | Lists running, failed/stopped and unread conversations with open, stop and mark-read actions. Never retries tasks automatically. |
 | Trash and recovery | Lists deleted sessions, restores them, or permanently deletes them after typing the session ID. Deleting a conversation does not delete workspace files. |
-| Personalization | English and Simplified Chinese interface labels, font size, font family, density and remappable shortcuts synced with the desktop menu. Model output, diagnostics and Git output are not translated. |
+| Personalization | English, Simplified Chinese and Russian interface labels, font size, font family, density and remappable shortcuts synced with the desktop menu. Model output, diagnostics and Git output are not translated. |
 
 ## Files and context boundaries
 

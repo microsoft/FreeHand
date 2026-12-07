@@ -103,6 +103,33 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
     assert not chrome_page.exceptions
 
 
+def test_russian_covers_the_shell_and_context_settings(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('appearance')")
+    chrome_page.wait_for("Boolean(document.querySelector('dialog.settings select[aria-label=Language]'))")
+    chrome_page.eval("const lang = document.querySelector('dialog.settings select[aria-label=Language]'); "
+                     "lang.value = 'ru'; lang.dispatchEvent(new Event('change'))")
+    assert chrome_page.eval("document.documentElement.lang") == "ru-RU"
+    chrome_page.wait_for("$('settings').textContent === 'Настройки'")
+    chrome_page.eval("freehandWorkbench.open('compaction')")
+    chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
+    chrome_page.eval("document.querySelector('.workbench[data-section=compaction] .switch').click()")
+    chrome_page.wait_for("[...document.querySelectorAll('.workbench[data-section=compaction] input')]"
+                         ".some((input) => input.getAttribute('aria-label') === 'Начать при (токены)')")
+    text = chrome_page.eval("document.querySelector('dialog.settings .page-head').textContent + "
+                            "document.querySelector('.workbench[data-section=compaction]').textContent")
+    for expected in ("Контекст", "Сжимать автоматически", "Начать при", "Резерв", "Оставить последние"):
+        assert expected in text, expected
+    for english in ("Summarize automatically", "Headroom", "Keep recent", "Apply to"):
+        assert english not in text, english
+    chrome_page.eval("freehandStorage.flush()")
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("document.documentElement.lang === 'ru-RU'")
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not chrome_page.exceptions
+
+
 def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
@@ -379,3 +406,31 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_russian_covers_the_settings_pages_and_shell(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("void openSettings('appearance')")
+    chrome_page.wait_for("Boolean(document.querySelector('dialog.settings select[aria-label=Language]'))")
+    chrome_page.eval("const lang = document.querySelector('dialog.settings select[aria-label=Language]'); "
+                     "lang.value = 'ru'; lang.dispatchEvent(new Event('change'))")
+    chrome_page.wait_for("document.documentElement.lang === 'ru-RU'")
+    expected = {
+        "appearance": "Внешний вид", "defaults": "Обновления о ходе работы",
+        "account": "Новые диалоги используют", "mcp": "MCP-серверов пока нет",
+        "skills": "Ваши навыки", "usage": "Входные токены", "workspaces": "Рабочих областей пока нет",
+        "trash": "Корзина пуста", "health": "Локальный сервис", "context": "Сжимать автоматически",
+        "shortcuts": "Новый диалог",
+    }
+    for tab, wording in expected.items():
+        chrome_page.eval(f"void openSettings({tab!r})")
+        chrome_page.wait_for(f"document.querySelector('dialog.settings .pane')?.innerText.includes({wording!r})")
+        assert not chrome_page.eval("document.querySelector('dialog.settings .pane').innerText.includes('Loading…')")
+    chrome_page.eval("document.querySelector('dialog.settings')?.close()")
+    chrome_page.wait_for("!document.querySelector('dialog.settings')?.open")
+    shell = chrome_page.eval("document.querySelector('#side').innerText + ' ' "
+                             "+ document.querySelector('#head').innerText")
+    assert "Новый диалог" in shell and "Настройки" in shell
+    assert chrome_page.eval("document.querySelector('#input').placeholder") == "Спросите что угодно или опишите задачу"
+    assert not chrome_page.exceptions
