@@ -1233,13 +1233,58 @@
         const overrides = field(tr("Per-model overrides (JSON)", "按模型覆盖（JSON）"),
           saved.model_overrides ? JSON.stringify(saved.model_overrides, null, 2) : "", "textarea");
         overrides.input.placeholder = '{ "model-name": { "threshold_tokens": 150000 } }';
+        const example = text("", "note context-example");
+        const updateExample = () => {
+          // Defaults can be used with a different model, so a window-based example would be misleading there.
+          if (!enabled || !current) { example.hidden = true; return; }
+          const window = Number(view.state?.context_window);
+          const reserveTokens = Number(reserve.value);
+          const fixed = threshold.value.trim() ? Number(threshold.value) : null;
+          if (!Number.isFinite(reserveTokens) || reserveTokens < 0
+              || (fixed !== null && (!Number.isFinite(fixed) || fixed < 1))) {
+            example.hidden = true;
+            return;
+          }
+          const number = (n) => n.toLocaleString();
+          let value;
+          if (window > 0) {
+            const cap = Math.max(1, window - reserveTokens);
+            if (fixed === null) {
+              value = tr(`This model: summarization starts at ${number(cap)} tokens (window ${number(window)} − headroom ${number(reserveTokens)}).`,
+                `此模型：达到 ${number(cap)} 个 token 时开始摘要（窗口 ${number(window)} − 预留空间 ${number(reserveTokens)}）。`);
+            } else if (fixed > cap) {
+              value = tr(`This model: summarization starts at ${number(cap)} tokens (Start at ${number(fixed)} is capped at window minus headroom).`,
+                `此模型：达到 ${number(cap)} 个 token 时开始摘要（触发阈值 ${number(fixed)} 被截到“窗口减预留空间”）。`);
+            } else {
+              value = tr(`This model: summarization starts at ${number(fixed)} tokens (Start at).`,
+                `此模型：达到 ${number(fixed)} 个 token 时开始摘要（触发阈值）。`);
+            }
+          } else if (fixed !== null) {
+            value = tr(`This model's context window is unknown; summarization starts at ${number(fixed)} tokens (Start at).`,
+              `该模型的上下文窗口未知；达到 ${number(fixed)} 个 token 时开始摘要（触发阈值）。`);
+          } else {
+            value = tr("This model's context window is unknown. Set Start at explicitly to enable automatic summaries.",
+              "该模型的上下文窗口未知。请明确填写“触发阈值”以启用自动摘要。");
+          }
+          example.textContent = value;
+          example.hidden = false;
+        };
+        threshold.addEventListener("input", updateExample);
+        reserve.addEventListener("input", updateExample);
         const tuning = el("div", "settings-block");
         tuning.append(el("h3", "", tr("When to summarize", "何时压缩")),
-          card(tr("Start at", "触发阈值"), tr("Tokens in context. Empty: the window, less the headroom",
-            "上下文中的 tokens。留空：窗口减去预留空间"), unit(threshold, "tokens")),
-          card(tr("Headroom", "预留空间"), tr("Kept free for the model's reply", "为模型回复预留"),
+          card(tr("Start at", "触发阈值"), tr("Context size that triggers a summary. Auto uses the model window "
+            + "minus Headroom. Freehand summarizes when the context exceeds this value; a larger value is capped "
+            + "at the window minus Headroom. If the window is unknown, set a value explicitly.",
+            "触发摘要的上下文大小。自动使用“模型窗口减去预留空间”。上下文超过该值时开始摘要；更大的值会被"
+            + "截到“窗口减预留空间”。如果窗口未知，请明确填写。"), unit(threshold, "tokens")),
+          card(tr("Headroom", "预留空间"), tr("Tokens kept free for the model's next reply and tool calls. "
+            + "A larger value starts summarization earlier and reduces overflow risk.",
+            "为模型的下一次回复和工具调用预留的 token。该值越大，摘要开始得越早，溢出风险越低。"),
             unit(reserve, "tokens")),
-          card(tr("Keep recent", "保留最近"), tr("The newest messages, kept word for word", "最新消息原样保留"),
+          card(tr("Keep recent", "保留最近"), tr("Tokens kept verbatim after summarizing, rounded to whole "
+            + "messages. Tool calls stay with their results. Larger values preserve more detail.",
+            "摘要后原样保留的 token 数，会取整到完整消息。工具调用与其结果不会被拆开。该值越大，保留的细节越多。"),
             unit(recent, "tokens")),
           disclosure(tr("Per-model overrides", "按模型覆盖"), overrides.wrap));
         tuning.hidden = !enabled;
@@ -1247,6 +1292,11 @@
           ...(sid ? [["current", tr("This conversation and new ones", "当前会话及新会话")]] : [])], scope,
         (v) => { scope = v; draw(); });
         target.setAttribute("aria-label", tr("Apply to", "应用于"));
+        const applyHelp = current
+          ? tr("Save for this conversation and as the default for new ones. Other conversations keep their own settings.",
+            "保存到当前会话，并作为新会话的默认值。其他会话保留自己的设置。")
+          : tr("Save as the default for new conversations. Other conversations keep their own settings.",
+            "保存为新会话的默认值。其他会话保留自己的设置。");
         const save = button(tr("Save", "保存"), async () => {
           const next = { enabled, threshold_tokens: threshold.value.trim() ? Number(threshold.value) : null,
             reserve_tokens: Number(reserve.value), keep_recent_tokens: Number(recent.value) };
@@ -1263,16 +1313,20 @@
           }
         }, "ink");
         body.replaceChildren(
-          card(tr("Summarize automatically", "自动压缩"), tr("Off: the model manages its own context. On: older "
-            + "messages are summarized once the context fills up, and the original is archived.", "关闭：模型自主管理"
-            + "上下文。开启：上下文将满时总结较早消息，并归档原文。"), toggle(enabled, (on) => {
-            enabled = on; tuning.hidden = !on;
+          card(tr("Summarize automatically", "自动压缩"), tr("Off: Freehand does not summarize; the model manages "
+            + "its own transcript. On: before a request would overflow, older messages are replaced with a summary "
+            + "and the newest messages stay word for word. The full transcript is archived.",
+            "关闭：Freehand 不进行摘要，由模型自行管理对话记录。开启：在请求即将超出上下文时，较早的消息会被"
+            + "摘要替换，最新消息保持原文。完整对话记录会归档。"), toggle(enabled, (on) => {
+            enabled = on; tuning.hidden = !on; updateExample();
           }, tr("Summarize automatically", "自动压缩"))),
-          ...(sid ? [card(tr("Apply to", "应用于"), "", target)] : []),
+          ...(sid ? [card(tr("Apply to", "应用于"), applyHelp, target)] : []),
           tuning,
+          example,
           actions("", save),
-          text(tr("A summary loses detail and costs tokens of its own. A start above the window, less the headroom, "
-            + "is capped there.", "摘要会丢失细节，并产生额外用量。超过“窗口减预留”的阈值会被截到该值。")));
+          text(tr("Summaries lose detail and cost extra tokens. The full transcript is archived before older "
+            + "messages are replaced.", "摘要会丢失细节，并产生额外用量。替换较早消息前会归档完整对话记录。")));
+        updateExample();
       };
       draw();
     },

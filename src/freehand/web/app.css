@@ -1368,6 +1368,7 @@ dialog.settings .seg button.glyph .i { display: block; width: 17px; height: 17px
   clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
 .settings-actions .note { margin-right: auto; font-size: 13px; color: var(--muted); }
+.context-example { display: block; margin-top: 12px; line-height: 1.5; }
 dialog.settings details.more-settings { margin-top: 16px; border: 1px solid var(--set-line); border-radius: 16px;
   background: var(--set-card); overflow: hidden; }
 dialog.settings details.more-settings:has(+ details.more-settings) { border-bottom-left-radius: 0;

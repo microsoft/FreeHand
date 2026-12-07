@@ -206,12 +206,19 @@ def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, ch
     start(chrome_page, client, sid)
     chrome_page.eval("void openSettings('context')")
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
+    chrome_page.eval("view.state.context_window = 1048576")
     # a switch, off until the person turns it on; the thresholds show with it
     enabled = "document.querySelector('.workbench[data-section=compaction] .switch')"
     assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "false"
     assert not chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').checkVisibility()")
-    chrome_page.eval(enabled + ".click(); "
-                     "document.querySelector('[aria-label=\"Start at (tokens)\"]').value = '100000'; "
+    chrome_page.eval(enabled + ".click()")
+    # The live example spells out the effective threshold instead of leaving the window-minus-headroom formula implicit.
+    assert "1,032,192" in chrome_page.eval("document.querySelector('.context-example').textContent")
+    chrome_page.eval("const t = document.querySelector('[aria-label=\"Start at (tokens)\"]'); "
+                     "t.value = '2000000'; t.dispatchEvent(new Event('input'))")
+    assert "capped" in chrome_page.eval("document.querySelector('.context-example').textContent")
+    chrome_page.eval("const t2 = document.querySelector('[aria-label=\"Start at (tokens)\"]'); "
+                     "t2.value = '100000'; t2.dispatchEvent(new Event('input')); "
                      "[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")
     chrome_page.wait_for("view.state.compaction?.enabled === true")

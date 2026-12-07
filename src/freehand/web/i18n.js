@@ -435,8 +435,8 @@
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
     "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-    "What happens when a long conversation outgrows the model's context window.":
-      "长对话超出模型上下文窗口时的处理方式。",
+    "How Freehand keeps a long conversation inside the model's context window.":
+      "Freehand 如何让长对话保持在模型上下文窗口内。",
     "Tools from MCP servers. The model reaches them from bash with freehand mcp.":
       "来自 MCP 服务器的工具。模型通过 bash 中的 freehand mcp 使用它们。",
     "Instructions you keep for particular kinds of task, read by the model when one matches.":
