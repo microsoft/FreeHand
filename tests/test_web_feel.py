@@ -268,3 +268,32 @@ def test_files_held_over_the_window_ring_the_input_in_the_logos_colours(page, tm
     page.eval(f"{DRAG}('dragleave')")
     assert not page.eval("$('composer').classList.contains('drop')")
     assert page.eval(f"{RING}.content") == "none"
+
+
+def test_the_header_shows_what_the_session_used_and_how_fast_it_answered(page, tmp_path):
+    session(page, tmp_path)
+    page.eval("""setState({...view.state, model_calls: 3, context_tokens: 12000, context_window: 200000,
+                 cost: "$0.17", usage: {input_tokens: 407629, cached_tokens: 375000, cache_write_tokens: 1500,
+                 output_tokens: 25150, reasoning_tokens: 51265, model_calls: 3, cost_usd: 0.167224,
+                 cost_known: true, cache_hit: 0.92, ttft_s: 1.25, last_ttft_s: 0.9, speed_tps: 28.4}}); true""")
+    page.wait_for("!$('stats').hidden")
+    assert page.eval("$('stats').textContent") == "$0.17 · 28 tok/s"
+    ui.click(page, "#stats")
+    page.wait_for("Boolean(document.querySelector('.pop.stats'))")
+    ui.review_screenshots(page, "session-stats")
+    text = page.eval("document.querySelector('.pop.stats').textContent")
+    for expected in ("Session statistics", "Cost", "$0.17", "Input", "408K tokens", "1.5K written to cache",
+                     "Cache hit", "92%", "Output", "reasoning", "Speed", "28 tok/s", "First token", "1.3s",
+                     "Context", "12.0K of 200K", "Model calls"):
+        assert expected in text, expected
+    # the rows that carry numbers are translated by pattern, not only by their labels
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.pop.stats').textContent.includes('会话统计')")
+    text = page.eval("document.querySelector('.pop.stats').textContent")
+    for expected in ("费用", "缓存命中", "92%", "已写入缓存", "平均，最近", "占窗口"):
+        assert expected in text, expected
+    page.eval("freehandLanguage('en')")
+    page.eval("closeMenus()")
+    # a session that has not called a model has nothing to tell
+    page.eval("setState({...view.state, usage: {model_calls: 0}}); true")
+    assert page.eval("$('stats').hidden")
