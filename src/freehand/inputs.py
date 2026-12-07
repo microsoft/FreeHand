@@ -195,7 +195,8 @@ def find_images(text: str, cwd: Path, max_bytes: int = 4_000_000) -> tuple[list[
         if path is None or path in seen:
             continue
         seen.add(path)
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            data = stream.read(max(0, max_bytes) + 1)
         part = image_part(data) if len(data) <= max_bytes else None
         if part:
             images.append((path, part))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from io import BytesIO
 
 import pytest
 from prompt_toolkit.document import Document
@@ -56,6 +57,36 @@ def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     assert [p.name for p, _ in images] == ["Screen Shot.png", "a.jpg"]
     assert images[0][1]["image_url"].startswith("data:image/png;base64,")
     assert len(problems) == 1 and "fake.png was not attached (not a valid image)" in problems[0]
+
+
+@pytest.mark.parametrize("extra_bytes", [0, 1, 10000])
+def test_image_attachment_reads_are_bounded(tmp_path, monkeypatch, extra_bytes):
+    path = tmp_path / "shot.png"
+    data = PNG + b"\x00" * extra_bytes
+    path.write_bytes(data)
+    limit = len(PNG)
+    reads = []
+    original_open = inputs.Path.open
+
+    class BoundedImage(BytesIO):
+        def read(self, size=-1):
+            assert 0 <= size <= limit + 1, "image reads must be bounded by the attachment limit"
+            chunk = super().read(size)
+            reads.append(len(chunk))
+            return chunk
+
+    def open_image(file, *args, **kwargs):
+        if file == path:
+            return BoundedImage(data)
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(inputs.Path, "open", open_image)
+    images, problems = inputs.find_images("shot.png", tmp_path, max_bytes=limit)
+    assert reads and sum(reads) <= limit + 1
+    if extra_bytes:
+        assert images == [] and problems == [f"{path} was not attached (too large)"]
+    else:
+        assert images == [(path, inputs.image_part(PNG))] and problems == []
 
 
 def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_path):
