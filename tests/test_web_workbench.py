@@ -111,6 +111,9 @@ def test_russian_covers_the_shell_and_context_settings(client, chrome_page):
     chrome_page.eval("const lang = document.querySelector('dialog.settings select[aria-label=Language]'); "
                      "lang.value = 'ru'; lang.dispatchEvent(new Event('change'))")
     assert chrome_page.eval("document.documentElement.lang") == "ru-RU"
+    assert chrome_page.eval("window.freehandTranslate('2 models')") == "2 модели"
+    assert chrome_page.eval("window.freehandTranslate('5 models')") == "5 моделей"
+    assert chrome_page.eval("window.freehandTranslate('11 conversations')") == "11 диалогов"
     chrome_page.wait_for("$('settings').textContent === 'Настройки'")
     chrome_page.eval("freehandWorkbench.open('compaction')")
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")

@@ -257,7 +257,7 @@
     const dictionary = lang === "ru" ? ru : zh;
     if (dictionary[key]) return dictionary[key];
     for (const [re, to] of (lang === "ru" ? ruPatterns : patterns)) {
-      if (re.test(key)) return key.replace(re, to);
+      if (re.test(key)) return key.replace(re, typeof to === "function" ? (...args) => to(...args) : to);
     }
     return null;
   };
