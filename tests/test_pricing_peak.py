@@ -25,17 +25,17 @@ def usage(inp: int = 1_000_000, cached: int = 0, written: int = 0, out: int = 1_
 def test_peak_hours_are_utc_weekdays_with_chinese_holidays_off(tmp_path):
     mod = load_runtime(tmp_path / "s")
     monday = (2026, 12, 7)
-    assert mod.deepseek_peak(at(*monday, 0, 59)) is False
-    assert mod.deepseek_peak(at(*monday, 1, 0)) is True
-    assert mod.deepseek_peak(at(*monday, 3, 59)) is True
-    assert mod.deepseek_peak(at(*monday, 4, 0)) is False
-    assert mod.deepseek_peak(at(*monday, 5, 59)) is False
-    assert mod.deepseek_peak(at(*monday, 6, 0)) is True
-    assert mod.deepseek_peak(at(*monday, 9, 59)) is True
-    assert mod.deepseek_peak(at(*monday, 10, 0)) is False
-    assert mod.deepseek_peak(at(2026, 12, 5, 2, 0)) is False       # Saturday
-    assert mod.deepseek_peak(at(2026, 10, 1, 2, 0)) is False       # National Day, a Thursday
-    assert mod.deepseek_peak(at(2027, 2, 8, 2, 0)) is False        # Spring Festival
+    assert mod.peak_active("deepseek", at(*monday, 0, 59)) is False
+    assert mod.peak_active("deepseek", at(*monday, 1, 0)) is True
+    assert mod.peak_active("deepseek", at(*monday, 3, 59)) is True
+    assert mod.peak_active("deepseek", at(*monday, 4, 0)) is False
+    assert mod.peak_active("deepseek", at(*monday, 5, 59)) is False
+    assert mod.peak_active("deepseek", at(*monday, 6, 0)) is True
+    assert mod.peak_active("deepseek", at(*monday, 9, 59)) is True
+    assert mod.peak_active("deepseek", at(*monday, 10, 0)) is False
+    assert mod.peak_active("deepseek", at(2026, 12, 5, 2, 0)) is False       # Saturday
+    assert mod.peak_active("deepseek", at(2026, 10, 1, 2, 0)) is False       # National Day, a Thursday
+    assert mod.peak_active("deepseek", at(2027, 2, 8, 2, 0)) is False        # Spring Festival
 
 
 def test_peak_status_names_the_next_change_in_local_time(tmp_path):
@@ -101,3 +101,21 @@ def test_the_terminal_status_names_the_peak_window(tmp_path):
     agent.meta.update(input_tokens=1000, output_tokens=100, cost_usd=0.01, last_context_tokens=100)
     text = ui.status_text(agent)
     assert "Peak until " in text or "Off-peak until " in text
+
+
+def test_an_unknown_model_still_has_no_price(tmp_path):
+    assert stats.pricing_for("no-such-model") is None
+    assert stats.estimate_at("no-such-model", 1000, 0, 0, 100) is None
+
+
+def test_another_provider_can_register_its_own_schedule(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    mod.PEAK_SCHEDULES["demo"] = {"windows": ((0, 60),), "weekdays": frozenset({6}),
+                                  "holidays": frozenset(), "description": "Sundays, UTC"}
+    try:
+        assert mod.peak_schedule("deepseek-flash") == "deepseek"
+        assert mod.peak_active("demo", at(2026, 12, 6, 0, 30)) is True       # Sunday
+        assert mod.peak_active("demo", at(2026, 12, 6, 1, 0)) is False
+        assert mod.peak_active("demo", at(2026, 12, 7, 0, 30)) is False      # Monday
+    finally:
+        mod.PEAK_SCHEDULES.pop("demo")

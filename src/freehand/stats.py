@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from freehand import session
-from freehand.runtime.agent import PRICING, base_model, cached_pricing, deepseek_peak
+from freehand.runtime.agent import PRICING, base_model, cached_pricing, peak_active
 
 
 @dataclass
@@ -83,10 +83,11 @@ def journal_cost(path: Path, model: str | None) -> tuple[float, bool] | None:
 
 
 def pricing_for(model: str | None, at: float | None = None) -> dict[str, Any] | None:
-    """The rates for *model* at *at*: DeepSeek's peak table when that moment is in a peak window."""
+    """The rates for *model* at *at*: the peak table of its schedule when that moment is in a peak window."""
     name = str(model or "")
     pr = PRICING.get(name) or PRICING.get(base_model(name)) or cached_pricing(name)
-    if isinstance(pr, dict) and pr.get("peak") and at is not None and deepseek_peak(at):
+    schedule = str(pr.get("peak_schedule") or "") if isinstance(pr, dict) else ""
+    if isinstance(pr, dict) and pr.get("peak") and schedule and at is not None and peak_active(schedule, at):
         return pr["peak"]
     return pr
 
