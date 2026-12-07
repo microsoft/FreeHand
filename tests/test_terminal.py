@@ -284,7 +284,7 @@ def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():
         assert len({line.index(" ", 4) for line in menu[:-1]}) > 0
         keys = plain(area._help()).split("\n")
         assert all(get_cwidth(line) <= columns for line in keys)
-        assert len(keys) == {60: 9, 80: 9, 120: 6}[columns]                           # two columns, then three
+        assert len(keys) == {60: 10, 80: 10, 120: 7}[columns]                         # two columns, then three
         assert sum(line.count(key) for line in keys for key, _ in tui.SHORTCUTS[:3]) >= 3
     selected = [st for st, t in area._menu() if t.startswith("/diff")]
     assert selected == ["class:suggest.selected"]
@@ -423,6 +423,28 @@ def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, iso
     assert cfg["api_base"] == "https://bedrock-runtime.eu-central-1.amazonaws.com/anthropic"
     assert "bedrock-key-never-shown" not in drv.out
     drv.quit()
+
+
+def test_shift_tab_cycles_the_reasoning_effort_the_model_takes(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOONSHOT_API_KEY", "test-key")
+    for key, value in (("provider", providers.CHAT), ("api_base", "https://api.moonshot.ai/v1"),
+                       ("api_key_env", "MOONSHOT_API_KEY"), ("model", "kimi-k3.1-pro")):
+        session.save_setting(key, value)
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        offered = session.model_efforts(drv.app.agent.cfg)
+        current = str(drv.app.agent.cfg["reasoning_effort"])
+        assert offered == ["low", "high", "max"] and current in offered
+        following = offered[(offered.index(current) + 1) % len(offered)]
+        drv.send("\x1b[Z")                                     # Shift-Tab
+        wait_until(lambda: drv.app.agent.cfg["reasoning_effort"] == following, what="the next effort")
+        said(drv, f"Reasoning effort: {ui.effort_label(following, offered)}")
+        drv.send("\x1b[Z")
+        wrapped = offered[(offered.index(following) + 1) % len(offered)]
+        wait_until(lambda: drv.app.agent.cfg["reasoning_effort"] == wrapped, what="the effort to wrap")
+        said(drv, f"Reasoning effort: {ui.effort_label(wrapped, offered)}")
+    finally:
+        drv.quit()
 
 
 def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deployment(tmp_path, isolated_home,
@@ -589,7 +611,7 @@ def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
         servers = next(i for i, line in enumerate(lines) if "/mcp" in line)
         assert lines.index("  Setup") < servers < lines.index("  Keys")
         keys = lines[lines.index("  Keys") + 1:]
-        assert len(keys) == {60: 10, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
+        assert len(keys) == {60: 11, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
 
 
 def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path, isolated_home, monkeypatch):

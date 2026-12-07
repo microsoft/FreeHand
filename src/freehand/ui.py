@@ -1680,6 +1680,10 @@ class Interactive:
                     self.prefill = self.prompt.left
                     self.handle("/model")
                     continue
+                if text == tui.EFFORT:                  # Shift-Tab
+                    self.prefill = self.prompt.left
+                    self.cycle_effort()
+                    continue
                 if not text.strip():
                     continue
                 try:
@@ -2019,6 +2023,18 @@ class Interactive:
         session.save_session_setting(self.agent.cfg, key, value)
         if key in self.overrides:                       # picked since --model/--effort: /new keeps the pick
             self.overrides[key] = value
+
+    def cycle_effort(self) -> None:
+        """Shift-Tab: the next reasoning effort the model takes, in the order its service lists them."""
+        offered = session.model_efforts(self.agent.cfg)
+        model = self.agent.cfg.get("model")
+        if not offered:
+            self.say(f"The reasoning effort of {model} cannot be set.", "dim")
+            return
+        current = str(self.agent.cfg.get("reasoning_effort"))
+        index = offered.index(current) if current in offered else -1
+        self.set_config("reasoning_effort", offered[(index + 1) % len(offered)])
+        self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
 
     def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "",
                filterable: bool = True, **more: Any) -> Any:

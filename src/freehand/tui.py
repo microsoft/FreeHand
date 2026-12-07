@@ -50,7 +50,7 @@ from freehand import meter
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
-             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
+             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+tab", "next effort"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -65,6 +65,7 @@ SPIN = "◜◠◝◞◡◟"                                       # a pen going 
 REWIND = "\x00rewind"                                 # what read() returns for Esc Esc on an empty input
 HISTORY = "\x00history"                               # for Ctrl-R: search what was sent (self.left holds the input)
 MODEL = "\x00model"                                   # Alt-P: open the model picker
+EFFORT = "\x00effort"                                 # Shift-Tab: the next reasoning effort
 # what pasted text and images stand for in the input until it is sent: removed whole, never in part
 PLACEHOLDER = re.compile(r"\[Pasted text #\d+ \+\d+ lines\]|\[Image #\d+\]")
 # the thread's marks at the start of a log line: left out of what a drag copies
@@ -1093,6 +1094,14 @@ class InputArea:
             else:
                 self.left = self.buffer.text
                 self.app.exit(result=MODEL)
+
+        @kb.add("s-tab", filter=~menu & typing)
+        def _(event: Any) -> None:
+            if self.host.busy:
+                self.flash("Shift-Tab changes the effort once the model is done (esc stops it)", 2.0)
+            else:
+                self.left = self.buffer.text
+                self.app.exit(result=EFFORT)
 
         @kb.add("c-c")
         def _(event: Any) -> None:
