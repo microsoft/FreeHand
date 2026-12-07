@@ -49,7 +49,7 @@ def test_usage_page_leads_with_the_total_and_shows_each_models_share(client, chr
     assert chrome_page.eval("document.querySelector('.usage-ring .middle b').textContent") == "$161.00"
     # cached input is part of the input, and the card says how much of it came from the cache
     assert chrome_page.eval("document.querySelector('.usage-stat:nth-child(3) small').textContent") \
-        == "62.8M cached · 98%"
+        == "62.8M cached · 97.5%"
     chrome_page.eval("document.querySelectorAll('.usage-model')[1].dispatchEvent(new MouseEvent('mouseenter'))")
     assert chrome_page.eval("document.querySelector('.usage-ring .middle').textContent").startswith("7%")
     assert chrome_page.eval("document.querySelectorAll('.usage-model')[1].classList.contains('on')")

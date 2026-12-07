@@ -283,7 +283,7 @@ def test_the_header_shows_what_the_session_used_and_how_fast_it_answered(page, t
     ui.review_screenshots(page, "session-stats")
     text = page.eval("document.querySelector('.pop.stats').textContent")
     for expected in ("Session statistics", "Cost", "$0.17", "Input", "408K tokens", "1.5K written to cache",
-                     "Cache hit", "92%", "Output", "reasoning", "Speed", "28 tok/s", "First token", "1.3s",
+                     "Cache hit", "92.0%", "Output", "reasoning", "Speed", "28 tok/s", "First token", "1.3s",
                      "Context", "12.0K of 200K", "Model calls"):
         assert expected in text, expected
     # DeepSeek's peak hours are read in the browser's local time from the UTC windows and the holiday calendar
@@ -307,12 +307,16 @@ def test_the_header_shows_what_the_session_used_and_how_fast_it_answered(page, t
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.pop.stats').textContent.includes('会话统计')")
     text = page.eval("document.querySelector('.pop.stats').textContent")
-    for expected in ("费用", "缓存命中", "92%", "已写入缓存", "平均，最近", "占窗口",
+    for expected in ("费用", "缓存命中", "92.0%", "已写入缓存", "平均，最近", "占窗口",
                      "计费时段", "中国法定节假日为低谷价"):
         assert expected in text, expected
     assert "高峰" in text or "低谷" in text
     page.eval("freehandLanguage('en')")
     page.eval("closeMenus()")
+    # the wider chip still fits the header on a phone, without pushing the page sideways
+    page.set_viewport(390, 760)
+    assert page.eval("$('stats').checkVisibility()")
+    assert page.eval("document.documentElement.scrollWidth <= innerWidth")
     # a session that has not called a model, and has no peak schedule, has nothing to tell
     page.eval("setState({...view.state, usage: {model_calls: 0}, peak: null}); true")
     assert page.eval("$('stats').hidden")
