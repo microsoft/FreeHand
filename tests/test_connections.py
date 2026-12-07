@@ -291,3 +291,48 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+def test_a_pick_in_an_unsent_session_still_sets_the_new_session_default(client):
+    cid = add(client, "Default", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                                  "auth": "none", "model": "astra", "reasoning_effort": "medium"}, default=True)
+    a = wb.create(client)
+    b = wb.create(client)
+    assert client.request(f"/api/sessions/{a}/config", {"key": "model", "value": "sol"})[0] == 200
+    c = client.hub.controller(a)
+    assert c.agent.cfg["model"] == "sol" and not c.agent.items and not c.asked_at
+    stored = json.loads((session.sessions_dir() / a / "config.json").read_text(encoding="utf-8"))
+    assert stored["model"] == "sol"
+    # Nothing was sent in A, so the pick is still the person choosing their default; a new session follows it,
+    # while B, already open, keeps its own model.
+    settings = session.read_settings()
+    assert settings["model"] == "sol" and settings["connections"][cid]["config"]["model"] == "sol"
+    assert session.new_config(client.hub.cwd, interactive=True)["model"] == "sol"
+    assert json.loads((session.sessions_dir() / b / "config.json").read_text(encoding="utf-8"))["model"] == "astra"
+
+
+def test_a_pick_once_the_conversation_is_underway_stays_with_it(client):
+    add(client, "Default", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                            "auth": "none", "model": "astra", "reasoning_effort": "medium"}, default=True)
+    sid = wb.create(client)
+    client.hub.controller(sid).agent.add_user_context("a command the person shared")
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "sol"})[0] == 200
+    c = client.hub.controller(sid)
+    assert c.agent.cfg["model"] == "sol" and c.agent.items
+    stored = json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))
+    assert stored["model"] == "sol"
+    settings = session.read_settings()
+    assert settings["model"] == "astra" and settings["reasoning_effort"] == "medium"
+    assert settings["connections"][settings["active_connection"]]["config"]["model"] == "astra"
+    assert session.new_config(client.hub.cwd, interactive=True)["model"] == "astra"
+
+
+def test_reasoning_effort_follows_the_same_rule_as_the_model(client):
+    add(client, "Default", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                            "auth": "none", "model": "astra", "reasoning_effort": "medium"}, default=True)
+    sid = wb.create(client)
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "low"})[0] == 200
+    assert session.read_settings()["reasoning_effort"] == "low"
+    client.hub.controller(sid).agent.add_user_context("a command the person shared")
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "high"})[0] == 200
+    stored = json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))
+    assert stored["reasoning_effort"] == "high" and session.read_settings()["reasoning_effort"] == "low"
