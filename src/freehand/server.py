@@ -239,7 +239,7 @@ def _file_size(path: Any) -> int:
 def _read_head(path: Any, n: int) -> bytes:
     if isinstance(path, remotehost.RemoteFile):
         try:
-            return remotehost.read_path(path.host, path.path, n)
+            return remotehost.read_path(path.host, path.path, n, head=True)
         except remote.RemoteError:
             raise ApiError(404, "This file could not be found or read.") from None
     with path.open("rb") as stream:

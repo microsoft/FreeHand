@@ -317,18 +317,20 @@ def list_folders(host: str, raw: str, timeout: float = 20) -> tuple[list[str], s
         raise RemoteError(f"folder {raw} on {host} cannot be read")
     raise RemoteError(trimmed(done.stderr) or f"listing folders on {host} failed")
 
-def read_path(host: str, path: str, limit: int, timeout: Optional[float] = None) -> bytes:
+def read_path(host: str, path: str, limit: int, timeout: Optional[float] = None, head: bool = False) -> bytes:
     """The contents of *path* (absolute, on the remote), checked for size before anything is transferred: at most
-    *limit* bytes, and only a regular file. Raises RemoteError with a person-readable reason otherwise."""
+    *limit* bytes, and only a regular file. Raises RemoteError with a person-readable reason otherwise. With *head*,
+    the first *limit* bytes of a regular file of any size."""
     t = secrets.token_hex(16)
     script = (f"t={t}\n"
               "p() { printf '%s %s %s\\n' \"$t\" \"$1\" \"$2\"; }\n"
               f"f={shq(path)}\n"
               "[ -f \"$f\" ] || { p missing; exit 0; }\n"
-              "s=$(wc -c < \"$f\" | tr -d ' ')\n"
-              f"[ \"$s\" -le {limit} ] 2>/dev/null || {{ p big \"$s\"; exit 0; }}\n"
+              + ("" if head else
+                 "s=$(wc -c < \"$f\" | tr -d ' ')\n"
+                 f"[ \"$s\" -le {limit} ] 2>/dev/null || {{ p big \"$s\"; exit 0; }}\n") +
               "p data\n"
-              "cat \"$f\"\n"
+              + (f"head -c {limit} \"$f\"\n" if head else "cat \"$f\"\n") +
               "printf '\\n%s end\\n' \"$t\"\n")
     if timeout is None:
         timeout = 30 + limit // 1_000_000

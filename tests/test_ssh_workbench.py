@@ -233,6 +233,26 @@ def test_linked_file_preview_reads_a_remote_text_and_image(fake_ssh, tmp_path):
         client.close()
 
 
+def test_linked_file_preview_reads_a_remote_pdf(fake_ssh, tmp_path):
+    p = probe(fake_ssh)
+    work = fake_ssh.home / "work"
+    pdf = b"%PDF-1.4\n" + b"0" * 2000 + b"\n%%EOF\n"
+    (work / "doc.pdf").write_bytes(pdf)
+    (work / "not.pdf").write_bytes(b"hello, this is not a PDF\n")
+    d = session.create(Path(remotehost.canonical("devbox", p["path"])), interactive=True, web=True, remote=p)
+    client = Client(tmp_path)
+    try:
+        status, preview = client.request(f"/api/sessions/{d.name}/file-preview?path={work / 'doc.pdf'}")
+        assert status == 200 and preview["kind"] == "pdf" and preview["size"] == len(pdf)
+        headers, body = client.raw(f"/api/sessions/{d.name}/pdf?path={work / 'doc.pdf'}")
+        assert headers["Content-Type"] == "application/pdf" and body == pdf
+        status, refused = client.request(f"/api/sessions/{d.name}/file-preview?path={work / 'not.pdf'}")
+        assert status == 415
+        assert remotehost.read_path("devbox", str(work / "doc.pdf"), 5, head=True) == b"%PDF-"
+    finally:
+        client.close()
+
+
 def test_open_and_editor_are_refused_for_remote_files(fake_ssh, tmp_path):
     p = probe(fake_ssh)
     (fake_ssh.home / "work" / "note.txt").write_text("hi\n")
