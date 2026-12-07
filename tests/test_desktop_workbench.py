@@ -49,6 +49,18 @@ def test_packaging_includes_cli_and_signed_release_configuration():
     assert 'extraMetadata.freehandDevelopment=true' in (ROOT / "desktop/scripts/dev-app.js").read_text()
 
 
+def test_linux_packages_install_icons_at_the_sizes_themes_look_up():
+    import struct
+
+    data = json.loads((ROOT / "desktop" / "package.json").read_text())
+    assert data["build"]["linux"]["icon"] == "build/icons"
+    folder = ROOT / "desktop" / "build" / "icons"
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        raw = (folder / f"{size}x{size}.png").read_bytes()
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", raw[16:24]) == (size, size)
+
+
 def test_the_window_appears_with_its_first_frame_not_as_an_empty_window_before_it():
     main = (ROOT / "desktop/main.js").read_text()
     assert "show: false" in main and 'win.once("ready-to-show", reveal)' in main
