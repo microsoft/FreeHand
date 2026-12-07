@@ -594,12 +594,21 @@ def startup_select(title: str, rows: list[tuple[str, str]], **options: Any) -> i
 
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
-    from freehand import session
+    from freehand import program_status, session
+    program_status.probe_tty()
+    pstatus = program_status.ProgramStatus(stream=sys.stdout if program_status.stream_is_tty(sys.stdout) else None)
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
-    pick = startup_select("Do you trust the files in this folder?", rows, filterable=False,
-                          subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: "
-                                   "Freehand has no sandbox. Use a container for code you do not trust.")
+    pstatus.push_blocked("permission", "Do you trust the files in this folder?")
+    try:
+        pick = startup_select("Do you trust the files in this folder?", rows, filterable=False,
+                              subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: "
+                                       "Freehand has no sandbox. Use a container for code you do not trust.")
+    finally:
+        if "pick" not in locals() or pick is None:
+            pstatus.clear()
+        else:
+            pstatus.pop_blocked()
     if pick is None:
         return None
     session.set_trust(cwd, pick == 0)
@@ -654,9 +663,13 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         agent.load_config()
         problem = session.credentials_problem(agent.cfg)
         if problem:                                  # before any request: the service would only answer 401
+            from freehand import program_status
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+            if program_status.stream_is_tty(sys.stderr):
+                program_status.probe_tty()
+                program_status.ProgramStatus(stream=sys.stderr).report("error", msg=problem)
             print(problem, file=sys.stderr)
             if as_json:                              # a script reading the events still gets its result line
                 print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
@@ -722,8 +735,14 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
         return None
     if latest:
         return found[0]["path"]
-    from freehand import ui
-    pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
+    from freehand import program_status, ui
+    program_status.probe_tty()
+    pstatus = program_status.ProgramStatus(stream=sys.stdout if program_status.stream_is_tty(sys.stdout) else None)
+    pstatus.push_blocked("question", "Resume a session")
+    try:
+        pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
+    finally:
+        pstatus.clear()
     return found[pick]["path"] if pick is not None else None
 
 
