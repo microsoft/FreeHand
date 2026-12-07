@@ -31,6 +31,7 @@ DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "clau
                   providers.COPILOT: "auto"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
+OPENCODE_GO_BASE = "https://opencode.ai/inference/go"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
 # terminal interface and headless runs keep prompt.md as the paper gives it.
 DISPLAY_NOTE = ("\n## Displaying images\n\n"
@@ -94,7 +95,7 @@ SERVICES: dict[str, dict[str, Any]] = {
     "opencode": {"label": "OpenCode Zen", "provider": providers.CHAT, "api_key_env": "OPENCODE_API_KEY",
                  "api_base": "https://opencode.ai/inference/openai/v1", "model": "kimi-k3.1-pro"},
     "opencode-go": {"label": "OpenCode Go", "provider": providers.CHAT, "api_key_env": "OPENCODE_API_KEY",
-                    "api_base": "https://opencode.ai/inference/go/openai/v1", "model": "kimi-k3.1-pro",
+                    "api_base": f"{OPENCODE_GO_BASE}/openai/v1", "model": "kimi-k3.1-pro",
                     "plan": True},
     # A Bedrock API key is sent as the Anthropic SDK's key or a bearer token; both routes have no GET /models, and
     # which models an account may call depends on the account and its region, so the model is only a starting point.
@@ -372,9 +373,19 @@ def service_settings(service: str, places: dict[str, str] | None = None, model: 
             **({"model": model} if model else {})}
 
 
+def is_opencode_go(provider: str, api_base: str) -> bool:
+    return (provider, api_base.rstrip("/")) in (
+        (providers.CHAT, f"{OPENCODE_GO_BASE}/openai/v1"),
+        (providers.RESPONSES, f"{OPENCODE_GO_BASE}/openai/v1"),
+        (providers.ANTHROPIC, f"{OPENCODE_GO_BASE}/anthropic"),
+    )
+
+
 def service_of(provider: str, api_base: str) -> str | None:
     """The preset an address belongs to, in whichever region it names; None for an address of the person's own."""
     base = str(api_base or "").rstrip("/")
+    if is_opencode_go(provider, base):
+        return "opencode-go"
     for name, spec in SERVICES.items():
         own = str(spec.get("api_base") or providers.get(spec["provider"]).api_base).rstrip("/")
         pattern = re.escape(own)

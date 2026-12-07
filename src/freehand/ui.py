@@ -234,6 +234,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
     *kind* is the credential its last call was signed with, when it has made one."""
     provider = str(cfg.get("provider") or "openai-responses")
     base = str(cfg.get("api_base") or "").rstrip("/")
+    if session.is_opencode_go(provider, base):
+        return "OpenCode Go plan"
     try:
         own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     except Exception:  # noqa: BLE001  a provider this version does not know

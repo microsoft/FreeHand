@@ -370,7 +370,7 @@ def test_web_e2e_opencode_go_preset_and_limits_card(tmp_path, isolated_home, chr
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
     limits._cache.clear()
-    monkeypatch.setitem(limits.READERS, "opencode-go", lambda: {
+    monkeypatch.setattr(limits, "opencode_go", lambda _key: {
         "source": "OpenCode Go usage API", "manage": limits.OPENCODE_CONSOLE, "service": "OpenCode Go plan",
         "state": "ok", "windows": [
             {"id": "rolling", "minutes": 300, "used_percent": 12.0, "resets_at": None},

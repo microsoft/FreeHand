@@ -17,6 +17,8 @@ from freehand.runtime import auth, providers
 KEY = "opencode-key-never-shown"
 ZEN = "https://opencode.ai/inference/openai/v1"
 GO = "https://opencode.ai/inference/go/openai/v1"
+GO_ANTHROPIC = "https://opencode.ai/inference/go/anthropic"
+GO_FORMATS = [(providers.CHAT, GO), (providers.RESPONSES, GO), (providers.ANTHROPIC, GO_ANTHROPIC)]
 SID = "00000000000040008000000000000001"
 client = test_workbench.client          # the fixture, under its own name here
 
@@ -177,9 +179,9 @@ def test_go_allowances_become_three_windows_read_with_the_saved_key(monkeypatch)
         seen.update(url=request.full_url, auth=request.get_header("Authorization"))
         return Reply(json.dumps(USAGE).encode())
     monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
-    assert limits.opencode_go()["state"] == "error" and not seen          # no key: nothing is asked
+    assert limits.opencode_go(None)["state"] == "error" and not seen       # no key: nothing is asked
     auth.Store().set_api_key("OPENCODE_API_KEY", KEY)
-    got = limits.opencode_go()
+    got = limits.read("opencode-go", fresh=True)
     assert seen == {"url": "https://opencode.ai/inference/go/v1/usage", "auth": f"Bearer {KEY}"}
     assert got["state"] == "ok" and "plan" not in got and got["service"] == ui.service_text(
         {"provider": providers.CHAT, "api_base": GO}) and KEY not in json.dumps(got)
@@ -188,19 +190,62 @@ def test_go_allowances_become_three_windows_read_with_the_saved_key(monkeypatch)
     assert got["windows"][1]["resets_at"] == 1796601600.0
 
 
-def test_a_zen_only_key_shows_no_go_limits_row(client, monkeypatch):
+def test_go_forbidden_is_shown_only_for_the_active_go_connection(client, monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", KEY)
-    limits._cache.clear()
+    monkeypatch.setattr(limits, "_cache", {})
+    real = limits.urllib.request.urlopen
+    requests = []
+
+    def urlopen(request, timeout=None):
+        if getattr(request, "full_url", "") == limits.OPENCODE_USAGE:
+            requests.append(request.full_url)
+            if request.get_header("Authorization") == f"Bearer {KEY}":
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {},
+                                             io.BytesIO(b'{"error": {"type": "EntitlementError"}}'))
+            return Reply(json.dumps(USAGE).encode())
+        return real(request, timeout=timeout)
+    monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
+    zen = {"provider": providers.CHAT, "api_base": ZEN, "api_key_env": "OPENCODE_API_KEY"}
+    session.write_settings(zen)
+    assert not any(r["id"] == "opencode-go" for r in test_workbench.get(client, "limits")[1]["items"])
+    session.write_settings({**zen, "api_base": GO})
+    row = next(r for r in test_workbench.get(client, "limits")[1]["items"] if r["id"] == "opencode-go")
+    assert row["state"] == "error" and "403" in row["detail"] and "subscription" in row["detail"]
+    assert row["manage"] == limits.OPENCODE_CONSOLE and KEY not in json.dumps(row)
+    session.write_settings(zen)
+    assert not any(r["id"] == "opencode-go" for r in test_workbench.get(client, "limits")[1]["items"])
+    assert requests == [limits.OPENCODE_USAGE]
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "different-test-key")
+    session.write_settings({**zen, "api_base": GO})
+    row = next(r for r in test_workbench.get(client, "limits")[1]["items"] if r["id"] == "opencode-go")
+    assert row["state"] == "ok"
+
+
+@pytest.mark.parametrize("provider, base", GO_FORMATS, ids=["chat", "responses", "messages"])
+def test_go_session_and_limits_use_the_plan_for_every_format(client, monkeypatch, provider, base):
+    from test_no_project import record
+
+    monkeypatch.setattr(limits, "_cache", {})
     real = limits.urllib.request.urlopen
 
     def urlopen(request, timeout=None):
         if getattr(request, "full_url", "") == limits.OPENCODE_USAGE:
-            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {},
-                                         io.BytesIO(b'{"error": {"type": "EntitlementError"}}'))
+            assert request.get_header("Authorization") == f"Bearer {KEY}"
+            return Reply(json.dumps(USAGE).encode())
         return real(request, timeout=timeout)
     monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
-    assert limits.read("opencode-go", fresh=True) is None
-    assert not any(r["id"] == "opencode-go" for r in test_workbench.get(client, "limits")[1]["items"])
+    config = {"provider": provider, "api_base": base, "model": "claude-haiku-5-5"}
+    status, result = test_workbench.post(client, "connection", name="Go", config=config, key=KEY, default=True)
+    assert status == 200, result
+    sid = test_workbench.create(client, True)
+    record(client.hub.controller(sid).dir, "A task", 1)
+
+    row = next(r for r in test_workbench.get(client, "usage")[1]["items"] if r["id"] == sid)
+    assert (row["service"], row["plan"]) == ("OpenCode Go plan", True)
+    assert client.hub.current_service(session.load_settings()) == "opencode-go"
+    card = next(r for r in test_workbench.get(client, "limits")[1]["items"] if r["id"] == "opencode-go")
+    assert card["state"] == "ok" and card["service"] == row["service"]
 
 
 def test_the_limits_page_shows_go_once_a_key_is_there(client, monkeypatch):

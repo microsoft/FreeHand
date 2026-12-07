@@ -18,6 +18,7 @@ OpenCode Go: its usage API reports the subscription's 5-hour, weekly and monthly
 from __future__ import annotations
 
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 import shutil
@@ -37,13 +38,13 @@ INSTALL_TIMEOUT_S = 300
 CACHE_S = 60                    # the page may be opened often; the service is asked at most this often
 CODEX_INSTALL = "npm install -g @openai/codex"
 CODEX_LOGIN = "codex login"
-OPENCODE_USAGE = "https://opencode.ai/inference/go/v1/usage"
+OPENCODE_USAGE = f"{session.OPENCODE_GO_BASE}/v1/usage"
 OPENCODE_CONSOLE = "https://opencode.ai/console"
 OPENCODE_TIMEOUT_S = 10
 # the usage API's meters and their lengths; the monthly one follows the billing period, a month long
 OPENCODE_WINDOWS = (("rolling", 300), ("weekly", 10080), ("monthly", 43200))
 
-_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_cache: dict[str, tuple[float, bytes | None, dict[str, Any]]] = {}
 _lock = threading.Lock()
 
 
@@ -176,10 +177,9 @@ def _instant(value: Any) -> float | None:
         return None
 
 
-def opencode_go() -> dict[str, Any] | None:
-    """The OpenCode Go subscription's allowances, as its usage API reports them for the saved key."""
+def opencode_go(key: str | None) -> dict[str, Any]:
+    """The OpenCode Go subscription's allowances, as its usage API reports them for this key."""
     base = {"source": "OpenCode Go usage API", "manage": OPENCODE_CONSOLE, "service": "OpenCode Go plan"}
-    key = providers.api_key(session.SERVICES["opencode-go"]["api_key_env"])
     if not key:
         return {**base, "state": "error", "detail": "No OpenCode API key is saved or set."}
     request = urllib.request.Request(OPENCODE_USAGE, headers={
@@ -188,8 +188,9 @@ def opencode_go() -> dict[str, Any] | None:
         with urllib.request.urlopen(request, timeout=OPENCODE_TIMEOUT_S) as response:
             data = json.loads(response.read())
     except urllib.error.HTTPError as exc:
-        if exc.code == 403:                                     # Zen-only key: no Go subscription to show
-            return None
+        if exc.code == 403:
+            return {**base, "state": "error", "status": 403,
+                    "detail": "Access denied (HTTP 403). Check your Go subscription and API key in OpenCode Console."}
         if exc.code == 401:
             return {**base, "state": "error", "detail": "OpenCode did not accept the saved API key."}
         return {**base, "state": "error", "detail": f"HTTP {exc.code}"}
@@ -208,9 +209,6 @@ def opencode_go() -> dict[str, Any] | None:
     return {**base, "state": "ok", "windows": windows}
 
 
-READERS: dict[str, Callable[[], dict[str, Any] | None]] = {"chatgpt": chatgpt, "opencode-go": opencode_go}
-
-
 INSTALLERS: dict[str, Callable[[], dict[str, Any]]] = {"chatgpt": install_codex}
 
 
@@ -225,18 +223,26 @@ def install(service: str) -> dict[str, Any]:
     return result
 
 
-def read(service: str, fresh: bool = False) -> dict[str, Any] | None:
-    """The limits of one service, or None when nothing can report them. Cached for a minute unless *fresh*."""
-    reader = READERS.get(service)
-    if reader is None:
+def read(service: str, fresh: bool = False, *, key_env: str | None = None) -> dict[str, Any] | None:
+    """Read cached limits. For an active Go connection, *key_env* names its credential and enables 403 reporting."""
+    if service not in ("chatgpt", "opencode-go"):
         return None
+    go = service == "opencode-go"
+    key = None
+    if go:
+        key = providers.api_key(key_env or session.SERVICES[service]["api_key_env"])
+    key_id = sha256(key.encode()).digest() if key else None
     now = time.time()
     with _lock:
         hit = _cache.get(service)
-        if hit and not fresh and now - hit[0] < CACHE_S:
-            return hit[1]
-    raw = reader()
-    value = None if raw is None else {**raw, "checked": now}
-    with _lock:
-        _cache[service] = (now, value)
+    if hit and not fresh and now - hit[0] < CACHE_S and hit[1] == key_id:
+        value = hit[2]
+    else:
+        raw = opencode_go(key) if go else chatgpt()
+        value = {**raw, "checked": now}
+        with _lock:
+            _cache[service] = (now, key_id, value)
+    # The shared key may belong to a Zen-only user, even though credentials() lists it for both services.
+    if go and key_env is None and value.get("status") == 403:
+        return None
     return value
