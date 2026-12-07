@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from freehand import session
-from freehand.runtime.agent import PRICING, base_model, cached_pricing
+from freehand.runtime.agent import PRICING, base_model, cached_pricing, deepseek_peak
 
 
 @dataclass
@@ -44,18 +44,60 @@ class Totals:
             self.cost += cost
 
 
-def session_cost(meta: dict[str, Any], model: str | None) -> tuple[float, bool]:
-    """The cost a session recorded, or an estimate from its tokens when its model gained a price since."""
+def session_cost(meta: dict[str, Any], model: str | None, path: Path | None = None) -> tuple[float, bool]:
+    """The cost a session recorded, or an estimate from its tokens (or its journal) when it gained a price since."""
     if meta.get("cost_known", True):
         return float(meta.get("cost_usd") or 0), True
+    if path is not None and pricing_for(model) is not None:
+        found = journal_cost(path, model)
+        if found is not None and found[1]:
+            return found
     estimated = estimate(model, int(meta.get("input_tokens") or 0), int(meta.get("cached_tokens") or 0),
                          int(meta.get("cache_write_tokens") or 0), int(meta.get("output_tokens") or 0))
     return (round(estimated, 6), True) if estimated is not None else (0.0, False)
 
 
-def estimate(model: str | None, inp: int, cached: int, written: int, out: int) -> float | None:
+def journal_cost(path: Path, model: str | None) -> tuple[float, bool] | None:
+    """Price a session's recorded model calls from the journal, at the rate in force when each was made."""
+    from freehand import export                 # here, not at the top: export loads the whole session reader
+
+    total, complete, calls = 0.0, True, 0
+    for ev in export.journal(path):
+        if ev.get("kind") != "model_call":
+            continue
+        calls += 1
+        recorded = ev.get("cost_usd")
+        if isinstance(recorded, (int, float)):
+            total += float(recorded)
+            continue
+        at = ev.get("started_at") or ev.get("ts")
+        value = estimate_at(ev.get("request_model") or ev.get("model") or model,
+                            int(ev.get("input_tokens") or 0), int(ev.get("cached_tokens") or 0),
+                            int(ev.get("cache_write_tokens") or 0), int(ev.get("output_tokens") or 0),
+                            float(at) if isinstance(at, (int, float)) else None)
+        if value is None:
+            complete = False
+        else:
+            total += value
+    return (round(total, 6), complete) if calls else None
+
+
+def pricing_for(model: str | None, at: float | None = None) -> dict[str, Any] | None:
+    """The rates for *model* at *at*: DeepSeek's peak table when that moment is in a peak window."""
     name = str(model or "")
     pr = PRICING.get(name) or PRICING.get(base_model(name)) or cached_pricing(name)
+    if isinstance(pr, dict) and pr.get("peak") and at is not None and deepseek_peak(at):
+        return pr["peak"]
+    return pr
+
+
+def estimate(model: str | None, inp: int, cached: int, written: int, out: int) -> float | None:
+    return estimate_at(model, inp, cached, written, out)
+
+
+def estimate_at(model: str | None, inp: int, cached: int, written: int, out: int,
+                at: float | None = None) -> float | None:
+    pr = pricing_for(model, at)
     if not pr:
         return None
     plain = max(inp - cached - written, 0)
@@ -84,7 +126,7 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
             model = json.loads((s["path"] / "config.json").read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError):
             model = None
-        cost, known = session_cost(m, model)
+        cost, known = session_cost(m, model, s["path"])
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
             int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0),

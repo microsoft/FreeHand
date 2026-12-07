@@ -1297,8 +1297,9 @@
       body.replaceChildren(filter, limitsBox, result,
         text(data.note, "lede fine-print"),
         text(tr("A conversation counts in the period it was last used in, whole; this is not an invoice. Not every "
-          + "service reports its quota, and none is made up here.", "会话按最后使用时间整体计入；这不是账单。并非所有服务"
-          + "都会报告额度，这里不会编造。"), "lede fine-print"));
+          + "service reports its quota, and none is made up here. DeepSeek calls are priced at the peak or off-peak "
+          + "rate in force when they started.", "会话按最后使用时间整体计入；这不是账单。并非所有服务都会报告额度，"
+          + "这里不会编造。DeepSeek 调用按其开始时的峰值或低谷价格计费。"), "lede fine-print"));
       draw();
     },
     async trash(body) {

@@ -155,6 +155,8 @@
     "Look inside the model's context": "查看模型上下文",
     "Session statistics": "会话统计", "Cost": "费用", "Input": "输入", "Output": "输出",
     "Cache hit": "缓存命中", "Speed": "速度", "First token": "首字延迟", "Model calls": "模型调用",
+    "Pricing window": "计费时段", "Peak": "高峰", "Off-peak": "低谷", "peak": "高峰", "off-peak": "低谷",
+    "Mon–Fri, UTC; Chinese public holidays are off-peak": "周一至周五（UTC）；中国法定节假日为低谷价",
     "estimated at API prices": "按 API 价格估算", "this model has no price": "此模型没有价格",
     "average while generating": "生成期间的平均值", "written to cache": "写入缓存",
     "input tokens": "输入 Token", "reasoning": "推理", "of the window": "占上下文窗口",
@@ -261,6 +263,8 @@
     [/^([\d.]+[KM]?) tokens$/, "$1 Token"],
     [/^([\d.]+[KM]?) written to cache$/, "$1 已写入缓存"],
     [/^average, last ([\d.]+s)$/, "平均，最近 $1"],
+    [/^(.*) · Mon–Fri, UTC; Chinese public holidays are off-peak$/,
+      "$1 · 周一至周五（UTC）；中国法定节假日为低谷价"],
   ];
   const translate = (source) => {
     const key = source.trim();

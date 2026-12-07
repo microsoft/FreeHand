@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import errno
 import getpass
 import hashlib
@@ -135,10 +136,18 @@ PRICING: dict[str, dict[str, Any]] = {
                        "long_above": 200_000},
     "gemini-2.5-flash": _per_million(0.30, 0.03, 0.30, 2.50),
     "gemini-2.5-flash-lite": _per_million(0.10, 0.01, 0.10, 0.40),
-    "deepseek-v4-pro": _per_million(0.66, 0.022, 0.66, 1.98),
-    "deepseek-v4.1-flash": _per_million(0.15, 0.003, 0.15, 0.60),
-    "deepseek-flash": _per_million(0.15, 0.003, 0.15, 0.60),   # the API's alias for DeepSeek-V4.1-Flash
-    "deepseek-v4-flash": _per_million(0.15, 0.003, 0.15, 0.60),
+    # DeepSeek bills peak hours (01:00-04:00 and 06:00-10:00 UTC, Monday-Friday, except Chinese public holidays)
+    # at twice the off-peak rates: developers.deepseek.com/quick_start/pricing, read 2026-12-07.
+    "deepseek-v4-pro": {**_per_million(0.66, 0.022, 0.66, 1.98),
+                        "peak": _per_million(1.32, 0.044, 1.32, 3.96)},
+    "deepseek-v4.1-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                            "peak": _per_million(0.30, 0.006, 0.30, 1.20)},
+    "deepseek-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),   # the API's alias for DeepSeek-V4.1-Flash
+                       "peak": _per_million(0.30, 0.006, 0.30, 1.20)},
+    "deepseek-v4-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                          "peak": _per_million(0.30, 0.006, 0.30, 1.20)},
+    "deepseek-v4-flash-vision-exp": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                                     "peak": _per_million(0.30, 0.006, 0.30, 1.20)},
     "deepseek-chat": _per_million(0.28, 0.028, 0.28, 0.42),
     "deepseek-reasoner": _per_million(0.28, 0.028, 0.28, 0.42),
     "kimi-k3.1-pro": _per_million(2.00, 0.20, 2.00, 10.00),
@@ -191,6 +200,84 @@ def base_model(model: Any) -> str:
         if i >= 0:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
+
+
+# DeepSeek's peak windows in UTC minutes, and the weekdays the State Council calls holidays: those days are
+# off-peak in full. 2026 and 2027 as published on gov.cn (the 2025 list still covers old sessions).
+DEEPSEEK_PEAK_WINDOWS = ((60, 240), (360, 600))
+DEEPSEEK_PEAK_HOLIDAYS = frozenset({
+    # 2025-11-12, https://www.gov.cn/zhengce/zhengceku/202411/content_6986383.htm
+    "2025-01-01", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31", "2025-02-01", "2025-02-02",
+    "2025-02-03", "2025-02-04", "2025-04-04", "2025-04-05", "2025-04-06", "2025-05-01", "2025-05-02",
+    "2025-05-03", "2025-05-04", "2025-05-05", "2025-05-31", "2025-06-01", "2025-06-02", "2025-10-01",
+    "2025-10-02", "2025-10-03", "2025-10-04", "2025-10-05", "2025-10-06", "2025-10-07", "2025-10-08",
+    # 2026-11, https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+    "2026-01-01", "2026-01-02", "2026-01-03", "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18",
+    "2026-02-19", "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23", "2026-04-04", "2026-04-05",
+    "2026-04-06", "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05", "2026-06-19",
+    "2026-06-20", "2026-06-21", "2026-09-25", "2026-09-26", "2026-09-27", "2026-10-01", "2026-10-02",
+    "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07",
+    # 2026-11, https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm
+    "2027-01-01", "2027-01-02", "2027-01-03", "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08",
+    "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13", "2027-04-03", "2027-04-04",
+    "2027-04-05", "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09",
+    "2027-09-15", "2027-10-01", "2027-10-02", "2027-10-03", "2027-10-04", "2027-10-05", "2027-10-06",
+    "2027-10-07",
+})
+
+
+def deepseek_peak(at: float | None = None) -> bool:
+    """Whether *at* (epoch seconds, default now) falls in a DeepSeek peak window."""
+    moment = datetime.datetime.fromtimestamp(now() if at is None else float(at), datetime.timezone.utc)
+    if moment.weekday() >= 5 or moment.date().isoformat() in DEEPSEEK_PEAK_HOLIDAYS:
+        return False
+    minutes = moment.hour * 60 + moment.minute
+    return any(start <= minutes < end for start, end in DEEPSEEK_PEAK_WINDOWS)
+
+
+def _peak_transition(at: float) -> tuple[bool, float]:
+    """Whether *at* is in a peak window, and when the next change is (start of the next peak, or its end)."""
+    moment = datetime.datetime.fromtimestamp(at, datetime.timezone.utc)
+    for offset in range(0, 400):                    # any gap between peak days is weeks, not a year
+        day = moment.date() + datetime.timedelta(days=offset)
+        if day.weekday() >= 5 or day.isoformat() in DEEPSEEK_PEAK_HOLIDAYS:
+            continue
+        for start_min, end_min in DEEPSEEK_PEAK_WINDOWS:
+            start = datetime.datetime.combine(day, datetime.time(start_min // 60, start_min % 60),
+                                              datetime.timezone.utc)
+            end = datetime.datetime.combine(day, datetime.time(end_min // 60, end_min % 60),
+                                            datetime.timezone.utc)
+            if start <= moment < end:
+                return True, end.timestamp()
+            if start > moment:
+                return False, start.timestamp()
+    return False, moment.timestamp()
+
+
+def peak_status(model: Any, at: float | None = None) -> dict[str, Any] | None:
+    """DeepSeek's peak window at *at*, with its times in the machine's local time, or None for other models."""
+    pr = PRICING.get(base_model(model))
+    if not isinstance(pr, dict) or not pr.get("peak"):
+        return None
+    moment = now() if at is None else float(at)
+    active, change_at = _peak_transition(moment)
+    local = datetime.datetime.fromtimestamp(moment).astimezone()
+    change = datetime.datetime.fromtimestamp(change_at).astimezone()
+    day = "" if change.date() == local.date() else change.strftime("%a ")
+    label = f"{'Peak' if active else 'Off-peak'} until {day}{change:%H:%M} {change.tzname() or ''}".strip()
+    utc_day = datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).date()
+    local_windows = []
+    for start_min, end_min in DEEPSEEK_PEAK_WINDOWS:
+        start = datetime.datetime.combine(utc_day, datetime.time(start_min // 60, start_min % 60),
+                                          datetime.timezone.utc).astimezone()
+        end = datetime.datetime.combine(utc_day, datetime.time(end_min // 60, end_min % 60),
+                                        datetime.timezone.utc).astimezone()
+        local_windows.append(f"{start:%H:%M}–{end:%H:%M}")
+    return {"active": active, "change_at": change_at, "label": label,
+            "windows": [[start, end] for start, end in DEEPSEEK_PEAK_WINDOWS],
+            "local_windows": local_windows, "tz": local.tzname() or "",
+            "holidays": sorted(DEEPSEEK_PEAK_HOLIDAYS),
+            "schedule": "Mon–Fri, UTC; Chinese public holidays are off-peak"}
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
@@ -725,6 +812,7 @@ class Agent:
             "cost_usd": 0.0,
             "last_context_tokens": 0, "model_latency_s": 0.0, "ttft_s": None, "ttft_total_s": 0.0,
             "ttft_calls": 0, "generation_s": 0.0, "generation_tokens": 0,
+            "peak_calls": 0, "off_peak_calls": 0,
             "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
@@ -1155,6 +1243,7 @@ class Agent:
                           error=str(getattr(exc, "body", None) or exc))
             raise
         out["_latency_s"] = now() - t1
+        out["_started_at"] = t1
         out["_ttft_s"] = self._first_token_s
         out["_gen_s"] = (out["_latency_s"] - self._first_token_s) if self._first_token_s is not None else None
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
@@ -1368,8 +1457,12 @@ class Agent:
         pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
         m = self.meta
         reported_cost = u.get("cost_usd")
+        started_at = float(resp.get("_started_at") or now())
+        at_peak = bool(pr and pr.get("peak")) and deepseek_peak(started_at)
         if pr:
             rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+            if at_peak:
+                rate = pr["peak"]
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
                     + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
@@ -1382,6 +1475,9 @@ class Agent:
             has_cost = False
             m["cost_known"] = False
         m["model_calls"] += 1
+        if pr and pr.get("peak"):
+            counter = "peak_calls" if at_peak else "off_peak_calls"
+            m[counter] = int(m.get(counter) or 0) + 1
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
@@ -1405,7 +1501,8 @@ class Agent:
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(float(resp.get("_latency_s") or 0), 1),
+                     started_at=round(started_at, 3), incomplete=resp.get("incomplete_details"))
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)

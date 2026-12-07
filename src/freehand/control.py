@@ -310,6 +310,7 @@ class Controller:
                 "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
                 "model_calls": m.get("model_calls", 0), "usage": ui.usage_stats(self.agent),
+                "peak": ui.peak_state(self.agent),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),

@@ -369,7 +369,7 @@ class Workbench:
                     state = "interrupted"
                 config = read_json(s["path"] / "config.json")
                 service = ui.service_text(config, str(meta.get("auth") or ""))
-                cost, known = stats.session_cost(meta, config.get("model"))
+                cost, known = stats.session_cost(meta, config.get("model"), s["path"])
                 row.update({"updated": s["updated"], "cost": cost, "cost_known": known,
                             "model": config.get("model", ""),
                             # a plan is not billed by the token: its cost is what the same use would cost by key

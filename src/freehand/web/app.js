@@ -1065,6 +1065,7 @@ function tick() {
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
   if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  drawStats();                                      // the peak badge and its "until" follow the clock
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -2634,6 +2635,41 @@ async function drawService(name, fresh = false) {
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
 }
 
+// DeepSeek's peak hours: windows in UTC minutes, with Chinese public holidays off-peak in full. The browser's
+// own clock decides what is peak now, so the badge follows midnight and timezone changes without a round trip.
+function peakInfo(peak, at = new Date()) {
+  if (!peak || !Array.isArray(peak.windows) || !peak.windows.length) return null;
+  const key = (d) => d.toISOString().slice(0, 10);
+  const holiday = new Set(peak.holidays || []);
+  const peakDay = (d) => d.getUTCDay() > 0 && d.getUTCDay() < 6 && !holiday.has(key(d));
+  const day = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
+  const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
+  const active = peakDay(day) && peak.windows.some(([start, end]) => minutes >= start && minutes < end);
+  let change = null;
+  for (let i = 0; i < 21 && change === null; i++) {
+    const d = new Date(day.getTime() + i * 86400000);
+    if (!peakDay(d)) continue;
+    for (const [start, end] of peak.windows) {
+      const opens = d.getTime() + start * 60000, closes = d.getTime() + end * 60000;
+      if (at.getTime() < opens) { change = opens; break; }
+      if (at.getTime() < closes) { change = closes; break; }
+    }
+  }
+  const when = change === null ? null : new Date(change);
+  const time = when ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+  const dayName = when && when.toDateString() !== at.toDateString()
+    ? `${when.toLocaleDateString([], { weekday: "short" })} ` : "";
+  const base = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  const clock = (minute) => new Date(base + minute * 60000)
+    .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return {
+    active,
+    until: `${dayName}${time}`,
+    windows: peak.windows.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", "),
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+}
+
 // What this session has spent and how fast its model answers: a small chip that opens the full breakdown.
 function statCost(value) {
   return !value ? "$0.00" : value >= 0.01 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
@@ -2645,7 +2681,8 @@ function statPercent(value) { return `${Math.round(value * 100)}%`; }
 function drawStats() {
   const button = $("stats");
   const u = view.state && view.state.usage;
-  if (!u || !u.model_calls) {
+  const peak = peakInfo(view.state && view.state.peak);
+  if (!u || (!u.model_calls && !peak)) {
     button.hidden = true;
     button.dataset.text = "";
     button.replaceChildren();
@@ -2655,8 +2692,12 @@ function drawStats() {
   const parts = [];
   if (u.cost_known) parts.push(el("span", "cost", statCost(u.cost_usd)));
   if (u.speed_tps) {
-    if (parts.length) parts.push(el("span", "sep", " · "));
+    if (parts.length) parts.push(el("span", "sep speed-sep", " · "));
     parts.push(el("span", "speed", `${statRate(u.speed_tps)} tok/s`));
+  }
+  if (peak) {
+    if (parts.length) parts.push(el("span", "sep peak-sep", " · "));
+    parts.push(el("span", peak.active ? "peak" : "offpeak", peak.active ? "peak" : "off-peak"));
   }
   if (!parts.length) parts.push(el("span", "", `${u.model_calls} calls`));
   const text = parts.map((part) => part.textContent).join("");
@@ -2696,6 +2737,11 @@ function statsMenu(anchor) {
   if (u.ttft_s != null) {
     row("First token", statSeconds(u.ttft_s),
         u.last_ttft_s != null ? `average, last ${statSeconds(u.last_ttft_s)}` : "average");
+  }
+  const peak = peakInfo(state.peak);
+  if (peak) {
+    const hint = [peak.windows, peak.tz, state.peak.schedule].filter(Boolean).join(" · ");
+    row("Pricing window", peak.active ? "Peak" : "Off-peak", hint);
   }
   if (state.context_window) {
     row("Context", `${tokens(state.context_tokens)} of ${tokens(state.context_window)}`,

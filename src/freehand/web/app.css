@@ -287,7 +287,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 #stats:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #stats[hidden] { display: none; }
 #stats .sep { color: var(--faint); }
-@container (max-width: 560px) { #stats .speed, #stats .sep { display: none; } }
+#stats .peak { color: var(--amber); font-weight: 500; }
+#stats .offpeak { color: var(--ok); }
+@container (max-width: 560px) { #stats .speed, #stats .speed-sep { display: none; } }
 .pop.stats { min-width: 248px; max-width: 320px; padding: 2px 0 7px; }
 .pop.stats .sub { padding: 5px 10px 7px; }
 .pop.stats .stat-row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px;
