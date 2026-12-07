@@ -166,3 +166,15 @@ def test_a_chatgpt_sign_in_is_never_sent_to_another_address_or_over_a_named_key(
     assert not agent_mod.plan_signs({**resp, "auth": "api_key"})
     assert agent_mod.plan_signs({**resp, "auth": "chatgpt", "api_base": "http://127.0.0.1:1/v1"})   # asked for
     assert not agent_mod.plan_signs({"provider": "anthropic", "auth": "auto"})
+
+
+def test_login_command_ctrl_c_cancels_quietly(monkeypatch, capsys, isolated_home):
+    from freehand import cli
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(auth, "login", interrupted)
+    assert cli.main(["login", "--no-browser"]) == 130
+    err = capsys.readouterr().err
+    assert "Sign-in cancelled." in err
+    assert "Traceback" not in err
