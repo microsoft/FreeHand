@@ -116,10 +116,11 @@ def test_russian_covers_the_shell_and_context_settings(client, chrome_page):
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
     chrome_page.eval("document.querySelector('.workbench[data-section=compaction] .switch').click()")
     chrome_page.wait_for("[...document.querySelectorAll('.workbench[data-section=compaction] input')]"
-                         ".some((input) => input.getAttribute('aria-label') === 'Начать при (токены)')")
+                         ".some((input) => input.getAttribute('aria-label') === 'Порог сжатия (токены)')")
     text = chrome_page.eval("document.querySelector('dialog.settings .page-head').textContent + "
                             "document.querySelector('.workbench[data-section=compaction]').textContent")
-    for expected in ("Контекст", "Сжимать автоматически", "Начать при", "Резерв", "Оставить последние"):
+    for expected in ("Контекст", "Сжимать автоматически", "Порог сжатия", "Резерв", "Сохранять последние",
+                     "сжатие начинается"):
         assert expected in text, expected
     for english in ("Summarize automatically", "Headroom", "Keep recent", "Apply to"):
         assert english not in text, english
