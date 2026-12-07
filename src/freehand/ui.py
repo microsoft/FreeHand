@@ -39,8 +39,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
-                      usercommands)
+from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, program_status,
+                      session, style, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -1244,6 +1244,7 @@ class Interactive:
                                  live=True, workdir=cwd, theme=settings.get("theme"))
         self.theme_setting = str(settings.get("theme") or "auto")
         self.terminal_theme: TerminalTheme | None = None
+        self.program_status = program_status.ProgramStatus()
         tui.mouse_capture[0] = settings.get("mouse", True) is not False
         self.renderer.live_blocks = self.logc is not None
         self.renderer.logc = self.logc
@@ -1610,15 +1611,22 @@ class Interactive:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
-        self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
+        self.program_status = program_status.ProgramStatus(self.pt_input, self.pt_output)
+        self.terminal_theme = TerminalTheme(
+            self.pt_input, self.pt_output, self.terminal_appearance,
+            status_reply=self.program_status.on_status_reply, da1_reply=self.program_status.on_da1,
+        )
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    self.program_status.probe()
+                    self.program_status.report("idle")
                     return self.loop(patch_stdout)
                 finally:
+                    self.program_status.clear()
                     self.terminal_theme.close()
         finally:
             if self.log is not None:
@@ -1832,12 +1840,14 @@ class Interactive:
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
+        self.program_status.report("working")
 
         def work() -> None:
             try:
                 message: str | None = text
                 attached = images or []
                 while message:
+                    self.program_status.report("working")
                     if not self.send(message, attached):
                         break
                     attached = []
@@ -1961,6 +1971,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.interrupted()
             self.return_pending()
+            self.program_status.report("idle")
             return False
         except SessionBusy as exc:
             ready.wait()
@@ -1968,6 +1979,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
+            self.program_status.report("error", msg=str(exc))
             return False
         except Exception as exc:  # noqa: BLE001
             ready.wait()
@@ -1975,6 +1987,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
+            self.program_status.report("error", msg=str(exc) or repr(exc))
             return False
         ready.wait()
         self.agent.tools_gate = None
@@ -1989,12 +2002,15 @@ class Interactive:
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         if status == "context_full":
+            self.program_status.report("error", msg=f"The conversation no longer fits: {summary}")
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
                                           "fresh session, /model can switch to a model with a larger window.", style="err"))
         elif status not in ("replied", "done"):
+            self.program_status.report("error", msg=str(summary or status))
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
+            self.program_status.report("done")
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
@@ -2021,40 +2037,50 @@ class Interactive:
             self.overrides[key] = value
 
     def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "",
-               filterable: bool = True, **more: Any) -> Any:
+               filterable: bool = True, status_kind: str = "question", **more: Any) -> Any:
         self.asking = title
+        self.program_status.push_blocked(status_kind, title)
         try:
             return tui.select(title, rows, style=self.style, subtitle=subtitle, initial=initial, filterable=filterable,
                               input=self.pt_input, output=self.pt_output, log=self.log, **more)
         finally:
             self.asking = None
+            self.program_status.pop_blocked()
 
     def secret(self, title: str, subtitle: str = "") -> str | None:
         """Something typed without being shown (an API key). It is returned to the caller and kept nowhere here."""
         self.asking = title
+        self.program_status.push_blocked("auth", title)
         try:
             return tui.secret(title, style=self.style, subtitle=subtitle, input=self.pt_input, output=self.pt_output,
                               log=self.log)
         finally:
             self.asking = None
+            self.program_status.pop_blocked()
 
-    def wait(self, label: str, work: Any, tail: Any = None) -> tuple[bool, Any]:
+    def wait(self, label: str, work: Any, tail: Any = None, *, status_kind: str | None = None) -> tuple[bool, Any]:
         """Run *work* (the network, a browser, a server starting) while the screen says what is being waited for;
         *tail* gives what a command has written so far, shown under it."""
         self.asking = label
+        if status_kind is not None:
+            self.program_status.push_blocked(status_kind, label)
         try:
             return tui.wait(label, work, style=self.style, input=self.pt_input, output=self.pt_output, log=self.log,
                             tail=tail)
         finally:
             self.asking = None
+            if status_kind is not None:
+                self.program_status.pop_blocked()
 
-    def ask(self, title: str, subtitle: str = "", default: str = "") -> str | None:
+    def ask(self, title: str, subtitle: str = "", default: str = "", *, status_kind: str = "question") -> str | None:
         self.asking = title
+        self.program_status.push_blocked(status_kind, title)
         try:
             return tui.ask(title, style=self.style, subtitle=subtitle, default=default, input=self.pt_input,
                            output=self.pt_output, log=self.log)
         finally:
             self.asking = None
+            self.program_status.pop_blocked()
 
     def say(self, text: str, style_: str = "") -> None:
         self.renderer.info(Text(text, style=style_))
@@ -2181,7 +2207,7 @@ class Interactive:
         # No first: Enter by habit must not overwrite the person's own work
         return self.select("Overwrite those changes too?", [("No, keep my changes", "nothing is restored"),
                                                            ("Yes, overwrite them", "/undo right after puts them back")],
-                           filterable=False) == 1
+                           filterable=False, status_kind="permission") == 1
 
     def put_back(self) -> bool:
         """After a forced rewind: offer the person's overwritten changes back. True when that was the undo."""
@@ -2190,7 +2216,7 @@ class Interactive:
         listing = ", ".join(paths[:20]) + (f" and {len(paths) - 20} more" if len(paths) > 20 else "")
         if not paths or self.select(f"Put back your changes to {tui.fit(listing, 60)} that the rewind replaced?",
                                     [("No, undo the last turn instead", ""), ("Yes, put them back", "")],
-                                    filterable=False) != 1:
+                                    filterable=False, status_kind="permission") != 1:
             return False
         try:
             done = self.snaps.restore_paths(before, paths)
@@ -2230,7 +2256,7 @@ class Interactive:
         self.renderer.info(listing)
         # No first: Enter by habit must not put files back
         if self.select("Undo these changes?", [("No, keep them", ""), ("Yes, restore these files", "")],
-                       filterable=False) != 1:
+                       filterable=False, status_kind="permission") != 1:
             self.say("Kept.", "dim")
             return
         try:
@@ -2541,7 +2567,7 @@ class Interactive:
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
                 ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server"),
                 ("Continue with GitHub Copilot", "your Copilot subscription; requires the optional official SDK")]
-        pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False,
+        pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False, status_kind="auth",
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
@@ -2549,8 +2575,9 @@ class Interactive:
             rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
                      str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
-            got = self.select("Which service?", rows, subtitle="Its API key (for Vertex AI, the project) is asked for "
-                                                               "next; a key is kept in auth.json.")
+            got = self.select("Which service?", rows, status_kind="auth",
+                              subtitle="Its API key (for Vertex AI, the project) is asked for "
+                                       "next; a key is kept in auth.json.")
             if got is None:
                 return not missing
             if got < len(other):
@@ -2594,7 +2621,8 @@ class Interactive:
         try:
             done, got = self.wait("Waiting for the sign-in in your browser",
                                   lambda: auth.login(store, notify=notify,
-                                                     open_browser=(lambda url: None) if hint else None))
+                                                     open_browser=(lambda url: None) if hint else None),
+                                  status_kind="auth")
         except auth.AuthError as exc:
             self.say(f"Sign-in failed: {exc}", "err")
             return
@@ -2619,7 +2647,7 @@ class Interactive:
                  "project": "Your Google Cloud project's ID, as `gcloud config get project` shows it."}
         places: dict[str, str] = {}
         for place, offered in session.service_places(service).items():
-            answer = self.ask(f"{label} {place}", hints.get(place, ""), default=offered)
+            answer = self.ask(f"{label} {place}", hints.get(place, ""), default=offered, status_kind="auth")
             if answer is None:                                       # Esc: nothing asked for is saved
                 return None
             places[place] = answer.strip()
@@ -2658,7 +2686,7 @@ class Interactive:
         model = None
         if preset.get("deployment"):
             model = self.ask(f"{label} deployment name", "The name the model was given when it was deployed.",
-                             default=str(preset.get("model") or ""))
+                             default=str(preset.get("model") or ""), status_kind="auth")
             if not (model or "").strip():
                 return
             model = model.strip()
@@ -2679,7 +2707,7 @@ class Interactive:
         if other_default and self.select(f"Use {label} for new sessions?", [
                 ("Yes", f"new sessions use {label} and its models"),
                 ("No", f"keep the provider you have; `freehand --provider {provider}` uses this key")],
-                filterable=False) == 0:
+                filterable=False, status_kind="auth") == 0:
             dropped = session.set_default_provider(str(provider), session.service_settings(service, places, model))
             where = short_path(session.settings_path())
             gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
@@ -2720,7 +2748,7 @@ class Interactive:
         if len(found) > 1:
             rows = [(label, detail) for _, label, detail in found]
             rows.append(("All of them", "the sign-in and every saved key"))
-            pick = self.select("Remove which credential?", rows, filterable=False,
+            pick = self.select("Remove which credential?", rows, filterable=False, status_kind="auth",
                                subtitle="It is removed from auth.json; a key in the environment is not touched.")
             if pick is None:
                 return
@@ -3243,6 +3271,11 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     agent.log_to_stderr = False
     workdir = Path(agent.cfg.get("workdir") or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
+    status_tty = console.file if program_status.stream_is_tty(console.file) else None
+    pstatus = program_status.ProgramStatus(stream=status_tty)
+    if status_tty is not None:
+        program_status.probe_tty()
+        pstatus = program_status.ProgramStatus(stream=status_tty)
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,
                               theme=session.load_settings().get("theme")))
@@ -3250,6 +3283,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     if json_out is not None:
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})
+    pstatus.report("working")
     try:
         if message is None:
             rc = agent.run()
@@ -3259,6 +3293,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             agent.cfg.update(overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
+                pstatus.report("error", msg=problem)
                 console.print(Text(problem))
                 if json_out is not None:
                     renderer.emit({"type": "result", "status": "error", "summary": problem,
@@ -3270,11 +3305,16 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             status, summary = agent.submit(message)       # leaves the session idle, for the next message
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
+        pstatus.report("idle")
         renderer.settle(finished=False)
         renderer.close_line()
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
         return 130, ""
+    if rc == 0:
+        pstatus.report("done")
+    else:
+        pstatus.report("error", msg=str(summary or status or f"exit {rc}"))
     renderer.settle()
     renderer.close_line()
     meta = agent.meta

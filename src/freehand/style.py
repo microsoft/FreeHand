@@ -75,20 +75,38 @@ def ask_background(timeout: float = 0.2) -> str | None:
         old = termios.tcgetattr(fd)
     except Exception:  # noqa: BLE001
         return None
+    from freehand import program_status
+    probe_status = program_status.should_startup_probe()
     reply = b""
     try:
         tty.setcbreak(fd)
-        sys.stdout.write("\x1b]11;?\x1b\\")
+        query = "\x1b]11;?\x1b\\"
+        if probe_status:
+            query += program_status.QUERY + program_status.DA1_QUERY
+        sys.stdout.write(query)
         sys.stdout.flush()
         end = time.monotonic() + timeout
-        while time.monotonic() < end and not (reply.endswith(b"\x07") or reply.endswith(b"\x1b\\")):
-            if not select.select([fd], [], [], max(0.0, end - time.monotonic()))[0]:
+        extra_deadline: float | None = None
+        while time.monotonic() < end:
+            osc11_done = re.search(rb"rgb:[0-9a-fA-F]+/[0-9a-fA-F]+/[0-9a-fA-F]+(?:\x07|\x1b\\)", reply)
+            if osc11_done:
+                if not probe_status or (b"\x1b]7501;" in reply and re.search(rb"\x1b\[\?[0-9;]*c", reply)):
+                    break
+                if re.search(rb"\x1b\[\?[0-9;]*c", reply):
+                    break
+                if extra_deadline is None:
+                    extra_deadline = min(end, time.monotonic() + 0.04)
+            wait_until = min(end, extra_deadline) if extra_deadline is not None else end
+            remaining = wait_until - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
                 break
-            reply += os.read(fd, 64)
+            reply += os.read(fd, 128)
     except Exception:  # noqa: BLE001
         return None
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if probe_status:
+        program_status.record_probe_reply(reply)
     m = re.search(rb"rgb:[0-9a-fA-F]+/[0-9a-fA-F]+/[0-9a-fA-F]+", reply)
     return background_theme(m.group().decode("ascii")) if m else None
 
