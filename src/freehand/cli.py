@@ -393,7 +393,9 @@ def cmd_models(args: argparse.Namespace) -> int:
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
-            if name == providers.ANTHROPIC:
+            if gw:
+                models = session.list_gateway_models(key, base)
+            elif name == providers.ANTHROPIC:
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
                           for m in session.refresh_models(key, base, name, timeout=5)]
             else:

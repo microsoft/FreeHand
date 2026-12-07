@@ -176,3 +176,38 @@ def test_mistral_medium_35_defaults_fit_without_changing_other_services(tmp_path
     assert cfg["reasoning_effort"] == "none"
     assert session.model_efforts({**cfg, "api_base": "https://gateway.example/v1"}) == list(ui.EFFORTS)
     assert session.model_efforts({**cfg, "api_base": "https://api.cortecs.ai/v1"}) == []
+
+
+def test_gateway_efforts_are_discovered_per_alias_and_base(monkeypatch, tmp_path):
+    base = "https://gateway.example/proxy/v1"
+    calls = []
+
+    def get_json(url, token, timeout):
+        calls.append(url)
+        if url.endswith("/models"):
+            return {"data": [{"id": "alias"}, {"id": "unknown"}]}
+        return {"data": [
+            {"model_name": name, "model_info": {"reasoning_effort_levels": levels}}
+            for name, levels in [("alias", ["off", "low", "high"]),
+                                 ("alias", ["off", "low", "xhigh"]), ("unlisted", ["low"])]
+        ]}
+
+    monkeypatch.setattr(auth, "get_json", get_json)
+    session.save_setting("gateway", {"api_base": base})
+    assert [m["slug"] for m in session.list_gateway_models("test", base)] == ["alias", "unknown"]
+    assert calls == [base + "/models", "https://gateway.example/proxy/model/info"]
+    cfg = session.new_config(tmp_path, interactive=True, overrides={"model": "alias"})
+    assert session.model_efforts(cfg) == ["none", "low"]
+    assert cfg["reasoning_effort"] == "low"
+    assert session.model_efforts(cfg, "unknown") == list(ui.EFFORTS)
+    assert session.model_efforts(cfg, "unlisted") == list(ui.EFFORTS)
+    assert session.model_efforts({**cfg, "gateway": {"api_base": base + "/other"}}) == list(ui.EFFORTS)
+
+    def unavailable(url, token, timeout):
+        if url.endswith("/model/info"):
+            raise OSError("not available")
+        return get_json(url, token, timeout)
+
+    monkeypatch.setattr(auth, "get_json", unavailable)
+    assert len(session.list_gateway_models("test", base)) == 2
+    assert session.model_efforts(cfg) == ["none", "low"]
