@@ -150,6 +150,17 @@ def test_gateway_model_names_get_the_builtin_price(tmp_path):
     assert meta(h)["cost_known"] is True and meta(h)["cost_usd"] > 0
 
 
+def test_deepseek_flash_is_priced_by_its_service_alias(tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, model="deepseek-flash", pricing_per_token=None)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    m = meta(h)
+    assert m["cost_known"] is True and m["cost_usd"] > 0
+
+
 def test_accounts_pin_the_gateway_deployment_but_keep_the_configured_name(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("ok")]])
     try:

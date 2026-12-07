@@ -348,6 +348,23 @@ def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
     assert get(client, "usage")[1]["items"][0]["id"] == sid
 
 
+def test_usage_prices_a_session_whose_model_gained_a_price_since(client):
+    from test_no_project import record
+    sid = create(client, True)
+    c = client.hub.controller(sid)
+    record(c.dir, "A DeepSeek task", 1)
+    c.agent.meta.update(turn=1, model_calls=1, input_tokens=1_000_000, cached_tokens=200_000,
+                        output_tokens=100_000, cost_usd=0.0, cost_known=False)
+    c.agent.save_meta()
+    config = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
+    config.update(model="deepseek-flash", pricing_per_token=None)
+    (c.dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    client.hub.controllers.pop(sid, None)
+    row = next(item for item in get(client, "usage")[1]["items"] if item["id"] == sid)
+    assert row["cost_known"] is True and row["cost"] == pytest.approx(0.1806)
+    assert row["cached"] == 200_000
+
+
 def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):
     sid = create(client, True)
     t = post(client, "terminal", sid, action="start")[1]["id"]

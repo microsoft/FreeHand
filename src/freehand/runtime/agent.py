@@ -137,6 +137,7 @@ PRICING: dict[str, dict[str, Any]] = {
     "gemini-2.5-flash-lite": _per_million(0.10, 0.01, 0.10, 0.40),
     "deepseek-v4-pro": _per_million(0.66, 0.022, 0.66, 1.98),
     "deepseek-v4.1-flash": _per_million(0.15, 0.003, 0.15, 0.60),
+    "deepseek-flash": _per_million(0.15, 0.003, 0.15, 0.60),   # the API's alias for DeepSeek-V4.1-Flash
     "deepseek-v4-flash": _per_million(0.15, 0.003, 0.15, 0.60),
     "deepseek-chat": _per_million(0.28, 0.028, 0.28, 0.42),
     "deepseek-reasoner": _per_million(0.28, 0.028, 0.28, 0.42),

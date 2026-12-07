@@ -355,7 +355,7 @@ class Workbench:
                              "partial": cut, "owners": owners})
             return {"items": rows, "free": shutil.disk_usage(auth.home()).free}
         if action in ("usage", "tasks"):
-            from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
+            from freehand import stats, ui          # here, not at the top: ui is heavy and imports half the package
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
             for s in self.hub.listed_sessions():
@@ -369,11 +369,14 @@ class Workbench:
                     state = "interrupted"
                 config = read_json(s["path"] / "config.json")
                 service = ui.service_text(config, str(meta.get("auth") or ""))
-                row.update({"updated": s["updated"], "cost": meta.get("cost_usd", 0),
-                            "cost_known": meta.get("cost_known", True), "model": config.get("model", ""),
+                cost, known = stats.session_cost(meta, config.get("model"))
+                row.update({"updated": s["updated"], "cost": cost, "cost_known": known,
+                            "model": config.get("model", ""),
                             # a plan is not billed by the token: its cost is what the same use would cost by key
                             "service": service, "plan": service in ui.PLAN_SERVICES,
                             "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
+                            "cached": meta.get("cached_tokens", 0),
+                            "cache_write": meta.get("cache_write_tokens", 0),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
                 c = self.hub.controllers.get(s["id"])
