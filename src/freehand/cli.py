@@ -199,9 +199,10 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     print("\n".join(said))
     if other_default:
         extra = session.service_settings(args.service or "", places, model)
+        # openai-chat refuses to start without --model, and a regional address (Bedrock) needs its own model id
         flags = f"--provider {provider}" + (
             f" --api-base {extra['api_base']} --api-key-env {name}" if extra.get("api_base") else "") + (
-            f" --model {extra['model']}" if preset.get("deployment") else "")
+            f" --model {extra['model']}" if extra.get("model") else "")
         print(f"Use it with `freehand {flags}`, or make it the default: `freehand login {args.service} --default`.")
     return 0
 

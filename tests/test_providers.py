@@ -444,6 +444,29 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["context_window"] == 1048576
 
 
+def test_the_command_printed_for_a_second_service_runs_as_printed(tmp_path, monkeypatch, capsys):
+    import io
+    import sys
+    from freehand import cli
+    monkeypatch.delenv("MOONSHOT_API_KEY", raising=False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("sk-openai\n"))
+    assert cli.main(["login", "openai"]) == 0                                  # stays the default
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("kimi-secret-key\n"))
+    assert cli.main(["login", "kimi"]) == 0
+    printed = capsys.readouterr().out.split("Use it with `freehand ")[1].split("`")[0].split()
+    assert printed[printed.index("--model") + 1] == "kimi-k3.1-pro"
+    srv = FakeChat([{"content": "kimi ok"}])
+    try:
+        printed[printed.index("--api-base") + 1] = srv.url + "/v1"            # only the address is the fake's
+        monkeypatch.chdir(tmp_path)
+        assert cli.main([*printed, "-p", "say hi"]) == 0
+    finally:
+        srv.close()
+    assert srv.requests[0]["model"] == "kimi-k3.1-pro"
+    assert srv.headers[0]["authorization"] == "Bearer kimi-secret-key"
+
+
 def test_vendor_request_fields_and_thinking_switches():
     p = providers.Chat()
 
