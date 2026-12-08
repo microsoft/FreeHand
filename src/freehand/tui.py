@@ -9,6 +9,7 @@ moves back.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import textwrap
@@ -46,6 +47,8 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter
+
+logger = logging.getLogger(__name__)
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -499,16 +502,28 @@ class LogControl(UIControl):
         lines = self.log.view(height)
         return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
 
+    def _cell(self, row: int, char_index: int) -> int:
+        """The terminal cell of the character prompt_toolkit pointed at. It reports the index of the character
+        (containers.py counts a column per character, while the screen advances by each character's width), and the
+        selection is cut in cells: on a line of Chinese the two differed by one cell per wide character."""
+        n = self.log.top + row
+        if n >= len(self.log.lines):                    # the log moved on between the draw and this event
+            logger.warning("selection row %d is past the log's %d lines; taking the column as it came",
+                           row, len(self.log.lines))
+            return char_index
+        return get_cwidth(self.log.plain(n)[:char_index])
+
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
+        col = self._cell(at.y, at.x)
         if kind == MouseEventType.SCROLL_UP:
             self.log.scroll(3)
         elif kind == MouseEventType.SCROLL_DOWN:
             self.log.scroll(-3)
         elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
-            self.log.press(at.y, at.x)
+            self.log.press(at.y, col)
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
-            self.log.drag(at.y, at.x)
+            self.log.drag(at.y, col)
         elif kind == MouseEventType.MOUSE_UP:
             self.log.release()
         else:
