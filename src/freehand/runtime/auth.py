@@ -32,6 +32,12 @@ try:
 except ImportError:  # Windows: refreshes are not serialized across processes
     fcntl = None  # type: ignore[assignment]
 
+try:
+    from .. import __version__ as _VERSION
+except (ImportError, ValueError):  # copied into containers as a standalone module
+    _VERSION = "0.1.3"  # must match freehand.__version__ (tests/test_packaging.py)
+USER_AGENT = f"freehand/{_VERSION}"
+
 AGENT_NAME = "Freehand"
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
 RESOURCE = "https://api.openai.com/v1"
@@ -96,7 +102,7 @@ def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str
 
 
 def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:

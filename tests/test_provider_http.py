@@ -4,13 +4,15 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from fake_providers import FakeChat, _Server
 from fakes import FakeResponses, make_session, meta, say, send_json
 from freehand import __version__
-from freehand.runtime import agent as runtime, providers
+from freehand.runtime import agent as runtime, auth, providers
 
 
 @pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
@@ -98,6 +100,35 @@ def test_post_user_agent_does_not_hide_unrelated_forbidden_errors(tmp_path):
     assert error.value.status == 403 and "permission denied" in error.value.body
     assert len(srv.requests) == 1
     assert srv.headers[0]["user-agent"] == f"freehand/{__version__}"
+
+
+def test_get_json_user_agent_passes_gateway_check():
+    # The GET side of the same reported rule: model-list requests must not go out
+    # with urllib's default user agent, which some gateways reject with HTTP 403.
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            user_agent = self.headers.get("User-Agent", "")
+            received.append(user_agent)
+            if user_agent.startswith("Python-urllib/"):
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"error code: 1010")
+            else:
+                send_json(self, 200, {"data": [{"id": "m"}]})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        assert auth.get_json(f"http://127.0.0.1:{srv.server_address[1]}/models", token="t") == {"data": [{"id": "m"}]}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert received == [f"freehand/{__version__}"]
 
 
 @pytest.mark.parametrize("effort", ["none", "low"])
