@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Native Windows support for the CLI and headless mode (`freehand -p`) when a POSIX shell such as Git Bash is on PATH.
+  Process-tree termination now uses `taskkill /T /F` on Windows instead of `os.killpg`. Integrated terminals in the
+  web and desktop interfaces remain macOS/Linux only.
+
 ### Fixed
 - Undo and rewind no longer overwrite changes you made after the agent's turn. They take back only the lines the
   agent changed and keep yours, also when you edited a file between two of the turns being rewound (#197). Where you

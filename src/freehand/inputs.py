@@ -15,6 +15,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
 from freehand.runtime.agent import image_part, truncate_middle
+from freehand.runtime.procutil import SIGKILL, SIGTERM, kill_process_tree
 from freehand.session import GIT
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
@@ -282,13 +283,9 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
+    kill_process_tree(proc, SIGTERM)
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(2)
-    except (OSError, subprocess.TimeoutExpired):
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+    except subprocess.TimeoutExpired:
+        kill_process_tree(proc, SIGKILL)
     proc.wait()
