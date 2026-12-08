@@ -443,3 +443,53 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+@pytest.mark.parametrize("writer_stopped", [False, True])
+def test_stdio_send_handles_full_queue(monkeypatch, writer_stopped):
+    from freehand import acp
+
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    wire = acp.Stdio()
+    wire.queue = queue.Queue(maxsize=1)
+    wire.queue.put_nowait(b"pending")
+    put = wire.queue.put
+    attempts = []
+
+    def enqueue(data, block=True, timeout=None):
+        attempts.append(timeout)
+        assert block and 0 < timeout <= .1
+        if len(attempts) == 1:
+            if writer_stopped:
+                wire.stopped.set()
+            else:
+                assert wire.queue.get_nowait() == b"pending"
+            raise queue.Full
+        put(data, block=block, timeout=timeout)
+
+    monkeypatch.setattr(wire.queue, "put", enqueue)
+    wire.send({"message": "next"})
+    assert wire.stopped.is_set() == writer_stopped
+    assert len(attempts) == (1 if writer_stopped else 2)
+    data = wire.queue.get_nowait()
+    if writer_stopped:
+        assert data == b"pending"
+    else:
+        assert json.loads(data) == {"message": "next"}
+    assert wire.queue.empty()
+
+
+def test_load_replays_history_larger_than_output_queue(peers, tmp_path):
+    peer = peers()
+    peer.initialize()
+    sid = peer.new(tmp_path)
+    journal = session.sessions_dir() / sid / "log" / "journal.jsonl"
+    journal.parent.mkdir(exist_ok=True)
+    text = "saved output " * 512
+    journal.write_text((json.dumps({"kind": "assistant", "text": text}) + "\n") * 400, encoding="utf-8")
+    peer.close()
+
+    peer = peers()
+    peer.initialize()
+    peer.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+    assert [u["content"]["text"] for u in updates(peer, "agent_message_chunk")] == [text] * 400

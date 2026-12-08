@@ -21,6 +21,7 @@ from freehand import __version__, acp_mcp, control, mcp, session
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+OUTPUT_TIMEOUT = 5
 
 
 class RpcError(Exception):
@@ -364,7 +365,7 @@ class Server:
 
 
 class Stdio:
-    """Bounded output, so a client that stops reading cannot block cancellation or exhaust memory."""
+    """Bounded output, so a stalled client cannot block the server indefinitely or exhaust memory."""
     def __init__(self):
         self.queue: queue.Queue[bytes] = queue.Queue(maxsize=128)
         self.stopped = threading.Event()
@@ -375,10 +376,19 @@ class Stdio:
     def send(self, msg: dict[str, Any]) -> None:
         if self.stopped.is_set():
             return
-        try:
-            self.queue.put_nowait((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
-        except queue.Full:
-            self.stopped.set()
+        data = (json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8")
+        deadline = time.monotonic() + OUTPUT_TIMEOUT
+        # Replay can fill the queue even when the client is still reading.
+        while not self.stopped.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.stopped.set()
+                return
+            try:
+                self.queue.put(data, timeout=min(remaining, .1))
+                return
+            except queue.Full:
+                continue
 
     def write(self) -> None:
         fd = sys.stdout.fileno()
@@ -391,7 +401,7 @@ class Stdio:
                     if self.done.is_set():
                         return
                     continue
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + OUTPUT_TIMEOUT
                 while data and not self.stopped.is_set():
                     if time.monotonic() > deadline:
                         self.stopped.set()
