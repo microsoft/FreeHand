@@ -516,21 +516,6 @@ def test_adapter_passes_the_storage_decision_only_when_it_is_true():
         assert copilot_bridge.storage_decision(other) is False
 
 
-def test_pinned_sdk_still_has_the_device_code_api_the_adapter_uses():
-    # This API is private in the SDK; a version bump that moves it must fail here, not at somebody's sign-in.
-    pytest.importorskip("copilot")
-    from copilot import CopilotClient
-    import copilot.rpc as sdk
-    from copilot._generated import rpc
-    assert callable(CopilotClient._started_client)
-    api = rpc._InternalServerRpc(None).account.device_code_login
-    assert all(callable(getattr(api, name)) for name in ("_begin", "_advance", "_cancel"))
-    assert sdk.AccountDeviceCodeLoginAdvanceRequest(flow_id="f", allow_plaintext=True).to_dict() == {
-        "flowId": "f", "allowPlaintext": True}
-    assert sdk.AccountDeviceCodeLoginBeginRequest(host="https://github.com").to_dict()
-    assert sdk.AccountDeviceCodeLoginRequest(flow_id="f").to_dict() == {"flowId": "f"}
-
-
 def test_invalid_copilot_settings_never_start_the_adapter(monkeypatch, tmp_path):
     def unexpected():
         pytest.fail("must reject custom routing before starting the SDK")

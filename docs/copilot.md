@@ -110,6 +110,9 @@ FREEHAND_TEST_COPILOT_RUNTIME=/path/to/copilot-sdk/cli/1.0.119 \
   uv run --extra copilot pytest -q tests/test_copilot_sdk_contract.py
 ```
 
+The same file checks, without the runtime, that the pinned SDK still has the device-code sign-in API the adapter
+uses. That API is not part of the SDK's public interface, so run this file whenever the pin changes.
+
 This does not validate your subscription's access or complete a real OAuth sign-in. After authorizing your own
 account, `freehand check --provider copilot --model MODEL_ID` is an explicit live check and consumes Copilot usage.
 
