@@ -65,6 +65,7 @@ SPIN = "◜◠◝◞◡◟"                                       # a pen going 
 REWIND = "\x00rewind"                                 # what read() returns for Esc Esc on an empty input
 HISTORY = "\x00history"                               # for Ctrl-R: search what was sent (self.left holds the input)
 MODEL = "\x00model"                                   # Alt-P: open the model picker
+EXTERNAL = "\x00external"                             # incoming inter-session message (self.left holds the input)
 # what pasted text and images stand for in the input until it is sent: removed whole, never in part
 PLACEHOLDER = re.compile(r"\[Pasted text #\d+ \+\d+ lines\]|\[Image #\d+\]")
 # the thread's marks at the start of a log line: left out of what a drag copies
@@ -715,6 +716,7 @@ class InputArea:
         self.flash_text, self.flash_until = "", 0.0
         self.last_ctrl_c = 0.0
         self.last_esc = 0.0
+        self.editing = False
         self.slam: meter.Slam | None = None
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
@@ -754,7 +756,13 @@ class InputArea:
             self.end_find()
         if self.log is not None:
             self.log.offset = 0                # back to the newest output
-        return self.app.run()
+        on_ready = getattr(self.host, "on_prompt_ready", None)
+        return self.app.run(pre_run=on_ready)
+
+    def wake_external(self) -> None:
+        if self.app.is_running and not self.app.is_done and not self.editing:
+            self.left = self.buffer.text
+            self.app.exit(result=EXTERNAL)
 
     @property
     def vim(self) -> bool:
@@ -831,9 +839,14 @@ class InputArea:
                     new = new[:-1] if new.endswith("\n") else new
                     self.buffer.restore_document(Document(new, len(new)))
             finally:
+                self.editing = False
                 os.unlink(path)
                 self.app.renderer.clear()
                 self.app.invalidate()
+                on_ready = getattr(self.host, "on_prompt_ready", None)
+                if on_ready is not None:
+                    on_ready()
+        self.editing = True
         self.app.create_background_task(edit())
 
     def play_slam(self, before: float, after: float, note: str = "", by_model: bool = True,

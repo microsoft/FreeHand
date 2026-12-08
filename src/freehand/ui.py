@@ -39,7 +39,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
+from freehand import (__version__, brand, cli, connections, export, hooks, inputs, ipc, meter, session, style, tui,
                       usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
@@ -62,6 +62,7 @@ COMMAND_GROUPS = [
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
         "/rename": "give this session a title",
+        "/send": "send a message to another session: /send <id> <message>",
         "/status": "model, credentials, context and cost of this session",
         "/quit": "leave (Ctrl-D also works)",
     }),
@@ -82,7 +83,7 @@ COMMAND_GROUPS = [
     }),
 ]
 COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.items()}
-NEEDS_ARG = {"/rename"}
+NEEDS_ARG = {"/rename", "/send"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
@@ -1219,7 +1220,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/send"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1271,6 +1272,11 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self._listening = False
+        self._ipc: ipc.SessionServer | None = None
+        self._external_inbox: list[tuple[str, ipc.IpcWaiter]] = []
+        self._ipc_waiters: list[ipc.IpcWaiter] = []
+        self._ipc_queued: list[str] = []
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1278,27 +1284,79 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    def _start_ipc_server(self, session_dir: Path) -> None:
+        self._ipc = ipc.SessionServer(
+            session_dir.name,
+            lambda req, d=session_dir: self._on_ipc(req, d),
+            surface="tui",
+            replace=True,
+        )
+
+    def _close_ipc(self, status: str = "closed") -> None:
+        srv, self._ipc = self._ipc, None
+        if srv is not None:
+            srv.close()
+        to_flush: dict[Path, list[str]] = {}
+        with self.queue_lock:
+            for msg, w in self._external_inbox:
+                if w.flush_offline and not w.started:
+                    to_flush.setdefault(w.expected_dir, []).append(msg)
+            waiters = [*self._ipc_waiters, *(w for _, w in self._external_inbox)]
+            for w in waiters:
+                w.status = status
+                if w.reply is None:
+                    w.reply = ""
+            self._ipc_waiters.clear()
+            self._external_inbox.clear()
+            self._ipc_queued.clear()
+        for w in waiters:
+            w.started_ev.set()
+            w.done_ev.set()
+        for target_dir, msgs in to_flush.items():
+            combined = "\n\n".join(msgs)
+
+            def flush(d: Path = target_dir, text: str = combined) -> None:
+                with contextlib.suppress(ipc.IpcError):
+                    ipc.run_offline_turn(d, text)
+
+            threading.Thread(target=flush, name="freehand-ipc-flush", daemon=False).start()
+
     def open(self, session_dir: Path) -> None:
-        self.dir = session_dir
-        self.agent = Agent(session_dir)
-        self.agent.log_to_stderr = False
-        self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
-        self.agent.observer = self.observe
-        self.agent.steerable = True                # someone types here: a message can steer a running response
-        hooks.attach(self.agent, session_dir, self.cwd)
-        self.resumed = bool(self.agent.start())
-        self.fresh = not self.resumed or not self.agent.items
+        self._close_ipc()
+        agent = Agent(session_dir)
+        agent.log_to_stderr = False
+        agent.login_hint = "/login"                # a failed sign-in is fixed from here, without leaving
+        agent.observer = self.observe
+        agent.steerable = True                     # someone types here: a message can steer a running response
+        hooks.attach(agent, session_dir, self.cwd)
+        resumed = bool(agent.start())
+        with self.queue_lock:
+            self.dir = session_dir
+            self.agent = agent
+            self.resumed = resumed
+            self.fresh = not resumed or not agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        if self._listening:
+            self._start_ipc_server(session_dir)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
+            delivered = str(data.get("text") or "")
             with self.queue_lock:
-                if self.queued:
-                    self.queued.pop(0)
+                for w in self._ipc_waiters:
+                    if not w.delivered and w.message == delivered:
+                        w.delivered = True
+                        break
+                if delivered in self._ipc_queued:
+                    self._ipc_queued.remove(delivered)
+                else:
+                    idx = next((i for i, q in enumerate(self.queued) if self.sent_as.get(q, q) == delivered), None)
+                    if idx is not None:
+                        self.queued.pop(idx)
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
         elif kind == "stream" and data.get("event") == "response.output_text.delta":
@@ -1611,6 +1669,8 @@ class Interactive:
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
+        self._listening = True
+        self._start_ipc_server(self.dir)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
@@ -1621,6 +1681,8 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self._listening = False
+            self._close_ipc()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1659,6 +1721,8 @@ class Interactive:
                     self.setup_due = False
                     self.login()
                     continue
+                if self._start_external_turns():
+                    continue
                 prefill, self.prefill = self.prefill, ""
                 try:
                     self.prompt.commands = self.menu_commands()
@@ -1670,6 +1734,10 @@ class Interactive:
                     continue
                 except EOFError:                        # (while the model works the input asked first, in a flash)
                     break
+                if text == tui.EXTERNAL:
+                    self.prefill = self.prompt.left
+                    self._start_external_turns()
+                    continue
                 if text == tui.REWIND:
                     self.rewind()
                     continue
@@ -1834,6 +1902,7 @@ class Interactive:
         self.renderer.stream_chars = 0
 
         def work() -> None:
+            clean_finish = False
             try:
                 message: str | None = text
                 attached = images or []
@@ -1844,16 +1913,38 @@ class Interactive:
                     with self.queue_lock:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
                         if leftovers:
+                            for item in leftovers:
+                                if item in self._ipc_queued:
+                                    self._ipc_queued.remove(item)
+                                for w in self._ipc_waiters:
+                                    if not w.delivered and w.message == item:
+                                        w.delivered = True
+                                        break
                             self.queued.clear()
+                        else:
+                            # Mark idle under queue_lock so new IPC goes to _external_inbox instead of a departing turn.
+                            self.busy = False
+                            self.stopping = False
+                            clean_finish = True
                     message = "\n\n".join(leftovers) if leftovers else None
                     if message:
                         self.renderer.user(message)
             finally:
                 with self.queue_lock:
-                    self.return_pending()
+                    if not clean_finish:
+                        self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
+                    waiters = list(self._ipc_waiters)
+                    self._ipc_waiters.clear()
+                    for w in waiters:
+                        if w.status == "done":
+                            w.status = "interrupted"
+                        w.reply = ""
+                for w in waiters:
+                    w.done_ev.set()
+                self._wake_external_prompt()
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
@@ -1865,11 +1956,22 @@ class Interactive:
             pending = self.agent.take_inbox()
             queued = list(self.queued)
             self.queued.clear()
-            restored = []
+            ipc_q = list(self._ipc_queued)
+            self._ipc_queued.clear()
+            restored, external = [], []
             for message in pending:
                 index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
-                restored.append(queued.pop(index) if index is not None else message)
+                if index is not None:
+                    restored.append(queued.pop(index))
+                elif message in ipc_q:
+                    ipc_q.remove(message)
+                    external.append(message)
+                else:
+                    restored.append(message)
             self.sent_as.clear()
+            if external:
+                self.renderer.info(Text("Not delivered (turn stopped): "
+                                        + " / ".join(t.splitlines()[0][:60] for t in external), style="dim"))
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
@@ -1942,6 +2044,7 @@ class Interactive:
         if self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
+        turn_dir = self.dir
         t0 = time.time()
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
@@ -1961,6 +2064,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.interrupted()
             self.return_pending()
+            self._resolve_ipc_turn(turn_dir, "interrupted", finish_all=True)
             return False
         except SessionBusy as exc:
             ready.wait()
@@ -1968,6 +2072,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
+            self._resolve_ipc_turn(turn_dir, "busy", error=str(exc), finish_all=True)
             return False
         except Exception as exc:  # noqa: BLE001
             ready.wait()
@@ -1975,8 +2080,16 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
+            self._resolve_ipc_turn(turn_dir, "error", error=repr(exc), finish_all=True)
             return False
         ready.wait()
+        ok_turn = status in ("replied", "done")
+        self._resolve_ipc_turn(
+            turn_dir,
+            status,
+            error="" if ok_turn else str(summary or ""),
+            finish_all=not ok_turn,
+        )
         self.agent.tools_gate = None
         self.finish_snapshot()
         if self.snaps.disabled and not self.snap_warned:
@@ -2525,7 +2638,175 @@ class Interactive:
             self.diff(arg)
         elif cmd == "/copy":
             self.copy(arg)
+        elif cmd == "/send":
+            self.send_session_command(arg)
         return None
+
+    def _resolve_ipc_turn(self, turn_dir: Path, status: str, *,
+                          error: str = "", finish_all: bool = False) -> None:
+        ok = status in ("replied", "done")
+        with self.queue_lock:
+            done_waiters = [w for w in self._ipc_waiters if w.delivered or finish_all]
+            self._ipc_waiters = [w for w in self._ipc_waiters if not (w.delivered or finish_all)]
+        for w in done_waiters:
+            w.status = status
+            w.error = error
+            w.reply = ipc.reply_for_message(turn_dir, w.message, w.before_idx) if (ok and w.delivered) else ""
+            w.done_ev.set()
+
+    def _ui_modal_active(self) -> bool:
+        return self.asking is not None or bool(self.prompt is not None and self.prompt.editing)
+
+    def on_prompt_ready(self) -> None:
+        with self.queue_lock:
+            pending = bool(self._external_inbox) and not self.busy and not self._ui_modal_active()
+        if pending and self.prompt is not None:
+            self.prompt.wake_external()
+
+    def _wake_external_prompt(self) -> None:
+        with self.queue_lock:
+            pending = bool(self._external_inbox) and not self.busy and not self._ui_modal_active()
+        if not pending or self.prompt is None:
+            return
+        app = self.prompt.app
+        loop = getattr(app, "loop", None) if app.is_running else None
+        if loop is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self.prompt.wake_external)
+
+    def _start_external_turns(self) -> bool:
+        with self.queue_lock:
+            if self.busy or not self._external_inbox:
+                return False
+            now_idx = ipc.timeline_len(self.dir)
+            entries = list(self._external_inbox)
+            self._external_inbox.clear()
+            for _, w in entries:
+                w.before_idx = now_idx
+                w.started = True
+                w.delivered = True
+                self._ipc_waiters.append(w)
+        for _, w in entries:
+            w.started_ev.set()
+        combined = "\n\n".join(msg for msg, _ in entries)
+        self.renderer.user(combined)
+        self.start_turn(combined)
+        return True
+
+    def _on_ipc(self, req: dict[str, Any], expected_dir: Path | None = None) -> dict[str, Any]:
+        target_dir = expected_dir or self.dir
+        op = req.get("op")
+        if op == "ping":
+            with self.queue_lock:
+                if not self._listening or self.dir != target_dir:
+                    return {"ok": False}
+                busy = self.busy
+            return {"ok": True, "surface": "tui", "busy": busy}
+        if op != "send":
+            return {"error": f"unknown op {op!r}"}
+        raw_text = str(req.get("text") or "").strip()
+        if not raw_text or "\x00" in raw_text:
+            return {"error": "message must be a non-empty string"}
+        formatted = ipc.format_incoming(raw_text, req.get("sender"))
+        wait = bool(req.get("wait"))
+        wait_s = max(0.1, min(float(req.get("timeout") or ipc.DEFAULT_TIMEOUT_S), 3600.0))
+        with self.queue_lock:
+            if not self._listening or self.dir != target_dir:
+                return {"retry_offline": True}
+            problem = session.credentials_problem(self.agent.cfg)
+            if problem:
+                return {"error": problem}
+            before_idx = ipc.timeline_len(target_dir)
+            if self.busy:
+                waiter: ipc.IpcWaiter | None = (
+                    ipc.IpcWaiter(target_dir, formatted, before_idx, started=True, delivered=False) if wait else None
+                )
+                if waiter is not None:
+                    self._ipc_waiters.append(waiter)
+                self._ipc_queued.append(formatted)
+                self.agent.queue_message(formatted)
+                delivery = "queued"
+            else:
+                deferred_ui = self._ui_modal_active()
+                waiter = ipc.IpcWaiter(
+                    target_dir,
+                    formatted,
+                    before_idx,
+                    started=False,
+                    delivered=False,
+                    flush_offline=(not wait and deferred_ui),
+                )
+                self._external_inbox.append((formatted, waiter))
+                delivery = "queued" if deferred_ui else "started"
+        if delivery == "queued":
+            self.refresh()
+        else:
+            self._wake_external_prompt()
+        if not wait:
+            if waiter is not None and delivery == "started":
+                waiter.started_ev.wait(1.5)
+                if waiter.started_ev.is_set() and not waiter.started:
+                    return {"retry_offline": True}
+            return {"ok": True, "delivery": delivery}
+        assert waiter is not None
+        if not waiter.done_ev.wait(wait_s):
+            return {"error": f"timed out after {wait_s:g}s waiting for session {target_dir.name}"}
+        if not waiter.started:
+            return {"retry_offline": True}
+        ok = waiter.status in ("replied", "done")
+        reply = (waiter.reply if waiter.reply is not None else "") if ok else ""
+        res: dict[str, Any] = {"ok": ok, "delivery": delivery, "status": waiter.status, "reply": reply}
+        if not ok and waiter.error:
+            res["error"] = waiter.error
+        return res
+
+    def send_session_command(self, arg: str) -> None:
+        target_id, _, body = arg.partition(" ")
+        body = self.expand_pastes(body).strip()
+        if not target_id or not body:
+            self.say("Usage: /send <session-id> <message>", "dim")
+            return
+        d = ipc.resolve_session(target_id)
+        if d is None:
+            self.say(f"No single session matches {target_id!r} (see `freehand sessions --all`).", "err")
+            return
+        if d.resolve() == self.dir.resolve():
+            self.say("That is this session.", "warn")
+            return
+        sender = ipc.sender_label(self.dir)
+        try:
+            if ipc.ping_session(d.name) is not None or self.prompt is None:
+                res = ipc.deliver(d, body, sender=sender, wait=False)
+            else:
+                cancel = threading.Event()
+                stopped = threading.Event()
+
+                def run_offline() -> dict[str, Any]:
+                    try:
+                        return ipc.deliver(d, body, sender=sender, wait=False, cancel=cancel)
+                    finally:
+                        stopped.set()
+
+                done, res = self.wait(f"Sending to {d.name[:20]}", run_offline)
+                if not done:
+                    cancel.set()
+                    stopped.wait(3.0)
+                    self.say("Stopped.", "warn")
+                    return
+        except ipc.IpcError as exc:
+            self.say(f"Could not send to {d.name}: {exc}", "err")
+            return
+        if not res.get("ok", True):
+            detail = res.get("error") or res.get("status") or "turn failed"
+            self.say(f"Could not complete turn in {d.name}: {detail}", "err")
+            return
+        if res.get("mode") == "live":
+            how = "queued for next step" if res.get("delivery") == "queued" else "started turn"
+            self.say(f"Sent to {d.name} ({how}).", "ok")
+        else:
+            reply = str(res.get("reply") or "").strip()
+            snippet = f": {tui.fit(reply.splitlines()[0], 70)}" if reply else "."
+            self.say(f"Sent to {d.name} (offline turn finished){snippet}", "ok")
 
     def permissions(self) -> dict[str, Any]:
         """The boundary this session runs in, for a session that takes its place (/new, a new sign-in)."""
@@ -2696,10 +2977,12 @@ class Interactive:
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
         cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         usable = session.credentials_problem(cfg) is None
-        discard(before if usable else d)
         if usable:
             self.open(d)
+            discard(before)
             self.say(f"This session now uses {cfg.get('model')} ({cfg.get('provider')}).", "dim")
+        else:
+            discard(d)
         return usable
 
     def logout(self) -> None:
