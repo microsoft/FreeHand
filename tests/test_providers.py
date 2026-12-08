@@ -906,6 +906,18 @@ def test_vertex_provider_stream_tools_and_transcript_ops():
     )
     assert vertex.body(cont_agent)["contents"][-1] == {"role": "user", "parts": [{"text": "Continue."}]}
 
+    # functionResponse turns must not merge with following text user/note turns
+    note_agent = SimpleNamespace(
+        cfg={"api_base": "https://vertex.example/v1beta1/projects/p/locations/l", "model": "gemini-4-neon"},
+        prompt="",
+        items=agent.items + [vertex.note("[harness] turn 1")],
+        tools=[],
+    )
+    note_contents = vertex.body(note_agent)["contents"]
+    assert [c["role"] for c in note_contents] == ["user", "model", "user", "user"]
+    assert "functionResponse" in note_contents[2]["parts"][0]
+    assert note_contents[3]["parts"] == [{"text": "[harness] turn 1"}]
+
 
 def test_gateway_route_uses_vertex_api_base_for_gemini():
     from freehand import session

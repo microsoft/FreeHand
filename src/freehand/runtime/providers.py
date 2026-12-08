@@ -1732,7 +1732,9 @@ class Vertex:
                     parts.append(dict(p))
             if not parts:
                 continue
-            if contents and contents[-1]["role"] == role:
+            is_fr = any("functionResponse" in p for p in parts)
+            prev_is_fr = bool(contents) and any("functionResponse" in p for p in contents[-1]["parts"])
+            if contents and contents[-1]["role"] == role and (role == "model" or is_fr == prev_is_fr):
                 contents[-1]["parts"].extend(parts)
             else:
                 contents.append({"role": role, "parts": parts})
