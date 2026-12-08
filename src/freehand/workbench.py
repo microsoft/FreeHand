@@ -459,7 +459,8 @@ class Workbench:
                             *(["--cached"] if staged else []), "--", path)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
-            return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
+            # A start or close can land while the poll reads, so snapshot first, as the other readers do.
+            return {"items": [t.read(int(data.get("after") or 0)) for t in list(self.terminals.values())
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
