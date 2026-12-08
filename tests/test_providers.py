@@ -33,13 +33,15 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert "anthropic-beta" not in hdr                                     # no block_binding, no server-side fallback
     body = srv.requests[0]
     assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 128000 and body["stream"] is True
-    assert body["system"] == expected_prompt(h, "an image block")
-    assert "To view an image, add it as an image block to " in body["system"]
+    assert body["system"] == [{"type": "text", "text": expected_prompt(h, "an image block"),
+                               "cache_control": {"type": "ephemeral"}}]
+    assert "To view an image, add it as an image block to " in body["system"][0]["text"]
     assert body["thinking"] == {"type": "adaptive"} and "fallbacks" not in body and "tool_choice" not in body
-    assert body["output_config"] == {"effort": "high"} and body["cache_control"] == {"type": "ephemeral"}
+    assert body["output_config"] == {"effort": "high"} and "cache_control" not in body
     assert [t["name"] for t in body["tools"]] == ["bash"]
     bash = body["tools"][0]
     assert bash["name"] == "bash" and bash["eager_input_streaming"] is True and "command" in bash["input_schema"]["properties"]
+    assert bash["cache_control"] == {"type": "ephemeral"}
 
     second = srv.requests[1]["messages"]
     assistant = second[1]
@@ -48,9 +50,10 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert assistant["content"][1]["type"] == "tool_use" and assistant["content"][1]["input"] == {"command": "echo hi"}
     result = second[2]["content"][0]
     assert result["type"] == "tool_result" and result["tool_use_id"] == "toolu_bash_1" and "hi" in result["content"]
-    assert second[3]["role"] == "system" and second[3]["content"].startswith("[harness] turn 1")   # Opus 5.5 takes it
-    # a prompt-cache breakpoint where the first request ended; the transcript itself stays unmarked
+    # non-official api_base (gateway/local proxy) uses user notes and explicit block-level breakpoints
+    assert second[3]["role"] == "user" and second[3]["content"][0]["text"].startswith("[harness] turn 1")
     assert second[0]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert second[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in json.dumps(transcript(h))
     m = meta(h)
     assert m["status"] == "done" and m["finish_summary"] == "printed hi"
@@ -205,6 +208,72 @@ def test_anthropic_transcript_helpers():
             {"role": "user", "content": [{"type": "text", "text": "b"}]},
             {"role": "user", "content": [{"type": "text", "text": "c"}]}]
     assert providers.Anthropic.cache_points([2, 3, 4], msgs) == [0, 2]
+    # gateway mode: explicit last-message + prior turn end within remaining budget
+    assert providers.Anthropic.cache_points([1, 3], msgs, budget=2, include_last=True) == [2, 3]
+    # gateway add_note uses user role even for Opus 5.5, and params converts existing system notes to user on the wire
+    gw = type("A", (), {"cfg": {"model": "claude-opus-5-5", "api_base": "http://127.0.0.1:4000",
+                                "reasoning_effort": "high"}, "prompt": "p",
+                        "items": [{"role": "user", "content": [{"type": "text", "text": "hi"}]},
+                                  {"role": "system", "content": "prior"}],
+                        "tools": [{"name": "bash", "description": "run", "parameters": {"type": "object"}}]})()
+    p.add_note(gw, "turn note")
+    assert gw.items[-1] == {"role": "user", "content": [{"type": "text", "text": "turn note"}]}
+    gw_params = p.params(gw)
+    assert "cache_control" not in gw_params
+    assert gw_params["system"] == [{"type": "text", "text": "p", "cache_control": {"type": "ephemeral"}}]
+    assert gw_params["tools"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert gw_params["messages"][1] == {"role": "user", "content": "prior"}
+    assert gw.items[1]["role"] == "system"
+
+
+def test_official_anthropic_keeps_automatic_caching_and_system_notes(tmp_path, monkeypatch):
+    srv = FakeAnthropic([[thinking("Check first.", "sig-1"), tool_use("bash", 1, command="echo hi")],
+                         [text("done")]])
+    try:
+        h = anthropic_session(tmp_path, "https://api.anthropic.com", monkeypatch)
+        mod = load_runtime(h)
+        orig_client = mod._providers.anthropic_client
+        monkeypatch.setattr(mod._providers, "anthropic_client",
+                            lambda key, base, **kw: orig_client(key, srv.url, **kw))
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    first = srv.requests[0]
+    assert first["system"] == expected_prompt(h, "an image block")
+    assert first["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in first["tools"][0]
+    second = srv.requests[1]["messages"]
+    assert second[3]["role"] == "system" and second[3]["content"].startswith("[harness] turn 1")
+    assert second[0]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in second[-1]["content"][-1]
+
+
+def test_anthropic_gateway_stays_within_four_breakpoints_across_turns(tmp_path, monkeypatch):
+    srv = FakeAnthropic([
+        [tool_use("bash", 1, command="echo 1")],
+        [tool_use("bash", 2, command="echo 2")],
+        [text("done")],
+    ])
+    try:
+        h = anthropic_session(tmp_path, srv.url + "/anthropic", monkeypatch)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3
+    for req in srv.requests:
+        assert "cache_control" not in req
+        sys_marks = sum(1 for b in req["system"] if "cache_control" in b)
+        tool_marks = sum(1 for t in req["tools"] if "cache_control" in t)
+        msg_marks = sum(1 for m in req["messages"] if isinstance(m.get("content"), list)
+                        for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
+        assert sys_marks == 1 and tool_marks == 1
+        assert sys_marks + tool_marks + msg_marks <= providers.CACHE_BREAKPOINTS
+        assert req["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+        assert all(m["role"] != "system" for m in req["messages"])
+    # third request marks system[0] + tools[-1] + 1 prior turn end + messages[-1] = 4 total
+    third_marked = [i for i, m in enumerate(srv.requests[2]["messages"])
+                    if isinstance(m.get("content"), list) and "cache_control" in m["content"][-1]]
+    assert len(third_marked) == 2 and third_marked[-1] == len(srv.requests[2]["messages"]) - 1
 
 
 def test_responses_and_chat_repair_tool_calls_without_a_result():
@@ -569,7 +638,7 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
         gpt.close()
         claude.close()
     body = claude.requests[0]
-    assert body["model"] == "claude-opus-5-5" and "add it as an image block to" in body["system"]
+    assert body["model"] == "claude-opus-5-5" and "add it as an image block to" in body["system"][0]["text"]
     msgs = body["messages"]
     tool_use = [b for m in msgs if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"]
     assert tool_use and tool_use[0]["id"] == "call_bash_1"

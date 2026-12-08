@@ -1112,6 +1112,12 @@ def deployment(model: Any, accounts: Any) -> str:
     return name
 
 
+def _official_anthropic(cfg: dict[str, Any]) -> bool:
+    base = str(cfg.get("api_base") or Anthropic.api_base).strip()
+    host = (urllib.parse.urlparse(base).hostname or "").lower()
+    return host == "api.anthropic.com"
+
+
 def takes_system(model: str) -> bool:
     name = claude_name(model).lower()
     return name.startswith(SYSTEM_MESSAGES) or bool(
@@ -1174,11 +1180,11 @@ class Anthropic:
         return {"role": "user", "content": [{"type": "text", "text": text}]}
 
     def add_note(self, agent: Any, text: str) -> None:
-        """A mid-conversation system message where the model takes one: only after a user message (one right after a
-        system message is merged into it). Anywhere else the note is user text."""
+        """A mid-conversation system message where the model takes one (on direct api.anthropic.com): only after a
+        user message (one right after a system message is merged into it). Anywhere else the note is user text."""
         items = agent.items
         last = items[-1] if items else {}
-        system = takes_system(agent.cfg["model"])
+        system = _official_anthropic(agent.cfg) and takes_system(agent.cfg["model"])
         if system and last.get("role") == "system" and isinstance(last.get("content"), str):
             last["content"] += "\n" + text
         elif system and last.get("role") == "user":
@@ -1206,15 +1212,14 @@ class Anthropic:
         return added
 
     @staticmethod
-    def cache_points(ends: list[int], messages: list[dict[str, Any]]) -> list[int]:
-        """Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended.
+    def cache_points(ends: list[int], messages: list[dict[str, Any]], budget: int = CACHE_BREAKPOINTS - 1,
+                     include_last: bool = False) -> list[int]:
+        """Messages that get an explicit prompt-cache breakpoint.
 
-        The top-level automatic breakpoint caches every request whole, but a read only finds an entry written at an
-        earlier breakpoint within about 20 blocks. When the transcript is edited near its end (the model swapping images
-        in and out through transcript.json), the last request's entry no longer matches and the edit is usually
-        further back than that, so the whole prefix would be written again at the cache-write price. A breakpoint
-        where each earlier request ended leaves an entry from before the edit. Breakpoints already in the transcript
-        count against the API's limit."""
+        On api.anthropic.com, top-level automatic caching covers the final message so up to three earlier request ends
+        keep breakpoints (useful when the model edits transcript.json). On non-official gateways that drop top-level
+        cache_control, `include_last` places a breakpoint on the final cacheable message within the remaining *budget*
+        alongside prior turn ends. Breakpoints already in the transcript count against the limit."""
         def cacheable(m: dict[str, Any]) -> bool:
             c = m.get("content")
             if m.get("role") not in ("user", "assistant") or not isinstance(c, list) or not c:
@@ -1224,11 +1229,20 @@ class Anthropic:
                     and not (last.get("type") == "text" and not last.get("text")) and "cache_control" not in last)
         used = sum(1 for m in messages if isinstance(m.get("content"), list)
                    for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
+        limit = budget - used
+        if limit <= 0:
+            return []
         points: list[int] = []
+        if include_last:
+            i = len(messages) - 1
+            while i >= 0 and not cacheable(messages[i]):
+                i -= 1
+            if i >= 0:
+                points.append(i)
         for end in sorted(set(ends), reverse=True):
-            if len(points) >= CACHE_BREAKPOINTS - 1 - used:
+            if len(points) >= limit:
                 break
-            i = min(end - 1, len(messages) - 2)       # the final message has the automatic breakpoint
+            i = min(end - 1, len(messages) - 2)       # the final message has the automatic or tail breakpoint
             while i >= 0 and not cacheable(messages[i]):
                 i -= 1
             if i >= 0 and i not in points:
@@ -1385,20 +1399,31 @@ class Anthropic:
     def params(self, agent: Any) -> dict[str, Any]:
         cfg = agent.cfg
         model = cfg["model"]
+        official = _official_anthropic(cfg)
         old = claude_name(model).startswith(NO_ADAPTIVE_THINKING)
         max_tokens = int(cfg.get("max_output_tokens") or (64000 if old else MAX_TOKENS))
         messages = self.materialize_images(self.sendable(agent.items), cfg.get("workdir") or "/app")
-        system = takes_system(model)
+        system = official and takes_system(model)
         # A system message must precede an assistant message or end the list. One that does not (the person's next
         # message, or an item the model appended to its transcript, follows it), and every one on a model that takes
-        # none, goes as user text on the wire; the transcript keeps it as it is.
+        # none or goes through a non-official gateway, goes as user text on the wire; the transcript keeps it as it is.
         messages = [dict(m, role="user") if m.get("role") == "system" and not (
             system and (i + 1 == len(messages) or messages[i + 1].get("role") == "assistant")) else m
             for i, m in enumerate(messages)]
+        tools = self.tools(agent.tools)
+        prompt: Any = agent.prompt
+        if not official:
+            # Gateways and translators often drop top-level cache_control, so mark system[0] and tools[-1] explicitly.
+            if prompt:
+                prompt = [{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
+            if tools:
+                tools[-1] = {**tools[-1], "cache_control": {"type": "ephemeral"}}
         params: dict[str, Any] = {
-            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
-            "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
+            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": prompt,
+            "messages": messages, "tools": tools,
         }
+        if official:
+            params["cache_control"] = {"type": "ephemeral"}
         effort = str(cfg.get("reasoning_effort") or "medium")
         if not old and effort in ("none", "off"):    # Claude has no "none" effort: thinking is turned off instead
             params["thinking"] = {"type": "disabled"}
@@ -1423,8 +1448,14 @@ class Anthropic:
                                                              f"set {agent.cfg.get('api_key_env') or self.api_key_env}"}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
                                   timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+        official = _official_anthropic(agent.cfg)
         params = self.params(agent)
-        points = self.cache_points(agent.request_ends, params["messages"])
+        static_used = (0 if official else
+                       int(isinstance(params.get("system"), list)
+                           and any(isinstance(b, dict) and "cache_control" in b for b in params["system"]))
+                       + int(any(isinstance(t, dict) and "cache_control" in t for t in params.get("tools") or [])))
+        budget = CACHE_BREAKPOINTS - 1 if official else CACHE_BREAKPOINTS - static_used
+        points = self.cache_points(agent.request_ends, params["messages"], budget=budget, include_last=not official)
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
         wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
         try:
