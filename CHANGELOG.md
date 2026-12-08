@@ -10,8 +10,14 @@ All notable changes to Freehand are recorded here. The format follows
 - The browser's image preview steps through the images shown together: the images of one reply, the attachments
   of one message, or the images waiting in the composer. Use the arrows at the sides or the Left and Right keys;
   a counter shows the position. While an image is zoomed past the window the arrow keys still pan it.
+- On a touch screen, swiping left or right in the image preview steps to the next or previous image. A zoomed
+  image still pans under one finger.
 
 ### Fixed
+- `freehand models`, `freehand models --sync` and signing in work behind gateways that refuse urllib's default
+  `User-Agent` (#364): those requests, and the reasoning check of `freehand check`, now identify themselves as
+  Freehand the way model requests already did. Before, the model list could fail with HTTP 403 (Cloudflare error
+  1010) on an endpoint that chatted fine.
 - The desktop app quits when its window is closed after a notice card has been shown (#317). The hidden notice
   window used to keep the app running with nothing on screen, so starting Freehand again did nothing until the
   leftover process was ended by hand.
