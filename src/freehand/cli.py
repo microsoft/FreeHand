@@ -100,19 +100,22 @@ def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
     return KEY_SERVICES.get(args.service)
 
 
-def save_key(label: str, provider: str | None, name: str, key: str, default: bool = False,
+def save_key(label: str, provider: str | None, name: str, key: str | None, default: bool = False,
              service: str | None = None, places: dict[str, str] | None = None,
              model: str | None = None) -> tuple[list[str], bool]:
-    """Save an API key under *name* in auth.json (nowhere else) and, when it is the only credential there is or
-    *default* is set, make its provider (and service preset) the one new sessions use. Returns what to tell the
-    person, and whether another provider/service is still the default."""
+    """Save an API key under *name* in auth.json (nowhere else; None: it is kept elsewhere, as an AWS access key
+    is) and, when it is the only credential there is or *default* is set, make its provider (and service preset) the
+    one new sessions use. Returns what to tell the person, and whether another provider/service is still the
+    default."""
     from freehand import session
     store = auth.Store()
     from freehand.runtime import copilot
     others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEY_SERVICES.values())
-    store.set_api_key(name, key)
-    said = [f"Saved in {store.path} (only your account can read it). It is used when "
-            f"{name} is not set in the environment."]
+    said = []
+    if key is not None:
+        store.set_api_key(name, key)
+        said.append(f"Saved in {store.path} (only your account can read it). It is used when "
+                    f"{name} is not set in the environment.")
     if provider is None:
         return said + [f'Name it in the settings that use it: "api_key_env": "{name}".'], False
     extra = session.service_settings(service or "", places, model)
@@ -147,6 +150,31 @@ def ask_places(args: argparse.Namespace, label: str) -> dict[str, str] | None:
             print(problem + (f" Pass --{place}." if not places[place] else ""), file=sys.stderr)
             return None
     return places
+
+
+def login_aws_key() -> bool:
+    """Bedrock from an AWS access key, for people whose organization hands out no Bedrock API key: Freehand makes a
+    short-term one from it for each request. Uses the access key already in the environment, a saved one or the
+    shared credentials file; else asks for it and saves it in auth.json. False when none was given."""
+    found = auth.aws_credentials()
+    if found:
+        print(f"Using the AWS access key from {found[1]}.")
+        return True
+    try:
+        key_id = read_line("AWS access key ID")
+        secret = read_secret("AWS secret access key (not shown): ") if key_id else ""
+        token = read_secret("AWS session token (not shown, Enter for none): ") if secret else ""
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    if not (key_id and secret):
+        return False
+    store = auth.Store()
+    for name, value in zip(auth.AWS_KEY_ENVS, (key_id, secret, token)):
+        store.set_api_key(name, value or None)
+    print(f"Saved the AWS access key in {store.path} (only your account can read it). It is used when "
+          f"{auth.AWS_KEY_ENVS[0]} is not set in the environment.")
+    return True
 
 
 def login_google(args: argparse.Namespace) -> int:
@@ -186,17 +214,21 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     except KeyboardInterrupt:
         print()
         return 1
+    aws = name == auth.BEDROCK_TOKEN_ENV and not args.key_env
     try:
-        key = read_secret(f"{label} API key (not shown): ")
+        key = read_secret(f"{label} API key (not shown{'; Enter to use an AWS access key instead' if aws else ''}): ")
     except (EOFError, KeyboardInterrupt):
         print()
         return 1
-    if not key:
+    if not key and aws and login_aws_key():
+        key = None
+    elif not key:
         print("No key given; nothing was saved.", file=sys.stderr)
         return 1
     said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service,
                                    places=places, model=model)
-    print("\n".join(said))
+    if said:
+        print("\n".join(said))
     if other_default:
         extra = session.service_settings(args.service or "", places, model)
         flags = f"--provider {provider}" + (
@@ -297,8 +329,9 @@ def cmd_logout(args: argparse.Namespace) -> int:
     store = auth.Store()
     target = key_target(args)
     if target:
-        print(f"Removed the saved {target[0]} API key." if store.set_api_key(target[2], None)
-              else f"No {target[0]} API key is saved.")
+        names = (target[2], *(auth.AWS_KEY_ENVS if target[2] == auth.BEDROCK_TOKEN_ENV else ()))
+        removed = [store.set_api_key(n, None) for n in names]
+        print(f"Removed the saved {target[0]} API key." if any(removed) else f"No {target[0]} API key is saved.")
         return 0
     if not store.active() or not store.active().get("refresh_token"):
         print("Not signed in.")
@@ -330,11 +363,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     else:
         print("Not signed in with ChatGPT (`freehand login`).")
     saved = store.api_keys()
-    names = sorted({v[2] for v in KEY_SERVICES.values()} | set(saved))
+    names = sorted(({v[2] for v in KEY_SERVICES.values()} | set(saved)) - set(auth.AWS_KEY_ENVS))
     found = [(n, "environment" if os.environ.get(n) else "saved") for n in names if os.environ.get(n) or n in saved]
+    aws = auth.aws_credentials()
+    if aws:
+        print(f"AWS access key (makes an Amazon Bedrock key): {aws[1]}")
     for name, where in found:
         print(f"API key {name}: {where}")
-    if not found:
+    if not (found or aws):
         print("No API keys (`freehand login openai`, `freehand login anthropic`, or the environment).")
     from freehand.runtime import copilot
     copilot_ready = copilot.ready()
@@ -344,7 +380,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
           + (" (through the gateway in config.json)" if session.gateway() else ""))
     print(f"Credentials: {store.path}")
-    return 0 if signed_in or found or copilot_ready else 1
+    return 0 if signed_in or found or aws or copilot_ready else 1
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -474,7 +510,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             return 1
         base = str(cfg.get("api_base") or "")
         env = str(cfg.get("api_key_env") or "")
-        key = providers.api_key(env)
+        key = providers.api_key(env, base)
         print(f"Freehand {__version__} check: {prov_name} at {base}")
         slugs = []
         try:

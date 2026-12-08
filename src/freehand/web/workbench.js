@@ -1448,7 +1448,8 @@
             toast(tr("Key saved", "密钥已保存"));
           }, "ink");
           const where = { environment: tr("From your environment.", "来自环境变量。"),
-            saved: tr("Saved on this computer.", "已保存在本机。") }[p.credential?.source];
+            saved: tr("Saved on this computer.", "已保存在本机。"),
+            aws: tr("Made from your AWS access key.", "由你的 AWS 访问密钥生成。") }[p.credential?.source];
           if (where && !modelsView.replacing) {
             const change = button(tr("Replace", "更换"), () => { modelsView.replacing = true; draw(); });
             return sub(tr("API key", "API 密钥"), where, change);
@@ -1940,6 +1941,7 @@
       const status = (p) => {
         const source = p.credential?.source, signs = p.config.auth === "chatgpt" || p.config.provider === "copilot";
         const said = { environment: tr("Key from environment", "密钥来自环境变量"), saved: tr("Key saved", "密钥已保存"),
+          aws: tr("AWS access key", "AWS 访问密钥"),
           "sign-in": tr("Signed in", "已登录"), none: tr("No key needed", "无需密钥") }[source];
         return [p.config.model || p.default_model || tr("Service default", "服务默认"),
           said || (signs ? tr("Sign in below", "请在下方登录") : tr("Needs a key", "需要密钥")), !said];
@@ -2153,7 +2155,9 @@
         "CUSTOM_API_KEY"),
       ];
       const keyState = { environment: tr("From the environment variable", "来自环境变量"),
-        saved: tr("Saved on this computer. Paste a new one to replace it.", "已保存在本机。粘贴新密钥即可替换。") };
+        saved: tr("Saved on this computer. Paste a new one to replace it.", "已保存在本机。粘贴新密钥即可替换。"),
+        aws: tr("Made from your AWS access key. Paste an API key to use that instead.",
+          "由你的 AWS 访问密钥生成。粘贴 API 密钥即可改用它。") };
       const keyCard = profile
         ? card(tr("API key", "API 密钥"), keyState[profile.credential?.source]
           || tr("Needed before this connection can be used.", "设置后才能使用这个连接。"), key)

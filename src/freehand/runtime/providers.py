@@ -1419,8 +1419,10 @@ class Anthropic:
             raise HTTPStatusError(400, json.dumps({"error": {"message": "the Anthropic provider needs the anthropic "
                                                              "package: pip install anthropic"}})) from None
         if not token:
-            raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message":
-                                                             f"set {agent.cfg.get('api_key_env') or self.api_key_env}"}}))
+            env = agent.cfg.get("api_key_env") or self.api_key_env
+            hint = " or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY" if env == _auth.BEDROCK_TOKEN_ENV else ""
+            raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error",
+                                                             "message": f"set {env}{hint}"}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
                                   timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
         params = self.params(agent)
@@ -1776,15 +1778,19 @@ def get(name: str | None) -> Any:
         raise ValueError(f"unknown provider {name!r}; choose one of {', '.join(PROVIDERS)}") from None
 
 
-def api_key(env_name: str | None) -> str | None:
+def api_key(env_name: str | None, api_base: str | None = None) -> str | None:
     """The key named *env_name*: from the environment, else the one saved under that name with `freehand login
-    <provider>` (auth.json)."""
+    <provider>` (auth.json). A Bedrock key that is neither is made from an AWS access key when *api_base* is a Bedrock
+    address."""
     if not env_name:
         return None
     if os.environ.get(env_name):
         return os.environ[env_name]
     try:
-        return _auth.Store().api_keys().get(env_name)
+        saved = _auth.Store().api_keys().get(env_name)
     except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
-        return None
+        saved = None
+    if saved or env_name != _auth.BEDROCK_TOKEN_ENV or not api_base:
+        return saved
+    return _auth.bedrock_key(api_base)
 

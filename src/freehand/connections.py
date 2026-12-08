@@ -111,6 +111,8 @@ def credential(config: dict) -> dict:
             source = "environment"
         elif auth.Store().api_keys().get(env):
             source = "saved"
+        elif providers.api_key(env, str(config.get("api_base") or "")):
+            source = "aws"                      # a Bedrock key made from an AWS access key (auth.bedrock_key)
     return {"source": source, "variable": env, "ready": bool(source),
             "saved": bool(auth.Store().api_keys().get(env))}
 

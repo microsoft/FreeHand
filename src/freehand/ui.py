@@ -216,11 +216,14 @@ def footer_parts(agent: Agent) -> tuple[str, str]:
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
 
 
-def key_text(env: str) -> str:
+def key_text(env: str, api_base: str = "") -> str:
     """The key a session signs with, named as /status lists the credentials: "NAME saved" or "NAME in the
-    environment" ("" for none)."""
-    return f"{env} in the environment" if env and os.environ.get(env) else f"{env} saved" if \
-        env and providers.api_key(env) else ""
+    environment" ("" for none); a Bedrock key made from an AWS access key says so."""
+    if env and os.environ.get(env):
+        return f"{env} in the environment"
+    if env and providers.api_key(env):
+        return f"{env} saved"
+    return "an AWS access key" if env and providers.api_key(env, api_base) else ""
 
 
 PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
@@ -262,17 +265,17 @@ def plan_text(agent: Agent) -> str:
     own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
     if provider == "anthropic":
-        key = key_text(env)
+        key = key_text(env, base)
         return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: freehand login anthropic"
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
     if provider == "openai-chat":
-        return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
+        return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env, base) or 'no API key'}"
     kind = agent.meta.get("auth") or ""
     if kind == "chatgpt" or (not kind and plan_signs(agent.cfg)):
         return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
-    if key_text(env):
-        return f"Using {key_text(env)}{via}"
+    if key_text(env, base):
+        return f"Using {key_text(env, base)}{via}"
     if kind == "api_key":
         return f"Using an API key{via}"
     return "Not signed in: /login, or set OPENAI_API_KEY"
@@ -3096,7 +3099,8 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
-    key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
+    key = None if cfg.get("auth") == "none" else providers.api_key(
+        str(cfg.get("api_key_env") or ""), str(cfg.get("api_base") or ""))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
