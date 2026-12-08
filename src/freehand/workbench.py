@@ -226,11 +226,13 @@ def validate_advanced(values: dict) -> None:
             endpoint(value)
         elif key == "gateway":
             require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base", "vertex_api_base"},
+                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base / vertex_api_base.")
             endpoint(value.get("api_base"))
             if "anthropic_api_base" in value:
                 endpoint(value["anthropic_api_base"])
+            if "vertex_api_base" in value:
+                endpoint(value["vertex_api_base"])
             accounts = value.get("accounts", {})
             require(isinstance(accounts, dict) and len(accounts) <= 100
                     and all(isinstance(k, str) and isinstance(v, str) for k, v in accounts.items()),

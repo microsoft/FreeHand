@@ -47,6 +47,7 @@ except ImportError:                    # run as a script (container mode)
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
+GOOGLE_VERTEX = "google-vertex"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
@@ -1573,11 +1574,334 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+class Vertex:
+    """Google Vertex AI native generateContent / streamGenerateContent API. The transcript is the `contents` list."""
+
+    name = GOOGLE_VERTEX
+    api_base = ""
+    api_key_env = "GEMINI_API_KEY"
+    image_part = "an inlineData part"
+
+    def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
+        out: list[dict[str, Any]] = []
+        for p in parts:
+            if p.get("type") == "input_image":
+                url = str(p.get("image_url") or "")
+                data = _data_url(url)
+                if data:
+                    out.append({"inlineData": {"mimeType": data[0], "data": data[1]}})
+                elif url:
+                    out.append({"fileData": {"fileUri": url, "mimeType": "image/png"}})
+            else:
+                out.append({"text": p.get("text", "")})
+        return {"role": "user", "parts": out or [{"text": ""}]}
+
+    def note(self, text: str) -> dict[str, Any]:
+        return {"role": "user", "parts": [{"text": text}]}
+
+    def add_note(self, agent: Any, text: str) -> None:
+        agent.items.append(self.note(text))
+
+    def tool_result(self, call_id: str, output: str) -> dict[str, Any]:
+        return {"role": "user", "parts": [{"functionResponse": {"id": call_id, "name": "",
+                                                                "response": {"output": output}}}]}
+
+    @staticmethod
+    def _call_names(items: list[dict[str, Any]]) -> dict[str, str]:
+        names: dict[str, str] = {}
+        for it in items:
+            if it.get("role") == "model":
+                for p in it.get("parts") or []:
+                    fc = p.get("functionCall") if isinstance(p, dict) else None
+                    if isinstance(fc, dict) and fc.get("id") and fc.get("name"):
+                        names[str(fc["id"])] = str(fc["name"])
+        return names
+
+    def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
+        answered = {
+            p["functionResponse"].get("id")
+            for it in items if it.get("role") == "user"
+            for p in it.get("parts") or []
+            if isinstance(p, dict) and isinstance(p.get("functionResponse"), dict)
+        }
+        return [
+            p["functionCall"].get("id")
+            for it in items if it.get("role") == "model"
+            for p in it.get("parts") or []
+            if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)
+            and p["functionCall"].get("id") not in answered
+        ]
+
+    def pair_calls(self, items: list[dict[str, Any]], text: str) -> int:
+        missing = set(self.open_calls(items))
+        added = 0
+        i = 0
+        while i < len(items):
+            if items[i].get("role") == "model":
+                parts = []
+                for p in items[i].get("parts") or []:
+                    fc = p.get("functionCall") if isinstance(p, dict) else None
+                    if isinstance(fc, dict) and fc.get("id") in missing:
+                        parts.append({"functionResponse": {"id": fc["id"], "name": fc.get("name") or "",
+                                                           "response": {"output": text}}})
+                if parts:
+                    items.insert(i + 1, {"role": "user", "parts": parts})
+                    added += len(parts)
+                    i += 2
+                    continue
+            i += 1
+        return added
+
+    def digest(self, resp: dict[str, Any],
+               keep_reasoning: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+        msg = dict(resp.get("output") or {"role": "model", "parts": []})
+        parts = [dict(p) for p in msg.get("parts") or [] if isinstance(p, dict)]
+        if not keep_reasoning:
+            parts = [p for p in parts if not p.get("thought")]
+            for p in parts:
+                p.pop("thoughtSignature", None)
+        msg["parts"] = parts
+        calls: list[dict[str, Any]] = []
+        texts: list[str] = []
+        for p in parts:
+            if p.get("thought"):
+                continue
+            if isinstance(p.get("text"), str) and p["text"]:
+                texts.append(p["text"])
+            fc = p.get("functionCall")
+            if isinstance(fc, dict):
+                args = fc.get("args")
+                calls.append({"call_id": fc.get("id"), "name": fc.get("name"),
+                              "arguments": json.dumps(args if isinstance(args, dict) else {})})
+        return [msg], calls, "".join(texts)
+
+    def strip_images(self, items: list[dict[str, Any]]) -> int:
+        removed = 0
+        for it in items:
+            if isinstance(it.get("parts"), list):
+                new = []
+                for p in it["parts"]:
+                    if isinstance(p, dict) and ("inlineData" in p or "fileData" in p):
+                        removed += 1
+                        new.append({"text": IMAGE_REMOVED})
+                    else:
+                        new.append(p)
+                it["parts"] = new
+        return removed
+
+    def strip_reasoning(self, items: list[dict[str, Any]]) -> int:
+        removed = 0
+        for it in items:
+            if isinstance(it.get("parts"), list):
+                new = []
+                for p in it["parts"]:
+                    if isinstance(p, dict) and p.get("thought"):
+                        removed += 1
+                        continue
+                    if isinstance(p, dict) and "thoughtSignature" in p:
+                        p = {k: v for k, v in p.items() if k != "thoughtSignature"}
+                        removed += 1
+                    new.append(p)
+                it["parts"] = new
+        return removed
+
+    def tools(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not specs:
+            return []
+        return [{"functionDeclarations": [
+            {"name": t["name"], "description": t["description"], "parameters": t["parameters"]}
+            for t in specs
+        ]}]
+
+    def body(self, agent: Any) -> dict[str, Any]:
+        cfg = agent.cfg
+        names = self._call_names(agent.items)
+        contents: list[dict[str, Any]] = []
+        for it in agent.items:
+            role = it.get("role") or "user"
+            parts: list[dict[str, Any]] = []
+            for p in it.get("parts") or []:
+                if not isinstance(p, dict):
+                    continue
+                if "functionResponse" in p and isinstance(p["functionResponse"], dict):
+                    fr = dict(p["functionResponse"])
+                    if not fr.get("name") and fr.get("id") in names:
+                        fr["name"] = names[str(fr["id"])]
+                    parts.append({"functionResponse": fr})
+                else:
+                    parts.append(dict(p))
+            if not parts:
+                continue
+            if contents and contents[-1]["role"] == role:
+                contents[-1]["parts"].extend(parts)
+            else:
+                contents.append({"role": role, "parts": parts})
+        body: dict[str, Any] = {"contents": contents}
+        if agent.prompt:
+            body["systemInstruction"] = {"parts": [{"text": agent.prompt}]}
+        decls = self.tools(agent.tools)
+        if decls:
+            body["tools"] = decls
+        gen: dict[str, Any] = {}
+        if cfg.get("max_output_tokens") is not None:
+            gen["maxOutputTokens"] = int(cfg["max_output_tokens"])
+        effort = str(cfg.get("reasoning_effort") or "").lower()
+        if effort in ("none", "off"):
+            gen["thinkingConfig"] = {"includeThoughts": False}
+        elif effort in ("low", "medium", "high"):
+            gen["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": effort.upper()}
+        elif effort in ("xhigh", "max"):
+            gen["thinkingConfig"] = {"includeThoughts": True, "thinkingLevel": "HIGH"}
+        if gen:
+            body["generationConfig"] = gen
+        if isinstance(cfg.get("request_extra"), dict):
+            body.update(cfg["request_extra"])
+        return body
+
+    @staticmethod
+    def usage(u: dict[str, Any]) -> dict[str, Any]:
+        prompt = int(u.get("promptTokenCount") or 0)
+        cached = int(u.get("cachedContentTokenCount") or 0)
+        thoughts = int(u.get("thoughtsTokenCount") or 0)
+        cand = int(u.get("candidatesTokenCount") or 0)
+        return {
+            "input_tokens": prompt,
+            "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": 0},
+            "output_tokens": cand + thoughts,
+            "output_tokens_details": {"reasoning_tokens": thoughts},
+        }
+
+    def from_json(self, data: dict[str, Any]) -> dict[str, Any]:
+        cand = (data.get("candidates") or [{}])[0]
+        raw_parts = (cand.get("content") or {}).get("parts") or []
+        parts: list[dict[str, Any]] = []
+        for p in raw_parts:
+            if not isinstance(p, dict):
+                continue
+            part = dict(p)
+            if isinstance(part.get("functionCall"), dict):
+                fc = dict(part["functionCall"])
+                if not fc.get("id"):
+                    fc["id"] = f"call_{uuid.uuid4().hex[:12]}"
+                part["functionCall"] = fc
+            parts.append(part)
+        finish = cand.get("finishReason")
+        refusal = ({"type": "refusal"}
+                   if finish in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII") else None)
+        return {
+            "output": {"role": "model", "parts": parts},
+            "usage": self.usage(data.get("usageMetadata") or {}),
+            "model": data.get("modelVersion"),
+            "status": "incomplete" if finish == "MAX_TOKENS" else "completed",
+            "refusal": refusal,
+            "incomplete_details": {"reason": "max_output_tokens"} if finish == "MAX_TOKENS" else None,
+        }
+
+    def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
+        parts: list[dict[str, Any]] = []
+        usage: dict[str, Any] = {}
+        model: str | None = None
+        finish: str | None = None
+        started_reasoning = False
+        saw_chunk = False
+        for _event, data in iter_sse(lines):
+            if data.strip() == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if chunk.get("error"):
+                err = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
+                raise StreamFailure(str(err.get("code") or err.get("status") or ""), json.dumps({"error": err}))
+            saw_chunk = True
+            model = chunk.get("modelVersion") or model
+            if chunk.get("usageMetadata"):
+                usage = chunk["usageMetadata"]
+            for cand in chunk.get("candidates") or []:
+                if cand.get("finishReason"):
+                    finish = cand["finishReason"]
+                for raw in (cand.get("content") or {}).get("parts") or []:
+                    if not isinstance(raw, dict):
+                        continue
+                    sig = raw.get("thoughtSignature")
+                    if raw.get("thought") and isinstance(raw.get("text"), str):
+                        if not started_reasoning:
+                            started_reasoning = True
+                            agent._on_stream("response.reasoning_summary_part.added", {})
+                        agent._on_stream("response.reasoning_summary_text.delta", {"delta": raw["text"]})
+                        if parts and parts[-1].get("thought") and "text" in parts[-1]:
+                            parts[-1]["text"] += raw["text"]
+                            if sig:
+                                parts[-1]["thoughtSignature"] = sig
+                        else:
+                            entry: dict[str, Any] = {"text": raw["text"], "thought": True}
+                            if sig:
+                                entry["thoughtSignature"] = sig
+                            parts.append(entry)
+                    elif isinstance(raw.get("functionCall"), dict):
+                        fc = dict(raw["functionCall"])
+                        if not fc.get("id"):
+                            fc["id"] = f"call_{uuid.uuid4().hex[:12]}"
+                        entry = {"functionCall": fc}
+                        if sig:
+                            entry["thoughtSignature"] = sig
+                        parts.append(entry)
+                    elif isinstance(raw.get("text"), str):
+                        if raw["text"]:
+                            agent._on_stream("response.output_text.delta", {"delta": raw["text"]})
+                        if parts and not parts[-1].get("thought") and "text" in parts[-1]:
+                            parts[-1]["text"] += raw["text"]
+                            if sig:
+                                parts[-1]["thoughtSignature"] = sig
+                        elif raw["text"] or sig:
+                            entry = {"text": raw["text"]}
+                            if sig:
+                                entry["thoughtSignature"] = sig
+                            parts.append(entry)
+                    elif sig and parts:
+                        parts[-1]["thoughtSignature"] = sig
+        if not saw_chunk and not parts:
+            raise StreamInterrupted("stream ended with no data")
+        refusal = ({"type": "refusal"}
+                   if finish in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII") else None)
+        return {
+            "output": {"role": "model", "parts": parts},
+            "usage": self.usage(usage),
+            "model": model,
+            "status": "incomplete" if finish == "MAX_TOKENS" else "completed",
+            "refusal": refusal,
+            "incomplete_details": {"reason": "max_output_tokens"} if finish == "MAX_TOKENS" else None,
+        }
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        base = (agent.cfg.get("api_base") or "").rstrip("/")
+        if not base:
+            raise HTTPStatusError(400, "google-vertex needs api_base in config.json (or --api-base).")
+        model_id = str(agent.cfg["model"])
+        if model_id.startswith("google/"):
+            model_id = model_id[len("google/"):]
+        if "/models/" in base:
+            url = f"{base}:streamGenerateContent?alt=sse"
+        else:
+            url = f"{base}/publishers/google/models/{model_id}:streamGenerateContent?alt=sse"
+        body = self.body(agent)
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        agent.sending(body, "contents")
+        out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+        if isinstance(out, dict) and "output" in out and "usage" in out:
+            return out
+        return self.from_json(check_json_reply(out, lambda d: bool(d.get("candidates"))))
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot, GOOGLE_VERTEX: Vertex}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions",
+                GOOGLE_VERTEX: "Google Vertex"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -1778,14 +2102,103 @@ def chat_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def responses_to_vertex(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A Responses transcript as Vertex AI contents. Encrypted reasoning is dropped."""
+    out: list[dict[str, Any]] = []
+    vertex = Vertex()
+    call_names: dict[str, str] = {}
+    for it in items:
+        t, role = it.get("type"), it.get("role")
+        if t == "reasoning":
+            continue
+        if t == "function_call":
+            cid = str(it.get("call_id") or f"call_{uuid.uuid4().hex[:12]}")
+            name = str(it.get("name") or "")
+            call_names[cid] = name
+            try:
+                args = json.loads(it.get("arguments") or "{}")
+            except ValueError:
+                args = {}
+            part = {"functionCall": {"id": cid, "name": name, "args": args if isinstance(args, dict) else {}}}
+            if out and out[-1].get("role") == "model":
+                out[-1]["parts"].append(part)
+            else:
+                out.append({"role": "model", "parts": [part]})
+        elif t == "function_call_output":
+            cid = str(it.get("call_id") or "")
+            o = it.get("output")
+            text = o if isinstance(o, str) else _plain(o)
+            part = {"functionResponse": {"id": cid, "name": call_names.get(cid, ""), "response": {"output": text}}}
+            if out and out[-1].get("role") == "user":
+                out[-1]["parts"].append(part)
+            else:
+                out.append({"role": "user", "parts": [part]})
+        elif role in ("developer", "system"):
+            out.append(vertex.note(_plain(it.get("content"))))
+        elif role == "user":
+            c = it.get("content")
+            out.append(vertex.note(c) if isinstance(c, str) else vertex.user(_responses_parts(c or [])))
+        elif role == "assistant":
+            text = _plain(it.get("content"))
+            if text:
+                if out and out[-1].get("role") == "model":
+                    out[-1]["parts"].append({"text": text})
+                else:
+                    out.append({"role": "model", "parts": [{"text": text}]})
+    return out
+
+
+def vertex_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A Vertex AI transcript as Responses items. Thought parts and signatures are left out."""
+    out: list[dict[str, Any]] = []
+    for it in items:
+        role = it.get("role")
+        parts = it.get("parts") or []
+        if role == "model":
+            texts: list[dict[str, Any]] = []
+            for p in parts:
+                if not isinstance(p, dict) or p.get("thought"):
+                    continue
+                if isinstance(p.get("text"), str) and p["text"]:
+                    texts.append({"type": "output_text", "text": p["text"]})
+                elif isinstance(p.get("functionCall"), dict):
+                    if texts:
+                        out.append({"type": "message", "role": "assistant", "content": texts})
+                        texts = []
+                    fc = p["functionCall"]
+                    out.append({"type": "function_call", "call_id": fc.get("id"), "name": fc.get("name"),
+                                "arguments": json.dumps(fc.get("args") or {})})
+            if texts:
+                out.append({"type": "message", "role": "assistant", "content": texts})
+        elif role == "user":
+            user_parts: list[dict[str, Any]] = []
+            for p in parts:
+                if not isinstance(p, dict):
+                    continue
+                if isinstance(p.get("functionResponse"), dict):
+                    fr = p["functionResponse"]
+                    resp = fr.get("response")
+                    text = resp.get("output") if isinstance(resp, dict) and "output" in resp else json.dumps(resp)
+                    out.append({"type": "function_call_output", "call_id": fr.get("id"), "output": str(text or "")})
+                elif isinstance(p.get("text"), str) and p["text"]:
+                    user_parts.append({"type": "input_text", "text": p["text"]})
+                elif isinstance(p.get("inlineData"), dict):
+                    d = p["inlineData"]
+                    user_parts.append({"type": "input_image",
+                                       "image_url": f"data:{d.get('mimeType')};base64,{d.get('data')}"})
+            if user_parts:
+                out.append({"type": "message", "role": "user", "content": user_parts})
+    return out
+
+
 def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, Any]] | None:
     """*items* in the transcript format of *dst*, or None when *src* or *dst* is unknown."""
     if src == dst and src in PROVIDERS:
         return items
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
-               CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
+               CHAT: chat_to_responses, COPILOT: chat_to_responses, GOOGLE_VERTEX: vertex_to_responses}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
-                 CHAT: responses_to_chat, COPILOT: responses_to_chat}.get(dst)
+                 CHAT: responses_to_chat, COPILOT: responses_to_chat, GOOGLE_VERTEX: responses_to_vertex}.get(dst)
     return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:
