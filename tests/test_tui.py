@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import subprocess
 import sys
@@ -45,6 +46,43 @@ def test_pasted_text_and_images_become_placeholders_that_expand_when_sent(tmp_pa
     assert text.startswith("look line 0\n") and "line 29" in text and "[Image #1]" in text
     assert [label for label, _ in images] == ["shot.png", "clipboard"] and not problems
     assert labels[0].startswith("[Image #1] shot.png")
+
+
+def test_warp_turn_events_are_emitted_around_work(tmp_path, monkeypatch):
+    class TerminalOutput(io.StringIO):
+        def isatty(self):
+            return True
+
+    output = TerminalOutput()
+    monkeypatch.setenv("WARP_CLI_AGENT_PROTOCOL_VERSION", "1")
+    monkeypatch.setattr(sys, "__stdout__", output)
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+
+    def events():
+        packets = output.getvalue().split("\x1b]777;notify;warp://cli-agent;")[1:]
+        return [json.loads(packet.split("\x07", 1)[0]) for packet in packets]
+
+    def send(_message, _images):
+        assert events() == [{"v": 1, "agent": "freehand", "event": "prompt_submit"}]
+        return False  # interrupted turns must clear activity too
+
+    monkeypatch.setattr(app, "send", send)
+    assert not events()
+    app.start_turn("work")
+    app.worker.join(timeout=5)
+    assert not app.worker.is_alive()
+    assert events() == [
+        {"v": 1, "agent": "freehand", "event": "prompt_submit"},
+        {"v": 1, "agent": "freehand", "event": "stop"},
+    ]
+
+
+def test_warp_turn_events_require_a_supported_terminal(monkeypatch):
+    output = io.StringIO()
+    monkeypatch.setenv("WARP_CLI_AGENT_PROTOCOL_VERSION", "1")
+    monkeypatch.setattr(sys, "__stdout__", output)
+    ui._publish_warp_turn_event("prompt_submit")
+    assert not output.getvalue()
 
 
 def test_clipboard_image_on_macos(monkeypatch):

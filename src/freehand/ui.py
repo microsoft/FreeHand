@@ -1214,6 +1214,18 @@ def said_item(provider: str, text: str) -> dict[str, Any] | None:
     return None
 
 
+def _publish_warp_turn_event(event: str) -> None:
+    output = sys.__stdout__
+    if os.environ.get("WARP_CLI_AGENT_PROTOCOL_VERSION") != "1" or output is None or not output.isatty():
+        return
+    body = json.dumps({"v": 1, "agent": "freehand", "event": event})
+    try:
+        output.write(f"\x1b]777;notify;warp://cli-agent;{body}\x07")
+        output.flush()
+    except OSError:
+        pass
+
+
 class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
@@ -1832,6 +1844,7 @@ class Interactive:
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
+        _publish_warp_turn_event("prompt_submit")
 
         def work() -> None:
             try:
@@ -1853,6 +1866,7 @@ class Interactive:
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
+                    _publish_warp_turn_event("stop")
                     self.busy = False
                 self.refresh()
 
