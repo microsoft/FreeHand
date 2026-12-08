@@ -19,11 +19,16 @@ from fakes import FakeResponses, call, say
 class DemoClient(Client):
     def __init__(self):
         self.updates = []
+        self.commands = []
+        self.commands_ready = asyncio.Event()
         self.started = asyncio.Event()
         self.replayed = asyncio.Event()
 
     async def session_update(self, session_id, update, **kwargs):
         self.updates.append(update)
+        if update.session_update == "available_commands_update":
+            self.commands = list(update.available_commands)
+            self.commands_ready.set()
         if update.session_update == "tool_call_update":
             if any(getattr(getattr(item, "content", None), "text", "") == "SDK-running"
                    for item in (update.content or [])):
@@ -37,6 +42,9 @@ async def check(root: Path):
     os.environ["FREEHAND_HOME"] = str(root / "home")
     work = root / "work"
     work.mkdir()
+    commands_dir = root / "home" / "commands"
+    commands_dir.mkdir(parents=True)
+    (commands_dir / "sdk-check.md").write_text("---\ndescription: SDK slash check\n---\nExpanded SDK $ARGUMENTS.\n")
     srv = FakeResponses([[say("SDK connected")],
                          [call("bash", 1, command="printf SDK-running; sleep 20; touch should-not-exist")],
                          [say("SDK resumed")]])
@@ -50,8 +58,11 @@ async def check(root: Path):
             assert hello.protocol_version == 1 and hello.agent_capabilities.load_session
             opened = await agent.new_session(cwd=str(work), mcp_servers=[])
             sid = opened.session_id
-            reply = await agent.prompt(session_id=sid, prompt=[text_block("Say hello")])
+            await asyncio.wait_for(client.commands_ready.wait(), 5)
+            assert {"init", "review", "sdk-check"} <= {c.name for c in client.commands}
+            reply = await agent.prompt(session_id=sid, prompt=[text_block("/sdk-check hello")])
             assert reply.stop_reason == "end_turn"
+            assert srv.requests[0]["input"][0]["content"][0]["text"].endswith("\n\nExpanded SDK hello.")
             pending = asyncio.create_task(agent.prompt(session_id=sid, prompt=[text_block("Run a long command")]))
             await asyncio.wait_for(client.started.wait(), 5)
             await agent.cancel(session_id=sid)
@@ -62,9 +73,12 @@ async def check(root: Path):
             await agent.initialize(protocol_version=PROTOCOL_VERSION)
             await agent.load_session(cwd=str(work), session_id=sid, mcp_servers=[])
             await asyncio.wait_for(client.replayed.wait(), 5)
+            await asyncio.wait_for(client.commands_ready.wait(), 5)
+            assert {"init", "review", "sdk-check"} <= {c.name for c in client.commands}
             reply = await agent.prompt(session_id=sid, prompt=[text_block("Continue")])
             assert reply.stop_reason == "end_turn"
-        print("ACP SDK 0.8.1: initialize, new, text, tool updates, actual cancellation, load and continue passed.")
+        print("ACP SDK 0.8.1: initialize, new, available commands, slash expansion, text, tool updates, "
+              "actual cancellation, load and continue passed.")
     finally:
         srv.close()
 

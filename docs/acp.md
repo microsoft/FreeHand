@@ -81,14 +81,19 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
 ## Supported protocol surface
 
 - `initialize`: negotiates protocol version 1 and declares only implemented capabilities.
-- `session/new`: creates a normal Freehand session in an existing absolute `cwd`.
-- `session/prompt`: streams assistant text, reasoning when provided by the model, tool starts, running command output
-  and final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected.
-  A retry notice separates restarted model output; already-streamed partial text cannot be retracted over ACP.
+- `session/new`: creates a normal Freehand session in an existing absolute `cwd`, then sends a `session/update`
+  (`available_commands_update`) notification listing the session's available slash commands.
+- `session/prompt`: expands a leading `/command` in the first non-empty text block when it matches one of the
+  session's message slash commands (`/init`, `/review`, user commands and skills, and trusted-project commands and
+  skills), passing unknown commands, paths such as `/etc/hosts`, embedded resources and resource links through
+  unchanged. Streams assistant text, reasoning when provided by the model, tool starts, running command output and
+  final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected. A retry
+  notice separates restarted model output; already-streamed partial text cannot be retracted over ACP.
 - `session/cancel`: stops the model request and running command, including an active session MCP request. The original
   prompt resolves as `cancelled` after turn cleanup. A later prompt can continue the session.
-- `session/load`: uses an exact Freehand session ID, replays saved messages and tools, and binds the client's current
-  MCP servers. The supplied `cwd` must match the saved working directory. History is replayed, not re-executed.
+- `session/load`: uses an exact Freehand session ID, replays saved messages and tools, binds the client's current
+  MCP servers, and sends `available_commands_update` after the `session/load` response. The supplied `cwd` must match
+  the saved working directory. History is replayed, not re-executed.
 
 Text, resource links, embedded UTF-8 resources and supported images are accepted. Resource links are passed to the
 model as references; the adapter does not fetch arbitrary URLs. Binary resources other than supported images and
@@ -137,8 +142,9 @@ these commands. Client-supplied stdio MCP servers execute code as the same user;
 Session isolation prevents accidental configuration crossover, not access by another process running as you.
 
 Opening an ACP session does not automatically trust its project. Existing Freehand project-trust decisions determine
-whether project instructions and skills are included, exactly as with other session entry points. Run Freehand
-interactively in the project if you want to make that trust decision. See [security.md](security.md).
+whether project instructions, skills and slash commands are included, exactly as with other session entry points.
+Freehand's interactive terminal/web commands (`/model`, `/undo`, etc.) are not exposed as ACP slash commands. Run
+Freehand interactively in the project if you want to make that trust decision. See [security.md](security.md).
 
 Freehand supports macOS and Linux, and Windows through WSL. In WSL the agent, `cwd`, command paths and loopback MCP
 endpoint must be reachable from the same environment; a Windows host's `127.0.0.1` is not necessarily the agent's.
