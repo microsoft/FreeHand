@@ -37,6 +37,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
+from freehand.inputs import windows_path
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
 
@@ -262,6 +263,8 @@ class Hub:
 
     def folder(self, raw: Any) -> Path:
         path = Path(str(raw)).expanduser() if raw else self.cwd
+        if raw and not path.exists():
+            path = windows_path(str(raw)) or path
         if not path.exists():
             raise ApiError(400, f"{path} does not exist.")
         if not path.is_dir():

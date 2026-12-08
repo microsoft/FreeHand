@@ -251,6 +251,14 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
 - **Projects.** The sidebar lists the folders you have worked in, each with its sessions. `+` beside "Projects"
   adds a folder; `+` beside a project starts a session in it; its menu takes it off the list (the sessions stay,
   and working there again brings it back). "New conversation" starts one in the project you are in.
+  With the backend running in WSL, you can paste a Windows absolute folder path such as
+  `D:\工作 空间\项目` or `d:/工作 空间/项目`, optionally enclosed in matching single or double quotes.
+  Freehand uses `wslpath` on Linux to find the actual mount; WSL UNC paths such as
+  `\\wsl.localhost\Ubuntu\home\me\project` also work when the converter supports them. Existing literal
+  POSIX paths take priority, and native macOS/Linux paths and relative paths keep their usual meaning.
+  The folder must already exist and be a directory; if conversion is unavailable or fails, the usual folder
+  error is shown. Converted paths are resolved before saving, so Windows and POSIX spellings share one project
+  and the same trust decision. Adding a project does not grant trust.
 - **Sessions.** Search (the magnifier, across Conversations and Projects; it finds projects by name too), rename
   (F2, or Enter on the title), pin to the top, archive (off the list; the Conversations or project menu lists them,
   and search still finds them),
