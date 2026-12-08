@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+import contextlib
 import json
 import os
 import shutil
@@ -19,7 +20,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import export, hooks, inputs, session, ui
+from freehand import export, hooks, inputs, ipc, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -194,7 +195,7 @@ said_item = ui.said_item
 
 
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, ipc_listen: bool = False) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -232,7 +233,9 @@ class Controller:
         self.elsewhere = self.locked_elsewhere()
         self.elsewhere_since: float | None = None
         self.journal_size = self._journal_size()          # how much of the journal this process has accounted for
-        self.closed = False
+        self._closed = False
+        self._closed_ev = threading.Event()
+        self._ipc: ipc.SessionServer | None = None
         self.mcp_names: list[str] | None = None
         self.mcp_refresh: str | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
@@ -242,7 +245,103 @@ class Controller:
             marker = {}
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
+        if ipc_listen:
+            self._ipc = ipc.SessionServer(self.dir.name, lambda req, d=self.dir: self._on_ipc(req, d),
+                                          surface="web", replace=False)
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @closed.setter
+    def closed(self, value: bool) -> None:
+        self._closed = bool(value)
+        if value:
+            self._closed_ev.set()
+            if self._ipc is not None:
+                self._ipc.close()
+        else:
+            self._closed_ev.clear()
+
+    def _on_ipc(self, req: dict[str, Any], expected_dir: Path | None = None) -> dict[str, Any]:
+        target_dir = expected_dir or self.dir
+        op = req.get("op")
+        if op == "ping":
+            if self.closed or self.dir != target_dir:
+                return {"ok": False}
+            return {"ok": True, "surface": "web", "busy": bool(self.busy or self.locked_elsewhere())}
+        if op != "send":
+            return {"error": f"unknown op {op!r}"}
+        if self.closed or self.dir != target_dir:
+            return {"retry_offline": True}
+        raw_text = str(req.get("text") or "").strip()
+        if not raw_text or "\x00" in raw_text:
+            return {"error": "message must be a non-empty string"}
+        formatted = ipc.format_incoming(raw_text, req.get("sender"))
+        wait = bool(req.get("wait"))
+        wait_s = max(0.1, min(float(req.get("timeout") or ipc.DEFAULT_TIMEOUT_S), 3600.0))
+        done = threading.Event()
+        consuming = [False]
+        before_box = [0]
+        outcome: dict[str, Any] = {"status": "done", "reply": "", "summary": ""}
+
+        def listener(ev: dict[str, Any]) -> None:
+            if done.is_set():
+                return
+            kind = ev.get("type")
+            if kind == "user" and ev.get("text") == formatted:
+                consuming[0] = True
+            elif kind == "turn_end" and consuming[0]:
+                st = str(ev.get("status") or "done")
+                outcome["status"] = st
+                outcome["summary"] = str(ev.get("summary") or "")
+                outcome["reply"] = (ipc.reply_for_message(target_dir, formatted, before_box[0])
+                                    if st in ("replied", "done") else "")
+                done.set()
+            elif kind == "idle" and not done.is_set():
+                outcome["status"] = "interrupted"
+                outcome["summary"] = "turn ended before queued message was delivered"
+                outcome["reply"] = ""
+                done.set()
+
+        try:
+            with self.lock:
+                if self.closed or self.dir != target_dir:
+                    return {"retry_offline": True}
+                if wait:
+                    before_box[0] = ipc.timeline_len(target_dir)
+                    self.listeners.append(listener)
+                if self.busy:
+                    # Queue directly on the agent so peer messages do not enter the browser user's take-back draft list.
+                    self.agent.queue_message(formatted)
+                    delivery = "queued"
+                else:
+                    consuming[0] = True
+                    try:
+                        delivery = self.send(formatted, mode="steer")
+                    except ControlError as exc:
+                        return {"error": str(exc)}
+            if not wait:
+                return {"ok": True, "delivery": delivery}
+            deadline = time.monotonic() + wait_s
+            while not done.is_set() and not self._closed_ev.is_set():
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return {"error": f"timed out after {wait_s:g}s waiting for session {target_dir.name}"}
+                done.wait(min(0.2, rem))
+            if self._closed_ev.is_set() and not done.is_set():
+                return {"ok": False, "delivery": delivery, "status": "closed", "reply": "", "error": "session closed"}
+            st = outcome["status"]
+            ok = st in ("replied", "done")
+            res: dict[str, Any] = {"ok": ok, "delivery": delivery, "status": st, "reply": outcome["reply"]}
+            if not ok and outcome["summary"]:
+                res["error"] = outcome["summary"]
+            return res
+        finally:
+            if wait:
+                with self.lock, contextlib.suppress(ValueError):
+                    self.listeners.remove(listener)
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
     def emit(self, event: dict[str, Any]) -> None:
@@ -624,17 +723,23 @@ class Controller:
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
                     else:
+                        # Transition to idle in the same critical section so IPC cannot enqueue into a departing worker.
+                        self.busy = False
                         break
         finally:
             if self.tail:
                 self.tail.set()
             with self.lock:
+                # Drain any leftover agent._inbox entries from a failed turn so peer IPC messages never leak later.
+                undelivered = self.agent.take_pending()
+                browser_steers = [t for t, _ in undelivered if t in self.queued]
                 self.mine()
                 self.busy = False
                 self.stopping = False
-                if self.deferred:
+                returned_texts = [*browser_steers, *(t for t, _ in self.deferred)]
+                if returned_texts or self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
-                    self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
+                    self.emit({"type": "returned", "texts": returned_texts,
                                "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
                                            "url": (image_part(data) or {}).get("image_url")}
                                           for _, images in self.deferred for name, data in images]})
