@@ -1736,6 +1736,9 @@ class Vertex:
                 contents[-1]["parts"].extend(parts)
             else:
                 contents.append({"role": role, "parts": parts})
+        if contents and contents[-1]["role"] == "model":
+            # Vertex AI rejects requests whose last turn is from the model (e.g. continuing after MAX_TOKENS).
+            contents.append({"role": "user", "parts": [{"text": "Continue."}]})
         body: dict[str, Any] = {"contents": contents}
         if agent.prompt:
             body["systemInstruction"] = {"parts": [{"text": agent.prompt}]}

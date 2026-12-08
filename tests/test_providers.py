@@ -897,6 +897,15 @@ def test_vertex_provider_stream_tools_and_transcript_ops():
     assert back[1]["parts"][0]["functionCall"]["name"] == "bash"
     assert back[2]["parts"][0]["functionResponse"]["name"] == "bash"
 
+    # trailing model turn gets a synthetic user turn so Vertex does not return HTTP 400
+    cont_agent = SimpleNamespace(
+        cfg={"api_base": "https://vertex.example/v1beta1/projects/p/locations/l", "model": "gemini-4-neon"},
+        prompt="",
+        items=[vertex.user([{"type": "input_text", "text": "hi"}]), {"role": "model", "parts": [{"text": "partial"}]}],
+        tools=[],
+    )
+    assert vertex.body(cont_agent)["contents"][-1] == {"role": "user", "parts": [{"text": "Continue."}]}
+
 
 def test_gateway_route_uses_vertex_api_base_for_gemini():
     from freehand import session
