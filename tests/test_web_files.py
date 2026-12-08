@@ -58,6 +58,17 @@ def test_local_markdown_links_have_open_and_menu_buttons(destination):
     assert "<图/" not in html
 
 
+@pytest.mark.parametrize("destination,path", [
+    ("src/freehand/prompt.md#L5", "src/freehand/prompt.md"),
+    ("docs/C#notes.md#L2-L5", "docs/C#notes.md"),
+    ("docs/C#notes.md", "docs/C#notes.md"),
+])
+def test_file_controls_use_path_without_line_anchor(destination, path):
+    html = markdown(f"[source]({destination})")
+    assert html.count(f'data-file="{path}"') == 2
+    assert 'href="https://example.com/source#L5"' in markdown("[web](https://example.com/source#L5)")
+
+
 @pytest.mark.parametrize("padding", [" ", "  ", "\t"])
 @pytest.mark.parametrize("destination", [
     "/tmp/freehand-docs.a1b2c3/notes.md", "./notes.md", "<图/review (7 pages).md>",

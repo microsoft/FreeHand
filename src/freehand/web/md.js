@@ -713,10 +713,11 @@ function inline(source) {
     if (/^https?:\/\//i.test(href)) return link(href, text);
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
         && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
-    return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
-      + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
-      + `<button type="button" class="file-more" data-file="${href}"`
-      + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
+    const path = href.replace(/#L\d+(?:-L?\d+)?$/, "");
+    return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${path}"`
+      + ` title="Preview ${path}">${fileIcon(path)}${text}</button>`
+      + `<button type="button" class="file-more" data-file="${path}"`
+      + ` aria-label="File actions: ${path}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
   }).replace(/&lt;(https?:\/\/(?:(?!&(?:lt|gt);)[^\s\u0000-\u0003])+)&gt;/gi, (_, href) => link(href, href));
   s = bareWebLinks(s, link)
        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
