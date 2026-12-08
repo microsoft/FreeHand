@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+import contextlib
 import json
 import os
 import shutil
@@ -193,8 +194,27 @@ def item_summary(item: Any) -> dict[str, Any]:
 said_item = ui.said_item
 
 
+@contextlib.contextmanager
+def session_lock(session_dir: Path) -> Any:
+    """Advisory lock matching Agent._session_lock(), usable before creating an Agent or Controller."""
+    if fcntl is None:
+        yield
+        return
+    state = session_dir / ".state"
+    state.mkdir(parents=True, exist_ok=True)
+    with open(state / "session.lock", "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SessionBusy(f"session {session_dir.name} is already running in another Freehand process") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, locked: bool = False) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -229,7 +249,7 @@ class Controller:
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
-        self.elsewhere = self.locked_elsewhere()
+        self.elsewhere = False if locked else self.locked_elsewhere()
         self.elsewhere_since: float | None = None
         self.journal_size = self._journal_size()          # how much of the journal this process has accounted for
         self.closed = False
@@ -1097,15 +1117,10 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
-    def configure(self, key: str, value: Any) -> None:
+    def configure(self, key: str, value: Any, *, save_default: bool = True, locked: bool = False,
+                  efforts: list[str] | None = None) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway."""
-        if key == "reasoning_effort":
-            model = self.pending.get("model") or self.agent.cfg.get("model")
-            offered = session.model_efforts(self.agent.cfg, model)
-            if value not in offered:
-                raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
-                                   else f"The reasoning effort of {model} cannot be set.")
         if key in ("progress_updates", "next_question"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
@@ -1119,28 +1134,47 @@ class Controller:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
             if self.busy:
+                if key == "reasoning_effort":
+                    model = self.pending.get("model") or self.agent.cfg.get("model")
+                    offered = session.model_efforts(self.agent.cfg, model) if efforts is None else efforts
+                    if value not in offered:
+                        raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
+                                           else f"The reasoning effort of {model} cannot be set.")
                 self.pending[key] = value
                 return
-        self.suggestions.cancel()
-        changes: dict[str, Any] = {key: value}
-        if key == "model":
-            gw = self.agent.cfg.get("gateway")
-            route = session.gateway_route(value, gw) if gw else None
-            if route and route["provider"] != self.agent.provider.name:
-                try:                                 # e.g. GPT -> Claude through one gateway: another transcript format
-                    self.agent.switch_api(value, **route)
-                except ValueError as exc:
-                    raise ControlError(str(exc)) from None
-                changes.update(route)
-            changes.update(session.model_changes(self.agent.cfg, value))
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
-        cfg.update(changes)
-        session._atomic_write_json(self.dir / "config.json", cfg)
-        self.agent.cfg.update(changes)
-        if key == "progress_updates":
-            self.agent.load_prompt()
-        self.mine()                                  # a switch of API is journaled
-        if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
-        else:
-            session.save_setting(key, value)
+        guard = contextlib.nullcontext() if locked else self.agent._session_lock()
+        try:
+            with guard:
+                cfg = session.sync_session(self.agent)
+                if key == "reasoning_effort":
+                    model = self.agent.cfg.get("model")
+                    offered = session.model_efforts(self.agent.cfg, model) if efforts is None else efforts
+                    if value not in offered:
+                        raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
+                                           else f"The reasoning effort of {model} cannot be set.")
+                self.suggestions.cancel()
+                changes: dict[str, Any] = {key: value}
+                if key == "model":
+                    gw = self.agent.cfg.get("gateway")
+                    route = session.gateway_route(value, gw) if gw else None
+                    if route and route["provider"] != self.agent.provider.name:
+                        try:                         # e.g. GPT -> Claude through one gateway: another transcript format
+                            self.agent.switch_api(value, **route)
+                        except ValueError as exc:
+                            raise ControlError(str(exc)) from None
+                        changes.update(route)
+                    changes.update(session.model_changes({**self.agent.cfg, **changes}, value))
+                cfg.update(changes)
+                session._atomic_write_json(self.dir / "config.json", cfg)
+                self.agent.cfg.update(changes)
+                self.agent.remember_config()
+                if key == "progress_updates":
+                    self.agent.load_prompt()
+                self.mine()                          # a switch of API is journaled
+        except SessionBusy:
+            raise ControlError("Session is running in another Freehand process.") from None
+        if save_default:
+            if key in ("model", "reasoning_effort"):
+                session.save_session_setting(self.agent.cfg, key, value)
+            else:
+                session.save_setting(key, value)

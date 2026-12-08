@@ -292,6 +292,12 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     return changed
 
 
+def sync_session(agent: Any) -> dict[str, Any]:
+    """Under the session lock, align an in-memory Agent's config, provider and transcript with disk."""
+    agent.sync()
+    return json.loads((agent.h / "config.json").read_text(encoding="utf-8"))
+
+
 def save_setting(key: str, value: Any) -> None:
     """Set one key. Raises SettingsError rather than replace a file it could not read."""
     with _settings_lock():
@@ -535,6 +541,13 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
     if (overrides or {}).get("provider"):
         gw = None
+    elif gw and ((overrides or {}).get("api_base") or (overrides or {}).get("api_key_env")):
+        gw = dict(gw)
+        if (overrides or {}).get("api_base"):
+            gw["api_base"] = overrides["api_base"]
+            gw.pop("anthropic_api_base", None)
+        if (overrides or {}).get("api_key_env"):
+            gw["api_key_env"] = overrides["api_key_env"]
     route = None
     if gw:
         model = str((overrides or {}).get("model") or settings.get("model") or DEFAULT_MODEL)
@@ -562,7 +575,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
                                  "request_extra", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
-    config.update(overrides or {})
+    config.update({k: v for k, v in (overrides or {}).items() if not (route and k in ("api_base", "api_key_env"))})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
