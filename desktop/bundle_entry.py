@@ -30,6 +30,9 @@ def system_ca_file():
 if sys.argv[1:2] == ["__terminal__"]:
     from freehand.terminal_child import main
     main()
+elif sys.argv[1:2] == ["__sandbox_exec__"]:
+    from freehand.sandbox._linux_exec import main
+    raise SystemExit(main())
 else:
     ca_file = system_ca_file()
     if ca_file:
