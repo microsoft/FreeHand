@@ -794,7 +794,8 @@ class InputArea:
             self.end_find()
         if self.log is not None:
             self.log.offset = 0                # back to the newest output
-        return self.app.run()
+        on_ready = getattr(self.host, "on_prompt_ready", None)
+        return self.app.run(pre_run=on_ready)
 
     @property
     def vim(self) -> bool:
@@ -1682,13 +1683,16 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
 
 
 TAIL_LINES = 5                                        # of a running command's output, while it runs
+BACKGROUND = "background"
 
 
 def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, output: Any = None,
-         log: ScreenLog | None = None, tail: Callable[[], str] | None = None) -> tuple[bool, Any]:
+         log: ScreenLog | None = None, tail: Callable[[], str] | None = None,
+         can_background: bool = False) -> tuple[Any, Any]:
     """Run *work* in a thread while a line says what is being waited for, so the screen stays alive (and on the
     full screen, what work prints to the log is seen). Returns (True, what work returned); an exception in work is
     raised here. Esc stops waiting and returns (False, None): the work is left to end by itself, unheard.
+    When *can_background* is set, Ctrl+B returns (BACKGROUND, None) so the caller can keep the job running.
     *tail* gives the output so far (a command's): its last lines show under the line, all of it with ctrl+o."""
     box: dict[str, Any] = {}
     t0 = time.time()
@@ -1697,9 +1701,13 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
     def body() -> Fragments:
         secs = time.time() - t0
         width = _columns(app)
-        keys = " · esc to stop waiting" + (" · ctrl+o all of it" if tail else "")
-        out: Fragments = [("class:accent", f" {SPIN[int(secs * 8) % len(SPIN)]} "), ("", label),
-                          ("class:dim", f"  {duration(secs)}{keys}")]
+        keys = (" · esc to stop waiting"
+                + (" · ctrl+b background" if can_background else "")
+                + (" · ctrl+o all of it" if tail else ""))
+        hint = f"  {duration(secs)}{keys}"
+        shown = fit(label, max(width - len(hint) - 4, 12))
+        out: Fragments = [("class:accent", f" {SPIN[int(secs * 8) % len(SPIN)]} "), ("", shown),
+                          ("class:dim", hint)]
         lines = (tail() if tail else "").rstrip("\n").splitlines()
         rows = _rows(app)
         keep = max(rows - 6, 3) if whole[0] else TAIL_LINES
@@ -1721,6 +1729,11 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
     @kb.add("c-o")
     def _(event: Any) -> None:
         whole[0] = not whole[0]
+
+    if can_background:
+        @kb.add("c-b")
+        def _(event: Any) -> None:
+            event.app.exit(result=BACKGROUND)
 
     app = _modal([Window(FormattedTextControl(body), dont_extend_height=True, wrap_lines=False)], kb, style=style,
                  input=input, output=output, log=log, refresh=0.12)
@@ -1745,6 +1758,8 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
                                                                    daemon=True).start())
     except (KeyboardInterrupt, EOFError):
         done = False
+    if done == BACKGROUND:
+        return BACKGROUND, None
     if not done:
         return False, None
     if "error" in box:

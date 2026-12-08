@@ -40,7 +40,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
+from freehand import (__version__, brand, cli, connections, export, hooks, inputs, jobs, meter, session, style, tui,
                       usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
@@ -63,6 +63,7 @@ COMMAND_GROUPS = [
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
         "/rename": "give this session a title",
+        "/jobs": "background `!` commands: list, view output (`/jobs N`), or stop (`/jobs stop N`)",
         "/status": "model, credentials, context and cost of this session",
         "/quit": "leave (Ctrl-D also works)",
     }),
@@ -1151,13 +1152,14 @@ class Renderer:
         self.c.print(Deferred(lambda: self.elbow(lines, "dim" if ok else "err")))
 
     def output_lines(self, body: str, status: str = "", indent: str = INDENT, keep: int = 6) -> None:
-        lines = body.rstrip("\n").splitlines()
-        if len(lines) > keep:
-            head, tail = keep // 2, keep - keep // 2 - 1
-            more = f"… +{len(lines) - head - tail} lines" + (" (ctrl+o for all of it)" if self.live else "")
-            lines = lines[:head] + [more] + lines[-tail:]
+        raw_lines = body.rstrip("\n").splitlines()
 
         def build() -> Text:
+            lines = raw_lines
+            if not self.expanded and len(lines) > keep:
+                head, tail = keep // 2, keep - keep // 2 - 1
+                more = f"… +{len(lines) - head - tail} lines" + (" (ctrl+o for all of it)" if self.live else "")
+                lines = lines[:head] + [more] + lines[-tail:]
             out = self.elbow(lines or ["(no output)"], "dim", indent)
             if status:
                 out.append("\n")
@@ -1266,7 +1268,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/jobs"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1326,6 +1328,10 @@ class Interactive:
             self.prefill = first
 
     def open(self, session_dir: Path) -> None:
+        prev_jobs = getattr(self, "jobs", None)
+        if prev_jobs is not None:
+            self._drain_jobs(force=True)
+            prev_jobs.close()
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1335,15 +1341,26 @@ class Interactive:
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
-        self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
+        workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
+        with self.queue_lock:
+            self._done_jobs: list[jobs.Job] = []
+            self._pending_notices: list[tuple[str, str]] = []
+            self._pending_context: list[str] = []
+            self._shared_in_flight: list[str] = []
+            self.jobs = jobs.JobManager(session_dir, workdir, on_done=self._on_job_done)
+        self.renderer.workdir = workdir
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
-        self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
+        self.snaps = Snapshots(session_dir, workdir)
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
             with self.queue_lock:
+                delivered = data.get("text")
+                if delivered in self._shared_in_flight:
+                    self._shared_in_flight.remove(delivered)
+                    return
                 if self.queued:
                     self.queued.pop(0)
         if kind == "model_call":
@@ -1659,6 +1676,27 @@ class Interactive:
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        import signal
+        prev_signals: dict[int, Any] = {}
+        if threading.current_thread() is threading.main_thread():
+            def _handle_term(_signum: int, _frame: Any) -> None:
+                # Signal handlers must not acquire non-reentrant locks held by the interrupted main thread.
+                self.quit_requested = True
+                threading.Thread(target=self.interrupt, name="freehand-sigterm", daemon=True).start()
+                for q in list(tui._questions):
+                    if q.is_running and not q.is_done:
+                        with contextlib.suppress(AttributeError, RuntimeError):
+                            q.loop.call_soon_threadsafe(lambda a=q: a.exit(exception=EOFError))  # type: ignore[misc]
+                app = getattr(self.prompt, "app", None)
+                if app is not None and app.is_running:
+                    with contextlib.suppress(AttributeError, RuntimeError):
+                        app.loop.call_soon_threadsafe(lambda: app.exit(exception=EOFError))
+
+            for sig_name in ("SIGHUP", "SIGTERM"):
+                sig = getattr(signal, sig_name, None)
+                if sig is not None:
+                    prev_signals[sig] = signal.getsignal(sig)
+                    signal.signal(sig, _handle_term)
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
@@ -1668,6 +1706,9 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            for sig, prev in prev_signals.items():
+                signal.signal(sig, prev)
+            self.jobs.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1701,21 +1742,30 @@ class Interactive:
         assert self.prompt is not None
         # inline, output from the working thread appears above the input; on the full screen it goes to the log
         with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
-            while True:
+            while not self.quit_requested:
                 if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
                     self.setup_due = False
                     self.login()
+                    if self.quit_requested:
+                        break
                     continue
+                self._drain_jobs()
                 prefill, self.prefill = self.prefill, ""
                 try:
                     self.prompt.commands = self.menu_commands()
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
+                if self.quit_requested:
+                    break
                 try:
                     text, self.first = (self.first, None) if self.first else (self.prompt.read(prefill), None)
                 except KeyboardInterrupt:
+                    if self.quit_requested:
+                        break
                     continue
                 except EOFError:                        # (while the model works the input asked first, in a flash)
+                    break
+                if self.quit_requested:
                     break
                 if text == tui.REWIND:
                     self.rewind()
@@ -1740,6 +1790,7 @@ class Interactive:
                     self.worker.join(30)
             self.wait_stage(cut=True)
             self.release()
+            self.jobs.close()
         if self.log is None:
             self.renderer.notice("Session saved · freehand -c resumes it here")
         return 0
@@ -1763,6 +1814,7 @@ class Interactive:
         return text, images, labels, problems
 
     def handle(self, text: str) -> str | None:
+        self._drain_jobs()
         stripped = text.strip()
         literal = bool(text[:1].isspace())
         if not literal and stripped.startswith("!"):
@@ -1813,10 +1865,12 @@ class Interactive:
                                          "message is back in the input.", "warn")
                     self.prefill = text
                     return None
+                self._queue_done_jobs_for_turn()
                 self.queued.append(text)
                 self.sent_as[text] = model_text
                 self.agent.queue_message(model_text)
                 return None
+        self._drain_jobs()
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
@@ -1824,30 +1878,51 @@ class Interactive:
         return None
 
     def shell(self, text: str) -> None:
-        """`!command` runs in your shell and the model gets the output with your next message; `!!command` only runs."""
+        """`!command` runs in your shell and shares output with your next message (`!!` does not; `!&`/`!!&` or Ctrl+B
+        runs in the background)."""
         share = not text.startswith("!!")
-        command = text[1:].strip() if share else text[2:].strip()
+        rest = text[1:] if share else text[2:]
+        # Preserve Bash's leading `&>` / `&>>` stdout+stderr redirection operators as foreground commands.
+        bg = rest.startswith("&") and not rest.startswith("&>")
+        command = (rest[1:] if bg else rest).strip()
         if not command:
             return
+        workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
+        if bg:
+            job = self.jobs.start(command, share=share, background=True, cwd=workdir)
+            first = command.splitlines()[0][:60]
+            note = " · shared when done" if share else " · not shared"
+            self.renderer.notice(f"Started #{job.id} in background: {first}{note} (/jobs to check)")
+            return
         limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
-        procs: list[Any] = []
         try:
             if self.prompt is None:                       # no screen to keep alive (a test, a pipe)
-                rc, output = inputs.run_shell(command, self.cwd, limit)
+                rc, output = inputs.run_shell(command, workdir, limit)
             else:
                 # in a thread, with a line saying it runs: the screen froze, and Esc could not stop it
                 # (it has no keyboard: an editor or a password prompt waits until Esc)
-                chunks: list[bytes] = []
-                done, got = self.wait(f"Running {command.splitlines()[0][:48]}",
-                                      lambda: inputs.run_shell(command, self.cwd, limit, started=procs.append,
-                                                               output=chunks),
-                                      tail=lambda: inputs.shown_so_far(chunks))
-                if not done:
-                    if procs:
-                        inputs.stop_shell(procs[0])
-                    self.renderer.notice(f"stopped: {command.splitlines()[0][:60]}", "warn")
-                    return
-                rc, output = got
+                job = self.jobs.start(command, share=share, background=False, cwd=workdir)
+                try:
+                    done, _ = self.wait(f"Running {command.splitlines()[0][:48]}", job.done.wait,
+                                        tail=lambda: jobs.live_tail(job.log_path), can_background=True)
+                    if done == tui.BACKGROUND and self.jobs.detach(job):
+                        first = command.splitlines()[0][:60]
+                        note = " · shared when done" if share else " · not shared"
+                        self.renderer.notice(f"Backgrounded #{job.id}: {first}{note} (/jobs to check)")
+                        return
+                    if not done:
+                        self.jobs.abort(job)
+                        self.renderer.notice(f"stopped: {command.splitlines()[0][:60]}", "warn")
+                        return
+                    job.done.wait()
+                    rc = int(job.exit_code or 0)
+                    output = jobs.read_output(job.log_path, limit, persistent=False)
+                finally:
+                    if not job.backgrounded:
+                        if job.running:
+                            self.jobs.abort(job)
+                        else:
+                            self.jobs.finish_foreground(job)
         except KeyboardInterrupt:
             self.renderer.notice("stopped", "warn")
             return
@@ -1855,17 +1930,171 @@ class Interactive:
         if not share:
             return
         shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
-        if self.busy:
-            self.agent.queue_message(shared)
-        else:
+        with self.queue_lock:
+            was_busy = self.busy
+            if was_busy:
+                self._shared_in_flight.append(shared)
+                self.agent.queue_message(shared)
+        if not was_busy:
             try:
                 self.agent.add_user_context(shared)
             except SessionBusy:
                 self.renderer.notice("The model is working on this session in another Freehand window or terminal; "
                                      "this output was not shared.", "warn")
                 return
-        later = "at its next step" if self.busy else "with your next message"
+        later = "at its next step" if was_busy else "with your next message"
         self.renderer.info(Text(f"The model will see this output {later} (!! runs without sharing).", style="dim"))
+
+    def on_prompt_ready(self) -> None:
+        self._drain_jobs()
+
+    def _wake_drain(self) -> None:
+        app = getattr(self.prompt, "app", None)
+        loop = getattr(app, "loop", None) if app is not None and app.is_running else None
+        if loop is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._drain_jobs)
+
+    def _on_job_done(self, job: jobs.Job) -> None:
+        with self.queue_lock:
+            if self.jobs.get(job.id) is not job:
+                return
+            self._done_jobs.append(job)
+        self._wake_drain()
+
+    def _format_job_completion(self, job: jobs.Job, limit: int, *,
+                               in_turn: bool = False, shared_ok: bool = True) -> tuple[str, str, str | None]:
+        rc = int(job.exit_code if job.exit_code is not None else -1)
+        output = jobs.read_output(job.log_path, limit, persistent=job.persistent_log)
+        first = job.command.splitlines()[0][:60]
+        when = "shared with this turn" if in_turn else "shared with your next message"
+        note = f" · {when}" if (job.share and shared_ok) else ""
+        msg = f"Background #{job.id} finished ({job.status_text()}): {first}{note} (/jobs {job.id} for output)"
+        shared = (f"I ran this command myself:\n$ {job.command}\n{output.rstrip()}\n[exit {rc}]"
+                  if (job.share and shared_ok) else None)
+        return msg, ("dim" if rc == 0 else "warn"), shared
+
+    def _queue_done_jobs_for_turn(self) -> None:
+        """Order already-finished `!&` output ahead of a follow-up message sent during a running turn."""
+        if not self._done_jobs:
+            return
+        limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+        finished = list(self._done_jobs)
+        self._done_jobs.clear()
+        for job in finished:
+            if self.jobs.get(job.id) is not job:
+                continue
+            msg, style_, shared = self._format_job_completion(job, limit, in_turn=True)
+            self._pending_notices.append((msg, style_))
+            if shared is not None:
+                self._shared_in_flight.append(shared)
+                self.agent.queue_message(shared)
+
+    def _drain_jobs(self, *, force: bool = False) -> None:
+        active_jobs = self.jobs
+        with self.queue_lock:
+            if self.busy or (self.asking is not None and not force):
+                return
+            if not self._done_jobs and not self._pending_notices and not self._pending_context:
+                return
+            finished = [j for j in self._done_jobs if active_jobs.get(j.id) is j]
+            self._done_jobs.clear()
+            notices = list(self._pending_notices)
+            self._pending_notices.clear()
+            contexts = list(self._pending_context)
+            self._pending_context.clear()
+        for msg, style_ in notices:
+            self.renderer.notice(msg, style_)
+        busy_warned = False
+        for ctx in contexts:
+            try:
+                self.agent.add_user_context(ctx)
+            except SessionBusy:
+                if not busy_warned:
+                    self.renderer.notice("The model is working on this session in another Freehand window or terminal; "
+                                         "this output was not shared.", "warn")
+                    busy_warned = True
+        limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+        for job in finished:
+            msg, style_, shared = self._format_job_completion(job, limit)
+            if shared is not None:
+                try:
+                    self.agent.add_user_context(shared)
+                except SessionBusy:
+                    msg, style_, _ = self._format_job_completion(job, limit, shared_ok=False)
+                    self.renderer.notice(msg, style_)
+                    if not busy_warned:
+                        self.renderer.notice("The model is working on this session in another Freehand window or "
+                                             "terminal; this output was not shared.", "warn")
+                        busy_warned = True
+                    continue
+            self.renderer.notice(msg, style_)
+        self.refresh()
+
+    @staticmethod
+    def _parse_job_id(raw: str) -> int | None:
+        token = raw.lstrip("#")
+        return int(token) if re.fullmatch(r"[1-9][0-9]*", token) else None
+
+    def jobs_command(self, arg: str) -> None:
+        parts = arg.split()
+        if not parts:
+            found = self.jobs.list()
+            if not found:
+                self.say("No background commands in this session (!& command starts one, or ctrl+b while !command "
+                         "runs).", "dim")
+                return
+            grid = Table.grid(padding=(0, 2))
+            grid.add_column(style="accent", no_wrap=True)
+            grid.add_column(no_wrap=True)
+            grid.add_column(style="dim", no_wrap=True)
+            grid.add_column()
+            room = max(self.c.width - 36, 20)
+            for j in found:
+                st_style = "accent" if j.running else ("warn" if j.stopped or j.exit_code else "ok")
+                first = (j.command.splitlines() or [""])[0]
+                grid.add_row(f"#{j.id}", Text(j.status_text(), style=st_style),
+                             "shared" if j.share else "local", Text(tui.fit(first, room)))
+            self.renderer.info(grid)
+            return
+        if parts[0] in ("stop", "kill") and len(parts) == 2:
+            if parts[1].lstrip("#") == "all":
+                n = self.jobs.stop_all()
+                self.say(f"Stopped {n} background command{'s' * (n != 1)}." if n
+                         else "No background commands are running.", "warn" if n else "dim")
+                return
+            jid = self._parse_job_id(parts[1])
+            if jid is not None:
+                state = self.jobs.stop(jid)
+                job = self.jobs.get(jid)
+                if state == "stopped" and job is not None:
+                    self.say(f"Stopped #{jid}: {(job.command.splitlines() or [''])[0][:60]}", "warn")
+                elif state == "already_done" and job is not None:
+                    self.say(f"#{jid} already finished ({job.status_text()}).", "dim")
+                else:
+                    self.say(f"No background command #{jid} (/jobs lists them).", "err")
+                return
+        jid = self._parse_job_id(parts[0]) if len(parts) == 1 else None
+        if jid is not None:
+            job = self.jobs.get(jid)
+            if job is None:
+                self.say(f"No background command #{jid} (/jobs lists them).", "err")
+                return
+            limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+            output = jobs.read_output(job.log_path, limit, persistent=job.persistent_log)
+            first = (job.command.splitlines() or [""])[0][:60]
+            where = f" · {short_path(job.log_path)}" if job.persistent_log else ""
+            self.say(f"#{jid} · {job.status_text()} · {first}{where}", "dim")
+            if output.strip():
+                head = Text(f" #{jid} ", style="shell.bold")
+                head.append(first, style="shell")
+                self.renderer.output_lines(output, "", INDENT if self.renderer.in_turn else " " * len(INDENT),
+                                           keep=max(self.c.height - 12, 20) if self.renderer.live else 40)
+                self.renderer.last_output = (head, output)
+            else:
+                self.say("(no output yet)" if job.running else "(no output)", "dim")
+            return
+        self.say("Usage: /jobs, /jobs <id>, or /jobs stop <id|all>", "dim")
 
     def trusted(self) -> bool:
         """Whether this folder's own instructions, skills and commands are used (decided when the session began)."""
@@ -1894,18 +2123,38 @@ class Interactive:
                         break
                     attached = []
                     with self.queue_lock:
+                        shared_list = list(self._shared_in_flight)
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
                         if leftovers:
                             self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
-                    if message:
+                            self._shared_in_flight.clear()
+                    shared_left: list[str] = []
+                    user_left: list[str] = []
+                    for item in leftovers:
+                        if item in shared_list:
+                            shared_list.remove(item)
+                            shared_left.append(item)
+                        else:
+                            user_left.append(item)
+                    if shared_left and not user_left:
+                        with self.queue_lock:
+                            self._pending_context.extend(shared_left)
+                        message = None
+                    elif user_left:
+                        for ctx in shared_left:
+                            with contextlib.suppress(SessionBusy):
+                                self.agent.add_user_context(ctx)
+                        message = "\n\n".join(user_left)
                         self.renderer.user(message)
+                    else:
+                        message = None
             finally:
                 with self.queue_lock:
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
+                self._wake_drain()
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
@@ -1919,8 +2168,13 @@ class Interactive:
             self.queued.clear()
             restored = []
             for message in pending:
+                if message in self._shared_in_flight:
+                    self._shared_in_flight.remove(message)
+                    self._pending_context.append(message)
+                    continue
                 index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
                 restored.append(queued.pop(index) if index is not None else message)
+            self._shared_in_flight.clear()
             self.sent_as.clear()
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
@@ -2095,15 +2349,16 @@ class Interactive:
         finally:
             self.asking = None
 
-    def wait(self, label: str, work: Any, tail: Any = None) -> tuple[bool, Any]:
+    def wait(self, label: str, work: Any, tail: Any = None, *, can_background: bool = False) -> tuple[Any, Any]:
         """Run *work* (the network, a browser, a server starting) while the screen says what is being waited for;
         *tail* gives what a command has written so far, shown under it."""
         self.asking = label
         try:
             return tui.wait(label, work, style=self.style, input=self.pt_input, output=self.pt_output, log=self.log,
-                            tail=tail)
+                            tail=tail, can_background=can_background)
         finally:
             self.asking = None
+            self._drain_jobs()
 
     def ask(self, title: str, subtitle: str = "", default: str = "") -> str | None:
         self.asking = title
@@ -2582,6 +2837,8 @@ class Interactive:
             self.diff(arg)
         elif cmd == "/copy":
             self.copy(arg)
+        elif cmd == "/jobs":
+            self.jobs_command(arg)
         return None
 
     def permissions(self) -> dict[str, Any]:
@@ -2752,6 +3009,7 @@ class Interactive:
     def adopt_credentials(self) -> bool:
         """After a sign-in: can this session use it? One that has not said anything yet and was made for another
         provider gives way to a session for the provider new sessions now use, in the same folder."""
+        self._drain_jobs(force=True)
         if session.credentials_problem(self.agent.cfg) is None:
             return True
         if self.agent.items or self.busy:
@@ -2760,10 +3018,12 @@ class Interactive:
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
         cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         usable = session.credentials_problem(cfg) is None
-        discard(before if usable else d)
         if usable:
             self.open(d)
+            discard(before)
             self.say(f"This session now uses {cfg.get('model')} ({cfg.get('provider')}).", "dim")
+        else:
+            discard(d)
         return usable
 
     def logout(self) -> None:
@@ -2997,8 +3257,6 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
-            self.open(chosen["path"])
-            self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
             if moved:                                        # its folder: commands and @ files are there
@@ -3008,6 +3266,8 @@ class Interactive:
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
+            self.open(chosen["path"])
+            self.forget_inputs()
             self.start_over()
             if moved:
                 self.say(f"This session works in {short_path(where)}: commands and @ files are from there now.",
