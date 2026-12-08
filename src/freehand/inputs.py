@@ -250,28 +250,83 @@ def image_path(text: str, cwd: Path) -> Path | None:
     return _image_file(raw, cwd, shell_escaped=not quoted)
 
 
+def read_truncated(path: Path, max_chars: int, full_path: str | None) -> str:
+    """Read up to the current size of *path* and middle-truncate to *max_chars* without scanning multi-GB middles."""
+    try:
+        size = os.path.getsize(path)
+        if size <= 0:
+            return ""
+        # UTF-8 uses at most 4 bytes per code point; up to that bound, read whole and delegate to truncate_middle.
+        cap = max(max_chars * 4 + 65536, 4_000_000) if max_chars > 0 else size
+        with open(path, "rb") as f:
+            if size <= cap:
+                return truncate_middle(f.read(size).decode("utf-8", "replace"), max_chars, full_path)
+            half_bytes = cap // 2
+            head_raw = f.read(half_bytes)
+            f.seek(size - half_bytes)
+            tail_raw = f.read(half_bytes)
+    except OSError:
+        return ""
+    # Trim any leading UTF-8 continuation bytes landed on by the mid-character seek.
+    trim = 0
+    while trim < min(4, len(tail_raw)) and (tail_raw[trim] & 0xC0) == 0x80:
+        trim += 1
+    head_text = head_raw.decode("utf-8", "replace")
+    tail_text = tail_raw[trim:].decode("utf-8", "replace")
+    head_len = max_chars // 2
+    tail_len = max_chars - head_len
+    skipped_bytes = size - 2 * half_bytes + trim
+    omitted = skipped_bytes + max(0, len(head_text) - head_len) + max(0, len(tail_text) - tail_len)
+    where = f"; full output: {full_path}" if full_path else ""
+    suffix = tail_text[-tail_len:] if tail_len else ""
+    return head_text[:head_len] + f"\n…[{omitted} chars truncated{where}]…\n" + suffix
+
+
 def run_shell(command: str, cwd: Path, max_chars: int = 40000,
               started: Any = None, output: list[bytes] | None = None) -> tuple[int, str]:
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
-    proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
-    if started:
-        started(proc)
-    chunks = output if output is not None else []
+    shell = shutil.which("bash") or shutil.which("sh") or "bash"
+    fd, tmp = tempfile.mkstemp(prefix="freehand-shell-")
     try:
-        assert proc.stdout is not None
-        while True:
-            chunk = proc.stdout.read1(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        proc.wait()
-    except BaseException:                         # Ctrl-C in the terminal: the command goes with it
-        stop_shell(proc)
-        raise
-    return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
+        # Write to a file, not a pipe: a background child inheriting a pipe keeps EOF open after the shell exits.
+        with os.fdopen(fd, "wb") as wf:
+            proc = subprocess.Popen([shell, "-lc", command], cwd=cwd, stdout=wf, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        if started:
+            started(proc)
+        try:
+            if output is not None:
+                with open(tmp, "rb") as rf:
+                    while True:
+                        done = proc.poll() is not None
+                        chunk = rf.read(65536)
+                        if chunk:
+                            output.append(chunk)
+                            if len(output) > 256:
+                                del output[:-200]
+                        if done:
+                            # Take at most one bounded tail snapshot if the shell exited after writing more.
+                            end_pos = os.path.getsize(tmp)
+                            pos = rf.tell()
+                            if end_pos > pos:
+                                if end_pos - pos > 200_000:
+                                    rf.seek(end_pos - 200_000)
+                                tail = rf.read(min(200_000, end_pos - rf.tell()))
+                                if tail:
+                                    output.append(tail)
+                            break
+                        if not chunk:
+                            time.sleep(0.02)
+            proc.wait()
+        except BaseException:                         # Ctrl-C in the terminal: the command goes with it
+            stop_shell(proc)
+            raise
+        shown = read_truncated(Path(tmp), max_chars, None)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    return proc.returncode, shown
 
 
 def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
@@ -283,12 +338,25 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 def stop_shell(proc: Any) -> None:
     import signal
+    pgid = proc.pid
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(2)
-    except (OSError, subprocess.TimeoutExpired):
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        proc.wait()
+        return
+    except PermissionError:
+        pass
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        proc.poll()
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            break
+        time.sleep(0.02)
+    else:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
             pass
     proc.wait()
