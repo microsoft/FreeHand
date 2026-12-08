@@ -62,7 +62,7 @@ def preview(client, chrome_page):
     c.agent.journal('user', text=f'Can you review this document?\n\n{cwd / "report.pdf"}')
     c.agent.journal('assistant', text='The document is ready. Open it beside our conversation to take a look.\n\n'
                     '- [Report](report.pdf)\n- [Notes](notes.md)\n- [Spreadsheet](budget.xlsx)\n\n'
-                    '![Figure](figure.png)')
+                    '[later](notes.md#L151-L153) · [earlier](notes.md#L3)\n\n![Figure](figure.png)')
     c.mine()
     page = chrome_page
     page.navigate(server.address(client.httpd, client.hub))
@@ -79,6 +79,20 @@ def open_pdf(page):
 def menu_item(page, label):
     page.wait_for("Boolean(document.querySelector('.pop'))")
     page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === {json.dumps(label)}).click()")
+
+
+def test_line_links_reveal_source_in_same_tab(preview):
+    page, _, _ = preview
+    for line in (151, 3):
+        click(page, f'.file-open[data-line="{line}"]')
+        page.wait_for(f"activeFile?.panel?.querySelector('.source-position')?.title === 'L{line}'")
+        assert page.eval("""(() => {
+          const marker = activeFile.panel.querySelector('.source-position'), range = document.createRange();
+          range.selectNodeContents(marker.closest('code')); range.setEndBefore(marker);
+          const y = marker.getBoundingClientRect().top, panel = activeFile.panel.getBoundingClientRect();
+          return y >= panel.top && y < panel.bottom && range.toString().split('\\n').length;
+        })()""") == line
+    assert page.eval("document.querySelectorAll('.tab-name').length") == 1
 
 
 def test_preview_default_and_context_actions(preview, launches):
