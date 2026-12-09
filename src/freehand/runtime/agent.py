@@ -808,6 +808,8 @@ class Agent:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+        if self._oci_executor is not None:
+            self._oci_executor.cancel()
         if abort is not None:
             try:
                 abort()
@@ -1547,6 +1549,8 @@ class Agent:
                     os.killpg(p.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
+                if self._oci_executor is not None:
+                    self._oci_executor.cancel()
             killed = False
             try:
                 rc = p.wait(timeout=timeout)
@@ -1555,6 +1559,8 @@ class Agent:
                     os.killpg(p.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                if self._oci_executor is not None:
+                    self._oci_executor.cancel()
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
@@ -1563,6 +1569,8 @@ class Agent:
                     os.killpg(p.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                if self._oci_executor is not None:
+                    self._oci_executor.cancel()
                 rc = p.wait()
             finally:
                 with self._cancel_lock:
