@@ -815,3 +815,30 @@ def test_documented_traceguard_profile_has_expected_workspace_effects():
     assert decide("/absolute/path/to/production-workspace") == "require_approval"
     assert decide("/absolute/path/to/blocked-workspace") == "deny"
     assert decide("/absolute/path/to/unlisted-workspace") == "deny"
+
+def test_traceguard_cli_verifies_and_exports_audit_log(tmp_path, monkeypatch, capsys):
+    from freehand.security.traceguard import ActionRequest, Decision, SQLiteAuditLog
+
+    database = tmp_path / "traceguard" / "audit.sqlite3"
+    database.parent.mkdir()
+    audit = SQLiteAuditLog(database)
+    request = ActionRequest(
+        actor="test", tool="bash", operation="execute", resource=str(tmp_path),
+        arguments={"command": "echo safe"},
+    )
+    audit.append(request, Decision("allow", "test event", (), "test-v1"))
+    monkeypatch.setattr(session, "read_settings", lambda: {
+        "traceguard": {"enabled": True, "audit_db": str(database)}
+    })
+
+    assert cli.main(["traceguard", "verify"]) == 0
+    assert "VALID" in capsys.readouterr().out
+    output = tmp_path / "audit.jsonl"
+    assert cli.main(["traceguard", "export", "--output", str(output)]) == 0
+    assert json.loads(output.read_text())["action_id"] == request.action_id
+
+    import sqlite3
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE audit_events SET reason = 'tampered' WHERE action_id = ?", (request.action_id,))
+    assert cli.main(["traceguard", "verify"]) == 2
+    assert "INVALID" in capsys.readouterr().out
