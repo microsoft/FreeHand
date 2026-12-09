@@ -4229,7 +4229,7 @@ const COMMANDS = [
 function runCommand(text) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](); return "ran"; }
+  if (found) { found[2](text); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
@@ -4470,17 +4470,22 @@ const setEffort = guard(async (effort) => {
   input.focus();
 });
 const FAST_TIERS = new Set(["priority", "fast", "ultrafast"]);
-const toggleFast = guard(async () => {
+const toggleFast = guard(async (text = "") => {
   if (!view.session) { toast("there is no session yet"); return; }
+  const arg = text.trim().split(/\s+/)[1] || "";
+  if (arg && arg !== "on" && arg !== "off") { toast("Use /fast, /fast on or /fast off."); return; }
   const state = view.state || {};
-  const tier = state.pending?.service_tier ?? state.service_tier;
-  const speed = state.pending?.speed ?? state.speed;
+  const pending = state.pending || {};
+  const has = (key, fallback) => (Object.prototype.hasOwnProperty.call(pending, key) ? pending[key] : fallback);
+  const tier = has("service_tier", state.service_tier);
+  const speed = has("speed", state.speed);
   let key = "", on = "", isOn = false;
   if (state.provider === "openai-responses") { key = "service_tier"; on = "priority"; isOn = FAST_TIERS.has(tier); }
   else if (state.provider === "anthropic") { key = "speed"; on = "fast"; isOn = speed === "fast"; }
   else { toast("Fast mode is not available with this provider."); return; }
-  setState((await api(at("config"), { key, value: isOn ? null : on })).state);
-  toast(`Fast mode: ${isOn ? "off" : "on"}`);
+  const next = arg === "on" ? true : arg === "off" ? false : !isOn;
+  setState((await api(at("config"), { key, value: next ? on : null })).state);
+  toast(`Fast mode: ${next ? "on" : "off"}`);
   input.focus();
 });
 const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
