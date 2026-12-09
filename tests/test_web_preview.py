@@ -62,7 +62,8 @@ def preview(client, chrome_page):
     c.agent.journal('user', text=f'Can you review this document?\n\n{cwd / "report.pdf"}')
     c.agent.journal('assistant', text='The document is ready. Open it beside our conversation to take a look.\n\n'
                     '- [Report](report.pdf)\n- [Notes](notes.md)\n- [Spreadsheet](budget.xlsx)\n\n'
-                    '[later](notes.md#L151-L153) · [earlier](notes.md#L3)\n\n![Figure](figure.png)')
+                    '[later](notes.md#L151-L153) · [earlier](notes.md#L3) · [comment](example.js#L2)\n\n'
+                    '![Figure](figure.png)')
     c.mine()
     page = chrome_page
     page.navigate(server.address(client.httpd, client.hub))
@@ -93,6 +94,23 @@ def test_line_links_reveal_source_in_same_tab(preview):
           return y >= panel.top && y < panel.bottom && range.toString().split('\\n').length;
         })()""") == line
     assert page.eval("document.querySelectorAll('.tab-name').length") == 1
+
+
+def test_line_menu_preserves_highlighted_source_on_repeated_jumps(preview):
+    page, _, cwd = preview
+    text = '/* a comment\n   with more than one line */\nconst answer = 42;\n'
+    (cwd / 'example.js').write_bytes(text.replace('\n', '\r\n').encode())
+    selector = '.file-more[data-file="example.js"]'
+    page.eval(f'document.querySelector({json.dumps(selector)}).focus()')
+    click(page, selector)
+    menu_item(page, 'Preview in sidebar')
+    page.wait_for("activeFile?.panel?.querySelector('.source-position')?.title === 'L2'")
+    siblings = "activeFile.panel.querySelector('.source-position').parentNode.childNodes.length"
+    initial = page.eval(siblings)
+    for _ in range(3):
+        click(page, '.file-open[data-file="example.js"]')
+    assert page.eval(siblings) == initial
+    assert page.eval("activeFile.panel.querySelector('code').textContent") == text
 
 
 def test_preview_default_and_context_actions(preview, launches):

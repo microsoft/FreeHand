@@ -2009,8 +2009,10 @@ function previewFile(sid, path, line = 0) {
     fileTabs.push(tab);
     if (fileTabs.length > 12) fileTabs.shift().panel?.remove();
   }
-  if (line > 0) tab.pendingLine = line;
-  if (!tab.pendingLine && activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading) return;
+  if (Number.isSafeInteger(line) && line > 0) tab.pendingLine = line;
+  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading && !tab.pendingLine) {
+    return;
+  }
   if (view.drawer === "files") savePreviewScroll();
   activeFile = tab;
   drawFilePreview();
@@ -2222,7 +2224,12 @@ function drawFilePreview() {
 
 // Syntax highlighting can split one source line across several text nodes, or span multiple lines.
 function revealSourceLine(code, line) {
-  code.querySelector(".source-position")?.remove();
+  const previous = code.querySelector(".source-position");
+  if (previous) {
+    const parent = previous.parentNode;
+    previous.remove();
+    parent.normalize();  // Rejoin the text node split by insertNode before placing the next marker.
+  }
   const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
   let remaining = line - 1;
   for (let node; (node = walk.nextNode());) {
