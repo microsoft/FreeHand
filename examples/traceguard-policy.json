@@ -1,0 +1,29 @@
+{
+  "version": "freehand-traceguard-v2",
+  "rules": [
+    {
+      "effect": "allow",
+      "actor": "freehand-agent",
+      "tool": "bash",
+      "operation": "execute",
+      "resource": "/absolute/path/to/dev-workspace",
+      "rule_id": "allow-development-workspace"
+    },
+    {
+      "effect": "require_approval",
+      "actor": "freehand-agent",
+      "tool": "bash",
+      "operation": "execute",
+      "resource": "/absolute/path/to/production-workspace",
+      "rule_id": "approve-production-workspace"
+    },
+    {
+      "effect": "deny",
+      "actor": "freehand-agent",
+      "tool": "bash",
+      "operation": "execute",
+      "resource": "/absolute/path/to/blocked-workspace",
+      "rule_id": "deny-blocked-workspace"
+    }
+  ]
+}
