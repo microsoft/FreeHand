@@ -156,6 +156,22 @@ def test_a_failed_command_shows_the_end_of_its_output_and_a_long_one_says_how_to
     assert "target4" not in buf.getvalue() and "fine" not in buf.getvalue()                       # it went well
 
 
+@pytest.mark.parametrize("replay", [False, True])
+def test_mcp_renderer_uses_protocol_outcome_not_output_text(replay):
+    r, buf = renderer(live=True)
+    for name, output, ok in (("mcp__demo__open", '{"terminal_id":"1"}', True),
+                             ("mcp__demo__close", "Permission denied", False)):
+        if replay:
+            r.replay({"kind": name, "args": {}, "result": {"output": output, "ok": ok}})
+        else:
+            r("tool_start", {"name": name, "args": {}})
+            r("tool_end", {"name": name, "args": {}, "result": output, "ok": ok})
+    lines = buf.getvalue().splitlines()
+    assert "failed" not in next(line for line in lines if "mcp__demo__open" in line)
+    assert "failed" in next(line for line in lines if "mcp__demo__close" in line)
+    assert any('"terminal_id":"1"' in line for line in lines)
+
+
 def test_long_lines_wrap_beside_the_thread_in_a_narrow_terminal():
     r, buf = renderer(width=44, live=True)
     r.user("look around")

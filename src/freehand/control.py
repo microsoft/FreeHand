@@ -132,6 +132,11 @@ def history(d: Path) -> list[dict[str, Any]]:
             out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
+        elif export.is_mcp_tool(k) and e.get("result") is not None:
+            r = e["result"]
+            ok = r.get("ok", False)
+            out.append({"type": "tool", "name": k, "args": e["args"], "done": True, "ok": ok,
+                        "status": "" if ok else "failed", "output": clip(str(r.get("output", ""))), "at": r.get("ts")})
         elif k in ("bash", "apply_patch", "view_image"):
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
@@ -443,7 +448,7 @@ class Controller:
         elif kind == "tool_end":
             if self.tail:
                 self.tail.set()
-            output, ok, status = str(data["result"]), True, ""
+            output, ok, status = str(data["result"]), data.get("ok", False), "" if data.get("ok") else "failed"
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})

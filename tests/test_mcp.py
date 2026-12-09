@@ -177,7 +177,7 @@ def test_a_session_is_told_the_servers_names_and_how_to_discover_them(tmp_path):
 
 def test_the_model_discovers_and_calls_stateful_tools_without_a_shell(tmp_path):
     from fakes import FakeResponses, call, say
-    from freehand import control
+    from freehand import control, export
     work = tmp_path / "work"
     work.mkdir()
     readiness = tmp_path / "connections"
@@ -224,6 +224,8 @@ for line in sys.stdin:
         session.set_trust(work, True)
         ctl = control.Controller(session.create(work, interactive=True), work)
         box = ctl.agent.tool_extension
+        events = []
+        ctl.listeners.append(events.append)
         assert not readiness.exists()
         assert ctl.send("open a terminal") == "started"
         ctl.worker.join(60)
@@ -242,18 +244,22 @@ for line in sys.stdin:
     outputs = [i["output"] for i in srv.requests[-1]["input"] if i.get("type") == "function_call_output"]
     assert "terminal-1" in outputs and "ran in the existing terminal" in outputs
     assert "MCP server stateful rejected the request; the connection is still open." in outputs
+    assert [e["ok"] for e in events if e["type"] == "tool_end"] == [True, True, False, True]
+    assert [e["ok"] for e in control.history(ctl.dir) if e["type"] == "tool"] == [True, True, False, True]
+    assert [e["result"]["ok"] for e in export.timeline(ctl.dir) if export.is_mcp_tool(e["kind"])] == [
+        True, True, False, True]
 
 
 def test_native_discovery_is_limited_to_current_settings(stdio_server):
     box = mcp.Toolbox(session.load_settings)
     try:
-        assert "Unknown MCP server" in box.execute("mcp_list_tools", {"server": "unconfigured"})
+        assert "Unknown MCP server" in box.execute("mcp_list_tools", {"server": "unconfigured"})[0]
         assert box.clients == {}
-        assert "mcp__files__echo" in box.execute("mcp_list_tools", {"server": "files"})
+        assert "mcp__files__echo" in box.execute("mcp_list_tools", {"server": "files"})[0]
         assert box.execute("mcp_call_tool", {"server": "files", "tool": "fail", "arguments": {}}) == (
-            "MCP tool returned an error: it broke")
+            "MCP tool returned an error: it broke", False)
         session.save_setting("mcp_servers", {})
         assert box.specs() == [] and box.clients == {}
-        assert box.execute("mcp__files__echo", {"text": "hi"}) == "unknown tool mcp__files__echo"
+        assert box.execute("mcp__files__echo", {"text": "hi"}) == ("unknown tool mcp__files__echo", False)
     finally:
         box.close()

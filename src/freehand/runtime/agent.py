@@ -1826,6 +1826,7 @@ class Agent:
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                ok = False
                 if result is None:
                     try:
                         if name == "bash":
@@ -1834,7 +1835,7 @@ class Agent:
                             gate = self.tools_gate
                             while gate is not None and not gate.wait(0.2):
                                 self._check_cancel()
-                            result = self.tool_extension.execute(name, args)
+                            result, ok = self.tool_extension.execute(name, args)
                             self._check_cancel()
                         else:
                             result = f"unknown tool {name}"
@@ -1843,8 +1844,11 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
+                outcome = {} if name == "bash" else {"ok": ok}
+                if outcome:
+                    self.journal("tool_result", tool=name, output=result, **outcome)
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                self.observe("tool_end", name=name, args=args, result=result)
+                self.observe("tool_end", name=name, args=args, result=result, **outcome)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):

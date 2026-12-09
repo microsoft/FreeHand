@@ -836,7 +836,7 @@ class Renderer:
             self.tool_file, self._tail = data.get("output"), (None, [])
             self.tool_start(data["name"], data["args"])
         elif kind == "tool_end":
-            self.tool_end(data["name"], data["args"], str(data["result"]))
+            self.tool_end(data["name"], data["args"], str(data["result"]), ok=data.get("ok", False))
         elif kind == "compaction_start":
             self.spinner.start("compacting context")
         elif kind in ("compaction", "compaction_failed"):
@@ -992,7 +992,7 @@ class Renderer:
         if name == "bash":
             self.spinner.start("running")
 
-    def tool_end(self, name: str, args: dict[str, Any], result: str) -> None:
+    def tool_end(self, name: str, args: dict[str, Any], result: str, *, ok: bool = False) -> None:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
@@ -1014,7 +1014,7 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, False, result.splitlines()[:3])
+            self.result(name, args, ok, result.splitlines()[:3])
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
@@ -1193,6 +1193,10 @@ class Renderer:
                     else f"[exit {r.get('exit_code')}, {float(r.get('duration_s') or 0):.1f}s]")
             self.tool_start("bash", entry["args"])
             self.tool_end("bash", entry["args"], export.bash_output(entry).rstrip("\n") + "\n" + tail)
+        elif export.is_mcp_tool(k) and entry.get("result") is not None:
+            r = entry["result"]
+            self.tool_start(k, entry["args"])
+            self.tool_end(k, entry["args"], str(r.get("output", "")), ok=r.get("ok", False))
         elif k in ("bash", "apply_patch", "view_image"):
             r = entry.get("result") or {}
             ok = (r.get("exit_code") == 0 and not r.get("killed")) if k == "bash" else r.get("ok", True) is not False
@@ -3185,7 +3189,10 @@ class JsonEvents:
         elif kind == "tool_start":
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
         elif kind == "tool_end":
-            self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
+            event = {"type": "tool_end", "name": data["name"], "result": str(data["result"])}
+            if "ok" in data:
+                event["ok"] = data["ok"]
+            self.emit(event)
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
         elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):

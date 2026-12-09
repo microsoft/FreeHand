@@ -87,6 +87,10 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
+def is_mcp_tool(name: str) -> bool:
+    return name.startswith("mcp__") or name in ("mcp_list_tools", "mcp_call_tool")
+
+
 def timeline(d: Path) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
@@ -333,6 +337,12 @@ def export_html(d: Path) -> str:
             path = Path(str(r.get("path") or e["args"].get("path") or ""))
             ok = r.get("ok", True) is not False
             out.append('<div class="entry">' + _tool("" if ok else "bad", "View", rel(str(path)), "", _img(path) if ok else "")
+                       + "</div>")
+        elif is_mcp_tool(k) and e.get("result") is not None:
+            r = e["result"]
+            ok = r.get("ok", False)
+            body = f'<pre class="out">{html.escape(str(r.get("output", "")))}</pre>'
+            out.append('<div class="entry">' + _tool("" if ok else "bad", k, "", "" if ok else "failed", body)
                        + "</div>")
         elif k == "finish":
             cut = '<p class="note">… the rest of this reply was not kept in the log</p>' if e.get("partial") else ""

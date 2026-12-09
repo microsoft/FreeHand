@@ -540,33 +540,35 @@ class Toolbox:
                 found.append({"name": name, "description": description, "inputSchema": schema})
         return json.dumps({"server": server, "tools": found}, ensure_ascii=False)
 
-    def execute(self, name: str, args: dict[str, Any]) -> str:
+    def execute(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
+        """Return the text for the model and the protocol outcome for the UI."""
         self.refresh()
         if name in self.native:
             server, tool, _ = self.native[name]
         elif name in ("mcp_list_tools", "mcp_call_tool"):
             server = args.get("server")
             if not isinstance(server, str) or server not in self.known:
-                return "Unknown MCP server. Configured servers: " + ", ".join(self.known)
+                return "Unknown MCP server. Configured servers: " + ", ".join(self.known), False
             if name == "mcp_list_tools":
                 tool = None
             else:
                 tool, args = args.get("tool"), args.get("arguments")
                 if not isinstance(tool, str) or tool not in self.discovered.get(server, {}):
-                    return f"MCP: discover {server}'s tools with mcp_list_tools first."
+                    return f"MCP: discover {server}'s tools with mcp_list_tools first.", False
                 if not isinstance(args, dict):
-                    return "MCP: arguments must be a JSON object."
+                    return "MCP: arguments must be a JSON object.", False
         else:
-            return f"unknown tool {name}"
+            return f"unknown tool {name}", False
         try:
             if tool is None:
-                return self.discover(server)
+                return self.discover(server), True
             result = self.client(server).call(tool, args)
             text = result_text(result) or "[No content returned]"
-            return ("MCP tool returned an error: " if result.get("isError") else "") + text
+            ok = not result.get("isError")
+            return (text if ok else "MCP tool returned an error: " + text), ok
         except McpRpcError:
-            return f"MCP server {server} rejected the request; the connection is still open."
+            return f"MCP server {server} rejected the request; the connection is still open.", False
         except (McpError, OSError, ValueError):
             # Transport error text can contain a credential from stderr, an argv, or an HTTP response.
             self.disconnect(server)
-            return f"MCP request to {server} failed. Its connection was closed; any remote session IDs may be stale."
+            return f"MCP request to {server} failed. Its connection was closed; any remote session IDs may be stale.", False
