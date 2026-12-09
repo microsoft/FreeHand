@@ -236,6 +236,7 @@ for line in sys.stdin:
             box.close()
         srv.close()
     first = srv.requests[0]
+    assert "call those tools directly rather than routing them through Bash" in first["instructions"]
     assert "<mcp_servers>" in first["input"][0]["content"][0]["text"]
     assert [t["name"] for t in first["tools"]] == ["bash", "mcp_list_tools", "mcp_call_tool"]
     native = {t["name"]: t for t in srv.requests[1]["tools"]}
