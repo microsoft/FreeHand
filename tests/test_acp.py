@@ -6,6 +6,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -20,6 +21,9 @@ class Peer:
         env = {k: v for k, v in os.environ.items()
                if not any(s in k for s in ("TOKEN", "API_KEY", "SECRET", "FREEHAND_SESSION"))}
         env["ACP_TEST_KEY"] = "offline-test"
+        # Commands run in `bash -lc`: a developer's ~/.profile could put a released `freehand` first on PATH (#410).
+        self.home = tempfile.TemporaryDirectory()
+        env["HOME"] = self.home.name
         self.proc = subprocess.Popen([sys.executable, "-m", "freehand", "acp"], env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.inbox = queue.Queue()
@@ -81,6 +85,7 @@ class Peer:
                 self.proc.kill()
                 self.proc.wait()
                 raise AssertionError("ACP did not stop on EOF")
+        self.home.cleanup()
         err = self.proc.stderr.read().decode()
         assert "Traceback" not in err, err
         assert self.proc.returncode == 0, err
