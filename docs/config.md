@@ -435,7 +435,7 @@ Freehand starts one disposable container for the session and runs each bash tool
 `podman exec`. Only the configured working directory is mounted, read/write, at `/workspace`. The container
 uses the current numeric UID/GID, a read-only root filesystem, a small writable `/tmp`, no Linux capabilities,
 no-new-privileges, a PID limit, and CPU/memory limits. The default network is disabled; set `oci_network` to
-`bridge` only if commands need network access. The image must include `/bin/bash` and `sleep`.
+`bridge` only if commands need network access. The image must include `/bin/bash`, `setsid` (from util-linux), and `sleep`; Freehand checks these before accepting the container.
 
 OCI mode fails closed: if Docker/Podman is missing, the daemon cannot start the container, or the image is
 unusable, the command is not executed on the host. The container is stopped when the Freehand process exits.
