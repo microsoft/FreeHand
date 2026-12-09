@@ -66,7 +66,7 @@ It is **off by default**. Enable it in your personal `~/.freehand/config.json`, 
 }
 ```
 
-Example policy (replace the path with the exact absolute working-directory path):
+Example policy (replace each path with the exact absolute working-directory path): The ready-to-copy [least-privilege profile](../examples/traceguard-policy.json) allows a development workspace, requires a human decision for a production workspace, and denies a blocked workspace. TraceGuard uses `fnmatch` patterns against the session working-directory path; rules are not filesystem path containment checks.
 
 ```json
 {
