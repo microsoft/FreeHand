@@ -25,8 +25,9 @@ class OCIExecutor:
                  network: str = "none", runtime: str | None = None) -> None:
         self.workdir = Path(workdir).expanduser().resolve()
         self.image = image.strip()
-        if not self.image or any(c in self.image for c in "\r\n\0"):
-            raise OCIError("oci_image must be a non-empty image reference")
+        if (not self.image or not self.image[0].isalnum()
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,254}", self.image)):
+            raise OCIError("oci_image must be a valid image reference and may not begin with an option")
         if network not in {"none", "bridge"}:
             raise OCIError("oci_network must be 'none' or 'bridge'")
         self.network = network
