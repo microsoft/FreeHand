@@ -17,12 +17,12 @@ def test_oci_executor_starts_restricted_container_and_returns_exec_argv(tmp_path
     monkeypatch.setattr("freehand.runtime.oci.subprocess.run", fake_run)
     executor = OCIExecutor(workdir=str(tmp_path), runtime="/usr/bin/docker")
     argv = executor.command("echo hello")
-    assert argv[:10] == [
+    assert argv[:11] == [
         "/usr/bin/docker", "exec", "--workdir", "/workspace",
         "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
         executor.name, "/bin/bash", "-lc",
     ]
-    assert "setsid /bin/bash -lc" in argv[10]
+    assert "setsid /bin/bash -lc" in argv[11]
     assert argv[-2:] == ["freehand-oci", "echo hello"]
     create = calls[0][0]
     assert "--network" in create and create[create.index("--network") + 1] == "none"
