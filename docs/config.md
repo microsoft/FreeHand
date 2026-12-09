@@ -35,6 +35,9 @@ replaced by defaults and never written over.
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
+| `execution_backend` | `host`, `oci` | `host` | `oci` runs bash in a restricted Docker/Podman container; unavailable runtime means the command is not run |
+| `oci_image` | image reference | `python:3.12` | OCI image; it must contain `/bin/bash` and `sleep` |
+| `oci_network` | `none`, `bridge` | `none` | container network; `bridge` allows command network access and should be enabled only when needed |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
@@ -414,3 +417,29 @@ high-risk command names also trigger a confirmation heuristic; see [security.md]
 for its limits. Headless/ACP paths without an approval interface deny approval-required commands. This remains a
 workspace-level policy and audit control, not a sandbox. Invalid configuration, policy errors and audit failures
 block the command.
+
+
+### Isolated command execution (Docker or Podman)
+
+Set these keys in `~/.freehand/config.json` to opt in:
+
+```json
+{
+  "execution_backend": "oci",
+  "oci_image": "python:3.12",
+  "oci_network": "none"
+}
+```
+
+Freehand starts one disposable container for the session and runs each bash tool call with `docker exec` or
+`podman exec`. Only the configured working directory is mounted, read/write, at `/workspace`. The container
+uses the current numeric UID/GID, a read-only root filesystem, a small writable `/tmp`, no Linux capabilities,
+no-new-privileges, a PID limit, and CPU/memory limits. The default network is disabled; set `oci_network` to
+`bridge` only if commands need network access. The image must include `/bin/bash` and `sleep`.
+
+OCI mode fails closed: if Docker/Podman is missing, the daemon cannot start the container, or the image is
+unusable, the command is not executed on the host. The container is stopped when the Freehand process exits.
+A hard kill or machine crash can leave a disposable container behind; remove stale containers named
+`freehand-*` after checking that they are not in use. The workspace remains writable and is not a security
+boundary against malicious project files, and container isolation depends on the host runtime/kernel. Do not
+mount your home directory, credentials, Docker socket, or SSH agent into the workspace.
