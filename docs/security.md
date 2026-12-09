@@ -1,7 +1,9 @@
 # Security model
 
-Freehand is a local tool that acts with your permissions. It has no sandbox and no approval prompt: you draw the
-boundary around Freehand, and inside it every decision is the model's.
+Freehand is a local tool that acts with your permissions. It has no built-in sandbox. In interactive terminal and
+web/desktop sessions, the optional TraceGuard gate can pause selected Bash calls for a one-time human approval; it is
+off by default. Without that gate, commands run under your account permissions. Draw the boundary around Freehand,
+and use an OS container or VM for untrusted code.
 
 - **Commands run as you.** Every command the model runs can read and write any file your account can, use the
   network, and use your credentials (SSH keys, git, cloud CLIs). Nothing asks first, in the terminal, the browser or a
@@ -60,7 +62,8 @@ It is **off by default**. Enable it in your personal `~/.freehand/config.json`, 
     "enabled": true,
     "actor": "freehand-agent",
     "policy": "/absolute/path/to/traceguard-policy.json",
-    "audit_db": "/absolute/path/to/traceguard/audit.sqlite3"
+    "audit_db": "/absolute/path/to/traceguard/audit.sqlite3",
+  "approval_patterns": ["\\bterraform\\s+apply\\b", "\\bmy-deploy-script\\b"]
   }
 }
 ```
@@ -90,9 +93,11 @@ minutes, and is denied if the session is interrupted or no answer arrives. Headl
 interface fail closed.
 
 Freehand also asks for confirmation for a conservative list of high-risk command names (including `rm`, `sudo`,
-permission/ownership changes, `git push/reset/clean/rebase`, container deletion/pruning, `kubectl delete`,
-`terraform destroy`, disk-format/write tools, shutdown/reboot, remote-script piping to a shell, and SQL table/database
-destruction), even when the workspace policy otherwise allows the command. This is a convenience warning heuristic,
+permission/ownership changes, destructive Git operations, container and Kubernetes deletion, cloud resource deletion,
+disk tools, service termination, remote-script piping to a shell, and destructive SQL), even when the workspace policy
+otherwise allows the command. You can add trusted, case-insensitive regular expressions in `approval_patterns`; these
+only add approval prompts and can never override a policy deny. The list is limited to 64 patterns of at most 256
+characters each. Invalid patterns fail closed. This is a convenience warning heuristic,
 not a shell parser: aliases, scripts, indirection, obfuscation and other forms can evade it. It may also ask for
 confirmation for harmless commands containing those names. Use explicit `require_approval` policy rules when every
 command in a workspace must be manually approved.
