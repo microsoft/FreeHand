@@ -132,15 +132,32 @@ class Trace:
 # ---- reading ---------------------------------------------------------------------------------------------------- #
 def _lines(path: Path) -> Iterator[dict[str, Any]]:
     try:
-        f = open(path, encoding="utf-8")
+        f = open(path, "rb")
     except FileNotFoundError:
         return
     with f:
         for line in f:
             try:
-                yield json.loads(line)
-            except ValueError:                        # a line cut by a crash mid-write
+                yield json.loads(line.decode("utf-8"))
+            except (UnicodeError, ValueError):         # a line cut by a crash mid-write
                 continue
+
+
+def _records(path: Path) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return
+    except OSError:
+        yield 0, b"", None
+        return
+    with f:
+        for line_no, line in enumerate(f, 1):
+            try:
+                record = json.loads(line.decode("utf-8"))
+                yield line_no, line, record if isinstance(record, dict) else None
+            except (UnicodeError, ValueError):
+                yield line_no, line, None
 
 
 class Reader:
@@ -148,22 +165,87 @@ class Reader:
 
     def __init__(self, directory: Path) -> None:
         d = Path(directory)
-        self.blobs = {rec["h"]: rec["v"] for rec in _lines(d / "blobs.jsonl")}
+        self.blobs: dict[str, Any] = {}
         self.requests: dict[int, dict[str, Any]] = {}
         self.responses: dict[int, list[dict[str, Any]]] = {}
         self.edits: list[dict[str, Any]] = []
         self.notes: list[dict[str, Any]] = []             # e.g. reasoning summaries
+        self.events: list[dict[str, Any]] = []
+        self.gaps: list[dict[str, Any]] = []
+        for line_no, _line, rec in _records(d / "blobs.jsonl"):
+            if rec is None:
+                self.gaps.append({"code": "trace_truncated", "message": f"Invalid blob record at line {line_no}."})
+                continue
+            if isinstance(rec.get("h"), str) and "v" in rec:
+                self.blobs[rec["h"]] = rec["v"]
+            else:
+                self.gaps.append({"code": "trace_invalid_record", "message": f"Invalid blob record at line {line_no}."})
         last: list[str] = []
-        for rec in _lines(d / "requests.jsonl"):
-            if rec.get("kind") == "request":
-                rec["list"] = last = last[:rec["keep"]] + rec["add"]
-                self.requests[rec["n"]] = rec
-            elif rec.get("kind") == "edit":
+        for line_no, _line, rec in _records(d / "requests.jsonl"):
+            if rec is None:
+                self.gaps.append({"code": "trace_truncated", "message": f"Invalid request record at line {line_no}."})
+                continue
+            self.events.append(rec)
+            kind = rec.get("kind")
+            if kind == "request":
+                try:
+                    n, keep, added = rec["n"], rec["keep"], rec["add"]
+                    if (type(n) is not int or type(keep) is not int or keep < 0 or keep > len(last)
+                            or not isinstance(added, list) or not all(isinstance(item, str) for item in added)):
+                        raise ValueError
+                    rec["list"] = last = last[:keep] + added
+                    self.requests[n] = rec
+                    for blob in [rec.get("frame"), *rec["list"]]:
+                        if blob not in self.blobs:
+                            self.gaps.append({
+                                "code": "missing_blob",
+                                "message": "A request refers to a missing trace blob.",
+                                "request": n,
+                            })
+                except (KeyError, TypeError, ValueError):
+                    self.gaps.append({
+                        "code": "trace_invalid_record",
+                        "message": f"Invalid request record at line {line_no}.",
+                    })
+            elif kind == "edit":
                 self.edits.append(rec)
-            elif rec.get("kind") == "response":
-                self.responses.setdefault(rec["n"], []).append(rec)
+                refs = [rec.get(key) for key in ("removed", "added", "after")]
+                if not all(isinstance(value, list) for value in refs):
+                    self.gaps.append({
+                        "code": "trace_invalid_record",
+                        "message": f"Invalid context edit record at line {line_no}.",
+                    })
+                    continue
+                for blob in refs[0] + refs[1] + refs[2]:
+                    if blob not in self.blobs:
+                        self.gaps.append({
+                            "code": "missing_blob",
+                            "message": "A context edit refers to a missing trace blob.",
+                        })
+            elif kind == "response":
+                n = rec.get("n")
+                if type(n) is int:
+                    self.responses.setdefault(n, []).append(rec)
+                    for blob in rec.get("output", []) if isinstance(rec.get("output"), list) else []:
+                        if blob not in self.blobs:
+                            self.gaps.append({
+                                "code": "missing_blob",
+                                "message": "A response refers to a missing trace blob.",
+                                "request": n,
+                            })
+                else:
+                    self.gaps.append({
+                        "code": "trace_invalid_record",
+                        "message": f"Invalid response record at line {line_no}.",
+                    })
             else:
                 self.notes.append(rec)
+        for n in self.responses.keys() - self.requests.keys():
+            self.gaps.append({
+                "code": "unmatched_response",
+                "message": "A model response has no recorded request.",
+                "request": n,
+            })
 
     def body(self, n: int) -> dict[str, Any]:
         """Request n exactly as it was sent."""
@@ -178,5 +260,6 @@ class Reader:
     def output(self, n: int) -> list[Any] | None:
         for rec in self.responses.get(n, []):
             if rec.get("ok") and isinstance(rec.get("output"), list):
-                return [self.blobs[h] for h in rec["output"]]
+                if all(h in self.blobs for h in rec["output"]):
+                    return [self.blobs[h] for h in rec["output"]]
         return None

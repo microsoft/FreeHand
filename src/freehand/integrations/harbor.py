@@ -4,8 +4,8 @@
         --ak reasoning_effort=high --ak api_base=http://<proxy>/v1
 
 api_base includes the API version (".../v1"); a tagged proxy path keeps its tag, e.g. http://<host>:<port>/t/<job>/v1.
-The host side only uploads the session dir (src/, prompt.md, config.json, task.md), starts src/run.sh in the container,
-polls .state/meta.json for Harbor's token/cost fields, and downloads the session dir into the trial's agent dir afterwards.
+The host side uploads the harness inputs, starts src/run.sh in the container, polls .state/meta.json, and downloads the
+session root and its sibling trace into the trial's agent dir for the shared ATIF exporter.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ except ImportError as exc:      # not a dependency of freehand-ai: only benchmar
                       "`pip install harbor` (Python 3.12 or later) in the environment that runs `harbor run`") from exc
 
 import freehand
+from freehand import atif
+from freehand.runtime import calltrace
 
 log = logging.getLogger("freehand.harbor")
 PKG = Path(__file__).resolve().parents[1]
@@ -52,7 +54,7 @@ def _coerce(raw: str, like: Any) -> Any:
 
 
 class FreehandAgent(BaseAgent):
-    SUPPORTS_ATIF = False
+    SUPPORTS_ATIF = True
 
     def __init__(self, logs_dir: Path, model_name: str | None = None, logger: logging.Logger | None = None,
                  mcp_servers=None, skills_dir: str | None = None, *args, extra_env=None, load_trajectory=None,
@@ -201,11 +203,41 @@ class FreehandAgent(BaseAgent):
                 await poller
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+            await self._collect_trajectory(environment)
+
+    async def _collect_trajectory(self, environment: BaseEnvironment) -> None:
+        try:
+            await self._refresh(environment)
+        except Exception:  # noqa: BLE001
+            log.warning("freehand: could not refresh the final metadata", exc_info=True)
+        try:
+            await environment.download_dir(self.root, self.logs_dir / "harness")
+        except Exception:  # noqa: BLE001
+            log.warning("freehand: could not download the harness dir", exc_info=True)
+        try:
+            trace_source = calltrace.trace_dir(Path(self.root))
+            await environment.download_dir(str(trace_source), self.logs_dir / "trace")
+        except Exception:  # noqa: BLE001
+            log.warning("freehand: could not download the call trace", exc_info=True)
+        self._export_trajectory()
+
+    def _export_trajectory(self) -> None:
+        root = self.logs_dir / "harness"
+        trace = self.logs_dir / "trace"
+        try:
+            trajectory = atif.export_trajectory(root, trace)
             try:
-                await self._refresh(environment)
-                await environment.download_dir(self.root, self.logs_dir / "harness")
-            except Exception:  # noqa: BLE001
-                log.warning("freehand: could not download the harness dir", exc_info=True)
+                from harbor.utils.trajectory_validator import TrajectoryValidator
+            except ImportError:
+                pass
+            else:
+                validator = TrajectoryValidator()
+                if not validator.validate(trajectory):
+                    raise atif.ExportError("Harbor rejected the exported ATIF trajectory: "
+                                           + "; ".join(validator.get_errors()))
+            atif.write_atomic(self.logs_dir / "trajectory.json", atif.serialize(trajectory))
+        except Exception:  # noqa: BLE001 -- artifact failures must not replace the harness outcome
+            log.warning("freehand: could not publish an ATIF trajectory", exc_info=True)
 
     # ------------------------------------------------------------------ #
     async def _poll_meta(self, environment: BaseEnvironment) -> None:

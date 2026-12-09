@@ -1379,9 +1379,18 @@ class Agent:
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        reported = u.get("_reported")
+        if not isinstance(reported, dict):
+            details = u.get("input_tokens_details") or {}
+            reported = {
+                "input_tokens": "input_tokens" in u,
+                "output_tokens": "output_tokens" in u,
+                "cached_tokens": isinstance(details, dict) and "cached_tokens" in details,
+            }
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
+                     usage_reported=reported,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))

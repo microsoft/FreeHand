@@ -711,21 +711,65 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
 
 def cmd_sessions(args: argparse.Namespace) -> int:
     from freehand import session
-    if args.action in ("rm", "export"):
+    if args.action == "export":
+        from freehand import atif, export
+        if args.html and args.format == "atif":
+            print("--html cannot be combined with --format atif.", file=sys.stderr)
+            return 1
+        if bool(args.id) == bool(args.session_dir):
+            print("Export requires exactly one session ID or --session-dir.", file=sys.stderr)
+            return 1
+        if args.session_dir:
+            if args.format != "atif":
+                print("--session-dir is only supported with --format atif.", file=sys.stderr)
+                return 1
+            d = Path(args.session_dir)
+            if not d.is_dir():
+                print(f"Session directory is not readable: {d}", file=sys.stderr)
+                return 1
+        else:
+            d = session.find(args.id)
+        if d is None:
+            print(f"No single session matches {args.id!r} (see `freehand sessions`).", file=sys.stderr)
+            return 1
+        if args.format == "atif":
+            from freehand.runtime import calltrace
+            try:
+                trajectory = atif.export_trajectory(d)
+                text = atif.serialize(trajectory)
+                if not trajectory["extra"]["freehand"]["complete"]:
+                    count = len(trajectory["extra"]["freehand"]["diagnostics"])
+                    print(f"Warning: partial ATIF trajectory ({count} diagnostic(s)).", file=sys.stderr)
+                if args.output:
+                    destination = Path(args.output)
+                    trace_path = calltrace.trace_dir(d)
+                    native = {item.resolve() for base in (d, trace_path) if base.exists()
+                              for item in (base.rglob("*") if base.is_dir() else [base]) if item.is_file()}
+                    if destination.resolve() in native:
+                        print("Refusing to overwrite a native session input.", file=sys.stderr)
+                        return 1
+                    atif.write_atomic(destination, text)
+                    print(f"Exported to {destination}")
+                else:
+                    sys.stdout.write(text)
+                return 0
+            except (atif.ExportError, OSError, UnicodeError) as exc:
+                print(f"ATIF export failed: {exc}", file=sys.stderr)
+                return 1
+        html = args.html or args.format == "html" or (
+            args.format is None and bool(args.output and args.output.lower().endswith((".html", ".htm"))))
+        text = export.export_html(d) if html else session.export_markdown(d)
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+            print(f"Exported to {args.output}")
+        else:
+            print(text)
+        return 0
+    if args.action == "rm":
         d = session.find(args.id) if args.id else None
         if d is None:
             print(f"No single session matches {args.id!r} (see `freehand sessions`).", file=sys.stderr)
             return 1
-        if args.action == "export":
-            from freehand import export
-            html = args.html or bool(args.output and args.output.lower().endswith((".html", ".htm")))
-            text = export.export_html(d) if html else session.export_markdown(d)
-            if args.output:
-                Path(args.output).write_text(text, encoding="utf-8")
-                print(f"Exported to {args.output}")
-            else:
-                print(text)
-            return 0
         if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
             return 1
         import shutil
@@ -1251,6 +1295,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=30)
     p.add_argument("-o", "--output", help="export: write to this file instead of stdout (.html for a web page)")
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
+    p.add_argument("--format", choices=["md", "html", "atif"],
+                   help="export format (default: Markdown, or HTML by suffix)")
+    p.add_argument("--session-dir", help="export ATIF from this session directory instead of a managed session ID")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
     p.set_defaults(func=cmd_sessions)
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
