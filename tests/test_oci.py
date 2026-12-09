@@ -86,3 +86,11 @@ def test_oci_executor_rejects_option_like_or_malformed_image_refs(tmp_path):
     for image in ("--privileged", "-v", "bad image", ""):
         with pytest.raises(OCIError, match="oci_image"):
             OCIExecutor(workdir=str(tmp_path), runtime="/usr/bin/docker", image=image)
+
+
+
+def test_oci_executor_accepts_underscores_in_image_references(tmp_path):
+    executor = OCIExecutor(
+        workdir=str(tmp_path), runtime="/usr/bin/docker", image="registry.example/team/my_image:build_1"
+    )
+    assert executor.image == "registry.example/team/my_image:build_1"
