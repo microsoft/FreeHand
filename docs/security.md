@@ -63,8 +63,8 @@ It is **off by default**. Enable it in your personal `~/.freehand/config.json`, 
     "enabled": true,
     "actor": "freehand-agent",
     "policy": "/absolute/path/to/traceguard-policy.json",
-    "audit_db": "/absolute/path/to/traceguard/audit.sqlite3",
-  "approval_patterns": ["\\bterraform\\s+apply\\b", "\\bmy-deploy-script\\b"]
+      "audit_db": "/absolute/path/to/traceguard/audit.sqlite3",
+    "approval_patterns": ["\\bterraform\\s+apply\\b", "\\bmy-deploy-script\\b"]
   }
 }
 ```
