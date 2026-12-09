@@ -114,7 +114,7 @@ _DANGEROUS_COMMANDS = (
     re.compile(r"\b(git\s+(branch\s+-D|checkout\s+--|restore)|find\b[^\n]*\s-delete)\b", re.I),
     re.compile(r"\b(wipefs|fdisk|parted|lvremove|vgremove|pvremove|shred)\b", re.I),
     re.compile(r"\b(systemctl\s+(stop|disable|mask)|launchctl\s+unload|killall|pkill)\b", re.I),
-    re.compile(r"\b(aws|az|gcloud)\b[^\n]*(delete|destroy|remove)\b", re.I),
+    re.compile(r"\b(aws|az|gcloud)\b[^\n]*(delete|destroy|remove|rm)\b", re.I),
     re.compile(r"\b(helm\s+uninstall|kubectl\s+(delete|drain))\b", re.I),
 )
 
