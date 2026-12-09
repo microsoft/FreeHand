@@ -15,6 +15,7 @@ import math
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -1306,6 +1307,11 @@ class Interactive:
         self.busy = False
         self.stopping = False
         self.quit_requested = False
+        self._shutdown_requested = False
+        self._subproc_lock = threading.Lock()
+        self._active_shells: list[Any] = []
+        self._active_editors: list[Any] = []
+        self._active_mcp: list[Any] = []
         self.turns_started = 0
         self.turn_t0 = 0.0
         self.queued: list[str] = []
@@ -1652,20 +1658,91 @@ class Interactive:
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
 
+    def _stop_subprocesses(self) -> None:
+        from freehand import mcp
+        with self._subproc_lock:
+            shells = list(self._active_shells)
+            editors = list(self._active_editors)
+            mcps = list(self._active_mcp)
+        for client in mcps:
+            tr = getattr(client, "transport", None)
+            if isinstance(tr, mcp.Stdio):
+                tr.close(grace=0.2, term_wait=0.3)
+            elif tr is not None:
+                tr.close()
+        for proc in shells:
+            inputs.stop_shell(proc)
+        for proc in editors:
+            _terminate_editor(proc)
+
+    def _run_editor(self, argv: list[str]) -> int:
+        if self._shutdown_requested:
+            return 1
+        proc = subprocess.Popen(argv)
+        kill_now = False
+        with self._subproc_lock:
+            self._active_editors.append(proc)
+            if self._shutdown_requested:
+                kill_now = True
+        try:
+            if kill_now:
+                _terminate_editor(proc)
+                return proc.returncode if proc.returncode is not None else -15
+            return proc.wait()
+        finally:
+            with self._subproc_lock:
+                if proc in self._active_editors:
+                    self._active_editors.remove(proc)
+
+    def _abort_for_shutdown(self) -> None:
+        self.interrupt()
+        # Exit active modals/prompts before waiting on subprocess cleanup so tui.wait() observes abort immediately.
+        for q in list(tui._questions):
+            loop = getattr(q, "loop", None) if q.is_running else None
+            if loop is not None:
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(
+                        lambda a=q: a.exit(exception=EOFError) if a.is_running and not a.is_done else None
+                    )
+        papp = getattr(self.prompt, "app", None)
+        loop = getattr(papp, "loop", None) if (papp is not None and papp.is_running) else None
+        if loop is not None and papp is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    lambda: papp.exit(exception=EOFError) if papp.is_running and not papp.is_done else None
+                )
+        self._stop_subprocesses()
+
+    def _on_termination_signal(self, *_args: Any) -> None:
+        # Defer lock-taking work off the main-thread signal frame to avoid self-deadlocking on held locks.
+        first = not self._shutdown_requested
+        self._shutdown_requested = True
+        self.quit_requested = True
+        if first:
+            threading.Thread(target=self._abort_for_shutdown, name="freehand-shutdown", daemon=True).start()
+
     def run(self) -> int:
         from prompt_toolkit.patch_stdout import patch_stdout
-        if self.log is not None:
-            sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
-            sys.stdout.flush()
-        self.banner()
-        self.refresh_models_later()
-        if connections.saved_models(self.agent.cfg) is None:
-            warm_models(self.agent.cfg)              # /model and Alt-P then open at once
-        self.prompt = self.make_prompt()
-        self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
-        self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
-        threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        prev_abort = tui._abort_check
+        tui._abort_check = lambda: self._shutdown_requested
+        prev_signals: list[tuple[int, Any]] = []
+        if threading.current_thread() is threading.main_thread():
+            for sig in _termination_signals():
+                with contextlib.suppress(OSError, ValueError):
+                    prev_signals.append((sig, signal.getsignal(sig)))
+                    signal.signal(sig, self._on_termination_signal)
         try:
+            if self.log is not None:
+                sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
+                sys.stdout.flush()
+            self.banner()
+            self.refresh_models_later()
+            if connections.saved_models(self.agent.cfg) is None:
+                warm_models(self.agent.cfg)              # /model and Alt-P then open at once
+            self.prompt = self.make_prompt()
+            self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
+            self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
+            threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -1674,16 +1751,22 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self._stop_subprocesses()
+            tui._abort_check = prev_abort
+            for sig, prev in prev_signals:
+                with contextlib.suppress(OSError, ValueError):
+                    signal.signal(sig, prev)
             if self.log is not None:
-                # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
-                # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
-                sys.stdout.write("\x1b[?1049l\x1b[?7h\x1b[?25h")
-                # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
-                # alternate screen it went with it, and nothing of the session was left to scroll back to or find
-                for line in self.log.lines[-SCROLLBACK_LINES:]:
-                    sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
-                sys.stdout.flush()
-                Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
+                with contextlib.suppress(OSError):
+                    # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
+                    # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
+                    sys.stdout.write("\x1b[?1049l\x1b[?7h\x1b[?25h")
+                    # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
+                    # alternate screen it went with it, and nothing of the session was left to scroll back to or find
+                    for line in self.log.lines[-SCROLLBACK_LINES:]:
+                        sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
+                    sys.stdout.flush()
+                    Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
 
     def goodbye(self) -> str:
         """The line left in the terminal: what the session used, and how to come back to it."""
@@ -1707,47 +1790,57 @@ class Interactive:
         assert self.prompt is not None
         # inline, output from the working thread appears above the input; on the full screen it goes to the log
         with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
-            while True:
-                if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
-                    self.setup_due = False
-                    self.login()
-                    continue
-                prefill, self.prefill = self.prefill, ""
-                try:
-                    self.prompt.commands = self.menu_commands()
-                except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
-                    self.prompt.commands = COMMANDS
-                try:
-                    text, self.first = (self.first, None) if self.first else (self.prompt.read(prefill), None)
-                except KeyboardInterrupt:
-                    continue
-                except EOFError:                        # (while the model works the input asked first, in a flash)
-                    break
-                if text == tui.REWIND:
-                    self.rewind()
-                    continue
-                if text == tui.HISTORY:
-                    self.search_history()
-                    continue
-                if text == tui.MODEL:                   # Alt-P
-                    self.prefill = self.prompt.left
-                    self.handle("/model")
-                    continue
-                if not text.strip():
-                    continue
-                try:
-                    if self.handle(text) == "quit":
+            try:
+                while not self._shutdown_requested:
+                    if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
+                        self.setup_due = False
+                        self.login()
+                        continue
+                    prefill, self.prefill = self.prefill, ""
+                    try:
+                        self.prompt.commands = self.menu_commands()
+                    except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
+                        self.prompt.commands = COMMANDS
+                    try:
+                        text, self.first = (self.first, None) if self.first else (self.prompt.read(prefill), None)
+                    except KeyboardInterrupt:
+                        continue
+                    except EOFError:                        # (while the model works the input asked first, in a flash)
                         break
-                except KeyboardInterrupt:
-                    continue
-            if self.busy:
-                self.interrupt()
-                if self.worker:
-                    self.worker.join(30)
-            self.wait_stage(cut=True)
-            self.release()
+                    except OSError:
+                        if not self._shutdown_requested:
+                            raise
+                        break
+                    if self._shutdown_requested:
+                        break
+                    if text == tui.REWIND:
+                        self.rewind()
+                        continue
+                    if text == tui.HISTORY:
+                        self.search_history()
+                        continue
+                    if text == tui.MODEL:                   # Alt-P
+                        self.prefill = self.prompt.left
+                        self.handle("/model")
+                        continue
+                    if not text.strip():
+                        continue
+                    try:
+                        if self.handle(text) == "quit" or self._shutdown_requested:
+                            break
+                    except KeyboardInterrupt:
+                        continue
+            finally:
+                self._stop_subprocesses()
+                if self.busy:
+                    self.interrupt()
+                    if self.worker:
+                        self.worker.join(30)
+                self.wait_stage(cut=True)
+                self.release()
         if self.log is None:
-            self.renderer.notice("Session saved · freehand -c resumes it here")
+            with contextlib.suppress(OSError):
+                self.renderer.notice("Session saved · freehand -c resumes it here")
         return 0
 
     def compose(self, text: str) -> tuple[str, list[tuple[str, bytes]], list[str], list[str]]:
@@ -1833,29 +1926,56 @@ class Interactive:
         """`!command` runs in your shell and the model gets the output with your next message; `!!command` only runs."""
         share = not text.startswith("!!")
         command = text[1:].strip() if share else text[2:].strip()
-        if not command:
+        if not command or self._shutdown_requested:
             return
         limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
         procs: list[Any] = []
+        stopped = threading.Event()
+
+        def started(proc: Any) -> None:
+            kill_now = False
+            with self._subproc_lock:
+                procs.append(proc)
+                self._active_shells.append(proc)
+                if stopped.is_set() or self._shutdown_requested:
+                    kill_now = True
+            if kill_now:
+                inputs.stop_shell(proc)
+
         try:
             if self.prompt is None:                       # no screen to keep alive (a test, a pipe)
-                rc, output = inputs.run_shell(command, self.cwd, limit)
+                rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
             else:
                 # in a thread, with a line saying it runs: the screen froze, and Esc could not stop it
                 # (it has no keyboard: an editor or a password prompt waits until Esc)
                 chunks: list[bytes] = []
                 done, got = self.wait(f"Running {command.splitlines()[0][:48]}",
-                                      lambda: inputs.run_shell(command, self.cwd, limit, started=procs.append,
+                                      lambda: inputs.run_shell(command, self.cwd, limit, started=started,
                                                                output=chunks),
                                       tail=lambda: inputs.shown_so_far(chunks))
-                if not done:
+                if not done or self._shutdown_requested:
+                    stopped.set()
                     if procs:
                         inputs.stop_shell(procs[0])
-                    self.renderer.notice(f"stopped: {command.splitlines()[0][:60]}", "warn")
+                    if not self._shutdown_requested:
+                        self.renderer.notice(f"stopped: {command.splitlines()[0][:60]}", "warn")
                     return
                 rc, output = got
         except KeyboardInterrupt:
+            stopped.set()
+            if procs:
+                inputs.stop_shell(procs[0])
             self.renderer.notice("stopped", "warn")
+            return
+        finally:
+            stopped.set()
+            with self._subproc_lock:
+                for proc in procs:
+                    if proc in self._active_shells:
+                        self._active_shells.remove(proc)
+            if self._shutdown_requested and procs:
+                inputs.stop_shell(procs[0])
+        if self._shutdown_requested:
             return
         self.renderer.shell(command, rc, output)
         if not share:
@@ -1886,7 +2006,7 @@ class Interactive:
 
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
-        self.busy, self.stopping, self.quit_requested = True, False, False
+        self.busy, self.stopping, self.quit_requested = True, False, self._shutdown_requested
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
@@ -2533,10 +2653,13 @@ class Interactive:
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            self._run_editor(shlex.split(editor) + [str(path)])
+            if self._shutdown_requested:
+                return "quit"
             if self.log is not None:              # the editor may have left the alternate screen
-                sys.stdout.write("\x1b[?1049h")
-                sys.stdout.flush()
+                with contextlib.suppress(OSError):
+                    sys.stdout.write("\x1b[?1049h")
+                    sys.stdout.flush()
             if (path.read_bytes() if path.exists() else b"") == before:
                 self.say("The context is unchanged.", "dim")
             else:
@@ -2830,16 +2953,53 @@ class Interactive:
                 return
             arg = names[pick]
         spec = known[arg]
+        aborted = threading.Event()
+        clients: list[Any] = []
+
+        def close_clients() -> None:
+            with self._subproc_lock:
+                seen = list(clients)
+            for client in seen:
+                tr = getattr(client, "transport", None)
+                if isinstance(tr, mcp.Stdio):
+                    tr.close(grace=0.2, term_wait=0.3)
+                elif tr is not None:
+                    tr.close()
 
         def ask() -> list[dict[str, Any]]:
-            with mcp.open_client(arg, spec, timeout=MCP_TIMEOUT_S) as client:
-                return client.tools()
+            client = mcp.open_client(arg, spec, timeout=MCP_TIMEOUT_S)
+            close_now = False
+            with self._subproc_lock:
+                clients.append(client)
+                self._active_mcp.append(client)
+                if aborted.is_set() or self._shutdown_requested:
+                    close_now = True
+            try:
+                if close_now:
+                    tr = getattr(client, "transport", None)
+                    if isinstance(tr, mcp.Stdio):
+                        tr.close(grace=0.2, term_wait=0.3)
+                    return []
+                with client:
+                    return client.tools()
+            finally:
+                with self._subproc_lock:
+                    if client in self._active_mcp:
+                        self._active_mcp.remove(client)
+
         try:
             done, tools = self.wait(f"Asking {arg} for its tools", ask)
         except mcp.McpError as exc:
-            self.say(f"{arg}: {exc}", "err")
+            if not aborted.is_set() and not self._shutdown_requested:
+                self.say(f"{arg}: {exc}", "err")
             return
-        if not done:
+        finally:
+            if self._shutdown_requested:
+                aborted.set()
+                close_clients()
+        if not done or self._shutdown_requested:
+            aborted.set()
+            close_clients()
             return
         head = Text(arg, style="title")
         head.append(f" · {mcp.describe(spec)} · {len(tools)} tool{'s' * (len(tools) != 1)}", style="dim")
@@ -3305,6 +3465,31 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+def _terminate_editor(proc: Any) -> None:
+    with contextlib.suppress(OSError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=1)
+    except (OSError, subprocess.TimeoutExpired):
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=1)
+
+
+def _termination_signals() -> list[int]:
+    out: list[int] = []
+    for name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            if name == "SIGHUP" and signal.getsignal(sig) == signal.SIG_IGN:
+                continue
+        out.append(sig)
+    return out
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -3326,40 +3511,81 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})
     tidied: list[bool] = []
+    term_sig = [0]
+    turn_started = False
+    prev_signals: list[tuple[int, Any]] = []
 
     def stopped() -> None:
         # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
         # another process started on this session after the lock was let go.
         tidied.append(True)
+        why = f"terminated by signal {term_sig[0]}" if term_sig[0] else "interrupted by the user"
         renderer.settle(finished=False)
         renderer.close_line()
         agent.interrupted()
-        agent.finish("interrupted", "interrupted by the user")
+        agent.finish("interrupted", why)
 
+    if threading.current_thread() is threading.main_thread():
+        def on_term(signum: int, _frame: Any) -> None:
+            if not term_sig[0]:
+                term_sig[0] = signum
+                threading.Thread(target=agent.cancel, name="freehand-shutdown", daemon=True).start()
+
+        for sig in _termination_signals():
+            with contextlib.suppress(OSError, ValueError):
+                prev_signals.append((sig, signal.getsignal(sig)))
+                signal.signal(sig, on_term)
     try:
-        if message is None:
-            rc = agent.run()
-            status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
-        else:
-            agent.start()
-            agent.cfg.update(overrides or {})
-            problem = session.credentials_problem(agent.cfg)
-            if problem:
-                console.print(Text(problem))
-                if json_out is not None:
-                    renderer.emit({"type": "result", "status": "error", "summary": problem,
-                                   "session": str(session_dir)})
-                return 2, ""
-            # a slash command that is a message is sent as the text it stands for, as the terminal sends it
-            trusted = agent.cfg.get("project_instructions", True) is not False
-            message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
-            # leaves the session idle, for the next message
-            status, summary = agent.submit(message, on_cancel=stopped)
-            rc = 1 if status in ("error", "stopped_usage_limit") else 0
-    except KeyboardInterrupt:
-        if not tidied:
-            stopped()
-        return 130, ""
+        try:
+            if term_sig[0]:
+                raise Cancelled()
+            if message is None:
+                turn_started = True
+                rc = agent.run()
+                status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
+            else:
+                agent.start()
+                agent.cfg.update(overrides or {})
+                problem = session.credentials_problem(agent.cfg)
+                if problem:
+                    console.print(Text(problem))
+                    if json_out is not None:
+                        renderer.emit({"type": "result", "status": "error", "summary": problem,
+                                       "session": str(session_dir)})
+                    return 2, ""
+                # a slash command that is a message is sent as the text it stands for, as the terminal sends it
+                trusted = agent.cfg.get("project_instructions", True) is not False
+                message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+                if term_sig[0]:
+                    raise Cancelled()
+                turn_started = True
+                # leaves the session idle, for the next message
+                status, summary = agent.submit(message, clear_cancel=False, on_cancel=stopped)
+                rc = 1 if status in ("error", "stopped_usage_limit") else 0
+        except (KeyboardInterrupt, Cancelled):
+            why = f"terminated by signal {term_sig[0]}" if term_sig[0] else "interrupted by the user"
+            code = (128 + term_sig[0]) if term_sig[0] else 130
+            if not tidied:
+                renderer.settle(finished=False)
+                renderer.close_line()
+                # Never overwrite an unloaded or elsewhere-locked session on early termination before a turn began.
+                if turn_started and agent.state_loaded:
+                    with contextlib.suppress(SessionBusy):
+                        with agent._session_lock():
+                            agent.interrupted()
+                            agent.finish("interrupted", why)
+            if json_out is not None:
+                meta = agent.meta
+                renderer.emit({"type": "result", "status": "interrupted", "summary": why,
+                               "session": str(session_dir), "model": agent.cfg.get("model"),
+                               "usage": {k: meta.get(k) for k in ("model_calls", "tool_calls", "input_tokens",
+                                                                  "cached_tokens", "cache_write_tokens",
+                                                                  "output_tokens", "cost_usd")}})
+            return code, ""
+    finally:
+        for sig, prev in prev_signals:
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
     renderer.settle()
     renderer.close_line()
     meta = agent.meta

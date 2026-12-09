@@ -78,6 +78,7 @@ LEAD = re.compile(r"\s*[^\w\s]*\s*")              # a wrapped line drawn again b
 WORD = re.compile(r"[\w./~:@%+=-]+")                  # what a double click selects
 mouse_capture = [True]                                # off (/mouse): the terminal's own selection works
 _questions: list[Application[Any]] = []                # the questions (pickers, waits) on screen, newest last
+_abort_check: Callable[[], bool] = lambda: False       # bound by Interactive.run() to observe pending termination
 
 
 def pad(text: str, width: int) -> str:
@@ -94,9 +95,22 @@ def redraw_questions() -> None:
 
 
 def run_question(app: Application[Any], **kwargs: Any) -> Any:
+    user_pre_run = kwargs.pop("pre_run", None)
+
+    def pre_run() -> None:
+        # Checked on the event loop after app.is_running is True, closing the pre-run signal TOCTOU window.
+        if _abort_check():
+            if app.is_running and not app.is_done:
+                app.exit(exception=EOFError)
+            return
+        if user_pre_run is not None:
+            user_pre_run()
+
+    if _abort_check():
+        raise EOFError
     _questions.append(app)
     try:
-        return app.run(**kwargs)
+        return app.run(pre_run=pre_run, **kwargs)
     finally:
         if app in _questions:
             _questions.remove(app)
@@ -787,6 +801,8 @@ class InputArea:
 
     # ---- state ------------------------------------------------------------------------------------------------- #
     def read(self, prefill: str = "") -> str:
+        if getattr(self.host, "_shutdown_requested", False):
+            raise EOFError
         self.buffer.reset(Document(prefill, len(prefill)))
         self.menu_closed, self.help = False, False
         self._text_changed()
@@ -794,7 +810,12 @@ class InputArea:
             self.end_find()
         if self.log is not None:
             self.log.offset = 0                # back to the newest output
-        return self.app.run()
+
+        def check_shutdown() -> None:
+            if getattr(self.host, "_shutdown_requested", False) and self.app.is_running and not self.app.is_done:
+                self.app.exit(exception=EOFError)
+
+        return self.app.run(pre_run=check_shutdown)
 
     @property
     def vim(self) -> bool:
@@ -851,14 +872,18 @@ class InputArea:
         out = self.app.output
 
         def run() -> int | None:
+            runner = getattr(self.host, "_run_editor", None)
             try:
-                return subprocess.call(argv)
+                return runner(argv) if callable(runner) else subprocess.call(argv)
             except OSError:
                 return None
             finally:
                 if self.log is not None:
-                    out.write_raw("\x1b[?1049h\x1b[2J")   # back to the full screen, whichever screen the editor left
-                    out.flush()
+                    try:
+                        out.write_raw("\x1b[?1049h\x1b[2J")   # back to the full screen, whichever screen editor left
+                        out.flush()
+                    except OSError:
+                        pass
 
         async def edit() -> None:
             try:
@@ -1619,6 +1644,10 @@ def select(title: str, rows: list[tuple[str, str]], *, style: Any, subtitle: str
         return run_question(app)
     except (KeyboardInterrupt, EOFError):
         return None
+    except OSError:
+        if not _abort_check():
+            raise
+        return None
 
 
 def confirm(question: str, *, style: Any, yes: str = "Yes", no: str = "No", input: Any = None,
@@ -1676,6 +1705,10 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
     try:
         return run_question(app)
     except (KeyboardInterrupt, EOFError):
+        return None
+    except OSError:
+        if not _abort_check():
+            raise
         return None
     finally:
         buffer.reset()
@@ -1744,6 +1777,10 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
         done = run_question(app, pre_run=lambda: threading.Thread(target=run, name="freehand-wait",
                                                                    daemon=True).start())
     except (KeyboardInterrupt, EOFError):
+        done = False
+    except OSError:
+        if not _abort_check():
+            raise
         done = False
     if not done:
         return False, None

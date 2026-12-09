@@ -215,6 +215,7 @@ class Controller:
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
+        self.shell_thread: threading.Thread | None = None
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
@@ -523,6 +524,8 @@ class Controller:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
         with self.lock:
+            if self.closed:
+                raise ControlError("This session is closing.")
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
@@ -609,6 +612,8 @@ class Controller:
                 if not self.turn(message, images):
                     break
                 with self.lock:
+                    if self.closed:
+                        break
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
@@ -775,14 +780,19 @@ class Controller:
         """messages.json, as the terminal interface keeps it: what a rewind and an undo go back to."""
         session._atomic_write_json(self.dir / "messages.json", records)
 
-    def interrupt(self) -> None:
+    def stop_shell(self) -> bool:
         with self.lock:
             shell = None if self.shell_proc is None else list(self.shell_proc)
             if self.shell_cancel is not None:
                 self.shell_cancel.set()
-        if shell is not None:
-            if shell:
-                inputs.stop_shell(shell[0])
+        if shell is None:
+            return False
+        if shell:
+            inputs.stop_shell(shell[0])
+        return True
+
+    def interrupt(self) -> None:
+        if self.stop_shell():
             return
         with self.lock:
             if not self.busy:
@@ -793,6 +803,19 @@ class Controller:
             self.emit({"type": "stopping"})
         self.agent.cancel()
 
+    def shutdown(self) -> None:
+        """Stop both any running `!command` and any running model turn when the session or server closes."""
+        with self.lock:
+            self.closed = True
+        self.suggestions.cancel()
+        self.stop_shell()
+        with self.lock:
+            busy = self.busy
+            if busy:
+                self.stopping = True
+        if busy:
+            self.agent.cancel()
+
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
         if snap is not None:
@@ -801,6 +824,8 @@ class Controller:
     def idle(self) -> None:
         if self.busy:
             raise ControlError("This waits until the model is done.")
+        if self.shell_proc is not None:
+            raise ControlError("Stop the running shell command first.")
 
     # ---- the person's own commands -------------------------------------------------------------------------------- #
     def shell(self, command: str, share: bool = True) -> dict[str, Any]:
@@ -812,10 +837,13 @@ class Controller:
         box: list[Any] = []
         cancel = threading.Event()
         with self.lock:
+            if self.closed:
+                raise ControlError("This session is closing.")
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
             self.shell_proc, self.shell_cancel = box, cancel
+            self.shell_thread = threading.current_thread()
 
         def started(proc: Any) -> None:
             with self.lock:
@@ -830,11 +858,18 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
+                self.shell_thread = None
+                closing = self.closed
+        if closing:
+            # Server or session shutdown stopped the shell; never write a killed fragment to transcript.json.
+            return {"type": "shell", "command": command, "rc": rc, "output": "", "shared": False}
         if box and box[0].returncode is not None and box[0].returncode < 0:
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
             with self.lock:
+                if self.closed:
+                    return {"type": "shell", "command": command, "rc": rc, "output": "", "shared": False}
                 if self.busy:
                     self.agent.queue_message(shared)
                 else:
@@ -1118,6 +1153,8 @@ class Controller:
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
+            if self.closed:
+                raise ControlError("This session is closing.")
             if self.busy:
                 self.pending[key] = value
                 return

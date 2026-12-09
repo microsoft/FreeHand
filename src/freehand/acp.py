@@ -424,22 +424,31 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     wire = Stdio()
     server = Server(wire.send, overrides)
     buffer = b""
-    previous = signal.getsignal(signal.SIGTERM)
+    stopping = [False]
+    prev_signals: list[tuple[int, Any]] = []
+    if threading.current_thread() is threading.main_thread():
+        def stop(*_: Any) -> None:
+            stopping[0] = True
 
-    def stop(*_: Any) -> None:
-        raise KeyboardInterrupt
-
-    signal.signal(signal.SIGTERM, stop)
+        for sig_name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    cur = signal.getsignal(sig)
+                    if sig_name == "SIGHUP" and cur == signal.SIG_IGN:
+                        continue
+                    prev_signals.append((sig, cur))
+                    signal.signal(sig, stop)
     try:
         fd = sys.stdin.fileno()
-        while not wire.stopped.is_set():
+        while not wire.stopped.is_set() and not stopping[0]:
             if not select.select([fd], [], [], .1)[0]:
                 continue
             chunk = os.read(fd, 65536)
             if not chunk:
                 break
             buffer += chunk
-            while b"\n" in buffer:
+            while b"\n" in buffer and not stopping[0]:
                 raw, buffer = buffer.split(b"\n", 1)
                 if len(raw) > MAX_BYTES:
                     raise RpcError(-32600, "ACP message exceeds 16 MiB.")
@@ -451,9 +460,12 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     except (KeyboardInterrupt, BrokenPipeError):
         pass
     finally:
+        # Keep non-raising signal handlers installed through server.close() so a second signal cannot abort teardown.
         with contextlib.suppress(KeyboardInterrupt):
             server.close()
         wire.done.set()
         wire.thread.join(6)
-        signal.signal(signal.SIGTERM, previous)
+        for sig, prev in prev_signals:
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
     return 0
