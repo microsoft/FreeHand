@@ -114,9 +114,18 @@ _DANGEROUS_COMMANDS = (
 )
 
 
-def _needs_human_approval(command: str) -> bool:
-    """Conservative command-name heuristic, not a shell parser or a security boundary."""
-    return any(pattern.search(command) for pattern in _DANGEROUS_COMMANDS)
+def _needs_human_approval(command: str, extra_patterns: list[str] | None = None) -> bool:
+    """Conservative command heuristic plus trusted, user-configured regexes; never a shell parser."""
+    patterns = list(_DANGEROUS_COMMANDS)
+    if extra_patterns is not None:
+        if (not isinstance(extra_patterns, list) or len(extra_patterns) > 64
+                or any(not isinstance(item, str) or not item or len(item) > 256 for item in extra_patterns)):
+            raise ValueError("traceguard.approval_patterns must be a list of at most 64 non-empty regex strings (256 chars max)")
+        try:
+            patterns.extend(re.compile(item, re.I) for item in extra_patterns)
+        except re.error as exc:
+            raise ValueError(f"invalid traceguard.approval_patterns regex: {exc}") from exc
+    return any(pattern.search(command) for pattern in patterns)
 
 
 def traceguard_check(command: str, cwd: Path, approval_callback: Any = None) -> str | None:
@@ -157,9 +166,10 @@ def traceguard_check(command: str, cwd: Path, approval_callback: Any = None) -> 
         )
         policy = load_policy(policy_path)
         decision = policy.evaluate(request)
+        extra_patterns = settings.get("approval_patterns", [])
 
         # A deny always wins. The heuristic only upgrades an otherwise-allowed action to approval-required.
-        if decision.effect == "allow" and _needs_human_approval(command):
+        if decision.effect == "allow" and _needs_human_approval(command, extra_patterns):
             used = {rule.rule_id for rule in policy.rules}
             rule_id = "freehand-dangerous-command-approval"
             while rule_id in used:
