@@ -69,6 +69,7 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
+        "/fast": "the provider's faster processing tier, on or off (/fast on, /fast off)",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
     ("Setup", {
@@ -2457,6 +2458,24 @@ class Interactive:
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
+        elif cmd == "/fast":
+            profile = self.agent.provider.name
+            if profile not in (providers.RESPONSES, providers.ANTHROPIC):
+                self.say("Fast mode is not available with this provider.", "dim")
+                return None
+            key, on_value = (("service_tier", "priority") if profile == providers.RESPONSES else ("speed", "fast"))
+            was_on = (str(self.agent.cfg.get(key) or "") in providers.FAST_TIERS if key == "service_tier"
+                      else self.agent.cfg.get(key) == on_value)
+            if arg in ("on", "off"):
+                on = arg == "on"
+            elif arg:
+                self.say("Use /fast, /fast on or /fast off.", "err")
+                return None
+            else:
+                on = not was_on
+            self.set_session_config(key, on_value if on else None)
+            self.say(f"Fast mode: {'on' if on else 'off'} "
+                     f"({key} {self.agent.cfg.get(key) or 'unset'})")
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
