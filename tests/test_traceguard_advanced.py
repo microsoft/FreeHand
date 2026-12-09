@@ -19,7 +19,7 @@ def test_high_risk_commands_require_approval(command):
 
 
 def test_custom_patterns_add_approval_without_replacing_defaults():
-    assert _needs_human_approval("terraform apply", [r"\\bterraform\\s+apply\\b"])
+    assert _needs_human_approval("terraform apply", [r"\bterraform\s+apply\b"])
     assert _needs_human_approval("rm -rf build", [r"deploy-prod"])
 
 
