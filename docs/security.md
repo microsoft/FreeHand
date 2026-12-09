@@ -6,10 +6,11 @@ off by default. Without that gate, commands run under your account permissions. 
 and use an OS container or VM for untrusted code.
 
 - **Commands run as you.** Every command the model runs can read and write any file your account can, use the
-  network, and use your credentials (SSH keys, git, cloud CLIs). Nothing asks first, in the terminal, the browser or a
-  headless run or an ACP client. A `pre_bash` hook in `~/.freehand/config.json` sees each command first and can
-  refuse it. The optional built-in TraceGuard gate can additionally apply actor/tool/operation/workspace policies and
-  keep a hash-linked audit log; see [TraceGuard integration](#traceguard-integration).
+  network, and use your credentials (SSH keys, git, cloud CLIs). Without the optional TraceGuard gate, no built-in
+  approval prompt pauses a command. A `pre_bash` hook in `~/.freehand/config.json` sees each command first and can
+  refuse it. TraceGuard can additionally apply actor/tool/operation/workspace policies, require one-time human approval
+  in interactive terminal/web/desktop sessions, and keep a hash-linked audit log; see
+  [TraceGuard integration](#traceguard-integration). Headless/ACP approval-required calls fail closed.
 - **For code you do not trust, use a container or a VM.** [container.md](container.md) has a Dockerfile
   and the commands to run Freehand in it on your project, signed in, without the rest of your home directory.
 - **Repository content is untrusted input.** The first time you start Freehand in a folder it asks whether you trust
