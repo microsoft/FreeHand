@@ -79,3 +79,10 @@ def test_oci_executor_removes_container_when_start_fails(tmp_path, monkeypatch):
     assert not executor.started
     assert calls[0][1] == "run"
     assert calls[1] == ["/usr/bin/docker", "rm", "-f", executor.name]
+
+
+
+def test_oci_executor_rejects_option_like_or_malformed_image_refs(tmp_path):
+    for image in ("--privileged", "-v", "bad image", ""):
+        with pytest.raises(OCIError, match="oci_image"):
+            OCIExecutor(workdir=str(tmp_path), runtime="/usr/bin/docker", image=image)
