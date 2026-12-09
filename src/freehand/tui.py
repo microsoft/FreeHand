@@ -374,7 +374,7 @@ class ScreenLog:
             text = "".join(t for _, t in self._parse(line))
             mark = GUTTER.match(text)                  # the thread beside the text is not part of it
             start = max(sel[0][1] if n == sel[0][0] else 0, mark.end() if mark else 0)
-            out.append(cells(text, start, sel[1][1] if n == sel[1][0] else 10**6).rstrip())
+            out.append(cells(text, start, sel[1][1] if n == sel[1][0] else 10**6).replace("\u200b", "").rstrip())
         return textwrap.dedent("\n".join(out)) if len(out) > 1 else "\n".join(out)
 
     def window(self) -> Window:
@@ -497,7 +497,21 @@ class LogControl(UIControl):
             self.log.width = width
             self.log.on_width(width)
         lines = self.log.view(height)
-        return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
+        # prompt_toolkit hands mouse events over with col = character index; the log selects by display cell,
+        # and with CJK (2 cells per character) the two drift apart. Pad each line with zero-width spaces (one
+        # per extra cell of a wide character): character index then equals display cell, for the mouse mapping
+        # and the drawn text alike. The log itself keeps the plain text; selection strips the padding.
+        def padded(i: int) -> Fragments:
+            out: Fragments = []
+            for st, t in lines[i]:
+                for ch in t:
+                    out.append((st, ch))
+                    w = get_cwidth(ch)
+                    if w > 1:
+                        out.append(("", "\u200b" * (w - 1)))
+            out.append(("", "\u200b"))   # one cell past the last character, so a drag can end at its right edge
+            return out
+        return UIContent(get_line=padded, line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
@@ -510,6 +524,8 @@ class LogControl(UIControl):
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
             self.log.drag(at.y, at.x)
         elif kind == MouseEventType.MOUSE_UP:
+            if self.log.sel is not None and mouse_event.button == MouseButton.LEFT:
+                self.log.drag(at.y, at.x)      # the release cell belongs to the selection too
             self.log.release()
         else:
             return NotImplemented
