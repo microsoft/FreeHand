@@ -17,7 +17,7 @@ import shlex
 import shutil
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 try:
@@ -215,26 +215,21 @@ class FreehandAgent(BaseAgent):
         except Exception:  # noqa: BLE001
             log.warning("freehand: could not download the harness dir", exc_info=True)
         try:
-            trace_source = calltrace.trace_dir(Path(self.root))
-            await environment.download_dir(str(trace_source), self.logs_dir / "trace")
+            trace_source = calltrace.trace_dir(PurePosixPath(self.root))
+            await environment.download_dir(str(trace_source), calltrace.trace_dir(self.logs_dir / "harness"))
         except Exception:  # noqa: BLE001
             log.warning("freehand: could not download the call trace", exc_info=True)
         self._export_trajectory()
 
     def _export_trajectory(self) -> None:
         root = self.logs_dir / "harness"
-        trace = self.logs_dir / "trace"
         try:
-            trajectory = atif.export_trajectory(root, trace)
-            try:
-                from harbor.utils.trajectory_validator import TrajectoryValidator
-            except ImportError:
-                pass
-            else:
-                validator = TrajectoryValidator()
-                if not validator.validate(trajectory):
-                    raise atif.ExportError("Harbor rejected the exported ATIF trajectory: "
-                                           + "; ".join(validator.get_errors()))
+            from harbor.utils.trajectory_validator import TrajectoryValidator
+
+            trajectory = atif.export_trajectory(root)
+            validator = TrajectoryValidator()
+            if not validator.validate(trajectory):
+                raise atif.ExportError("Harbor rejected the exported ATIF trajectory.")
             atif.write_atomic(self.logs_dir / "trajectory.json", atif.serialize(trajectory))
         except Exception:  # noqa: BLE001 -- artifact failures must not replace the harness outcome
             log.warning("freehand: could not publish an ATIF trajectory", exc_info=True)

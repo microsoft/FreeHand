@@ -1145,7 +1145,7 @@ class Agent:
                           error=str(getattr(exc, "body", None) or exc))
             raise
         out["_latency_s"] = now() - t1
-        self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
+        self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"), model=out.get("model"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
         for summary in self._pending_summaries:
@@ -1832,7 +1832,8 @@ class Agent:
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 m["tool_calls"] += 1
-                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
+                identity = {"request": self._req, "call_id": call.get("call_id"), "occurrence": k}
+                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False), **identity)
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
@@ -1848,6 +1849,7 @@ class Agent:
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
+                self.journal("tool_return", text=truncate_middle(result, 40000, None), **identity)
                 self.observe("tool_end", name=name, args=args, result=result)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends

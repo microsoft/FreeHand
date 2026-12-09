@@ -22,3 +22,10 @@ The adapter fixes a few settings so that runs are comparable with each other:
   tokens), whatever the built-in price table says.
 
 A benchmark session has no context window recorded, so the status line shows the context size without `/ <window>`.
+
+The adapter validates and writes ATIF v1.7 to `trajectory.json` alongside the native logs. The downloaded `harness`
+directory can also be exported with `freehand sessions export --session-dir <directory> --format atif` as long as its
+`.harness.trace` sibling is kept with it. Treat the exported trajectory as sensitive, just like the native logs.
+
+To require the real validator in a development environment with Harbor installed (tested with Harbor 0.28.0), run
+`FREEHAND_REQUIRE_HARBOR=1 uv run --no-sync pytest -q tests/test_atif.py`.

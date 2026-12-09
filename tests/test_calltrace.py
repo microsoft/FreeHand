@@ -62,6 +62,9 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert ed["after"] == r.requests[4]["list"][:1] and len(ed["removed"]) > 3 and not ed["added"]
     assert all(x in r.blobs for x in ed["removed"])                                         # what was cut is kept
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
+    returned = next(e for e in journal if e["kind"] == "tool_return")
+    assert (returned["request"], returned["call_id"], returned["occurrence"]) == (2, "c2", 1)
+    assert returned["text"].startswith("hello\n[exit 0,")
 
 
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):

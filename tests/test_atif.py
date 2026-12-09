@@ -1,8 +1,8 @@
 import json
 import asyncio
 import importlib
+import os
 import shutil
-import sys
 import types
 
 import pytest
@@ -54,32 +54,28 @@ def test_tokens_preserve_unknowns_and_do_not_double_count_cache(tmp_path):
         {"prompt_tokens": 120, "completion_tokens": 6},
     ]
     assert trajectory["final_metrics"] == {
-        "total_steps": 4, "total_prompt_tokens": 220, "total_completion_tokens": 14,
+        "total_steps": 5, "total_prompt_tokens": 220, "total_completion_tokens": 14,
     }
     assert "café" in atif.serialize(trajectory)
     assert atif.serialize(trajectory) == atif.serialize(atif.export_trajectory(root))
 
 
-def test_usage_totals_include_compaction_and_multiple_inferences_per_request(tmp_path):
+def test_duplicate_journal_rows_do_not_override_trace_usage(tmp_path):
     root, trace = _session(tmp_path)
     user = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Summarize."}]}]
     _request(trace, "model", user, _message("Summary."),
              {"input_tokens": 30, "output_tokens": 6, "input_tokens_details": {"cached_tokens": 5}})
-    calls = [
-        {"input_tokens": 10, "output_tokens": 1, "cached_tokens": 1},
-        {"input_tokens": 20, "output_tokens": 5, "cached_tokens": 4},
-    ]
     with (root / "log" / "journal.jsonl").open("a", encoding="utf-8") as journal:
-        for index, usage in enumerate(calls):
-            event = {"ts": 10 + index, "kind": "model_call", "request": 1,
-                     "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
-                     "cached_tokens": usage["cached_tokens"],
+        for _ in range(2):
+            event = {"ts": 10, "kind": "model_call", "request": 1,
+                     "input_tokens": 30, "output_tokens": 6, "cached_tokens": 5,
                      "usage_reported": {"input_tokens": True, "output_tokens": True, "cached_tokens": True},
                      "purpose": "compaction"}
             journal.write(json.dumps(event) + "\n")
     trajectory = atif.export_trajectory(root)
     agent = next(step for step in trajectory["steps"] if step["source"] == "agent")
-    assert agent["llm_call_count"] == 2
+    assert agent["llm_call_count"] == 1
+    assert agent["extra"]["freehand"]["purpose"] == "compaction"
     assert agent["metrics"] == {"prompt_tokens": 30, "completion_tokens": 6, "cached_tokens": 5}
     assert trajectory["final_metrics"]["total_prompt_tokens"] == 30
 
@@ -137,14 +133,23 @@ def test_managed_session_uses_home_trace_directory(tmp_path):
     assert any(step["source"] == "agent" for step in trajectory["steps"])
 
 
-def test_export_passes_harbor_validator_when_available(tmp_path):
-    module = pytest.importorskip("harbor.utils.trajectory_validator")
+@pytest.fixture
+def harbor_validator():
+    name = "harbor.utils.trajectory_validator"
+    module = importlib.import_module(name) if os.getenv("FREEHAND_REQUIRE_HARBOR") else pytest.importorskip(name)
+    return module.TrajectoryValidator()
+
+
+def test_cli_export_passes_harbor_validator(tmp_path, monkeypatch, capsysbinary, harbor_validator):
     root, trace = _session(tmp_path)
     user = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}]
     _request(trace, "model", user, _message("Done."),
              {"input_tokens": 10, "output_tokens": 2, "input_tokens_details": {"cached_tokens": 0}})
-    validator = module.TrajectoryValidator()
-    assert validator.validate(atif.export_trajectory(root)), validator.get_errors()
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    assert cli.main(["sessions", "export", "--session-dir", str(root), "--format", "atif"]) == 0
+    data = capsysbinary.readouterr().out
+    assert "café" in data.decode("utf-8")
+    assert harbor_validator.validate(json.loads(data)), harbor_validator.get_errors()
 
 
 def test_chat_normalization_keeps_usage_presence_without_changing_counters():
@@ -158,6 +163,104 @@ def test_chat_normalization_keeps_usage_presence_without_changing_counters():
         "input_tokens": True, "output_tokens": True, "cached_tokens": True,
     }
     assert (absent["input_tokens"], absent["output_tokens"], zero["input_tokens"]) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("provider", ["chat", "anthropic"])
+def test_provider_response_shapes_export_text_calls_and_usage(tmp_path, provider):
+    root, trace = _session(tmp_path)
+    usage = Chat.usage({"prompt_tokens": 4, "completion_tokens": 1, "prompt_cache_hit_tokens": 0})
+    if provider == "chat":
+        output = {"role": "assistant", "content": "Visible", "reasoning_content": "Summary", "tool_calls": [
+            {"id": "c", "function": {"name": "bash", "arguments": '{"command":"echo hi"}'}}]}
+        result = {"role": "tool", "tool_call_id": "c", "content": "hi"}
+    else:
+        output = [{"type": "text", "text": "Visible"},
+                  {"type": "tool_use", "id": "c", "name": "bash", "input": {"command": "echo hi"}}]
+        result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "hi"}]}
+    n = trace.request({"model": "m", "messages": []}, "messages", 1)
+    trace.response(n, True, output=output, usage=usage, model="recorded")
+    trace.request({"model": "m", "messages": [result]}, "messages", 2)
+    step = next(s for s in atif.export_trajectory(root)["steps"] if s["source"] == "agent")
+    assert step["message"] == "Visible"
+    assert step["model_name"] == "recorded"
+    assert step["metrics"] == {"prompt_tokens": 4, "completion_tokens": 1, "cached_tokens": 0}
+    assert step["observation"]["results"] == [{"source_call_id": step["tool_calls"][0]["tool_call_id"],
+                                               "content": "hi"}]
+
+
+def test_unknown_evidence_does_not_establish_empty_run(tmp_path):
+    root = tmp_path / "session"
+    (root / "log").mkdir(parents=True)
+    journal = root / "log" / "journal.jsonl"
+    journal.write_text('{"kind":"unknown_attempt"}\n', encoding="utf-8")
+    trace = calltrace.Trace(calltrace.trace_dir(root))
+    trace.requests.touch()
+    with pytest.raises(atif.ExportError, match="no usable"):
+        atif.export_trajectory(root)
+    (root / "task.md").write_text("Task", encoding="utf-8")
+    assert atif.export_trajectory(root)["final_metrics"] == {"total_steps": 1}
+
+
+def test_trace_user_recovery_skips_retries_and_edited_context(tmp_path):
+    root, trace = _session(tmp_path)
+    (root / "task.md").unlink()
+    (root / "log" / "journal.jsonl").unlink()
+    user = {"role": "user", "content": "same"}
+    replacement = {"role": "user", "content": "replacement"}
+    _request(trace, "m", [user], _message("one"), {})
+    trace.request({"model": "m", "input": [user, user]}, "input", 2)
+    _request(trace, "m", [user, user], _message("two"), {}, turn=2)
+    trace.edit(2, "mid-turn", [user, user], [replacement])
+    _request(trace, "m", [replacement, user], _message("three"), {}, turn=3)
+    assert [s["message"] for s in atif.export_trajectory(root)["steps"] if s["source"] == "user"] == ["same"] * 3
+
+
+def test_malformed_cache_points_keep_independent_valid_steps(tmp_path):
+    root, trace = _session(tmp_path)
+    for turn in (1, 2):
+        _request(trace, "m", [], _message(f"reply {turn}"), {}, turn=turn)
+    records = [json.loads(line) for line in trace.requests.read_text(encoding="utf-8").splitlines()]
+    records[2]["cache_points"] = [999]
+    trace.requests.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    trajectory = atif.export_trajectory(root)
+    assert [s["message"] for s in trajectory["steps"] if s["source"] == "agent"] == ["reply 1", "reply 2"]
+    assert any(d["code"] == "unreconstructed_request" and d["request"] == 2
+               for d in trajectory["extra"]["freehand"]["diagnostics"])
+
+
+@pytest.mark.parametrize("source", ["explicit", "legacy", "ambiguous", "outside"])
+def test_journal_only_tool_result_recovers_only_supported_evidence(tmp_path, source):
+    root, trace = _session(tmp_path)
+    legacy_output = root / "log" / "outputs" / "t001_c1.txt"
+    legacy_output.parent.mkdir()
+    legacy_output.write_bytes(b"$ echo hi\nhi\n")
+    call = {"type": "function_call", "call_id": "c", "name": "bash", "arguments": '{"command":"echo hi"}'}
+    _request(trace, "m", [], [call], {})
+    if source == "explicit":
+        events = [{"kind": "tool_return", "request": 1, "call_id": "c", "occurrence": 1, "text": "hi\n"}]
+    else:
+        events = [{"kind": "tool_result", "turn": 1, "tool": "bash", "chars": 3,
+                   "output": "/old/run/log/outputs/t001_c1.txt"}]
+        if source == "ambiguous":
+            _request(trace, "m", [], [call], {})
+        if source == "outside":
+            outside = tmp_path / "elsewhere.txt"
+            legacy_output.replace(outside)
+            try:
+                legacy_output.symlink_to(outside)
+            except OSError:
+                pytest.skip("symlinks not available")
+    with (root / "log" / "journal.jsonl").open("a", encoding="utf-8") as journal:
+        for event in events:
+            journal.write(json.dumps(event) + "\n")
+    result = atif.export_trajectory(root)
+    step = next(s for s in result["steps"] if s.get("tool_calls"))
+    if source in ("explicit", "legacy"):
+        assert step["observation"]["results"] == [{"source_call_id": step["tool_calls"][0]["tool_call_id"],
+                                                   "content": "hi\n"}]
+    else:
+        assert "observation" not in step
+        assert any(d["code"] == "unmatched_tool_call" for d in result["extra"]["freehand"]["diagnostics"])
 
 
 def test_tool_calls_and_results_are_linked_by_native_call_id(tmp_path):
@@ -294,7 +397,7 @@ def test_missing_blob_is_reported_without_discarding_the_trajectory(tmp_path):
     assert any(step["source"] == "agent" for step in trajectory["steps"])
     assert any(item["code"] == "missing_blob" for item in trajectory["extra"]["freehand"]["diagnostics"])
     assert trajectory["final_metrics"]["total_prompt_tokens"] == 10
-    assert "total_cached_tokens" not in trajectory["final_metrics"]
+    assert trajectory["final_metrics"]["total_cached_tokens"] == 0
 
 
 def test_atomic_write_leaves_previous_output_on_replace_failure(tmp_path, monkeypatch):
@@ -349,6 +452,29 @@ def test_cli_stdout_file_and_selector_validation(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
 
 
+def test_managed_prefix_and_existing_export_formats(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    source, trace = _session(tmp_path)
+    _request(trace, "m", [], _message("Done."), {})
+    root = home / "sessions" / "managed-id"
+    root.parent.mkdir(parents=True)
+    shutil.copytree(source, root)
+    trace_dir = calltrace.trace_dir(root)
+    trace_dir.parent.mkdir()
+    shutil.copytree(trace.dir, trace_dir)
+    assert cli.main(["sessions", "export", "managed", "--format", "atif"]) == 0
+    assert json.loads(capsys.readouterr().out)["session_id"] == "session-id"
+    from freehand import export, session
+    markdown = tmp_path / "trajectory.md"
+    html = tmp_path / "trajectory.html"
+    assert cli.main(["sessions", "export", "managed", "-o", str(markdown)]) == 0
+    assert cli.main(["sessions", "export", "managed", "-o", str(html)]) == 0
+    assert markdown.read_text(encoding="utf-8") == session.export_markdown(root)
+    assert html.read_text(encoding="utf-8") == export.export_html(root)
+
+
 def test_cli_returns_success_for_valid_partial_export(tmp_path, monkeypatch, capsys):
     root, trace = _session(tmp_path)
     user = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}]
@@ -361,48 +487,74 @@ def test_cli_returns_success_for_valid_partial_export(tmp_path, monkeypatch, cap
     assert "partial ATIF" in output.err
 
 
-def test_harbor_collects_sibling_trace_and_publishes_valid_atif(tmp_path, monkeypatch):
-    packages = {
-        "harbor": types.ModuleType("harbor"),
-        "harbor.agents": types.ModuleType("harbor.agents"),
-        "harbor.agents.base": types.ModuleType("harbor.agents.base"),
-        "harbor.environments": types.ModuleType("harbor.environments"),
-        "harbor.environments.base": types.ModuleType("harbor.environments.base"),
-        "harbor.models": types.ModuleType("harbor.models"),
-        "harbor.models.agent": types.ModuleType("harbor.models.agent"),
-        "harbor.models.agent.context": types.ModuleType("harbor.models.agent.context"),
-    }
-    for package in (packages["harbor"], packages["harbor.agents"], packages["harbor.environments"],
-                    packages["harbor.models"], packages["harbor.models.agent"]):
-        package.__path__ = []
-    packages["harbor.agents.base"].BaseAgent = type("BaseAgent", (), {})
-    packages["harbor.environments.base"].BaseEnvironment = type("BaseEnvironment", (), {})
-    packages["harbor.models.agent.context"].AgentContext = type("AgentContext", (), {})
-    for name, module in packages.items():
-        monkeypatch.setitem(sys.modules, name, module)
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_harbor_collects_sibling_trace_and_publishes_valid_atif(tmp_path, harbor_validator, interrupted):
     adapter = importlib.import_module("freehand.integrations.harbor")
 
-    remote_root, trace = _session(tmp_path / "remote")
+    remote = tmp_path / "remote"
+    remote_root, trace = _session(remote)
     user = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}]
     _request(trace, "model", user, _message("Done."),
              {"input_tokens": 10, "output_tokens": 2, "input_tokens_details": {"cached_tokens": 0}})
+    if interrupted:
+        trace.request({"model": "model", "input": []}, "input", 2)
+        (remote_root / "log" / "journal.jsonl").write_text('{"kind":"finish","status":"interrupted"}\n',
+                                                          encoding="utf-8")
     remote_trace = calltrace.trace_dir(remote_root)
     logs = tmp_path / "agent-logs"
-    agent = object.__new__(adapter.FreehandAgent)
-    agent.logs_dir = logs
-    agent.root = str(remote_root)
-    agent._context = None
+    logs.mkdir()
+    agent = adapter.FreehandAgent(logs, session_root=str(remote_root))
+    original = asyncio.CancelledError("original interruption")
 
     class Environment:
-        async def exec(self, _command):
-            return types.SimpleNamespace(return_code=1, stdout="", stderr="")
+        async def exec(self, command, **_kwargs):
+            if command.startswith("bash ") and interrupted:
+                raise original
+            return types.SimpleNamespace(return_code=0, stdout="", stderr="")
+
+        async def upload_dir(self, *_args):
+            pass
+
+        async def upload_file(self, *_args):
+            pass
 
         async def download_dir(self, source, destination):
             shutil.copytree(source, destination)
 
-    asyncio.run(agent._collect_trajectory(Environment()))
+    run = agent.run("task", Environment(), object())
+    if interrupted:
+        with pytest.raises(asyncio.CancelledError) as caught:
+            asyncio.run(run)
+        assert caught.value is original
+    else:
+        asyncio.run(run)
     published = json.loads((logs / "trajectory.json").read_text(encoding="utf-8"))
-    atif._validate(published)
+    assert harbor_validator.validate(published), harbor_validator.get_errors()
+    assert published["extra"]["freehand"]["complete"] is not interrupted
     assert adapter.FreehandAgent.SUPPORTS_ATIF is True
     assert (logs / "harness" / "log" / "journal.jsonl").is_file()
+    assert atif.export_trajectory(logs / "harness") == published
     assert remote_trace.is_dir()
+
+
+def test_harbor_rejected_export_preserves_previous_file(tmp_path, monkeypatch, harbor_validator):
+    adapter = importlib.import_module("freehand.integrations.harbor")
+    logs = tmp_path / "agent"
+    logs.mkdir()
+    root, trace = _session(tmp_path)
+    _request(trace, "m", [], _message("Done."), {})
+    shutil.copytree(root, logs / "harness")
+    shutil.copytree(trace.dir, calltrace.trace_dir(logs / "harness"))
+    agent = adapter.FreehandAgent(logs)
+    previous = logs / "trajectory.json"
+    previous.write_bytes(b"previous")
+    original = atif.export_trajectory
+
+    def invalid(*args):
+        trajectory = original(*args)
+        trajectory.pop("agent")
+        return trajectory
+
+    monkeypatch.setattr(atif, "export_trajectory", invalid)
+    agent._export_trajectory()
+    assert previous.read_bytes() == b"previous"

@@ -751,9 +751,12 @@ def cmd_sessions(args: argparse.Namespace) -> int:
                     atif.write_atomic(destination, text)
                     print(f"Exported to {destination}")
                 else:
-                    sys.stdout.write(text)
+                    if hasattr(sys.stdout, "buffer"):
+                        sys.stdout.buffer.write(text.encode("utf-8"))
+                    else:
+                        sys.stdout.write(text)
                 return 0
-            except (atif.ExportError, OSError, UnicodeError) as exc:
+            except (ValueError, OSError) as exc:
                 print(f"ATIF export failed: {exc}", file=sys.stderr)
                 return 1
         html = args.html or args.format == "html" or (

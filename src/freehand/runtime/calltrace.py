@@ -29,16 +29,16 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from pathlib import Path
-from typing import Any, Iterator
+from pathlib import Path, PurePath
+from typing import Any, Iterator, TypeVar
 
 HOLE = "<items>"                                       # where the item list sits in a stored frame
+_Path = TypeVar("_Path", bound=PurePath)
 
 
-def trace_dir(root: Path) -> Path:
+def trace_dir(root: _Path) -> _Path:
     """Where the trace of a run rooted at *root* goes: beside it, never inside. A Freehand session
     ($FREEHAND_HOME/sessions/<id>) uses $FREEHAND_HOME/trace/<id>; anything else a hidden sibling, .<name>.trace."""
-    root = Path(root)
     if root.parent.name == "sessions":
         return root.parent.parent / "trace" / root.name
     return root.parent / f".{root.name}.trace"
@@ -181,20 +181,36 @@ class Reader:
             else:
                 self.gaps.append({"code": "trace_invalid_record", "message": f"Invalid blob record at line {line_no}."})
         last: list[str] = []
+        previous = 0
+        delta_valid = True
         for line_no, _line, rec in _records(d / "requests.jsonl"):
             if rec is None:
                 self.gaps.append({"code": "trace_truncated", "message": f"Invalid request record at line {line_no}."})
+                delta_valid = False
                 continue
             self.events.append(rec)
             kind = rec.get("kind")
             if kind == "request":
                 try:
                     n, keep, added = rec["n"], rec["keep"], rec["add"]
-                    if (type(n) is not int or type(keep) is not int or keep < 0 or keep > len(last)
+                    if (type(n) is not int or n <= previous or type(keep) is not int or keep < 0 or keep > len(last)
                             or not isinstance(added, list) or not all(isinstance(item, str) for item in added)):
                         raise ValueError
-                    rec["list"] = last = last[:keep] + added
                     self.requests[n] = rec
+                    if n != previous + 1:
+                        self.gaps.append({"code": "request_sequence_gap", "message": "Trace request numbers skip.",
+                                          "request": n})
+                        delta_valid = False
+                    previous = n
+                    if keep and not delta_valid:
+                        raise ValueError
+                    rec["list"] = last = last[:keep] + added
+                    if type(rec.get("items")) is not int or len(last) != rec["items"]:
+                        rec.pop("list")
+                        raise ValueError
+                    delta_valid = True
+                    if not isinstance(rec.get("frame"), str) or not isinstance(rec.get("key"), str):
+                        raise ValueError
                     for blob in [rec.get("frame"), *rec["list"]]:
                         if blob not in self.blobs:
                             self.gaps.append({
@@ -203,6 +219,7 @@ class Reader:
                                 "request": n,
                             })
                 except (KeyError, TypeError, ValueError):
+                    delta_valid = False
                     self.gaps.append({
                         "code": "trace_invalid_record",
                         "message": f"Invalid request record at line {line_no}.",
@@ -210,7 +227,7 @@ class Reader:
             elif kind == "edit":
                 self.edits.append(rec)
                 refs = [rec.get(key) for key in ("removed", "added", "after")]
-                if not all(isinstance(value, list) for value in refs):
+                if not all(isinstance(value, list) and all(isinstance(h, str) for h in value) for value in refs):
                     self.gaps.append({
                         "code": "trace_invalid_record",
                         "message": f"Invalid context edit record at line {line_no}.",
@@ -224,10 +241,10 @@ class Reader:
                         })
             elif kind == "response":
                 n = rec.get("n")
-                if type(n) is int:
+                if type(n) is int and type(rec.get("ok")) is bool:
                     self.responses.setdefault(n, []).append(rec)
                     for blob in rec.get("output", []) if isinstance(rec.get("output"), list) else []:
-                        if blob not in self.blobs:
+                        if not isinstance(blob, str) or blob not in self.blobs:
                             self.gaps.append({
                                 "code": "missing_blob",
                                 "message": "A response refers to a missing trace blob.",
@@ -250,16 +267,32 @@ class Reader:
     def body(self, n: int) -> dict[str, Any]:
         """Request n exactly as it was sent."""
         rec = self.requests[n]
-        frame = dict(self.blobs[rec["frame"]])
-        frame[rec["key"]] = mark_cache_points([self.blobs[h] for h in rec["list"]], rec.get("cache_points"))
+        frame = self.blobs[rec["frame"]]
+        if not isinstance(frame, dict) or not isinstance(rec["key"], str):
+            raise ValueError("Invalid trace request frame")
+        frame = dict(frame)
+        items = [self.blobs[h] for h in rec["list"]]
+        points = rec.get("cache_points", [])
+        if not isinstance(points, list) or any(
+            type(i) is not int or not 0 <= i < len(items) or not isinstance(items[i], dict)
+            or not isinstance(items[i].get("content"), list) or not items[i]["content"]
+            or not isinstance(items[i]["content"][-1], dict) for i in points
+        ):
+            raise ValueError("Invalid trace cache points")
+        frame[rec["key"]] = mark_cache_points(items, points)
         return frame
 
     def check(self, n: int) -> bool:
         return _sha(json.dumps(self.body(n)).encode("utf-8")) == self.requests[n]["sha"]
 
-    def output(self, n: int) -> list[Any] | None:
-        for rec in self.responses.get(n, []):
-            if rec.get("ok") and isinstance(rec.get("output"), list):
-                if all(h in self.blobs for h in rec["output"]):
-                    return [self.blobs[h] for h in rec["output"]]
+    def response_output(self, rec: dict[str, Any]) -> list[Any] | dict[str, Any] | None:
+        output = rec.get("output")
+        if isinstance(output, dict):
+            return output
+        if isinstance(output, list) and all(isinstance(h, str) and h in self.blobs for h in output):
+            return [self.blobs[h] for h in output]
         return None
+
+    def output(self, n: int) -> list[Any] | dict[str, Any] | None:
+        rec = next((rec for rec in reversed(self.responses.get(n, [])) if rec.get("ok")), None)
+        return self.response_output(rec) if rec is not None else None
