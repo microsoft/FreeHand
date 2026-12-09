@@ -39,6 +39,10 @@ class SnapshotError(Exception):
     pass
 
 
+class SnapshotTimeout(SnapshotError):
+    pass
+
+
 class SnapshotConflict(SnapshotError):
     """Someone changed the same lines a turn changed. Nothing was restored; force=True overwrites *paths*."""
 
@@ -67,12 +71,29 @@ class Snapshots:
         self.index = session_dir / "snapshots.json"
         self.workdir = workdir
         self.disabled: str | None = None
+        self._permanent_disabled = False
+        self._consecutive_timeouts = 0
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
         self._held = 0                               # how deep this process is inside the file lock
         home = Path.home().resolve()
         if workdir.resolve() in (home, Path("/")):
             self.disabled = f"undo is off when working directly in {workdir}"
+            self._permanent_disabled = True
+
+    def _clear_stale_locks(self) -> None:
+        for lock in (self.git_dir / "index.lock", self.git_dir / "HEAD.lock"):
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError:
+                pass
+        refs = self.git_dir / "refs"
+        if refs.is_dir():
+            for lock in refs.rglob("*.lock"):
+                try:
+                    lock.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     @contextlib.contextmanager
     def _locked(self) -> Any:
@@ -95,22 +116,25 @@ class Snapshots:
                     pass
                 self._held = 1
                 try:
+                    self._clear_stale_locks()
                     yield
                 finally:
                     self._held = 0
 
     def _git(self, *args: str, check: bool = True) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        try:
-            with self._locked():
+        with self._locked():
+            try:
                 out = subprocess.run(
                     [*GIT, f"--git-dir={self.git_dir}", f"--work-tree={self.workdir}", *IDENTITY, *args],
                     cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
                     env=env)
-        except FileNotFoundError:
-            raise SnapshotError("git is not installed") from None
-        except subprocess.TimeoutExpired:
-            raise SnapshotError(f"snapshot took longer than {TIMEOUT_S}s (too many files?)") from None
+            except FileNotFoundError:
+                self._permanent_disabled = True
+                raise SnapshotError("git is not installed") from None
+            except subprocess.TimeoutExpired:
+                self._clear_stale_locks()
+                raise SnapshotTimeout(f"snapshot took longer than {TIMEOUT_S}s (too many files?)") from None
         if check and out.returncode != 0:
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
@@ -204,13 +228,22 @@ class Snapshots:
 
     def checkpoint(self, label: str) -> str | None:
         """Record the files as they are before a turn. Returns the commit, or None when undo is unavailable."""
-        if self.disabled:
+        if self._permanent_disabled:
             return None
         try:
             commit = self._commit(f"before: {label[:200]}")
-        except SnapshotError as exc:
+        except SnapshotTimeout as exc:
+            self._consecutive_timeouts += 1
+            if self._consecutive_timeouts >= 2:
+                self._permanent_disabled = True
             self.disabled = f"undo is off for this session: {exc}"
             return None
+        except SnapshotError as exc:
+            self._consecutive_timeouts = 0
+            self.disabled = f"undo is off for this session: {exc}"
+            return None
+        self._consecutive_timeouts = 0
+        self.disabled = None
         entries = self.entries()
         entries.append({"commit": commit, "label": label[:200], "time": time.time(),
                         "owner": self.index.parent.name})
