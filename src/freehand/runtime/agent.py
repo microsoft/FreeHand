@@ -1527,7 +1527,7 @@ class Agent:
                         from .oci import OCIExecutor
                         self._oci_executor = OCIExecutor(
                             workdir=cwd,
-                            image=str(self.cfg.get("oci_image") or "python:3.12-slim"),
+                            image=str(self.cfg.get("oci_image") or "python:3.12"),
                             network=str(self.cfg.get("oci_network") or "none"),
                         )
                     argv = self._oci_executor.command(cmd)
