@@ -72,11 +72,32 @@ class OCIExecutor:
     def command(self, command: str) -> list[str]:
         """Return argv for docker/podman exec; no shell interpolation is used by the host."""
         self._start()
+        wrapper = (
+            'setsid /bin/bash -lc "$1" & child=$!; '
+            'printf "%s" "$child" > /tmp/freehand-active-pgid; '
+            'wait "$child"; rc=$?; rm -f /tmp/freehand-active-pgid; exit "$rc"'
+        )
         return [
             self.runtime, "exec", "--workdir", "/workspace",
             "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
-            self.name, "/bin/bash", "-lc", command,
+            self.name, "/bin/bash", "-lc", wrapper, "freehand-oci", command,
         ]
+
+    def cancel(self) -> None:
+        """Kill the active command process group inside the container, if one is recorded."""
+        if not self.started:
+            return
+        script = (
+            'if [ -r /tmp/freehand-active-pgid ]; then '
+            'p=$(cat /tmp/freehand-active-pgid); '
+            'case "$p" in ""|*[!0-9]*) exit 0;; esac; '
+            'kill -KILL -- "-$p" 2>/dev/null || true; fi'
+        )
+        try:
+            subprocess.run([self.runtime, "exec", self.name, "/bin/bash", "-lc", script],
+                           check=False, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     def close(self) -> None:
         if not self.started:
