@@ -209,7 +209,7 @@ def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | N
 
 def serialize(items: list[dict[str, Any]], provider: Any) -> str:
     # Conversion is only for the summary prompt. Never round-trip the retained native messages.
-    if provider.name == "openai-chat":
+    if provider.name in ("openai-chat", "copilot"):
         try:
             from .providers import chat_to_responses
         except ImportError:
