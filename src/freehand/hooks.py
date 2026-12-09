@@ -110,7 +110,12 @@ _DANGEROUS_COMMANDS = (
     re.compile(r"\b(mkfs|dd)\b", re.I),
     re.compile(r"\b(shutdown|reboot|poweroff)\b", re.I),
     re.compile(r"(curl|wget)[^\n|]*\|\s*(sh|bash)\b", re.I),
-    re.compile(r"\b(drop\s+database|drop\s+table|truncate\s+table)\b", re.I),
+    re.compile(r"\b(drop\s+(database|table|schema|index)|truncate\s+table|delete\s+from)\b", re.I),
+    re.compile(r"\b(git\s+(branch\s+-D|checkout\s+--|restore)|find\b[^\n]*\s-delete)\b", re.I),
+    re.compile(r"\b(wipefs|fdisk|parted|lvremove|vgremove|pvremove|shred)\b", re.I),
+    re.compile(r"\b(systemctl\s+(stop|disable|mask)|launchctl\s+unload|killall|pkill)\b", re.I),
+    re.compile(r"\b(aws|az|gcloud)\b[^\n]*(delete|destroy|remove)\b", re.I),
+    re.compile(r"\b(helm\s+uninstall|kubectl\s+(delete|drain))\b", re.I),
 )
 
 
