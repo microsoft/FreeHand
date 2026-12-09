@@ -1520,16 +1520,19 @@ class Agent:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
             if self.cfg.get("execution_backend", "host") == "oci":
-                if self._oci_executor is None:
-                    from .oci import OCIExecutor
-                    self._oci_executor = OCIExecutor(
-                        workdir=cwd,
-                        image=str(self.cfg.get("oci_image") or "python:3.12-slim"),
-                        network=str(self.cfg.get("oci_network") or "none"),
-                    )
-                argv = self._oci_executor.command(cmd)
-                p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                try:
+                    if self._oci_executor is None:
+                        from .oci import OCIExecutor
+                        self._oci_executor = OCIExecutor(
+                            workdir=cwd,
+                            image=str(self.cfg.get("oci_image") or "python:3.12-slim"),
+                            network=str(self.cfg.get("oci_network") or "none"),
+                        )
+                    argv = self._oci_executor.command(cmd)
+                    p = subprocess.Popen(argv, stdout=f, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                except Exception as exc:
+                    return f"bash: OCI isolation unavailable; command was not run: {exc}"
             elif self.cfg.get("execution_backend", "host") == "host":
                 argv = [shell, "-lc", cmd]
                 p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
