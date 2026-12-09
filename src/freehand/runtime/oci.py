@@ -20,7 +20,7 @@ class OCIError(RuntimeError):
 
 
 class OCIExecutor:
-    def __init__(self, *, workdir: str, image: str = "python:3.12-slim",
+    def __init__(self, *, workdir: str, image: str = "python:3.12",
                  network: str = "none", runtime: str | None = None) -> None:
         self.workdir = Path(workdir).expanduser().resolve()
         self.image = image.strip()
@@ -37,6 +37,15 @@ class OCIExecutor:
         self.name = "freehand-" + uuid.uuid4().hex[:16]
         self.started = False
         atexit.register(self.close)
+
+    def _remove_failed_start(self) -> None:
+        # A timed-out run -d may have created the named container before the
+        # client timed out. Remove it by its unpredictable name to avoid leaks.
+        try:
+            subprocess.run([self.runtime, "rm", "-f", self.name], check=False,
+                           capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     def _start(self) -> None:
         if self.started:
@@ -58,15 +67,18 @@ class OCIExecutor:
             "--env", "TMPDIR=/tmp",
             "--volume", f"{self.workdir}:/workspace:rw",
             "--workdir", "/workspace",
-            self.image, "sleep", "infinity",
+            self.image, "/bin/sh", "-lc",
+            "test -x /bin/bash && command -v setsid >/dev/null && exec sleep infinity",
         ]
         try:
             result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=180)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OCIError(f"could not start OCI container: {exc}") from exc
+            self._remove_failed_start()
+            raise OCIError(f"could not start OCI container or required /bin/bash, setsid, sleep tools: {exc}") from exc
         if result.returncode:
             detail = (result.stderr or result.stdout or "unknown OCI runtime error").strip()
-            raise OCIError(f"could not start isolated container: {detail[:1200]}")
+            self._remove_failed_start()
+            raise OCIError(f"could not start isolated container (image must provide /bin/bash, setsid and sleep): {detail[:1200]}")
         self.started = True
 
     def command(self, command: str) -> list[str]:
