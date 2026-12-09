@@ -12,10 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.layout.processors import TransformationInput
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
@@ -461,6 +462,43 @@ def test_a_drag_copies_the_text_not_the_thread_and_a_double_click_takes_a_word(t
         drv.quit()
     finally:
         srv.close()
+
+
+def test_a_drag_over_wide_characters_copies_what_is_under_the_cursor():
+    """prompt_toolkit hands the control a character index (col += 1 per character), while cells() cuts the text
+    in terminal cells. A Chinese character makes the two differ by a cell, so the selection landed to the left."""
+    log = tui.ScreenLog()
+    log.lines = ["", "中文abc", ""]
+    log.view(40)
+    control = tui.LogControl(log)
+    copied: list[str] = []
+    log.on_copy = copied.append
+
+    def mouse(kind, char_index):
+        control.mouse_handler(MouseEvent(Point(x=char_index, y=1), kind, MouseButton.LEFT, frozenset()))
+
+    mouse(MouseEventType.MOUSE_DOWN, 2)                                    # 'a': character index 2, cell 4
+    mouse(MouseEventType.MOUSE_MOVE, 4)                                    # 'c': character index 4, cell 6
+    mouse(MouseEventType.MOUSE_UP, 0)
+    assert copied == ["ab"]
+
+
+def test_a_double_click_finds_a_word_after_a_wide_character():
+    """The word bounds are cells too: with a wide character before the word the old index never fell inside."""
+    log = tui.ScreenLog()
+    log.lines = ["", "中 abc", ""]
+    log.view(40)
+    control = tui.LogControl(log)
+    copied: list[str] = []
+    log.on_copy = copied.append
+
+    def mouse(kind):
+        control.mouse_handler(MouseEvent(Point(x=2, y=1), kind, MouseButton.LEFT, frozenset()))
+
+    mouse(MouseEventType.MOUSE_DOWN)                                       # 'a': character index 2, cell 3
+    mouse(MouseEventType.MOUSE_DOWN)                                       # twice quickly
+    mouse(MouseEventType.MOUSE_UP)
+    assert copied == ["abc"]
 
 
 # ---- 14. /theme auto ----------------------------------------------------------------------------------------------- #
