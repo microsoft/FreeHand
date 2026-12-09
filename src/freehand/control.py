@@ -56,7 +56,7 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
         if description:
             label = {"label": description}
         return ({"kind": "command", "text": line[:160], **label} if event.get("name") == "bash"
-                else {"kind": "tool", "text": str(event.get("name") or ""), **label})
+                else {"kind": "tool", "text": str(event.get("label") or event.get("name") or ""), **label})
     if kind == "retry":
         return {"kind": "retrying", **label}
     if kind == "compaction_start":
@@ -135,8 +135,9 @@ def history(d: Path) -> list[dict[str, Any]]:
         elif export.is_mcp_tool(k) and e.get("result") is not None:
             r = e["result"]
             ok = r.get("ok", False)
-            out.append({"type": "tool", "name": k, "args": e["args"], "done": True, "ok": ok,
-                        "status": "" if ok else "failed", "output": clip(str(r.get("output", ""))), "at": r.get("ts")})
+            out.append({"type": "tool", "name": k, "label": e.get("label", k), "args": e["args"], "done": True,
+                        "ok": ok, "status": "" if ok else "failed", "output": clip(str(r.get("output", ""))),
+                        "at": r.get("ts")})
         elif k in ("bash", "apply_patch", "view_image"):
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
@@ -442,7 +443,10 @@ class Controller:
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
             self._turn_tools += 1
-            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
+            event = {"type": "tool_start", "name": data["name"], "args": data["args"]}
+            if "label" in data:
+                event["label"] = data["label"]
+            self.emit(event)
             if data["name"] == "bash":
                 self.follow_output()
         elif kind == "tool_end":

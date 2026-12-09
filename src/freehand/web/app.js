@@ -800,7 +800,7 @@ function liveLabel() {
   return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
 }
 
-function addTool(name, args) {
+function addTool(name, args, label = name) {
   const box = step("tool", "running");
   const run = box.parentNode;
   if (!run.classList.contains("cmds")) {
@@ -812,6 +812,7 @@ function addTool(name, args) {
   const cmd = el("span", description ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
+  else if (label !== name) cmd.append("Called ", el("span", "tool-name", label), ` ${JSON.stringify(args)}`);
   else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
@@ -1650,7 +1651,7 @@ function showEvent(ev) {
     case "tool_start":
       view.callNodes = new Set();
       closeBlocks();
-      view.tool = addTool(ev.name, ev.args);
+      view.tool = addTool(ev.name, ev.args, ev.label);
       // Fast commands finish before the next status tick; keep their purpose through the following model call.
       view.workDescription = toolDescription(ev.args) || view.workDescription;
       working(toolDescription(ev.args) || "working");
@@ -1680,7 +1681,7 @@ function showEvent(ev) {
     case "tool":
       closeBlocks();
       view.workDescription = toolDescription(ev.args) || view.workDescription;
-      endTool(addTool(ev.name, ev.args), ev);
+      endTool(addTool(ev.name, ev.args, ev.label), ev);
       break;
     case "compaction_start":
       closeBlocks();

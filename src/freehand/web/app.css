@@ -500,6 +500,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .step .cmd { font: 12.5px/1.75 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis;
              white-space: nowrap; min-width: 0; flex: 1; }
 .step .cmd.description { font-family: inherit; font-size: 13px; }
+.step .cmd .tool-name { color: var(--accent); }
 .step[data-description] > summary::after { content: "›"; color: var(--faint); align-self: center;
                                          transition: transform .12s; }
 .step[data-description][open] > summary::after { transform: rotate(90deg); }

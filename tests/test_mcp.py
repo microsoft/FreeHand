@@ -245,6 +245,9 @@ for line in sys.stdin:
     assert "terminal-1" in outputs and "ran in the existing terminal" in outputs
     assert "MCP server stateful rejected the request; the connection is still open." in outputs
     assert [e["ok"] for e in events if e["type"] == "tool_end"] == [True, True, False, True]
+    labels = ["stateful.list_tools", "stateful.open", "stateful.run", "stateful.run"]
+    assert [e["label"] for e in events if e["type"] == "tool_start"] == labels
+    assert [e["label"] for e in control.history(ctl.dir) if e["type"] == "tool"] == labels
     assert [e["ok"] for e in control.history(ctl.dir) if e["type"] == "tool"] == [True, True, False, True]
     assert [e["result"]["ok"] for e in export.timeline(ctl.dir) if export.is_mcp_tool(e["kind"])] == [
         True, True, False, True]

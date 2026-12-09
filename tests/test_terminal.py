@@ -161,15 +161,19 @@ def test_mcp_renderer_uses_protocol_outcome_not_output_text(replay):
     r, buf = renderer(live=True)
     for name, output, ok in (("mcp__demo__open", '{"terminal_id":"1"}', True),
                              ("mcp__demo__close", "Permission denied", False)):
+        label = "demo." + name.rsplit("__", 1)[1]
         if replay:
-            r.replay({"kind": name, "args": {}, "result": {"output": output, "ok": ok}})
+            r.replay({"kind": name, "label": label, "args": {}, "result": {"output": output, "ok": ok}})
         else:
-            r("tool_start", {"name": name, "args": {}})
-            r("tool_end", {"name": name, "args": {}, "result": output, "ok": ok})
+            r("tool_start", {"name": name, "label": label, "args": {}})
+            r("tool_end", {"name": name, "label": label, "args": {}, "result": output, "ok": ok})
     lines = buf.getvalue().splitlines()
-    assert "failed" not in next(line for line in lines if "mcp__demo__open" in line)
-    assert "failed" in next(line for line in lines if "mcp__demo__close" in line)
+    assert "mcp__" not in buf.getvalue()
+    assert "failed" not in next(line for line in lines if "Called demo.open" in line)
+    assert "failed" in next(line for line in lines if "Called demo.close" in line)
     assert any('"terminal_id":"1"' in line for line in lines)
+    header = r.header("mcp__demo__open", {}, label="demo.open")
+    assert any(span.style == "code" and header.plain[span.start:span.end] == "demo.open" for span in header.spans)
 
 
 def test_long_lines_wrap_beside_the_thread_in_a_narrow_terminal():

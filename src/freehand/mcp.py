@@ -540,6 +540,21 @@ class Toolbox:
                 found.append({"name": name, "description": description, "inputSchema": schema})
         return json.dumps({"server": server, "tools": found}, ensure_ascii=False)
 
+    def label(self, name: str, args: Any) -> str | None:
+        if name in self.native:
+            server, tool, _ = self.native[name]
+            return f"{server}.{tool}"
+        if not isinstance(args, dict):
+            args = {}
+        server, tool = args.get("server"), args.get("tool")
+        if name == "mcp_list_tools":
+            return f"{server}.list_tools" if isinstance(server, str) and server in self.known else "list_tools"
+        if name == "mcp_call_tool":
+            if isinstance(server, str) and isinstance(tool, str) and tool in self.discovered.get(server, {}):
+                return f"{server}.{tool}"
+            return "call_tool"
+        return None
+
     def execute(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
         """Return the text for the model and the protocol outcome for the UI."""
         self.refresh()

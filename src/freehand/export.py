@@ -136,6 +136,8 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                        "ts": ev.get("ts")}
             else:
                 pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                if ev.get("label"):
+                    pending["label"] = ev["label"]
         elif kind == "tool_result":
             if pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev
@@ -342,7 +344,8 @@ def export_html(d: Path) -> str:
             r = e["result"]
             ok = r.get("ok", False)
             body = f'<pre class="out">{html.escape(str(r.get("output", "")))}</pre>'
-            out.append('<div class="entry">' + _tool("" if ok else "bad", k, "", "" if ok else "failed", body)
+            side = "" if ok else "failed"
+            out.append('<div class="entry">' + _tool("" if ok else "bad", e.get("label", k), "", side, body)
                        + "</div>")
         elif k == "finish":
             cut = '<p class="note">… the rest of this reply was not kept in the log</p>' if e.get("partial") else ""

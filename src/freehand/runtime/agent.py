@@ -1822,10 +1822,12 @@ class Agent:
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 m["tool_calls"] += 1
-                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
+                label = self.tool_extension.label(name, args) if name != "bash" and self.tool_extension else None
+                display = {"label": label} if label else {}
+                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False), **display)
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
-                             output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                             output=str(self.out_path(k)) if name == "bash" and result is None else None, **display)
                 ok = False
                 if result is None:
                     try:
@@ -1848,7 +1850,7 @@ class Agent:
                 if outcome:
                     self.journal("tool_result", tool=name, output=result, **outcome)
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                self.observe("tool_end", name=name, args=args, result=result, **outcome)
+                self.observe("tool_end", name=name, args=args, result=result, **outcome, **display)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):

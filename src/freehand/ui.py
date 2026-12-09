@@ -834,9 +834,10 @@ class Renderer:
         elif kind == "tool_start":
             self.settle()
             self.tool_file, self._tail = data.get("output"), (None, [])
-            self.tool_start(data["name"], data["args"])
+            self.tool_start(data["name"], data["args"], label=data.get("label"))
         elif kind == "tool_end":
-            self.tool_end(data["name"], data["args"], str(data["result"]), ok=data.get("ok", False))
+            self.tool_end(data["name"], data["args"], str(data["result"]),
+                          ok=data.get("ok", False), label=data.get("label"))
         elif kind == "compaction_start":
             self.spinner.start("compacting context")
         elif kind in ("compaction", "compaction_failed"):
@@ -937,7 +938,8 @@ class Renderer:
         self.close_turn(t)
 
     # ---- tools -------------------------------------------------------------------------------------------------- #
-    def header_parts(self, name: str, args: dict[str, Any], room: int) -> list[tuple[str, str]]:
+    def header_parts(self, name: str, args: dict[str, Any], room: int,
+                     label: str | None = None) -> list[tuple[str, str]]:
         """A tool call as (style, text) pieces that fit in *room* cells: $ and the command (its first line, cut
         where the room ends), or the tool's name and arguments."""
         if name == "bash":
@@ -952,25 +954,29 @@ class Renderer:
                 pass
             room -= 2 + sum(len(text) for _, text in notes)
             return [("shell", "$ "), ("", tui.fit(lines[0], max(room, 12))), *notes]
+        if label:
+            prefix = "Called "
+            shown = tui.fit(label, max(room - len(prefix), 0))
+            return [("bold", prefix), ("code", shown)]
         shown = tui.fit(json.dumps(args, ensure_ascii=False), max(room - len(str(name)) - 2, 12))
         return [("bold", str(name)), ("", f"({shown})")]
 
     def header(self, name: str, args: dict[str, Any], meta: Text | None = None,
-               parts: list[tuple[str, str]] | None = None, lead: str = BRANCH) -> Text:
+               parts: list[tuple[str, str]] | None = None, lead: str = BRANCH, *, label: str | None = None) -> Text:
         """A branch of the thread: the tool call, and on its right what came of it. On a very wide terminal the
         right edge is taken as column 110, so the outcome stays within sight of the call."""
         edge = min(self.c.width, 110) - 1
         t = Text()
         t.append(lead, style="rule")
         room = edge - len(lead) - (meta.cell_len + 2 if meta else 0)
-        for st, piece in parts or self.header_parts(name, args, room):
+        for st, piece in parts or self.header_parts(name, args, room, label):
             t.append(piece, style=st or None)
         if meta:
             t.append(" " * max(2, edge - t.cell_len - meta.cell_len))
             t.append_text(meta)
         return t
 
-    def tool_start(self, name: str, args: dict[str, Any]) -> None:
+    def tool_start(self, name: str, args: dict[str, Any], *, label: str | None = None) -> None:
         self.close_line()
         self.tool, self.phase, self.phase_t0 = (name, args), "tool", time.time()
         if self.live and name == "bash":
@@ -988,11 +994,12 @@ class Renderer:
         if self.live:
             return
         self.gap("tool")
-        self.c.print(Deferred(lambda: self.header(name, args)))
+        self.c.print(Deferred(lambda: self.header(name, args, label=label)))
         if name == "bash":
             self.spinner.start("running")
 
-    def tool_end(self, name: str, args: dict[str, Any], result: str, *, ok: bool = False) -> None:
+    def tool_end(self, name: str, args: dict[str, Any], result: str, *, ok: bool = False,
+                 label: str | None = None) -> None:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
@@ -1014,7 +1021,7 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, ok, result.splitlines()[:3])
+            self.result(name, args, ok, result.splitlines()[:3], label=label)
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
@@ -1097,10 +1104,11 @@ class Renderer:
                 t.append(self.fit(line, len(INDENT) + 1), style="dim")
         return t
 
-    def result(self, name: str, args: dict[str, Any], ok: bool, lines: list[str]) -> None:
+    def result(self, name: str, args: dict[str, Any], ok: bool, lines: list[str], *, label: str | None = None) -> None:
         if self.live:
             self.gap("tool")
-            self.c.print(Deferred(lambda: self.header(name, args, None if ok else Text("failed", style="err"))))
+            status = None if ok else Text("failed", style="err")
+            self.c.print(Deferred(lambda: self.header(name, args, status, label=label)))
         self.c.print(Deferred(lambda: self.elbow(lines, "dim" if ok else "err")))
 
     def output_lines(self, body: str, status: str = "", indent: str = INDENT, keep: int = 6) -> None:
@@ -1195,8 +1203,9 @@ class Renderer:
             self.tool_end("bash", entry["args"], export.bash_output(entry).rstrip("\n") + "\n" + tail)
         elif export.is_mcp_tool(k) and entry.get("result") is not None:
             r = entry["result"]
-            self.tool_start(k, entry["args"])
-            self.tool_end(k, entry["args"], str(r.get("output", "")), ok=r.get("ok", False))
+            label = entry.get("label")
+            self.tool_start(k, entry["args"], label=label)
+            self.tool_end(k, entry["args"], str(r.get("output", "")), ok=r.get("ok", False), label=label)
         elif k in ("bash", "apply_patch", "view_image"):
             r = entry.get("result") or {}
             ok = (r.get("exit_code") == 0 and not r.get("killed")) if k == "bash" else r.get("ok", True) is not False
@@ -3187,7 +3196,10 @@ class JsonEvents:
         elif kind == "model_call":
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "tool_start":
-            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
+            event = {"type": "tool_start", "name": data["name"], "args": data["args"]}
+            if "label" in data:
+                event["label"] = data["label"]
+            self.emit(event)
         elif kind == "tool_end":
             event = {"type": "tool_end", "name": data["name"], "result": str(data["result"])}
             if "ok" in data:
