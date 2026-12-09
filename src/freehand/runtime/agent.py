@@ -922,18 +922,20 @@ class Agent:
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
 
-    def switch_api(self, model: str, provider: str, **settings: Any) -> None:
-        """Interactive, between turns: move the session to another API (a /model pick of a model that another API
-        serves, e.g. Claude after GPT through one gateway). transcript.json is converted to that API's format, earlier
-        reasoning is left out (it only verifies for the model that wrote it), and the model is told."""
+    def switch_api(self, model: str, provider: str, *, drop_reasoning: bool = False, **settings: Any) -> None:
+        """Interactive, between turns: move the session to another API or saved connection. transcript.json is
+        converted to that API's format, earlier reasoning is left out (it only verifies for the model/endpoint that
+        wrote it), and the model is told."""
         self.load_transcript_if_edited(when="between turns")
         old = self.provider.name
-        items = _providers.convert(self.items, old, provider)
+        items = _providers.convert(self.items, old, provider, strip_reasoning=drop_reasoning)
         if items is None:
             raise ValueError(f"a session cannot move from {old} to {provider}; start a new one with /new")
         before, previous = len(self.items), self.cfg.get("model")
+        old_connection = self.cfg.get("connection_id")
         self.items = items
         self.cfg.update(model=model, provider=provider, **settings)
+        auth_cleared = self.meta.pop("auth", None) is not None
         if hasattr(self.provider, "close"):
             self.provider.close()
         self.provider = _providers.get(provider)
@@ -941,13 +943,23 @@ class Agent:
         self.request_ends = []
         self.edited_pending = False
         if before:
-            self.notes.append(f"[harness] the person switched the model from {previous} to {model}. "
-                              f"{self.h / 'transcript.json'} was converted to the "
-                              f"{_providers.FORMAT_NAMES.get(provider, provider)} API format; earlier reasoning could "
-                              f"not be carried over.")
+            if old != provider:
+                note = (f"[harness] the person switched the model from {previous} to {model}. "
+                        f"{self.h / 'transcript.json'} was converted to the "
+                        f"{_providers.FORMAT_NAMES.get(provider, provider)} API format; earlier reasoning could "
+                        "not be carried over.")
+            else:
+                note = (f"[harness] the person switched the connection from {previous} to {model}; "
+                        "earlier reasoning could not be carried over.")
+            self.notes.append(note)
             self.journal("api_switch", model=model, before=old, after=provider, items_before=before,
-                         items_after=len(items))
+                         items_after=len(items),
+                         **({"connection_before": old_connection} if old_connection else {}),
+                         **({"connection_after": settings["connection_id"]}
+                            if settings.get("connection_id") else {}))
             self.save_transcript()
+            self.save_meta()
+        elif auth_cleared:
             self.save_meta()
 
     def append_note(self, text: str) -> None:
@@ -1381,6 +1393,8 @@ class Agent:
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
+                     **({"connection_id": self.cfg["connection_id"]} if self.cfg.get("connection_id") else {}),
+                     **({"provider": self.provider.name} if self.provider else {}),
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,

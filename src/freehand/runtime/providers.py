@@ -1778,10 +1778,46 @@ def chat_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, Any]] | None:
+def _strip_reasoning(items: list[dict[str, Any]], provider: str) -> list[dict[str, Any]]:
+    """Drop vendor/endpoint-specific reasoning items or blocks when moving between connections on one API."""
+    if provider == RESPONSES:
+        return [it for it in items if not (isinstance(it, dict) and it.get("type") == "reasoning")]
+    if provider == ANTHROPIC:
+        out: list[dict[str, Any]] = []
+        for it in items:
+            if isinstance(it, dict) and it.get("role") == "assistant" and isinstance(it.get("content"), list):
+                blocks = [b for b in it["content"]
+                          if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
+                if not blocks:
+                    continue
+                out.append({**it, "content": blocks})
+            else:
+                out.append(it)
+        return out
+    out = []
+    for it in items:
+        if isinstance(it, dict) and it.get("role") == "assistant":
+            cleaned = {k: v for k, v in it.items()
+                       if k not in ("reasoning_content", "reasoning", "reasoning_details")}
+            if isinstance(cleaned.get("tool_calls"), list):
+                cleaned["tool_calls"] = [
+                    {k: v for k, v in tc.items() if k not in ("thought_signature", "extra_content")}
+                    if isinstance(tc, dict) else tc
+                    for tc in cleaned["tool_calls"]
+                ]
+            if not cleaned.get("content") and not cleaned.get("tool_calls"):
+                continue
+            out.append(cleaned)
+        else:
+            out.append(it)
+    return out
+
+
+def convert(items: list[dict[str, Any]], src: str, dst: str, *,
+            strip_reasoning: bool = False) -> list[dict[str, Any]] | None:
     """*items* in the transcript format of *dst*, or None when *src* or *dst* is unknown."""
     if src == dst and src in PROVIDERS:
-        return items
+        return _strip_reasoning(items, src) if strip_reasoning else items
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
                CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
