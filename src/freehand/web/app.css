@@ -1815,3 +1815,15 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
     width: 0; flex: 1; min-width: 0;
   }
 }
+
+
+/* A human approval is a blocking security decision, so keep the exact command visible and selectable. */
+dialog .approval-details { display: grid; gap: 10px; min-width: 0; }
+dialog .approval-details p { margin: 0; }
+dialog .approval-details .approval-resource { display: block; overflow-wrap: anywhere; white-space: normal; }
+dialog .approval-command {
+  max-height: min(38vh, 320px); overflow: auto; margin: 0; padding: 12px;
+  border: 1px solid var(--hair); border-radius: 9px; background: var(--panel);
+  color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; font: 12px/1.5 var(--mono, monospace);
+}

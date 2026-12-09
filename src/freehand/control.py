@@ -12,6 +12,7 @@ import codecs
 import json
 import os
 import shutil
+import secrets
 import threading
 import time
 import uuid
@@ -194,18 +195,22 @@ said_item = ui.said_item
 
 
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, human_approvals: bool = True) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
-        hooks.attach(self.agent, session_dir, cwd)
+        self.lock = threading.RLock()
+        self.closed = False
+        self.approval_pending: dict[str, Any] | None = None
+        self.approval_event = threading.Event()
+        hooks.attach(self.agent, session_dir, cwd,
+                     approval_callback=self.request_approval if human_approvals else None)
         resumed = bool(self.agent.start())
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
-        self.lock = threading.RLock()
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
@@ -232,7 +237,6 @@ class Controller:
         self.elsewhere = self.locked_elsewhere()
         self.elsewhere_since: float | None = None
         self.journal_size = self._journal_size()          # how much of the journal this process has accounted for
-        self.closed = False
         self.mcp_names: list[str] | None = None
         self.mcp_refresh: str | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
@@ -243,6 +247,51 @@ class Controller:
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
+
+    def request_approval(self, approval: dict[str, Any]) -> bool:
+        """Pause the model's bash call until this session's interface approves or denies it."""
+        with self.lock:
+            if self.closed or self.approval_pending is not None:
+                return False
+            pending = {
+                "id": uuid.uuid4().hex,
+                "command": str(approval.get("command") or ""),
+                "actor": str(approval.get("actor") or ""),
+                "tool": str(approval.get("tool") or "bash"),
+                "operation": str(approval.get("operation") or "execute"),
+                "resource": str(approval.get("resource") or ""),
+                "reason": str(approval.get("reason") or ""),
+                "matched_rules": list(approval.get("matched_rules") or []),
+                "policy_version": str(approval.get("policy_version") or ""),
+                "approved": None,
+            }
+            self.approval_pending = pending
+            self.approval_event.clear()
+        self.emit({"type": "approval_required", "approval": {k: v for k, v in pending.items() if k != "approved"}})
+        if not self.approval_event.wait(300):
+            with self.lock:
+                if self.approval_pending is pending:
+                    self.approval_pending = None
+            self.emit({"type": "approval_expired", "id": pending["id"]})
+            return False
+        with self.lock:
+            result = self.approval_pending.get("approved") if self.approval_pending is pending else False
+            if self.approval_pending is pending:
+                self.approval_pending = None
+        return result is True
+
+    def resolve_approval(self, approval_id: str, approved: bool) -> None:
+        """Resolve exactly the currently displayed approval request; no wildcard or stale approvals."""
+        with self.lock:
+            pending = self.approval_pending
+            if (pending is None or not isinstance(approval_id, str) or not approval_id.isascii()
+                    or not secrets.compare_digest(str(pending["id"]), approval_id)):
+                raise ControlError("This approval request is no longer pending.")
+            if pending.get("approved") is not None:
+                raise ControlError("This approval request has already been answered.")
+            pending["approved"] = bool(approved)
+            self.approval_event.set()
+        self.emit({"type": "approval_resolved", "id": approval_id, "approved": bool(approved)})
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
     def emit(self, event: dict[str, Any]) -> None:
@@ -294,6 +343,8 @@ class Controller:
         info = session.info(self.dir)
         with self.lock:
             queued, waiting = list(self.queued), list(self.waiting)
+            approval = ({k: v for k, v in self.approval_pending.items() if k != "approved"}
+                        if self.approval_pending else None)
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
@@ -314,7 +365,7 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
-                "queued_messages": waiting, "pending": dict(self.pending)}
+                "queued_messages": waiting, "pending": dict(self.pending), "approval": approval}
 
     def invalidate_suggestion(self, *, persist: bool = True) -> None:
         self.suggestions.cancel()
@@ -769,10 +820,17 @@ class Controller:
         session._atomic_write_json(self.dir / "messages.json", records)
 
     def interrupt(self) -> None:
+        approval_id = None
         with self.lock:
+            if self.approval_pending is not None and self.approval_pending.get("approved") is None:
+                self.approval_pending["approved"] = False
+                approval_id = self.approval_pending["id"]
+                self.approval_event.set()
             shell = None if self.shell_proc is None else list(self.shell_proc)
             if self.shell_cancel is not None:
                 self.shell_cancel.set()
+        if approval_id is not None:
+            self.emit({"type": "approval_resolved", "id": approval_id, "approved": False})
         if shell is not None:
             if shell:
                 inputs.stop_shell(shell[0])

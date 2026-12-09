@@ -83,10 +83,24 @@ Example policy (replace the path with the exact absolute working-directory path)
 }
 ```
 
-No matching rule means **deny**. A `require_approval` decision also blocks the command; this integration does not yet
-provide an interactive approval workflow. If the policy cannot be read, the audit database cannot be written, or the
-audit chain is invalid, Freehand fails closed and does not start the command. The audit database stores command
-argument digests, not raw command text.
+No matching rule means **deny**. A `require_approval` decision pauses the command and asks the person in the active
+Freehand terminal, web or desktop interface. In the terminal, enter `/approve` or `/deny`; in web/desktop, choose
+**Approve once** or dismiss the dialog to deny. The decision applies to that exact command once, expires after five
+minutes, and is denied if the session is interrupted or no answer arrives. Headless/ACP paths without a human approval
+interface fail closed.
+
+Freehand also asks for confirmation for a conservative list of high-risk command names (including `rm`, `sudo`,
+permission/ownership changes, `git push/reset/clean/rebase`, container deletion/pruning, `kubectl delete`,
+`terraform destroy`, disk-format/write tools, shutdown/reboot, remote-script piping to a shell, and SQL table/database
+destruction), even when the workspace policy otherwise allows the command. This is a convenience warning heuristic,
+not a shell parser: aliases, scripts, indirection, obfuscation and other forms can evade it. It may also ask for
+confirmation for harmless commands containing those names. Use explicit `require_approval` policy rules when every
+command in a workspace must be manually approved.
+
+The approval grant is bound to the exact immutable action request, signed and consumed once. Its signing key is
+created in process memory and is not written to disk; a local SQLite nonce store prevents replay within that store.
+If the policy cannot be read, the audit database cannot be written, or the audit chain is invalid, Freehand fails
+closed and does not start the command. The audit database stores command argument digests, not raw command text.
 
 **Important limits:** the current TraceGuard policy model scopes decisions by actor, tool, operation and working-directory
 resource. It does not inspect shell syntax or individual command arguments. An allow rule for a workspace therefore

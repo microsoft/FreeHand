@@ -175,7 +175,7 @@ SOFTWARE.
 - **Used in:** `src/freehand/security/traceguard/`, vendored as Freehand's optional bash policy gate.
 - **Source:** https://github.com/skainet045-code/traceguard
 - **Changes:** The dependency-free core modules for immutable action requests, policy evaluation, JSON policy loading,
-  SQLite hash-linked audit logging and guarded decisions are vendored with package-local imports. Freehand adds a
+  SQLite hash-linked audit logging, guarded decisions and one-time signed approval grants are vendored with package-local imports. Freehand adds a
   hook that checks each model-issued bash call against actor/tool/operation/workspace rules. The policy gate is
   opt-in and does not provide shell parsing or sandboxing.
 - **License:** Apache License, Version 2.0. The full license text follows.

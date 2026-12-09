@@ -408,7 +408,9 @@ TraceGuard is vendored into Freehand; no extra package installation is needed. I
 | `traceguard.policy` | absolute path | Required JSON policy file. Unmatched actions are denied. |
 | `traceguard.audit_db` | absolute path | SQLite audit database; default `~/.freehand/traceguard/audit.sqlite3`. |
 
-The gate checks the actor, `bash` tool, `execute` operation and resolved session working directory. It does not parse
-or constrain shell commands, so it is a workspace-level policy and audit control, not a sandbox. See
-[security.md](security.md#traceguard-integration) for an example policy and limitations. Invalid configuration,
-policy errors and audit failures block the command.
+The gate checks the actor, `bash` tool, `execute` operation and resolved session working directory. `require_approval`
+rules pause for a one-time decision in the terminal (`/approve` or `/deny`) or web/desktop approval dialog. Common
+high-risk command names also trigger a confirmation heuristic; see [security.md](security.md#traceguard-integration)
+for its limits. Headless/ACP paths without an approval interface deny approval-required commands. This remains a
+workspace-level policy and audit control, not a sandbox. Invalid configuration, policy errors and audit failures
+block the command.

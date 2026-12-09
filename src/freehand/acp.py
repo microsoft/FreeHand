@@ -339,7 +339,7 @@ class Server:
             directory = session.create(cwd, interactive=True, overrides=self.overrides)
         broker = acp_mcp.Broker(directory, specs)
         try:
-            ctl = control.Controller(directory, cwd)
+            ctl = control.Controller(directory, cwd, human_approvals=False)
             if ctl.locked_elsewhere():
                 ctl.closed = True
                 raise RpcError(-32000, "Session is running in another Freehand process.")

@@ -676,3 +676,125 @@ def test_traceguard_blocks_model_command_before_shell_starts(tmp_path, monkeypat
     assert not marker.exists()
     outputs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert outputs and "TraceGuard blocked" in outputs[0]
+
+
+def test_traceguard_requires_human_approval_for_policy_rule(tmp_path, monkeypatch):
+    from freehand.security.traceguard import SQLiteAuditLog
+
+    work = tmp_path / "work"
+    work.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "approval-test",
+        "rules": [{
+            "effect": "require_approval", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(work), "rule_id": "operator-required",
+        }],
+    }))
+    audit = tmp_path / "audit.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+    seen = []
+    assert hooks.traceguard_check("echo needs approval", work, lambda item: seen.append(item) or True) is None
+    assert seen and seen[0]["command"] == "echo needs approval"
+    assert seen[0]["matched_rules"] == ["operator-required"]
+    log = SQLiteAuditLog(audit)
+    assert log.verify()
+    rows = log._read_rows()
+    assert [row[7] for row in rows] == ["require_approval", "allow"]
+    assert rows[-1][8] == "approved by a trusted approval authority"
+
+
+def test_traceguard_denies_when_human_rejects_approval(tmp_path, monkeypatch):
+    from freehand.security.traceguard import SQLiteAuditLog
+
+    work = tmp_path / "work"
+    work.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "approval-test",
+        "rules": [{
+            "effect": "allow", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(work),
+        }],
+    }))
+    audit = tmp_path / "audit.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+    reason = hooks.traceguard_check("rm -f important.txt", work, lambda _item: False)
+    assert reason and "approval was not granted" in reason
+    log = SQLiteAuditLog(audit)
+    assert log.verify()
+    assert [row[7] for row in log._read_rows()] == ["require_approval"]
+
+
+def test_traceguard_prompts_for_known_dangerous_command_even_when_policy_allows(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "approval-test",
+        "rules": [{
+            "effect": "allow", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(work),
+        }],
+    }))
+    audit = tmp_path / "audit.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+    asked = []
+    assert hooks.traceguard_check("git push origin main", work, lambda item: asked.append(item) or True) is None
+    assert asked and asked[0]["reason"] == "matching policy requires human approval"
+
+
+def test_traceguard_deny_overrides_dangerous_command_approval(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "approval-test",
+        "rules": [
+            {"effect": "allow", "actor": "freehand-agent", "tool": "bash",
+             "operation": "execute", "resource": str(work)},
+            {"effect": "deny", "actor": "freehand-agent", "tool": "bash",
+             "operation": "execute", "resource": str(work)},
+        ],
+    }))
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(tmp_path / "audit.sqlite3")}
+    })
+    called = []
+    reason = hooks.traceguard_check("rm -rf build", work, lambda item: called.append(item) or True)
+    assert reason and "deny" in reason
+    assert not called
+
+
+def test_controller_approval_is_bound_to_pending_request():
+    from freehand.control import Controller
+
+    controller = object.__new__(Controller)
+    controller.lock = threading.RLock()
+    controller.approval_event = threading.Event()
+    controller.approval_pending = None
+    controller.closed = False
+    events = []
+    controller.emit = events.append
+    result = []
+    request = {"action_id": "action-1", "command": "rm -f file", "resource": "/tmp/work",
+               "reason": "matching policy requires human approval", "matched_rules": ["rule-1"]}
+    worker = threading.Thread(target=lambda: result.append(controller.request_approval(request)))
+    worker.start()
+    deadline = time.monotonic() + 2
+    while controller.approval_pending is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    pending = controller.approval_pending
+    assert pending and pending["command"] == request["command"]
+    controller.resolve_approval(pending["id"], True)
+    worker.join(2)
+    assert not worker.is_alive() and result == [True]
+    assert [event["type"] for event in events] == ["approval_required", "approval_resolved"]
+    with pytest.raises(Exception):
+        controller.resolve_approval(pending["id"], True)

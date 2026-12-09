@@ -90,7 +90,7 @@ const view = {
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null,
+  assetTimer: null, approvalDialog: null, approvalResolved: new Set(),
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -673,6 +673,37 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
     form.addEventListener("submit", (event) => { event.preventDefault(); done(input.value.trim() || null); });
     box.append(form);
     setTimeout(() => input.select());
+  });
+}
+
+function showApproval(approval) {
+  if (!approval || typeof approval.id !== "string" || !approval.id || view.approvalDialog === approval.id) return;
+  view.approvalDialog = approval.id;
+  const approvalSession = view.session;
+  const details = el("div", "approval-details");
+  details.append(el("p", "", `${approval.actor || "FreeHand agent"} wants to run ${approval.tool || "bash"} / ${approval.operation || "execute"} in:`));
+  const resource = el("code", "approval-resource", approval.resource || "unknown working directory");
+  details.append(resource);
+  if (approval.reason) details.append(el("p", "muted", approval.reason));
+  const command = el("pre", "approval-command");
+  command.textContent = approval.command || "(empty command)";
+  details.append(command);
+  if (approval.matched_rules?.length) {
+    details.append(el("p", "muted", `Policy ${approval.policy_version || ""} · ${approval.matched_rules.join(", ")}`));
+  }
+  void confirmDialog("Approve this command?", "The command is paused. Approval applies to this exact command once; denial leaves it unexecuted.",
+                     "Approve once", { danger: true, extra: details }).then(async (answer) => {
+    if (view.approvalResolved.has(approval.id)) {
+      if (view.approvalDialog === approval.id) view.approvalDialog = null;
+      return;
+    }
+    try {
+      await api(`/api/sessions/${approvalSession}/approval`, { id: approval.id, approved: answer === true });
+    } catch (err) {
+      if (err?.httpStatus !== 409) toast(err.message || "Could not submit the approval decision.");
+    } finally {
+      if (view.approvalDialog === approval.id) view.approvalDialog = null;
+    }
   });
 }
 
@@ -1642,6 +1673,19 @@ function showEvent(ev) {
     case "suggestion":
       if (!view.replaying) window.freehandSuggestions?.display(ev);
       break;
+    case "approval_required":
+      if (!view.replaying) showApproval(ev.approval);
+      break;
+    case "approval_resolved":
+      view.approvalResolved.add(ev.id);
+      if (view.approvalDialog === ev.id && document.querySelector("dialog[open] .approval-details") && dialogResolve) dialogResolve(null);
+      if (ev.approved === false) toast("Command denied; it was not run.");
+      break;
+    case "approval_expired":
+      view.approvalResolved.add(ev.id);
+      if (view.approvalDialog === ev.id && dialogResolve) dialogResolve(null);
+      toast("Approval expired; the command was not run.");
+      break;
     case "hello":
     case "idle":
       setState(ev.state);
@@ -1650,6 +1694,7 @@ function showEvent(ev) {
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
       if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
+      if (ev.state?.approval) showApproval(ev.state.approval);
       break;
     case "user":
       log.querySelector(".welcome")?.remove();

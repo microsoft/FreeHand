@@ -129,6 +129,12 @@ Standalone runtime launches that do not attach those hooks are not covered. This
 **not a sandbox**: it does not inspect shell syntax or replace OS isolation. See the
 [TraceGuard setup and limitations](docs/security.md#traceguard-integration).
 
+## TraceGuard approvals
+
+The integrated TraceGuard gate can pause a Bash call and request a one-time human decision in FreeHand's terminal,
+web or desktop interface. Common destructive or privileged command names also trigger a confirmation prompt. Policy
+decisions and approval outcomes are recorded in the local hash-linked audit log. See the [security model and setup](docs/security.md#traceguard-integration); this is not a sandbox and the command detector is best-effort.
+
 ## The idea
 
 https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16

@@ -1248,6 +1248,13 @@ class Handler(BaseHTTPRequestHandler):
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}
+            if action == "approval":
+                approval_id = data.get("id")
+                approved = data.get("approved")
+                if not isinstance(approval_id, str) or not approval_id or type(approved) is not bool:
+                    raise ApiError(400, "An approval ID and a boolean decision are required.")
+                c.resolve_approval(approval_id, approved)
+                return {"ok": True}
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}

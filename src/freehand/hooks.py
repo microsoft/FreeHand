@@ -15,6 +15,8 @@ Freehand waits for the hook command itself; processes it starts in the backgroun
 from __future__ import annotations
 
 import json
+import re
+import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -98,18 +100,39 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
     return None
 
 
-def traceguard_check(command: str, cwd: Path) -> str | None:
-    """Apply the optional, fail-closed TraceGuard policy to a model-issued bash call.
+_DANGEROUS_COMMANDS = (
+    re.compile(r"\brm\b", re.I),
+    re.compile(r"\bsudo\b|\bsu\s+-", re.I),
+    re.compile(r"\b(chmod|chown)\b", re.I),
+    re.compile(r"\bgit\s+(push|reset|clean|rebase)\b", re.I),
+    re.compile(r"\b(docker|podman)\s+(rm|system\s+prune)\b", re.I),
+    re.compile(r"\bkubectl\s+delete\b|\bterraform\s+destroy\b", re.I),
+    re.compile(r"\b(mkfs|dd)\b", re.I),
+    re.compile(r"\b(shutdown|reboot|poweroff)\b", re.I),
+    re.compile(r"(curl|wget)[^\n|]*\|\s*(sh|bash)\b", re.I),
+    re.compile(r"\b(drop\s+database|drop\s+table|truncate\s+table)\b", re.I),
+)
 
-    The policy scopes the Freehand agent, tool, operation and working directory. It does not parse shell syntax or
-    sandbox filesystem/process access; use an OS container or VM for isolation.
+
+def _needs_human_approval(command: str) -> bool:
+    """Conservative command-name heuristic, not a shell parser or a security boundary."""
+    return any(pattern.search(command) for pattern in _DANGEROUS_COMMANDS)
+
+
+def traceguard_check(command: str, cwd: Path, approval_callback: Any = None) -> str | None:
+    """Apply TraceGuard and require a human decision for policy approvals and common high-risk commands.
+
+    The command-name detector is intentionally conservative but incomplete: it is not a shell parser or sandbox.
     """
     settings = session.load_settings().get("traceguard")
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
         return None
 
     try:
-        from freehand.security.traceguard import ActionRequest, Guard, SQLiteAuditLog, load_policy
+        from freehand.security.traceguard import (
+            ActionRequest, ApprovalAuthority, ApprovalRequired, Guard, PolicyDenied,
+            PolicyEngine, PolicyRule, SQLiteAuditLog, load_policy,
+        )
 
         raw_policy = settings.get("policy")
         if not isinstance(raw_policy, str) or not raw_policy.strip():
@@ -129,26 +152,74 @@ def traceguard_check(command: str, cwd: Path) -> str | None:
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("traceguard.actor must be a non-empty trusted identity")
         request = ActionRequest(
-            actor=actor,
-            tool="bash",
-            operation="execute",
-            resource=str(cwd.resolve()),
+            actor=actor, tool="bash", operation="execute", resource=str(cwd.resolve()),
             arguments={"command": command},
         )
-        decision = Guard(load_policy(policy_path), SQLiteAuditLog(audit_path)).check(request)
-        if decision.effect != "allow":
-            return f"TraceGuard blocked the command ({decision.effect}): {decision.reason}"
+        policy = load_policy(policy_path)
+        decision = policy.evaluate(request)
+
+        # A deny always wins. The heuristic only upgrades an otherwise-allowed action to approval-required.
+        if decision.effect == "allow" and _needs_human_approval(command):
+            used = {rule.rule_id for rule in policy.rules}
+            rule_id = "freehand-dangerous-command-approval"
+            while rule_id in used:
+                rule_id += "-1"
+            policy = PolicyEngine(
+                [*policy.rules, PolicyRule(
+                    effect="require_approval", actor=actor, tool="bash", operation="execute",
+                    resource=request.resource, rule_id=rule_id,
+                )],
+                version=policy.version,
+            )
+            decision = policy.evaluate(request)
+
+        audit = SQLiteAuditLog(audit_path)
+        guard = Guard(policy, audit)
+        if decision.effect == "deny":
+            try:
+                guard.execute_bound(request, lambda _checked: None)
+            except PolicyDenied as exc:
+                return f"TraceGuard blocked the command (deny): {exc}"
+            return "TraceGuard blocked the command (deny)"
+
+        if decision.effect == "require_approval":
+            approval = {
+                "action_id": request.action_id, "actor": request.actor, "tool": request.tool,
+                "operation": request.operation, "resource": request.resource, "command": command,
+                "reason": decision.reason, "matched_rules": list(decision.matched_rules),
+                "policy_version": decision.policy_version,
+            }
+            guard.check(request)  # persist the pending decision before asking the person
+            if not callable(approval_callback) or approval_callback(approval) is not True:
+                return f"TraceGuard approval was not granted: {decision.reason}"
+            # The signing key exists only in this process, never in the agent's working tree or config.
+            authority = ApprovalAuthority(
+                secrets.token_bytes(32), audit_path.parent / "approval-nonces.sqlite3",
+            )
+            token = authority.issue(request, decision)
+            try:
+                Guard(policy, audit, approval_authority=authority).execute_bound(
+                    request, lambda _checked: None, approval_token=token,
+                )
+            except Exception as exc:
+                return f"TraceGuard approval could not be verified: {exc}"
+            return None
+
+        try:
+            guard.execute_bound(request, lambda _checked: None)
+        except (PolicyDenied, ApprovalRequired) as exc:
+            return f"TraceGuard blocked the command: {exc}"
         return None
-    except Exception as exc:  # noqa: BLE001 -- an unavailable/invalid policy must never permit execution
+    except Exception as exc:  # noqa: BLE001 -- invalid policy/audit/approval must never permit execution
         return f"TraceGuard failed closed; command was not run ({exc.__class__.__name__}: {exc})"
 
 
-def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
+def attach(agent: Any, session_dir: Path, cwd: Path, approval_callback: Any = None) -> None:
     """Wire user hooks onto *agent* without making runtime/ depend on hooks.py."""
     sid = session_dir.name
 
     def pre_bash(command: str) -> str | None:
-        blocked = traceguard_check(command, cwd)
+        blocked = traceguard_check(command, cwd, approval_callback)
         if blocked:
             return blocked
         return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)

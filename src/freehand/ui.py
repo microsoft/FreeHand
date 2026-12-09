@@ -1271,6 +1271,9 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.approval_lock = threading.RLock()
+        self.approval_event = threading.Event()
+        self.approval_pending: dict[str, Any] | None = None
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1285,7 +1288,7 @@ class Interactive:
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
-        hooks.attach(self.agent, session_dir, self.cwd)
+        hooks.attach(self.agent, session_dir, self.cwd, approval_callback=self.request_approval)
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
@@ -1293,6 +1296,49 @@ class Interactive:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+
+    def request_approval(self, approval: dict[str, Any]) -> bool:
+        """Ask the person in the active terminal prompt; no response or interruption means deny."""
+        with self.approval_lock:
+            if self.approval_pending is not None:
+                return False
+            pending = {"id": approval.get("action_id"), "command": str(approval.get("command") or ""),
+                       "reason": str(approval.get("reason") or ""), "approved": None}
+            self.approval_pending = pending
+            self.approval_event.clear()
+        self.renderer.info(Text(
+            "HUMAN APPROVAL REQUIRED\n"
+            f"Working directory: {approval.get('resource') or self.cwd}\n"
+            f"Reason: {pending['reason']}\n"
+            f"$ {pending['command']}\n"
+            "Type /approve to run this exact command once, or /deny to block it.",
+            style="warn",
+        ))
+        self.refresh()
+        deadline = time.monotonic() + 300
+        while not self.approval_event.wait(0.1):
+            cancel = getattr(self.agent, "_cancel", None)
+            if (cancel is not None and cancel.is_set()) or time.monotonic() >= deadline:
+                with self.approval_lock:
+                    if self.approval_pending is pending:
+                        self.approval_pending = None
+                self.renderer.info(Text("Approval not received; command blocked.", style="dim"))
+                return False
+        with self.approval_lock:
+            approved = self.approval_pending.get("approved") is True if self.approval_pending is pending else False
+            if self.approval_pending is pending:
+                self.approval_pending = None
+        self.renderer.info(Text("Command approved once." if approved else "Command denied; not run.",
+                                style="green" if approved else "warn"))
+        return approved
+
+    def resolve_approval(self, approved: bool) -> None:
+        with self.approval_lock:
+            pending = self.approval_pending
+            if pending is None or pending.get("approved") is not None:
+                return
+            pending["approved"] = bool(approved)
+            self.approval_event.set()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1717,6 +1763,20 @@ class Interactive:
 
     def handle(self, text: str) -> str | None:
         stripped = text.strip()
+        with self.approval_lock:
+            approval_pending = self.approval_pending is not None
+        if approval_pending:
+            if stripped in ("/approve", "approve"):
+                self.resolve_approval(True)
+                return None
+            if stripped in ("/deny", "deny"):
+                self.resolve_approval(False)
+                return None
+            # Do not let an ordinary message be mistaken for an approval or silently lose it.
+            self.prefill = text
+            self.resolve_approval(False)
+            self.renderer.info(Text("Approval denied. Your message is back in the input.", style="dim"))
+            return None
         literal = bool(text[:1].isspace())
         if not literal and stripped.startswith("!"):
             self.shell(stripped)
