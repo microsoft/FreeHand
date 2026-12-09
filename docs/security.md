@@ -1,7 +1,8 @@
 # Security model
 
-Freehand is a local tool that acts with your permissions. It has no sandbox and no approval prompt: you draw the
-boundary around Freehand, and inside it every decision is the model's.
+Freehand is a local tool that acts with your permissions. It has no built-in sandbox. Human approval is available
+through the optional TraceGuard gate when enabled and attached to an interactive terminal, web or desktop session;
+without that gate, commands run without an approval prompt. You still draw the OS-level boundary around Freehand.
 
 - **Commands run as you.** Every command the model runs can read and write any file your account can, use the
   network, and use your credentials (SSH keys, git, cloud CLIs). Nothing asks first, in the terminal, the browser or a
