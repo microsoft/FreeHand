@@ -798,3 +798,20 @@ def test_controller_approval_is_bound_to_pending_request():
     assert [event["type"] for event in events] == ["approval_required", "approval_resolved"]
     with pytest.raises(Exception):
         controller.resolve_approval(pending["id"], True)
+
+def test_documented_traceguard_profile_has_expected_workspace_effects():
+    from freehand.security.traceguard import ActionRequest, load_policy
+
+    profile = Path(__file__).resolve().parents[1] / "examples" / "traceguard-policy.json"
+    policy = load_policy(profile)
+    def decide(workspace: str) -> str:
+        request = ActionRequest(
+            actor="freehand-agent", tool="bash", operation="execute",
+            resource=workspace, arguments={"command": "echo profile-test"},
+        )
+        return policy.evaluate(request).effect
+
+    assert decide("/absolute/path/to/dev-workspace") == "allow"
+    assert decide("/absolute/path/to/production-workspace") == "require_approval"
+    assert decide("/absolute/path/to/blocked-workspace") == "deny"
+    assert decide("/absolute/path/to/unlisted-workspace") == "deny"
