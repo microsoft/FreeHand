@@ -120,6 +120,15 @@ npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` run
 Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
 [docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
 
+## Policy enforcement with TraceGuard
+
+Freehand includes the dependency-free TraceGuard policy core. When enabled in your personal configuration, it checks
+actor, bash tool, operation and working directory before each model-issued command, and records decisions in a local
+hash-linked SQLite audit log. It is disabled by default and fails closed on policy or audit errors in sessions that attach Freehand's lifecycle hooks.
+Standalone runtime launches that do not attach those hooks are not covered. This is a workspace-level policy gate,
+**not a sandbox**: it does not inspect shell syntax or replace OS isolation. See the
+[TraceGuard setup and limitations](docs/security.md#traceguard-integration).
+
 ## The idea
 
 https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16

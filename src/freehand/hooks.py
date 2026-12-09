@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import session
+from freehand.runtime import auth
 
 EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
@@ -97,11 +98,59 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
     return None
 
 
+def traceguard_check(command: str, cwd: Path) -> str | None:
+    """Apply the optional, fail-closed TraceGuard policy to a model-issued bash call.
+
+    The policy scopes the Freehand agent, tool, operation and working directory. It does not parse shell syntax or
+    sandbox filesystem/process access; use an OS container or VM for isolation.
+    """
+    settings = session.load_settings().get("traceguard")
+    if not isinstance(settings, dict) or settings.get("enabled") is not True:
+        return None
+
+    try:
+        from freehand.security.traceguard import ActionRequest, Guard, SQLiteAuditLog, load_policy
+
+        raw_policy = settings.get("policy")
+        if not isinstance(raw_policy, str) or not raw_policy.strip():
+            raise ValueError("traceguard.policy must be an absolute path to a JSON policy file")
+        policy_path = Path(raw_policy).expanduser()
+        if not policy_path.is_absolute():
+            raise ValueError("traceguard.policy must be an absolute path")
+
+        raw_audit = settings.get("audit_db")
+        audit_path = (Path(raw_audit).expanduser() if isinstance(raw_audit, str) and raw_audit.strip()
+                      else auth.home() / "traceguard" / "audit.sqlite3")
+        if not audit_path.is_absolute():
+            raise ValueError("traceguard.audit_db must be an absolute path")
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+
+        actor = settings.get("actor", "freehand-agent")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("traceguard.actor must be a non-empty trusted identity")
+        request = ActionRequest(
+            actor=actor,
+            tool="bash",
+            operation="execute",
+            resource=str(cwd.resolve()),
+            arguments={"command": command},
+        )
+        decision = Guard(load_policy(policy_path), SQLiteAuditLog(audit_path)).check(request)
+        if decision.effect != "allow":
+            return f"TraceGuard blocked the command ({decision.effect}): {decision.reason}"
+        return None
+    except Exception as exc:  # noqa: BLE001 -- an unavailable/invalid policy must never permit execution
+        return f"TraceGuard failed closed; command was not run ({exc.__class__.__name__}: {exc})"
+
+
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
     """Wire user hooks onto *agent* without making runtime/ depend on hooks.py."""
     sid = session_dir.name
 
     def pre_bash(command: str) -> str | None:
+        blocked = traceguard_check(command, cwd)
+        if blocked:
+            return blocked
         return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:

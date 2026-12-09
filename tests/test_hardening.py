@@ -579,3 +579,100 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
     assert wanted in out.stdout, out.stdout
+
+
+# ---- TraceGuard policy integration ------------------------------------------------------------------------------- #
+def test_traceguard_gate_denies_and_audits_bash_calls(tmp_path, monkeypatch):
+    from freehand.security.traceguard import SQLiteAuditLog
+
+    work = tmp_path / "work"
+    work.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "freehand-test",
+        "rules": [{
+            "effect": "deny", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(work),
+        }],
+    }))
+    audit = tmp_path / "audit" / "events.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+
+    reason = hooks.traceguard_check("echo must-not-run", work)
+    assert reason and "TraceGuard blocked" in reason
+    log = SQLiteAuditLog(audit)
+    assert log.verify()
+    rows = log._read_rows()
+    assert len(rows) == 1 and rows[0][7] == "deny"
+
+
+def test_traceguard_gate_allows_only_matching_workspace(tmp_path, monkeypatch):
+    from freehand.security.traceguard import SQLiteAuditLog
+
+    allowed = tmp_path / "allowed"
+    denied = tmp_path / "denied"
+    allowed.mkdir()
+    denied.mkdir()
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "freehand-test",
+        "rules": [{
+            "effect": "allow", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(allowed),
+        }],
+    }))
+    audit = tmp_path / "audit.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+
+    assert hooks.traceguard_check("echo allowed", allowed) is None
+    blocked = hooks.traceguard_check("echo outside", denied)
+    assert blocked and "default-deny" in blocked
+    log = SQLiteAuditLog(audit)
+    assert log.verify()
+    assert len(log._read_rows()) == 2
+
+
+def test_traceguard_gate_fails_closed_when_policy_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(tmp_path / "missing.json")}
+    })
+    reason = hooks.traceguard_check("echo blocked", tmp_path)
+    assert reason and "failed closed" in reason
+
+
+def test_traceguard_gate_is_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {})
+    assert hooks.traceguard_check("echo unchanged", tmp_path) is None
+
+
+def test_traceguard_blocks_model_command_before_shell_starts(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    marker = work / "should-not-exist"
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({
+        "version": "freehand-test",
+        "rules": [{
+            "effect": "deny", "actor": "freehand-agent", "tool": "bash",
+            "operation": "execute", "resource": str(work),
+        }],
+    }))
+    audit = tmp_path / "audit.sqlite3"
+    monkeypatch.setattr(hooks.session, "load_settings", lambda: {
+        "traceguard": {"enabled": True, "policy": str(policy), "audit_db": str(audit)}
+    })
+    srv = FakeResponses([[call("bash", 1, command=f"touch {shlex.quote(str(marker))}")], [say("blocked")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, work)
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert not marker.exists()
+    outputs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    assert outputs and "TraceGuard blocked" in outputs[0]

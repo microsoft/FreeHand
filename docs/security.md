@@ -6,7 +6,8 @@ boundary around Freehand, and inside it every decision is the model's.
 - **Commands run as you.** Every command the model runs can read and write any file your account can, use the
   network, and use your credentials (SSH keys, git, cloud CLIs). Nothing asks first, in the terminal, the browser or a
   headless run or an ACP client. A `pre_bash` hook in `~/.freehand/config.json` sees each command first and can
-  refuse it.
+  refuse it. The optional built-in TraceGuard gate can additionally apply actor/tool/operation/workspace policies and
+  keep a hash-linked audit log; see [TraceGuard integration](#traceguard-integration).
 - **For code you do not trust, use a container or a VM.** [container.md](container.md) has a Dockerfile
   and the commands to run Freehand in it on your project, signed in, without the rest of your home directory.
 - **Repository content is untrusted input.** The first time you start Freehand in a folder it asks whether you trust
@@ -46,3 +47,52 @@ boundary around Freehand, and inside it every decision is the model's.
   is kept or run, and the request is not retried on another model.
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+
+## TraceGuard integration
+
+Freehand vendors the dependency-free TraceGuard policy core and can apply it before each model-issued bash call.
+It is **off by default**. Enable it in your personal `~/.freehand/config.json`, not in a repository:
+
+```json
+{
+  "traceguard": {
+    "enabled": true,
+    "actor": "freehand-agent",
+    "policy": "/absolute/path/to/traceguard-policy.json",
+    "audit_db": "/absolute/path/to/traceguard/audit.sqlite3"
+  }
+}
+```
+
+Example policy (replace the path with the exact absolute working-directory path):
+
+```json
+{
+  "version": "freehand-local-v1",
+  "rules": [
+    {
+      "effect": "allow",
+      "actor": "freehand-agent",
+      "tool": "bash",
+      "operation": "execute",
+      "resource": "/absolute/path/to/your/project",
+      "rule_id": "allow-this-workspace"
+    }
+  ]
+}
+```
+
+No matching rule means **deny**. A `require_approval` decision also blocks the command; this integration does not yet
+provide an interactive approval workflow. If the policy cannot be read, the audit database cannot be written, or the
+audit chain is invalid, Freehand fails closed and does not start the command. The audit database stores command
+argument digests, not raw command text.
+
+**Important limits:** the current TraceGuard policy model scopes decisions by actor, tool, operation and working-directory
+resource. It does not inspect shell syntax or individual command arguments. An allow rule for a workspace therefore
+allows any bash command in that session's working directory; a command can still access paths outside it, spawn
+processes or use the network. The gate is not a sandbox, filesystem boundary, OS permission system or replacement for
+a container/VM. It runs only in sessions whose Freehand host process attaches the lifecycle hooks; a standalone copied
+runtime or another integration path that does not attach those hooks is not covered. Keep the policy and audit files
+outside the model's working directory and protect them with OS permissions. Freehand's own session journal and call
+trace may still contain the command text. Keep using an OS-level container or VM for untrusted code.

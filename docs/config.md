@@ -394,3 +394,21 @@ environment at each call.
 A repository cannot change Freehand's settings: a file in it could point requests (and your key) at another
 server, add a hook, or add an MCP server. What a repository can give the model is instructions
 (`AGENTS.md`) and skills, and only in a folder you trust.
+
+
+## TraceGuard (optional bash policy gate)
+
+TraceGuard is vendored into Freehand; no extra package installation is needed. It is disabled unless
+`traceguard.enabled` is exactly `true` in your personal `~/.freehand/config.json`.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `traceguard.enabled` | boolean | Set to `true` to enforce policy before each model-issued bash call. |
+| `traceguard.actor` | string | Trusted actor label recorded in the audit log; default `freehand-agent`. |
+| `traceguard.policy` | absolute path | Required JSON policy file. Unmatched actions are denied. |
+| `traceguard.audit_db` | absolute path | SQLite audit database; default `~/.freehand/traceguard/audit.sqlite3`. |
+
+The gate checks the actor, `bash` tool, `execute` operation and resolved session working directory. It does not parse
+or constrain shell commands, so it is a workspace-level policy and audit control, not a sandbox. See
+[security.md](security.md#traceguard-integration) for an example policy and limitations. Invalid configuration,
+policy errors and audit failures block the command.
