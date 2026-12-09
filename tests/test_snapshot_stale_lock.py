@@ -1,8 +1,10 @@
-"""Stale git lock files in the snapshot repository are cleaned up and do not permanently disable /undo."""
+"""Stale index.lock files in the snapshot repository are cleaned up and do not permanently disable /undo."""
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from freehand import snapshots
 from freehand.snapshots import SnapshotError, Snapshots
@@ -22,21 +24,36 @@ def test_stale_index_lock_is_cleaned_before_checkpoint(tmp_path):
     assert snaps.checkpoint("first")
 
     (snaps.git_dir / "index.lock").write_text("")
-    (snaps.git_dir / "HEAD.lock").write_text("")
-    ref_lock = snaps.git_dir / "refs" / "heads" / "main.lock"
-    ref_lock.parent.mkdir(parents=True, exist_ok=True)
-    ref_lock.write_text("")
+    other_ref_lock = snaps.git_dir / "refs" / "heads" / "gc-other.lock"
+    other_ref_lock.parent.mkdir(parents=True, exist_ok=True)
+    other_ref_lock.write_text("")
 
     (work / "a.txt").write_text("v2\n")
     commit = snaps.checkpoint("second")
     assert commit and snaps.disabled is None
     assert not (snaps.git_dir / "index.lock").exists()
-    assert not (snaps.git_dir / "HEAD.lock").exists()
-    assert not ref_lock.exists()
+    assert other_ref_lock.exists()
 
     (work / "a.txt").write_text("v3\n")
     snaps.undo()
     assert (work / "a.txt").read_text() == "v2\n"
+
+
+def test_index_lock_is_not_removed_when_flock_is_not_held(tmp_path, monkeypatch):
+    fcntl = pytest.importorskip("fcntl")
+
+    _, snaps = _setup(tmp_path)
+    assert snaps.checkpoint("first")
+    lock = snaps.git_dir / "index.lock"
+    lock.write_text("")
+
+    def fail_flock(*args, **kwargs):
+        raise OSError("locking unavailable")
+
+    monkeypatch.setattr(fcntl, "flock", fail_flock)
+    with snaps._locked():
+        assert lock.exists()
+    assert lock.exists()
 
 
 def test_stale_index_lock_is_cleaned_before_diff_and_undo(tmp_path):
@@ -74,7 +91,7 @@ def test_timeout_cleans_up_lock_and_recovers_on_next_checkpoint(tmp_path, monkey
     monkeypatch.setattr(snapshots.subprocess, "run", flaky_run)
     (work / "a.txt").write_text("v2\n")
     assert snaps.checkpoint("timed out") is None
-    assert snaps.disabled and "longer than" in snaps.disabled
+    assert snaps.disabled and "until the next checkpoint succeeds" in snaps.disabled
     assert not (snaps.git_dir / "index.lock").exists()
 
     (work / "a.txt").write_text("v3\n")
@@ -101,15 +118,16 @@ def test_repeated_timeouts_disable_snapshots_permanently(tmp_path, monkeypatch):
 
     monkeypatch.setattr(snapshots.subprocess, "run", always_timeout)
     assert snaps.checkpoint("slow 1") is None
+    assert snaps.disabled and "until the next checkpoint succeeds" in snaps.disabled
     assert snaps.checkpoint("slow 2") is None
+    assert snaps.disabled and "for this session" in snaps.disabled
     assert calls["count"] == 2
     assert snaps.checkpoint("slow 3") is None
     assert calls["count"] == 2
-    assert snaps.disabled is not None
 
 
 def test_transient_error_clears_disabled_once_resolved(tmp_path, monkeypatch):
-    work, snaps = _setup(tmp_path)
+    _, snaps = _setup(tmp_path)
     real_commit = snaps._commit
     fail_once = {"fail": True}
 
@@ -121,7 +139,7 @@ def test_transient_error_clears_disabled_once_resolved(tmp_path, monkeypatch):
 
     monkeypatch.setattr(snaps, "_commit", flaky_commit)
     assert snaps.checkpoint("first") is None
-    assert snaps.disabled and "temporary failure" in snaps.disabled
+    assert snaps.disabled and "until the next checkpoint succeeds" in snaps.disabled
 
     commit = snaps.checkpoint("second")
     assert commit and snaps.disabled is None
