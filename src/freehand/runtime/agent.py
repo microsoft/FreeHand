@@ -209,7 +209,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "execution_backend": "host",
-    "oci_image": "python:3.12-slim",
+    "oci_image": "python:3.12",
     "oci_network": "none",
     "bash_timeout_s": 120,
     "tool_output_max_chars": 40000,
