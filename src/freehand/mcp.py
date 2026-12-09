@@ -1,15 +1,14 @@
-"""MCP servers, reached from the command line: `freehand mcp tools <server>`, `freehand mcp call <server> <tool>`.
+"""MCP tools in agent sessions and via `freehand mcp tools` / `freehand mcp call`.
 
-Freehand gives the model one tool, bash, and that does not change here. A session whose person has set up MCP
-servers is told their names and these two commands in its first message; the model lists a server's tools when it
-wants them and calls one like any other command. No tool schema is in the context until the model asks for it.
+Agent sessions discover tools on demand and keep each connection open between calls. The CLI can also share a
+persistent stdio server when explicitly configured to do so.
 
 Servers are named under "mcp_servers" in ~/.freehand/config.json:
 
     {"mcp_servers": {"files": {"command": "npx", "args": ["-y", "some-mcp-server"], "env": {"TOKEN": "${MY_TOKEN}"}},
                      "docs":  {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"}}}}
 
-A server with "command" is started for each call and spoken to over its standard input and output; one with "url" is
+A server with "command" is spoken to over its standard input and output; one with "url" is
 spoken to over HTTP (the streamable HTTP transport: a POST per message, answered as JSON or as an event stream).
 `${NAME}` in env and headers is taken from the environment, so no secret has to be in the file. A repository cannot
 add servers: like every setting, they are the person's own.
@@ -34,7 +33,7 @@ import urllib.error
 import urllib.request
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from freehand import __version__
 from freehand.runtime import auth
@@ -47,6 +46,10 @@ _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
 class McpError(Exception):
     """What went wrong with a server, in words for whoever ran the command."""
+
+
+class McpRpcError(McpError):
+    """The server rejected a request without losing the connection."""
 
 
 def expand(value: Any) -> str:
@@ -242,7 +245,7 @@ class Client:
                 continue
             if message.get("error"):
                 err = message["error"]
-                raise McpError(str(err.get("message") if isinstance(err, dict) else err))
+                raise McpRpcError(str(err.get("message") if isinstance(err, dict) else err))
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
@@ -451,9 +454,119 @@ def result_text(result: dict[str, Any], save_dir: Path | None = None) -> str:
     return "\n".join(out)
 
 
-def note(names: list[str], command: str) -> str:
-    """What a session's first message says about the servers: their names, and how bash reaches them."""
-    return ("<mcp_servers>\nMCP servers the person has set up, reached from bash: "
-            f"`{command} tools <server>` lists a server's tools, `{command} tools <server> <tool>` shows one with its "
-            f"input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it.\n"
+def note(names: list[str]) -> str:
+    """Give the model the configured aliases without eagerly loading their tools."""
+    return ("<mcp_servers>\nMCP servers configured by the person. Use the native `mcp_list_tools` tool to discover "
+            "a server's tools, then call them directly. Calls to a server share one connection in this session.\n"
             + "\n".join(f"- {n}" for n in names) + "\n</mcp_servers>")
+
+
+class Toolbox:
+    """Model-facing discovery and dispatch, with private connections owned by one agent session."""
+
+    def __init__(self, settings: Callable[[], dict[str, Any]]) -> None:
+        self.settings = settings
+        self.known: dict[str, dict[str, Any]] = {}
+        self.clients: dict[str, Client] = {}
+        self.discovered: dict[str, dict[str, dict[str, Any]]] = {}
+        self.native: dict[str, tuple[str, str, dict[str, Any]]] = {}
+
+    def refresh(self) -> None:
+        known = servers(self.settings())
+        changed = {name for name, spec in self.known.items() if spec != known.get(name)}
+        for name in changed:
+            self.disconnect(name)
+            self.discovered.pop(name, None)
+            self.native = {alias: tool for alias, tool in self.native.items() if tool[0] != name}
+        self.known = known
+
+    def disconnect(self, name: str) -> None:
+        client = self.clients.pop(name, None)
+        if client is not None:
+            client.transport.close()
+
+    def close(self) -> None:
+        for name in list(self.clients):
+            self.disconnect(name)
+
+    def client(self, name: str) -> Client:
+        if name not in self.clients:
+            # A shell daemon can be shared across conversations; native terminal IDs must not be.
+            self.clients[name] = Client(name, self.known[name]).__enter__()
+        return self.clients[name]
+
+    @staticmethod
+    def spec(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "function", "name": name, "description": description, "parameters": parameters}
+
+    def specs(self) -> list[dict[str, Any]]:
+        self.refresh()
+        if not self.known:
+            return []
+        server = {"type": "string", "enum": list(self.known)}
+        return [
+            self.spec("mcp_list_tools", "Discover the native tools of one configured MCP server, without running a "
+                      "shell command. Subsequent calls share the server connection.",
+                      {"type": "object", "properties": {"server": server}, "required": ["server"],
+                       "additionalProperties": False}),
+            self.spec("mcp_call_tool", "Call a discovered MCP tool if it is not exposed by name. Prefer calling the "
+                      "named tool directly when it is available.",
+                      {"type": "object", "properties": {"server": server, "tool": {"type": "string"},
+                        "arguments": {"type": "object", "additionalProperties": True}},
+                       "required": ["server", "tool", "arguments"], "additionalProperties": False}),
+            *(tool[2] for tool in self.native.values()),
+        ]
+
+    def discover(self, server: str) -> str:
+        tools = {t["name"]: t for t in self.client(server).tools() if isinstance(t["name"], str)}
+        self.discovered[server] = tools
+        self.native = {alias: tool for alias, tool in self.native.items() if tool[0] != server}
+        found = []
+        for name, tool in tools.items():
+            raw = f"mcp__{server}__{name}"
+            alias = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)[:64]
+            if alias in self.native or alias != raw:
+                alias = alias[:53] + "_" + hashlib.sha256(json.dumps([server, name]).encode()).hexdigest()[:10]
+            schema = tool.get("inputSchema")
+            description = str(tool.get("description") or name)
+            # Keep room for built-ins and provider limits. Anything not directly representable is still callable.
+            object_schema = (isinstance(schema, dict) and schema.get("type") == "object"
+                             and not {"anyOf", "oneOf", "allOf", "not", "enum"}.intersection(schema))
+            if len(self.native) < 64 and alias not in self.native and object_schema:
+                spec = self.spec(alias, f"{server}: {description}", schema)
+                self.native[alias] = (server, name, spec)
+                found.append({"name": name, "native_tool": alias})
+            else:
+                found.append({"name": name, "description": description, "inputSchema": schema})
+        return json.dumps({"server": server, "tools": found}, ensure_ascii=False)
+
+    def execute(self, name: str, args: dict[str, Any]) -> str:
+        self.refresh()
+        if name in self.native:
+            server, tool, _ = self.native[name]
+        elif name in ("mcp_list_tools", "mcp_call_tool"):
+            server = args.get("server")
+            if not isinstance(server, str) or server not in self.known:
+                return "Unknown MCP server. Configured servers: " + ", ".join(self.known)
+            if name == "mcp_list_tools":
+                tool = None
+            else:
+                tool, args = args.get("tool"), args.get("arguments")
+                if not isinstance(tool, str) or tool not in self.discovered.get(server, {}):
+                    return f"MCP: discover {server}'s tools with mcp_list_tools first."
+                if not isinstance(args, dict):
+                    return "MCP: arguments must be a JSON object."
+        else:
+            return f"unknown tool {name}"
+        try:
+            if tool is None:
+                return self.discover(server)
+            result = self.client(server).call(tool, args)
+            text = result_text(result) or "[No content returned]"
+            return ("MCP tool returned an error: " if result.get("isError") else "") + text
+        except McpRpcError:
+            return f"MCP server {server} rejected the request; the connection is still open."
+        except (McpError, OSError, ValueError):
+            # Transport error text can contain a credential from stderr, an argv, or an HTTP response.
+            self.disconnect(server)
+            return f"MCP request to {server} failed. Its connection was closed; any remote session IDs may be stale."

@@ -19,7 +19,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import export, hooks, inputs, session, ui
+from freehand import export, hooks, inputs, mcp, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -197,6 +197,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.agent = Agent(session_dir)
+        self.agent.tool_extension = mcp.Toolbox(session.load_settings)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response

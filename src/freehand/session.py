@@ -1064,7 +1064,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
     from freehand import mcp
     names = list(mcp.servers(load_settings()))
     if names:
-        parts.append(mcp.note(names, own_command() + " mcp"))
+        parts.append(mcp.note(names))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 

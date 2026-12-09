@@ -152,7 +152,8 @@ the `/` menu. It sends a message as you would type it; Freehand's own commands k
 
 ## MCP servers
 
-Freehand gives the model one tool, bash, and MCP does not change that: a server is reached with a command.
+Freehand sessions can discover and call tools on your configured MCP servers directly, without bash.
+The shell CLI is also available for configuring and inspecting servers or calling tools yourself.
 
 ```bash
 freehand mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes   # a server started as a process
@@ -166,12 +167,15 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
-A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
-commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
-context before that, and a session without servers starts as it always did.
+The model starts with `mcp_list_tools` when MCP servers are configured. After it discovers a server, its tools
+become available as native calls. `mcp_call_tool` is available when a tool cannot be exposed under its own name.
+Freehand keeps one connection per server per live agent session: an Asgard terminal opened in one tool call can
+be used in a later call in the same session. Sessions without configured servers do not get these tools.
 
-A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
-this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
+The shell CLI uses a new connection per invocation by default. For stateful stdio servers used from the CLI,
+add them with `--persistent` on POSIX. Native sessions use their own connection regardless of that CLI setting.
+Tools are all this client asks a server for; the server's own requests (sampling, roots, elicitation) are declined.
+A repository cannot add servers.
 
 ## In a browser, and the desktop app
 

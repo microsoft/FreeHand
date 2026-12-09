@@ -35,8 +35,8 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 - `src/freehand/`: the command line and the interactive interface (prompt_toolkit, rich), Python 3.10+.
 - `src/freehand/control.py`, `server.py`, `web/`: the browser interface (`freehand web`). Standard library and plain
   JavaScript, no build step and no dependency. `desktop/` is an Electron shell around it and holds no agent code.
-- `src/freehand/mcp.py`: the MCP client behind `freehand mcp`. Servers are reached from bash; they are never turned
-  into tools of the model.
+- `src/freehand/mcp.py`: MCP transports, the `freehand mcp` CLI, and session-scoped native MCP tools. The model
+  discovers configured servers on demand and keeps a separate connection to each for the session.
 - `src/freehand/prompt.md`: the system prompt.
 - `tests/`: offline tests. `fakes.py` and `fake_providers.py` script the model APIs; `repl_driver.py` drives the
   interactive interface in a pseudo-terminal.

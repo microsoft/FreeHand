@@ -166,33 +166,94 @@ def test_a_tool_s_image_is_saved_and_its_path_is_what_the_model_gets(tmp_path):
     assert mcp.result_text({"content": [], "structuredContent": {"n": 1}}) == '{\n "n": 1\n}'
 
 
-def test_a_session_is_told_the_servers_names_and_how_bash_reaches_them(tmp_path):
+def test_a_session_is_told_the_servers_names_and_how_to_discover_them(tmp_path):
     assert "<mcp_servers>" not in session.context_block(tmp_path)             # none set up: nothing is added
     session.save_setting("mcp_servers", {"files": {"command": "x"}, "docs": {"url": "http://y"}, "broken": {}})
     block = session.context_block(tmp_path)
     assert "<mcp_servers>" in block and "\n- files\n- docs\n</mcp_servers>" in block and "broken" not in block
-    assert f"`{session.own_command()} mcp call <server> <tool> '<JSON arguments>'`" in block
+    assert "`mcp_list_tools`" in block and "mcp call" not in block
     assert "<mcp_servers>" in session.context_block(tmp_path, project=False)  # the person's own, whatever the folder
 
 
-def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):
+def test_the_model_discovers_and_calls_stateful_tools_without_a_shell(tmp_path):
     from fakes import FakeResponses, call, say
     from freehand import control
     work = tmp_path / "work"
     work.mkdir()
-    command = session.own_command() + """ mcp call files echo '{"text": "from the model"}'"""
-    srv = FakeResponses([[call("bash", 1, command=command)], [say("Called it.")]])
+    readiness = tmp_path / "connections"
+    script = tmp_path / "stateful.py"
+    script.write_text("""
+import json, pathlib, sys
+started = pathlib.Path(sys.argv[1])
+with started.open('a') as out:
+    print('connected', file=out)
+opened = False
+schema = {'type': 'object', 'properties': {'terminal_id': {'type': 'string'}}}
+for line in sys.stdin:
+    message = json.loads(line)
+    method, params = message['method'], message.get('params', {})
+    if method == 'initialize':
+        result = {'protocolVersion': params['protocolVersion'], 'capabilities': {'tools': {}}}
+    elif method == 'tools/list':
+        result = {'tools': [{'name': n, 'description': n, 'inputSchema': schema} for n in ('open', 'run')]}
+    elif method == 'tools/call':
+        if params['name'] == 'run' and not params['arguments']:
+            print(json.dumps({'jsonrpc': '2.0', 'id': message['id'],
+                  'error': {'code': -32602, 'message': 'terminal_id is required'}}), flush=True)
+            continue
+        if params['name'] == 'open':
+            opened = True
+            text = 'terminal-1'
+        elif opened and params['arguments']['terminal_id'] == 'terminal-1':
+            text = 'ran in the existing terminal'
+        else:
+            text = 'unknown terminal'
+        result = {'content': [{'type': 'text', 'text': text}]}
+    else:
+        continue
+    print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
+""")
+    srv = FakeResponses([[call("mcp_list_tools", 1, server="stateful")], [call("mcp__stateful__open", 2)],
+                         [say("Opened it.")], [call("mcp__stateful__run", 3)],
+                         [call("mcp__stateful__run", 4, terminal_id="terminal-1")], [say("Ran it.")]])
+    box = None
     try:
         session.save_setting("api_base", srv.url)
+        session.save_setting("mcp_servers", {
+            "stateful": {"command": sys.executable, "args": [str(script), str(readiness)]}})
         session.set_trust(work, True)
-        d = session.create(work, interactive=True)
-        ctl = control.Controller(d, work)
-        assert ctl.send("use the echo tool") == "started"
+        ctl = control.Controller(session.create(work, interactive=True), work)
+        box = ctl.agent.tool_extension
+        assert not readiness.exists()
+        assert ctl.send("open a terminal") == "started"
+        ctl.worker.join(60)
+        assert ctl.send("run in the same terminal") == "started"
         ctl.worker.join(60)
     finally:
+        if box is not None:
+            box.close()
         srv.close()
-    first = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert "<mcp_servers>" in first and "\n- files\n" in first
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
-    output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
-    assert output.startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")
+    first = srv.requests[0]
+    assert "<mcp_servers>" in first["input"][0]["content"][0]["text"]
+    assert [t["name"] for t in first["tools"]] == ["bash", "mcp_list_tools", "mcp_call_tool"]
+    native = {t["name"]: t for t in srv.requests[1]["tools"]}
+    assert native["mcp__stateful__run"]["parameters"]["properties"] == {"terminal_id": {"type": "string"}}
+    assert readiness.read_text().splitlines() == ["connected"]
+    outputs = [i["output"] for i in srv.requests[-1]["input"] if i.get("type") == "function_call_output"]
+    assert "terminal-1" in outputs and "ran in the existing terminal" in outputs
+    assert "MCP server stateful rejected the request; the connection is still open." in outputs
+
+
+def test_native_discovery_is_limited_to_current_settings(stdio_server):
+    box = mcp.Toolbox(session.load_settings)
+    try:
+        assert "Unknown MCP server" in box.execute("mcp_list_tools", {"server": "unconfigured"})
+        assert box.clients == {}
+        assert "mcp__files__echo" in box.execute("mcp_list_tools", {"server": "files"})
+        assert box.execute("mcp_call_tool", {"server": "files", "tool": "fail", "arguments": {}}) == (
+            "MCP tool returned an error: it broke")
+        session.save_setting("mcp_servers", {})
+        assert box.specs() == [] and box.clients == {}
+        assert box.execute("mcp__files__echo", {"text": "hi"}) == "unknown tool mcp__files__echo"
+    finally:
+        box.close()

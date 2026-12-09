@@ -39,7 +39,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
+from freehand import (__version__, brand, cli, connections, export, hooks, inputs, mcp, meter, session, style, tui,
                       usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
@@ -1291,8 +1291,11 @@ class Interactive:
             self.prefill = first
 
     def open(self, session_dir: Path) -> None:
+        if hasattr(self, "agent"):
+            self.agent.tool_extension.close()
         self.dir = session_dir
         self.agent = Agent(session_dir)
+        self.agent.tool_extension = mcp.Toolbox(session.load_settings)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
@@ -1633,6 +1636,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.agent.tool_extension.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -2705,9 +2709,7 @@ class Interactive:
 
     # ---- /mcp, /diff, /copy ---------------------------------------------------------------------------------------- #
     def mcp(self, arg: str = "") -> None:
-        """The person's MCP servers; one of them, asked for its tools. Looking only: the model reaches a server from
-        bash, and servers are added and removed with `freehand mcp`."""
-        from freehand import mcp
+        """Inspect the person's MCP servers without invoking a tool."""
         known = mcp.servers(session.load_settings())
         if not known:
             self.say("No MCP servers. Add one from a shell: `freehand mcp add NAME -- COMMAND [ARGS...]` or "
@@ -2719,8 +2721,7 @@ class Interactive:
             return
         if not arg:
             pick = self.select("MCP servers", [(n, mcp.describe(known[n])) for n in names],
-                               subtitle="Enter asks a server for its tools. The model reaches them from bash "
-                                        "(freehand mcp tools, freehand mcp call).")
+                               subtitle="Enter lists a server's tools. The model can discover and call them directly.")
             if pick is None:
                 return
             arg = names[pick]
@@ -3205,6 +3206,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
+    agent.tool_extension = mcp.Toolbox(session.load_settings)
     agent.log_to_stderr = False
     workdir = Path(agent.cfg.get("workdir") or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
@@ -3240,6 +3242,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
         return 130, ""
+    finally:
+        agent.tool_extension.close()
     renderer.settle()
     renderer.close_line()
     meta = agent.meta

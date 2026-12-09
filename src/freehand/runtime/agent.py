@@ -736,6 +736,7 @@ class Agent:
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
+        self.tool_extension: Any = None                # optional session tools supplied by the host interface
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
@@ -760,7 +761,7 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        return tool_specs(self.user) + (self.tool_extension.specs() if self.tool_extension is not None else [])
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1829,6 +1830,12 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif self.tool_extension is not None:
+                            gate = self.tools_gate
+                            while gate is not None and not gate.wait(0.2):
+                                self._check_cancel()
+                            result = self.tool_extension.execute(name, args)
+                            self._check_cancel()
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
