@@ -713,3 +713,25 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     c.print("[link=https://x.example]linked[/link] words")                 # a hyperlink from anywhere else
     shown = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
+
+
+def test_wide_markdown_table_keeps_full_link_urls_intact_in_narrow_terminal():
+    url_py = "https://docs.python.org/3/library/index.html"
+    url_rich = "https://rich.readthedocs.io/en/stable/markdown.html"
+    table = (
+        "| Tool | Docs | Notes | Extra |\n"
+        "| --- | --- | --- | --- |\n"
+        f"| Python | [Python docs]({url_py}) | Standard library reference | Core |\n"
+        f"| Rich | [Rich docs]({url_rich}) | Terminal formatting | Also [Python]({url_py}) |\n"
+    )
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, width=60)
+    c.print(ui.Md(table))
+    lines = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
+    joined = "\n".join(lines)
+    assert "https://…" not in joined and "…" not in joined
+    # Each full URL sits intact on its own line so the terminal can open or copy it whole.
+    assert any(url_py in line and "│" not in line for line in lines)
+    assert any(url_rich in line and "│" not in line for line in lines)
+    assert sum(url_py in line for line in lines) == 1
+    assert "Python docs" in joined and "Rich docs" in joined

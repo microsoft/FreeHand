@@ -31,7 +31,9 @@ from rich.markdown import (
     HorizontalRule,
     ListItem,
     Markdown,
+    TableDataElement,
     TableElement,
+    TextElement,
 )
 from rich.padding import Padding
 from rich.segment import Segment
@@ -330,18 +332,101 @@ class _ListItem(ListItem):
             yield Segment("\n")
 
 
+class _TableLink(TextElement):
+    """A link inside a table cell: show its label and reference number so narrow cells do not truncate the URL."""
+
+    @classmethod
+    def create(cls, markdown: Markdown, token: Any) -> _TableLink:
+        return cls(token.meta["ref"], token.meta["href"])
+
+    def __init__(self, ref: int, href: str) -> None:
+        self.ref, self.href = ref, href
+        self.text = Text()
+
+    def on_leave(self, context: Any) -> None:
+        label = self.text.plain
+        if label and label != self.href:
+            context.enter_style("markdown.link")
+            context.on_text(label, "text")
+            context.leave_style()
+            context.on_text(" ", "text")
+        context.enter_style("markdown.link_url")
+        context.on_text(f"[{self.ref}]", "text")
+        context.leave_style()
+
+
+class _TableCell(TableDataElement):
+    def on_child_close(self, context: Any, child: Any) -> bool:
+        return False if isinstance(child, _TableLink) else super().on_child_close(context, child)
+
+
 class _Table(TableElement):
+    @classmethod
+    def create(cls, markdown: Markdown, token: Any) -> _Table:
+        el = cls()
+        el.links = token.meta.get("links", [])
+        return el
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+
     def __rich_console__(self, console: Console, options: Any) -> Any:
         table = Table(box=box.SQUARE, show_lines=True, style="markdown.table.border")
         if self.header is not None and self.header.row is not None:
             for column in self.header.row.cells:
                 heading = column.content.copy()
                 heading.justify = "center"
-                table.add_column(heading)
+                table.add_column(heading, overflow="fold")
         if self.body is not None:
             for row in self.body.rows:
                 table.add_row(*[cell.content for cell in row.cells])
         yield table
+        # list full URLs below the table so narrow cells never cut them off or split them across borders
+        for i, href in enumerate(self.links, 1):
+            yield Text(f"[{i}] {href}", style="markdown.link_url", overflow="fold")
+
+
+def _extract_table_links(tokens: list[Any]) -> list[Any]:
+    """Move Markdown link URLs out of table cells into per-table footnotes so narrow columns cannot truncate them."""
+    table_stack: list[list[str]] = []
+    rewrote: list[bool] = []
+
+    def rewrite(seq: list[Any]) -> list[Any]:
+        out: list[Any] = []
+        for tok in seq:
+            if tok.type == "table_open":
+                links: list[str] = []
+                tok.meta["links"] = links
+                table_stack.append(links)
+                out.append(tok)
+            elif tok.type == "table_close":
+                if table_stack:
+                    table_stack.pop()
+                out.append(tok)
+            elif table_stack and tok.type == "link_open":
+                href = str(tok.attrs.get("href", ""))
+                if href:
+                    links = table_stack[-1]
+                    if href not in links:
+                        links.append(href)
+                    ref = links.index(href) + 1
+                    node = type(tok)("table_link_open", "", 1)
+                    node.meta = {"ref": ref, "href": href}
+                    rewrote.append(True)
+                    out.append(node)
+                else:
+                    rewrote.append(False)
+                    out.append(tok)
+            elif table_stack and tok.type == "link_close":
+                out.append(type(tok)("table_link_close", "", -1) if (rewrote and rewrote.pop()) else tok)
+            else:
+                if tok.children:
+                    tok.children = rewrite(tok.children)
+                out.append(tok)
+        return out
+
+    return rewrite(tokens)
 
 
 class _Rule(HorizontalRule):
@@ -351,11 +436,13 @@ class _Rule(HorizontalRule):
 
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
-                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
+                "list_item_open": _ListItem, "table_open": _Table, "td_open": _TableCell, "th_open": _TableCell,
+                "table_link_open": _TableLink, "hr": _Rule}
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(text, code_theme=code_theme, hyperlinks=False)
+        self.parsed = _extract_table_links(self.parsed)
 
 
 class Deferred:
