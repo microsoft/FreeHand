@@ -101,7 +101,7 @@ command in a workspace must be manually approved.
 The approval grant is bound to the exact immutable action request, signed and consumed once. Its signing key is
 created in process memory and is not written to disk; a local SQLite nonce store prevents replay within that store.
 If the policy cannot be read, the audit database cannot be written, or the audit chain is invalid, Freehand fails
-closed and does not start the command. The audit database stores command argument digests, not raw command text.
+closed and does not start the command. The audit database stores command argument digests, not raw command text. Verify the complete chain with `freehand traceguard verify`; export verified metadata (without raw command arguments) using `freehand traceguard export --output audit.jsonl`. Verification returns a non-zero exit status if the chain is invalid.
 
 **Important limits:** the current TraceGuard policy model scopes decisions by actor, tool, operation and working-directory
 resource. It does not inspect shell syntax or individual command arguments. An allow rule for a workspace therefore
