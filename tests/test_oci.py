@@ -33,6 +33,7 @@ def test_oci_executor_starts_restricted_container_and_returns_exec_argv(tmp_path
     assert "--memory" in create
     assert "--cpus" in create
     assert f"{tmp_path.resolve()}:/workspace:rw" in create
+    assert create[-3:] == ["/bin/sh", "-lc", "test -x /bin/bash && command -v setsid >/dev/null && exec sleep infinity"]
     assert executor.command("pwd")[-1] == "pwd"
     assert len(calls) == 1  # one persistent container per executor
     executor.close()
@@ -59,3 +60,22 @@ def test_oci_executor_does_not_mark_failed_container_as_started(tmp_path, monkey
     with pytest.raises(OCIError, match="daemon unavailable"):
         executor.command("echo should-not-run")
     assert not executor.started
+
+
+
+def test_oci_executor_removes_container_when_start_fails(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        if args[1] == "run":
+            return subprocess.CompletedProcess(args, 125, stdout="", stderr="image missing setsid")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("freehand.runtime.oci.subprocess.run", fake_run)
+    executor = OCIExecutor(workdir=str(tmp_path), runtime="/usr/bin/docker")
+    with pytest.raises(OCIError, match="setsid"):
+        executor.command("echo must-not-run")
+    assert not executor.started
+    assert calls[0][1] == "run"
+    assert calls[1] == ["/usr/bin/docker", "rm", "-f", executor.name]
