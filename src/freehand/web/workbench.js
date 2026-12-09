@@ -1321,7 +1321,7 @@
       const signs = (p) => p.config.provider === "copilot" || p.config.auth === "chatgpt"
         || (serviceOf(p)?.id === "chatgpt");
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready", "可以使用")]
-        : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in", "需要登录")]
+        : signs(p) || ["google", "aws"].includes(p.config.auth) ? ["warn", tr("Needs you to sign in", "需要登录")]
           : ["warn", tr("Needs an API key", "需要 API 密钥")];
       const save = async (p, change, key = null) => {
         await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
@@ -1439,6 +1439,14 @@
             p.credential?.ready ? tr("Found on this computer.", "已在本机找到。")
               : tr("Run `gcloud auth application-default login`, and install freehand-ai[vertex].",
                 "请运行 `gcloud auth application-default login`，并安装 freehand-ai[vertex]。"));
+          // Bedrock: the AWS tools keep the sign-in (a profile, or the current one); there is no key to paste here
+          if (p.config.auth === "aws") {
+            const who = p.config.aws_profile ? tr(`The AWS profile ${p.config.aws_profile}.`,
+              `AWS 配置文件 ${p.config.aws_profile}。`) : tr("Your current AWS login.", "你当前的 AWS 登录。");
+            return sub(tr("AWS sign-in", "AWS 登录"), p.credential?.ready ? who
+              : tr("Install freehand-ai[bedrock], and check the profile is in ~/.aws/config.",
+                "请安装 freehand-ai[bedrock]，并确认该配置文件在 ~/.aws/config 中。"));
+          }
           const box = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
           box.autocomplete = "new-password";
           box.setAttribute("aria-label", "API key");
@@ -1711,6 +1719,7 @@
               : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
                 : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口")
                   : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
+                    : preset.config.auth === "aws" ? tr("AWS profile or current login, no key", "AWS 配置文件或当前登录，无需密钥")
                     : tr("API key", "API 密钥");
             const words = el("span", "words");
             words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
@@ -1788,6 +1797,14 @@
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
         if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
           preset.signin || tr("Found on this computer; requests are signed with it.", "已在本机找到，请求将用它签名。")));
+        // Bedrock with the AWS sign-in: the profile that signs, or none for whatever the AWS CLI uses now
+        const awsProfile = config.auth === "aws" ? textBox("", "text", tr("Current AWS login", "当前 AWS 登录")) : null;
+        if (awsProfile) {
+          awsProfile.setAttribute("aria-label", tr("AWS profile", "AWS 配置文件"));
+          rows.push(card(tr("AWS profile", "AWS 配置文件"), preset.signin || tr("A profile in ~/.aws/config. Leave it "
+            + "empty to use your current AWS login (AWS_PROFILE, `aws sso login`).", "~/.aws/config 中的配置文件。留空则使用"
+            + "当前 AWS 登录（AWS_PROFILE、`aws sso login`）。"), awsProfile));
+        }
         let asDefault = true;
         rows.push(card(tr("Use for new conversations", "用于新会话"), "", toggle(true, (on) => { asDefault = on; },
           tr("Use for new conversations", "用于新会话"))));
@@ -1809,6 +1826,7 @@
             }
             config.api_base = address;
           }
+          if (awsProfile) config.aws_profile = awsProfile.value.trim() || null;
           if (deployment) {
             if (!deployment.value.trim()) throw new Error(tr("Enter the deployment's name.", "请填写部署名。"));
             config.model = deployment.value.trim();
@@ -2085,7 +2103,7 @@
       provider.setAttribute("aria-label", "Protocol");
       const authentication = select([["auto", tr("Automatic", "自动")], ["api_key", tr("API key", "API 密钥")],
         ["chatgpt", tr("ChatGPT sign-in", "ChatGPT 登录")], ["google", tr("Google Cloud sign-in", "Google Cloud 登录")],
-        ["none", tr("No authentication", "无需认证")]],
+        ["aws", tr("AWS sign-in", "AWS 登录")], ["none", tr("No authentication", "无需认证")]],
       values.auth || "auto");
       authentication.setAttribute("aria-label", "Authentication");
       const fields = {};
@@ -2166,6 +2184,8 @@
           + "Use a separate variable for a custom service to avoid reusing another service's key.",
         "优先读取环境变量，其次读取已保存的凭据。自定义服务请使用独立变量名，避免误用其他服务的密钥。"),
         "CUSTOM_API_KEY"),
+        entry("aws_profile", tr("AWS profile", "AWS 配置文件"), tr("With the AWS sign-in: the profile that signs. "
+          + "Empty: your current AWS login.", "使用 AWS 登录时用于签名的配置文件。留空：当前 AWS 登录。"), "default"),
       ];
       const keyState = { environment: tr("From the environment variable", "来自环境变量"),
         saved: tr("Saved on this computer. Paste a new one to replace it.", "已保存在本机。粘贴新密钥即可替换。") };

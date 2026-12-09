@@ -209,7 +209,7 @@ def save_scripts(project: str, items: Any) -> list[dict]:
     return clean
 
 
-ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
+ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "aws_profile", "reasoning_effort", "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
             "context_window", "max_output_tokens", "model_options", "service_tier"}
@@ -242,7 +242,11 @@ def validate_advanced(values: dict) -> None:
             from freehand.runtime import providers
             require(value in providers.PROVIDERS, "Unknown provider.")
         elif key == "auth":
-            require(value in ("auto", "chatgpt", "api_key", "google", "none"), "Unknown authentication method.")
+            require(value in ("auto", "chatgpt", "api_key", "google", "aws", "none"), "Unknown authentication method.")
+        elif key == "aws_profile":
+            # the name is given to boto3 and shown in hints to run `aws sso login --profile <name>`
+            require(isinstance(value, str) and re.fullmatch(r"[\w.@+-]{1,128}", value),
+                    "An AWS profile name is letters, digits and . _ - @ +, up to 128 characters.")
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")

@@ -47,6 +47,8 @@ KEY_SERVICES = {
 # services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
 GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),
                    "vertex-claude": ("Vertex AI Claude", providers.ANTHROPIC)}
+# services that take the person's AWS sign-in instead of a key: `login` names the region and, optionally, a profile
+AWS_SERVICES = {"bedrock-aws": ("Amazon Bedrock (AWS sign-in)", providers.ANTHROPIC)}
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the bash tool with command "
@@ -174,6 +176,41 @@ def login_google(args: argparse.Namespace) -> int:
     return 0
 
 
+def aws_settings(service: str, places: dict[str, str], profile: str) -> dict[str, Any]:
+    """What an AWS sign-in service sets: its address in the region, and the profile when one is named (none: the
+    AWS CLI's default, which follows AWS_PROFILE and whatever `aws sso login` last signed in)."""
+    from freehand import session
+    return {**session.service_settings(service, places), "aws_profile": profile or None}
+
+
+def login_aws(args: argparse.Namespace) -> int:
+    """Point new sessions at Claude on Bedrock signed with an AWS profile. Nothing secret is saved: the AWS tools
+    keep the credentials, and boto3 reads them for each request."""
+    from freehand import session
+    label, provider = AWS_SERVICES[args.service]
+    if auth.aws_problem() == auth.AWS_INSTALL:
+        print(auth.AWS_INSTALL, file=sys.stderr)
+        return 1
+    try:
+        places = ask_places(args, label)
+        if places is None:
+            return 1
+        profile = (args.aws_profile if args.aws_profile is not None
+                   else read_line("AWS profile (empty: your current AWS login)")).strip()
+    except KeyboardInterrupt:
+        print()
+        return 1
+    problem = auth.aws_problem(profile or None)
+    if problem:
+        print(problem + " Nothing was saved.", file=sys.stderr)
+        return 1
+    dropped = session.set_default_provider(provider, aws_settings(args.service, places, profile))
+    who = f"the AWS profile {profile}" if profile else "your current AWS login"
+    print(f"New sessions use {label} in {places['region']} with {who}" + (
+        f" (removed the previous provider's {', '.join(dropped)} from {session.settings_path()})." if dropped else "."))
+    return 0
+
+
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
     from freehand import session
     preset = {} if args.key_env else session.SERVICES.get(args.service) or {}
@@ -267,6 +304,8 @@ def cmd_login(args: argparse.Namespace) -> int:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
         return login_google(args)
+    if args.service in AWS_SERVICES and not args.key_env:
+        return login_aws(args)
     target = key_target(args)
     if target:
         return login_key(args, *target)
@@ -1228,15 +1267,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
-                                                                     *GOOGLE_SERVICES],
+                                                                     *GOOGLE_SERVICES, *AWS_SERVICES],
                    help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
-                        "vertex and vertex-claude use the Google Cloud sign-in")
+                        "vertex and vertex-claude use the Google Cloud sign-in; bedrock-aws uses an AWS profile")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
+    p.add_argument("--aws-profile", metavar="NAME", help="the AWS profile that signs bedrock-aws requests "
+                   '(default: your current AWS login; "" for it without being asked)')
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")

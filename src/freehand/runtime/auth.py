@@ -520,3 +520,102 @@ def google_token(force_refresh: bool = False) -> str:
         except google.auth.exceptions.TransportError as exc:
             raise AuthError(f"Google's sign-in service could not be reached: {exc}") from None
         return str(creds.token)
+
+
+# ---- Amazon Web Services (Bedrock) --------------------------------------------------------------------------------- #
+# Claude on Bedrock can also be signed with the person's AWS sign-in instead of a Bedrock API key: a named profile, or
+# whatever the AWS CLI would use (AWS_PROFILE, the AWS_* variables, an SSO session, assume-role, credential_process).
+# boto3 finds those credentials; it is optional and imported only here, so this module still imports without it.
+AWS_INSTALL = "Signing in with an AWS profile needs boto3: pip install 'freehand-ai[bedrock]'"
+_aws: dict[str, Any] = {}
+_aws_lock = threading.Lock()
+
+
+class AwsCredentials(tuple):
+    """(access key, secret key, session token or None), the order AnthropicBedrock takes them in."""
+
+    def __repr__(self) -> str:                  # a log or a traceback never shows the keys
+        return "AwsCredentials(...)"
+
+
+def aws_installed() -> bool:
+    """Whether boto3 is there to import (`freehand-ai[bedrock]`), without importing it."""
+    try:
+        return importlib.util.find_spec("boto3") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def aws_login_hint(profile: str | None) -> str:
+    flag = f" --profile {profile}" if profile else ""
+    return f"Run `aws sso login{flag}` (or `aws configure{flag}`), then try again."
+
+
+def aws_profiles() -> set[str]:
+    """The profiles named in the AWS config and credentials files, read the way the AWS CLI reads them."""
+    import configparser
+    names: set[str] = set()
+    aws = Path.home() / ".aws"
+    for env, default, prefix in (("AWS_CONFIG_FILE", aws / "config", "profile "),
+                                 ("AWS_SHARED_CREDENTIALS_FILE", aws / "credentials", "")):
+        parser = configparser.RawConfigParser()
+        try:
+            parser.read(Path(os.environ.get(env) or default).expanduser(), encoding="utf-8")
+        except (configparser.Error, OSError, UnicodeDecodeError):
+            continue
+        for section in parser.sections():
+            # in the config file only [default] and [profile x] are profiles; [sso-session x] and [services x] are not
+            if prefix and section.strip() != "default" and not section.startswith(prefix):
+                continue
+            names.add(section[len(prefix):].strip() if prefix and section.startswith(prefix) else section.strip())
+    return names
+
+
+# what makes boto3's default chain find credentials without a profile in the AWS files
+AWS_SIGN_IN_VARIABLES = ("AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_WEB_IDENTITY_TOKEN_FILE",
+                         "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI")
+
+
+def aws_problem(profile: str | None = None) -> str | None:
+    """Why there is no AWS sign-in to use, in words for the person; None when there seems to be one. Reads files and
+    variables only, so whether the sign-in still works (an SSO session lasts hours) is learned when credentials are
+    asked for. Like Google's, a machine whose only credentials are its instance role is not recognised here."""
+    if not aws_installed():
+        return AWS_INSTALL
+    if profile:
+        if profile not in aws_profiles():
+            return f"There is no AWS profile named {profile!r} in ~/.aws/config or ~/.aws/credentials."
+        return None
+    if any(os.environ.get(name) for name in AWS_SIGN_IN_VARIABLES) or aws_profiles():
+        return None
+    return "No AWS sign-in was found on this computer. Run `aws configure sso` (or `aws configure`)."
+
+
+def aws_credentials(profile: str | None = None, force_refresh: bool = False) -> AwsCredentials:
+    """Credentials from the AWS sign-in, *profile*'s or the default one, renewed by boto3 when they are about to
+    expire. *force_refresh* (the service refused the last ones) reads the files again, so that a sign-in renewed
+    since (`aws sso login`) is used. NeedLogin when there are none; AuthError when AWS could not be reached."""
+    try:
+        import boto3
+        import botocore.exceptions as errors
+    except ImportError:
+        raise NeedLogin(AWS_INSTALL) from None
+    with _aws_lock:
+        key = profile or ""
+        try:
+            sess = _aws.get(key)
+            if sess is None or force_refresh:
+                sess = _aws[key] = boto3.Session(profile_name=profile or None)
+            creds = sess.get_credentials()
+            if creds is None:
+                raise NeedLogin(f"No AWS credentials were found. {aws_login_hint(profile)}")
+            frozen = creds.get_frozen_credentials()
+        except NeedLogin:
+            _aws.pop(key, None)
+            raise
+        except errors.ConnectionError as exc:
+            raise AuthError(f"AWS could not be reached for credentials: {exc}") from None
+        except (errors.BotoCoreError, errors.ClientError) as exc:
+            _aws.pop(key, None)                 # an expired SSO session: read it again once it is renewed
+            raise NeedLogin(f"The AWS credentials could not be used ({exc}). {aws_login_hint(profile)}") from None
+        return AwsCredentials((frozen.access_key, frozen.secret_key, frozen.token))

@@ -505,6 +505,11 @@ class Hub:
                 rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
                              "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
                              "provider": spec["provider"], "primary": False})
+            elif spec.get("auth") == "aws":                     # Bedrock: the AWS sign-in, no key
+                aws = auth.aws_problem() is None
+                rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": aws,
+                             "source": "sign-in" if aws else "", "detail": "AWS sign-in",
+                             "provider": spec["provider"], "primary": False})
         return rows
 
     @staticmethod
