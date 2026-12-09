@@ -145,6 +145,10 @@ def history(d: Path) -> list[dict[str, Any]]:
                                      else f"exit {r.get('exit_code')} · {took}"))
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
+                if k == "bash":
+                    partial = export.bash_output(e)
+                    if partial:
+                        entry["output"] = clip(partial)
             out.append(entry)
     return out
 
