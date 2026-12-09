@@ -806,6 +806,39 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_traceguard(args: argparse.Namespace) -> int:
+    """Verify or export the local TraceGuard audit chain."""
+    from freehand import session
+    from freehand.runtime import auth
+    from freehand.security.traceguard import SQLiteAuditLog
+
+    settings = session.read_settings().get("traceguard")
+    settings = settings if isinstance(settings, dict) else {}
+    raw = settings.get("audit_db")
+    database = (Path(raw).expanduser() if isinstance(raw, str) and raw.strip()
+                else auth.home() / "traceguard" / "audit.sqlite3")
+    if not database.is_absolute():
+        print("TraceGuard audit_db must be an absolute path.", file=sys.stderr)
+        return 2
+    if not database.exists():
+        print(f"No TraceGuard audit database at {database}")
+        return 1
+    try:
+        audit = SQLiteAuditLog(database)
+        if args.action == "verify":
+            valid = audit.verify()
+            rows = audit._read_rows()
+            print(f"TraceGuard audit: {'VALID' if valid else 'INVALID'} · {len(rows)} events · {database}")
+            return 0 if valid else 2
+        count = audit.export_jsonl(args.output)
+        print(f"Exported {count} verified TraceGuard events to {args.output}")
+        return 0
+    except Exception as exc:  # noqa: BLE001 - report local audit I/O and integrity failures
+        print(f"TraceGuard audit operation failed: {exc}", file=sys.stderr)
+        return 2
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     """The skills a session started here would be told about, and where they are looked for."""
     from freehand import session
@@ -1265,6 +1298,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
     p.set_defaults(func=cmd_sessions)
+    p = sub.add_parser("traceguard", help="verify or export the TraceGuard security audit log")
+    tg = p.add_subparsers(dest="action", required=True)
+    tg.add_parser("verify", help="verify the complete hash-linked audit chain")
+    export_tg = tg.add_parser("export", help="export verified audit metadata as JSON Lines")
+    export_tg.add_argument("-o", "--output", required=True, help="destination .jsonl file")
+    p.set_defaults(func=cmd_traceguard)
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix; default: the latest session here)")
     p.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")
