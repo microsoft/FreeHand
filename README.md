@@ -38,9 +38,9 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 [Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
 [Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
-> Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
-> container or VM for code you do not trust ([how](docs/container.md)), and read the
-> [security model](docs/security.md).
+> Alpha. **Freehand has no sandbox:** commands still run with your permissions. The optional TraceGuard gate can
+> enforce workspace policy and pause for human approval, but it does not constrain shell access. Use a container or VM
+> for code you do not trust ([how](docs/container.md)), and read the [security model](docs/security.md).
 
 <p align="center">
   <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand versus first-party harnesses, OpenCode, Pi and DeepSeek Harness, averaged over five benchmarks with GPT-6-astra and Claude Opus 5.5: best mean score (63.2%), lowest mean cost per task ($3.41) and fastest mean normalized time per task (31.7 minutes).">
