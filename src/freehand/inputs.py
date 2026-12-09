@@ -1,9 +1,11 @@
 """What the person types: slash-command and @file completion, image paths in a message, and `!command`."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -271,6 +273,11 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     except BaseException:                         # Ctrl-C in the terminal: the command goes with it
         stop_shell(proc)
         raise
+    finally:
+        # Close stdout on the reader thread so stop_shell() never races or deadlocks BufferedReader's lock.
+        if proc.stdout is not None:
+            with contextlib.suppress(OSError):
+                proc.stdout.close()
     return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
 
 
@@ -282,13 +289,23 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(2)
     except (OSError, subprocess.TimeoutExpired):
-        try:
+        with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    proc.wait()
+    else:
+        # The shell leader may exit on SIGTERM while a child ignores SIGTERM and holds the pipe open.
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(proc.pid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            time.sleep(0.03)
+        else:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        proc.wait(2)

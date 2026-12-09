@@ -883,23 +883,68 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         return 2
     if action == "_daemon":
         return mcp.serve_daemon(args.server, spec)
+    arguments: dict[str, Any] = {}
+    if action == "call":
+        text = sys.stdin.read() if args.arguments == "-" else args.arguments
+        try:
+            arguments = json.loads(text or "{}")
+        except ValueError as exc:
+            print(f"The arguments are not valid JSON ({exc}).", file=sys.stderr)
+            return 2
+        if not isinstance(arguments, dict):
+            print("The arguments must be a JSON object, e.g. '{\"path\": \"README.md\"}'.", file=sys.stderr)
+            return 2
+    import contextlib
+    import signal
+    import socket
+    import threading
+    term_sig = [0]
+    active_client: list[Any] = [None]
+    prev_signals: list[tuple[int, Any]] = []
+
+    def close_active() -> None:
+        tr = getattr(active_client[0], "transport", None)
+        if isinstance(tr, mcp.Stdio):
+            tr.close(grace=0.2, term_wait=0.3)
+        elif tr is not None:
+            tr.close()
+
+    # Only intercept SIGTERM/SIGHUP when cmd_mcp itself owns a local mcp.Stdio child process group.
+    owns_stdio = (not spec.get("url") and "_acp_socket" not in spec
+                  and not (spec.get("persistent") and hasattr(socket, "AF_UNIX")))
+    if owns_stdio and threading.current_thread() is threading.main_thread():
+        def stop_mcp(signum: int, _frame: Any) -> None:
+            if not term_sig[0]:
+                term_sig[0] = signum
+                threading.Thread(target=close_active, name="freehand-mcp-abort", daemon=True).start()
+
+        for sig_name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    cur = signal.getsignal(sig)
+                    if sig_name == "SIGHUP" and cur == signal.SIG_IGN:
+                        continue
+                    prev_signals.append((sig, cur))
+                    signal.signal(sig, stop_mcp)
     try:
-        if action == "call":
-            text = sys.stdin.read() if args.arguments == "-" else args.arguments
-            try:
-                arguments = json.loads(text or "{}")
-            except ValueError as exc:
-                print(f"The arguments are not valid JSON ({exc}).", file=sys.stderr)
-                return 2
-            if not isinstance(arguments, dict):
-                print("The arguments must be a JSON object, e.g. '{\"path\": \"README.md\"}'.", file=sys.stderr)
-                return 2
-        with mcp.open_client(args.server, spec, timeout=args.timeout) as client:
+        if term_sig[0]:
+            return 128 + term_sig[0]
+        client = mcp.open_client(args.server, spec, timeout=args.timeout)
+        active_client[0] = client
+        if term_sig[0]:
+            close_active()
+            return 128 + term_sig[0]
+        with client:
             if action == "call":
                 result = client.call(args.tool, arguments)
+                if term_sig[0]:
+                    return 128 + term_sig[0]
                 print(mcp.result_text(result))
                 return 1 if result.get("isError") else 0
             tools = client.tools()
+            if term_sig[0]:
+                return 128 + term_sig[0]
             if args.json:
                 print(json.dumps(tools, ensure_ascii=False, indent=1))
             elif args.tool:
@@ -917,9 +962,15 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 if not tools:
                     print(f"{args.server} offers no tools.")
     except mcp.McpError as exc:
+        if term_sig[0]:
+            return 128 + term_sig[0]
         print(f"{args.server}: {exc}", file=sys.stderr)
         return 1
-    return 0
+    finally:
+        for sig, prev in prev_signals:
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
+    return 128 + term_sig[0] if term_sig[0] else 0
 
 
 def cmd_acp(args: argparse.Namespace) -> int:
@@ -956,17 +1007,38 @@ def cmd_web(args: argparse.Namespace) -> int:
         if not args.no_open:
             import webbrowser
             webbrowser.open(url)
+    import contextlib
+    import signal
+    import threading
+    prev_signals: list[tuple[int, Any]] = []
+    stopping = [False]
+    if threading.current_thread() is threading.main_thread():
+        def stop_web(*_args: Any) -> None:
+            if not stopping[0]:
+                stopping[0] = True
+                threading.Thread(target=httpd.shutdown, name="freehand-web-shutdown", daemon=True).start()
+
+        for sig_name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    cur = signal.getsignal(sig)
+                    if sig_name == "SIGHUP" and cur == signal.SIG_IGN:
+                        continue
+                    prev_signals.append((sig, cur))
+                    signal.signal(sig, stop_web)
     try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stopping[0] = True
+            httpd.server_close()
     finally:
-        for c in list(hub.controllers.values()):     # stop what is running so every transcript is left closed
-            c.interrupt()
-        for c in list(hub.controllers.values()):
-            if c.worker:
-                c.worker.join(15)
-        httpd.server_close()
+        for sig, prev in prev_signals:
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
     return 0
 
 

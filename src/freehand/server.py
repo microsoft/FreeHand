@@ -247,6 +247,8 @@ class Hub:
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
+        self._mcp_clients: list[Any] = []
+        self._closing = False
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
         """A value for one GET scope, so an image/PDF/EventSource URL does not have to carry the session token.
@@ -670,8 +672,7 @@ class Hub:
         for terminal in owned:
             self.workbench.terminals.pop(terminal.id, None)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
-        c.closed = True
-        c.suggestions.cancel()
+        c.shutdown()
         with self.lock:
             self.controllers.pop(sid, None)
         trash = auth.home() / "trash"
@@ -952,8 +953,21 @@ class Handler(BaseHTTPRequestHandler):
             if spec is None:
                 raise ApiError(404, "No such MCP server.")
             try:
-                with mcp.open_client(parts[2], spec, timeout=30) as client:
-                    tools = client.tools()
+                client = mcp.open_client(parts[2], spec, timeout=30)
+                with hub.lock:
+                    if hub._closing:
+                        tr = getattr(client, "transport", None)
+                        if isinstance(tr, mcp.Stdio):
+                            tr.close(grace=0.2, term_wait=0.3)
+                        raise ApiError(503, "Server is closing.")
+                    hub._mcp_clients.append(client)
+                try:
+                    with client:
+                        tools = client.tools()
+                finally:
+                    with hub.lock:
+                        if client in hub._mcp_clients:
+                            hub._mcp_clients.remove(client)
             except mcp.McpError as exc:
                 raise ApiError(502, f"{parts[2]}: {exc}") from None
             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
@@ -1274,9 +1288,23 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     close = httpd.server_close
 
     def close_workbench() -> None:
+        with hub.lock:
+            hub._closing = True
+            mcp_clients = list(hub._mcp_clients)
+        for client in mcp_clients:
+            tr = getattr(client, "transport", None)
+            if isinstance(tr, mcp.Stdio):
+                tr.close(grace=0.2, term_wait=0.3)
+            elif tr is not None:
+                tr.close()
         for controller in list(hub.controllers.values()):
-            controller.closed = True
-            controller.suggestions.cancel()
+            controller.shutdown()
+        for controller in list(hub.controllers.values()):
+            if controller.worker and controller.worker.is_alive():
+                controller.worker.join(15)
+            st = controller.shell_thread
+            if st and st.is_alive() and st is not threading.current_thread():
+                st.join(5)
         hub.workbench.close()
         hub.html_previews.close()
         close()

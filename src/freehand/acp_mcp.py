@@ -312,7 +312,8 @@ class Broker:
 
 def worker() -> None:
     hello = json.loads(sys.stdin.buffer.readline(MAX_BYTES + 1))
-    with mcp.Client(hello["name"], hello["spec"]) as client:
+    # Stay in Slot.proc's process group so Slot.stop()'s killpg tears down the worker and MCP server together.
+    with mcp.Client(hello["name"], {**hello["spec"], "_shared_group": True}) as client:
         for raw in sys.stdin.buffer:
             try:
                 msg = json.loads(raw)
