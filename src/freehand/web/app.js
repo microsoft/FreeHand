@@ -2780,7 +2780,13 @@ function hint() {
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
+  const parts = [];
+  const st = view.state;
+  if (st?.context_window) {
+    parts.push(`${tokens(st.context_tokens)} / ${tokens(st.context_window)} context`);
+  }
+  if (st?.performance_text) parts.push(st.performance_text);
+  $("hint").replaceChildren(el("span", "input-shortcuts", left), el("span", "session-metrics", parts.join(" · ")));
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------

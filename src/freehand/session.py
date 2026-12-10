@@ -22,7 +22,7 @@ except ImportError:
     fcntl = None  # type: ignore[assignment]
 
 from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, providers, modelinfo
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -275,16 +275,18 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
     options = config.get("model_options") or {}
+    discovered = context_window(model, api_base=config.get("api_base"),
+                                provider=config.get("provider") or providers.RESPONSES)
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+        changed: dict[str, Any] = {"context_window": window or discovered}
     else:
         defaults = config.get("model_defaults") or {}
         changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
         if not changed.get("context_window"):
-            changed["context_window"] = context_window(model)
+            changed["context_window"] = discovered
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
@@ -416,10 +418,18 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             "  freehand login anthropic   save an Anthropic API key and use Claude models")
 
 
-def models_cache() -> dict[str, Any]:
+def models_cache(api_base: str | None = None, provider: str = providers.RESPONSES) -> dict[str, Any]:
     try:
         data = json.loads((auth.home() / "models.json").read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if api_base is not None:
+            source = provider + ":" + api_base.rstrip("/")
+            known = {k: v for k, v in (data.get("models") or {}).items()
+                     if isinstance(v, dict) and v.get("_source", source) == source}
+            known.update((data.get("endpoints") or {}).get(source) or {})
+            return {**data, "models": known}
+        return data
     except (FileNotFoundError, ValueError):
         return {}
 
@@ -436,21 +446,26 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
         data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
         models = data.get("models") or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
-             "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
-                                or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length"))}
+             "context_window": modelinfo.context_window(m)}
             for m in data.get("data") or [] if isinstance(m, dict)
         ]
     with _settings_lock():
         previous = models_cache()
-        known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
+        known = previous.get("models") or {}               # keep the others' entries for older cache readers
+        source = provider + ":" + api_base.rstrip("/")
+        endpoints = previous.get("endpoints") or {}
+        found = {}
         for m in models:
             if not m.get("slug"):
                 continue
             prev = known.get(m["slug"]) if isinstance(known.get(m["slug"]), dict) else {}
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
                                                        "input_modalities") if m.get(k) is not None}}
-            known[m["slug"]] = merged
-        cache = {"fetched": time.time(), "models": known}
+            found[m["slug"]] = {k: m[k] for k in ("display_name", "context_window", "visibility")
+                                if m.get(k) is not None}
+            known[m["slug"]] = {**merged, "_source": source}
+        endpoints[source] = found
+        cache = {"fetched": time.time(), "models": known, "endpoints": endpoints}
         if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
             cache["efforts"] = previous["efforts"]
         _atomic_write_json(auth.home() / "models.json", cache)
@@ -500,7 +515,7 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
         _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known,
+                                                          "models": known, "endpoints": cache.get("endpoints") or {},
                                                           "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
 
@@ -509,8 +524,9 @@ def models_stale() -> bool:
     return time.time() - float(models_cache().get("fetched") or 0) > MODELS_TTL_S
 
 
-def context_window(model: str, *, cache: dict[str, Any] | None = None) -> int | None:
-    known = (models_cache().get("models") or {}) if cache is None else cache
+def context_window(model: str, *, cache: dict[str, Any] | None = None,
+                   api_base: str | None = None, provider: str = providers.RESPONSES) -> int | None:
+    known = (models_cache(api_base, provider).get("models") or {}) if cache is None else cache
     cached = modelmetadata.clean(known.get(model))
     bm = base_model(model)
     return (cached.get("context_window") or CONTEXT_WINDOWS.get(model)
@@ -561,7 +577,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
                                 ("reasoning_effort", "context_window", "max_output_tokens",
                                  "request_extra", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
-    config.update(model_changes(config, model))
+    config.update(model_changes({**config, **(overrides or {})}, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))

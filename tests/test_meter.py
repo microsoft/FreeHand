@@ -122,3 +122,19 @@ def test_a_model_viewing_images_shows_a_view_line_not_the_context_edit_stage(tmp
     assert app.context_level() == pytest.approx(0.22)                  # the bar still follows
     assert any("◉ Viewed 2 images · 1400×954, 1400×954" in p and "≈+16.8K tokens" in p for p in printed)
     assert not any("edited" in p for p in printed)
+
+
+def test_footer_context_counts_follow_reported_and_estimated_tokens(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    app.agent.cfg["context_window"] = 192000
+    app.agent.meta["last_context_tokens"] = 56700
+    assert app.footer_context() == "56700/192000"
+    app.context_estimate = (0.25, 56700)
+    assert app.footer_context() == "≈48000/192000"
+    app.agent.meta["last_context_tokens"] = 60000
+    assert app.footer_context() == "60000/192000"
+    app.context_estimate = None
+    app.agent.meta["last_context_tokens"] = 0
+    assert app.footer_context() == "?/192000"
+    app.agent.cfg["context_window"] = None
+    assert app.footer_context() == ""

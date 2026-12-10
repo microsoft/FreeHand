@@ -108,6 +108,7 @@ class Host(Protocol):
 
     def activity(self) -> Fragments: ...
     def footer_parts(self) -> tuple[str, float | None, str]: ...
+    def footer_context(self) -> str: ...
     def interrupt(self) -> None: ...
     def on_paste(self, data: str) -> str: ...
     def paste_image(self) -> str | None: ...
@@ -1369,11 +1370,12 @@ class InputArea:
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first
-        shortens the bar, then gives things up in this order: the bar (a percentage stays), the cost, the hint, the
-        rest of the right side. Something just said (a flash) takes the hint's place and is never given up. While a
+        shortens the bar, then gives things up in this order: the bar (a percentage stays), the cost, the hint,
+        the extra metrics, the token counts, the rest of the right side. Something just said (a flash) takes the hint's place and is never given up. While a
         slam plays the bar is up on the stage, so its place here stays empty."""
         width = self._width()
         model, level, tail = self.host.footer_parts()
+        counts = getattr(self.host, "footer_context", lambda: "")()
         flash = time.time() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
@@ -1383,25 +1385,30 @@ class InputArea:
         size = lambda frags: sum(get_cwidth(t) for _, t in frags)            # noqa: E731
         nominal = meter.bar_width(width, self.bar_kind) if level is not None else 0
 
-        def build(n: int, with_cost: bool, with_hint: bool, with_box: bool) -> tuple[Fragments, Fragments, int, str]:
-            label = "context " if n else f"{round(level * 100)}% context" if level is not None else ""
+        def build(n: int, with_cost: bool, with_hint: bool, with_box: bool,
+                  with_counts: bool) -> tuple[Fragments, Fragments, int, str]:
+            label = "context " if n else f"{round(level * 100)}% context" if level is not None else (
+                "context " if counts and with_counts else "")
             right: Fragments = [("class:dim", label)] if label else []
             if n:
                 cells = meter.footer(level or 0.0, n, self.host.palette, self.bar_kind)
                 right += [("", " " * len(cells))] if self.slam else [(c.style(), c.ch) for c in cells]
+            if counts and with_counts:
+                right.append(("class:dim", (" " if n or level is not None else "") + counts))
             for text in (cost if with_cost else []) + (box if with_box else []):
                 right.append(("class:dim", ("   " if right else "") + text))
             right.append(("", "  "))
             left: Fragments = [("class:dim", "  " + model)] + ([("", "   ")] + hint if with_hint else [])
             return left, right, n, label
 
-        for bar, with_cost, with_hint, with_box in ((True, True, True, True), (False, True, True, True),
-                                                    (False, False, True, True), (False, False, flash, True),
-                                                    (False, False, flash, False)):
-            left, right, n, label = build(nominal if bar else 0, with_cost, with_hint, with_box)
+        for bar, with_cost, with_hint, with_box, with_counts in (
+                (True, True, True, True, True), (False, True, True, True, True),
+                (False, False, True, True, True), (False, False, flash, True, True),
+                (False, False, flash, False, True), (False, False, flash, False, False)):
+            left, right, n, label = build(nominal if bar else 0, with_cost, with_hint, with_box, with_counts)
             over = size(left) + size(right) + 2 - width
             if over > 0 and n - over >= BAR_MIN:
-                left, right, n, label = build(n - over, with_cost, with_hint, with_box)
+                left, right, n, label = build(n - over, with_cost, with_hint, with_box, with_counts)
                 over = 0
             if over <= 0:
                 break

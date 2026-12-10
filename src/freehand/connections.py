@@ -345,7 +345,7 @@ def models(request: dict, cwd: Path) -> dict:
     cfg = picker_config(request.get("id"), cwd)
     try:
         names = ui.list_models(cfg)
-        cache = session.models_cache().get("models") or {}
+        cache = session.models_cache(cfg.get("api_base"), cfg.get("provider") or providers.RESPONSES).get("models") or {}
         return {"models": names, "current": cfg.get("model"),
                 "metadata": {name: session.model_metadata(name, cache=cache) for name in names}}
     except Exception as exc:

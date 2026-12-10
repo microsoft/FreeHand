@@ -1815,3 +1815,9 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
     width: 0; flex: 1; min-width: 0;
   }
 }
+
+#hint .session-metrics { text-align: right; white-space: normal; }
+@media (max-width: 700px) {
+  #hint .input-shortcuts { display: none; }
+  #hint span.session-metrics { display: block; }
+}
