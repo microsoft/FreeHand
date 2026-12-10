@@ -211,6 +211,25 @@ def test_session_lock_rejects_concurrent_writer(tmp_path):
                 pass
 
 
+def test_shared_command_output_takes_the_session_lock_and_keeps_the_other_process_work(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    here, there = runtime.Agent(h), runtime.Agent(h)
+    for a in (here, there):
+        a.log_to_stderr = False
+        a.start()
+        a.save_transcript()
+    with there._session_lock():                      # the other process is running a turn
+        with pytest.raises(runtime.SessionBusy):
+            here.add_user_context("shared while the other turn runs")
+        there.items.append(there.provider.user([{"type": "input_text", "text": "theirs"}]))
+        there.save_transcript()
+        there.save_meta()
+    here.add_user_context("shared afterwards")
+    said = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
+    assert said[-2:] == ["theirs", "shared afterwards"]
+    assert "shared while the other turn runs" not in json.dumps(transcript(h))
+
+
 def test_main_leaves_a_busy_session_untouched(tmp_path, monkeypatch):
     h = make_session(tmp_path, "http://127.0.0.1:1")
     (h / ".state").mkdir(exist_ok=True)

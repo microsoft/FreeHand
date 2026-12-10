@@ -1858,7 +1858,11 @@ class Interactive:
         if self.busy:
             self.agent.queue_message(shared)
         else:
-            self.agent.add_user_context(shared)
+            try:
+                self.agent.add_user_context(shared)
+            except SessionBusy as exc:
+                self.renderer.notice(f"{exc}; the output was not shared.", "warn")
+                return
         later = "at its next step" if self.busy else "with your next message"
         self.renderer.info(Text(f"The model will see this output {later} (!! runs without sharing).", style="dim"))
 
@@ -1990,10 +1994,11 @@ class Interactive:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
-        try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
-        except (Cancelled, KeyboardInterrupt):
-            self.agent.tools_gate = None
+        tidied = False
+
+        def tidy() -> None:
+            nonlocal tidied
+            tidied = True
             # what the person read of a stopped reply is what the model goes on from, as in the browser
             cut = self._said.strip() if len(self.agent.items) == self._said_at else ""
             kept = said_item(self.agent.provider.name, cut) if cut else None
@@ -2004,6 +2009,13 @@ class Interactive:
                 self.agent.items.append(kept)
                 self.agent.save_transcript()
                 self.agent.save_meta()
+
+        try:
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=tidy)
+        except (Cancelled, KeyboardInterrupt):
+            self.agent.tools_gate = None
+            if not tidied:                                 # stopped before the session was taken
+                tidy()
             self._said = ""
             self.wait_stage(cut=True)
             self.renderer.interrupted()

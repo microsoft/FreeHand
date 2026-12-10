@@ -125,6 +125,59 @@ def test_a_reply_stopped_midway_is_kept_for_the_model_and_the_history(tmp_path, 
     assert again.index(said[-1]) < len(again) - 1             # before the message that follows it
 
 
+def test_a_stopped_turn_is_tidied_before_the_session_lock_is_released(tmp_path, isolated_home):
+    import fcntl
+    srv = Stalls()
+    client = _client(tmp_path, srv.url)
+    try:
+        sid, seen = client.request("/api/sessions", {})[1]["id"], []
+        at = f"/api/sessions/{sid}"
+        client.events(sid, seen)
+        agent = client.hub.controller(sid).agent
+        held = []
+
+        def probe(save):
+            def saving(*args, **kwargs):
+                # another Freehand process trying to start a turn now must find the session still taken
+                with open(agent.state_dir / "session.lock", "a+") as elsewhere:
+                    try:
+                        fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        held.append(False)
+                    except BlockingIOError:
+                        held.append(True)
+                return save(*args, **kwargs)
+            return saving
+
+        client.request(at + "/message", {"text": "tell me"})
+        wait_until(lambda: "".join(e.get("delta", "") for e in seen if e["type"] == "text") == "Half of a reply",
+                   what="the start of the reply")
+        agent.save_transcript, agent.save_meta = probe(agent.save_transcript), probe(agent.save_meta)
+        client.request(at + "/interrupt", {})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the stop")
+    finally:
+        client.close()
+        srv.close()
+    assert next(e for e in seen if e["type"] == "turn_end")["kept"] is True
+    assert held and all(held)
+
+
+def test_a_shared_command_is_not_written_into_a_session_another_process_is_running(tmp_path, isolated_home):
+    import fcntl
+    client = _client(tmp_path, "http://127.0.0.1:1")
+    try:
+        sid = client.request("/api/sessions", {})[1]["id"]
+        ctl = client.hub.controller(sid)
+        before = (ctl.dir / "transcript.json").read_bytes() if (ctl.dir / "transcript.json").exists() else None
+        with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
+            fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            event = ctl.shell("echo from-the-page")
+        after = (ctl.dir / "transcript.json").read_bytes() if (ctl.dir / "transcript.json").exists() else None
+    finally:
+        client.close()
+    assert event["shared"] is False and "from-the-page" in event["output"]
+    assert ctl.elsewhere is True and after == before
+
+
 def test_images_of_a_message_come_back_with_a_rewind_and_are_sent_again(tmp_path, isolated_home):
     srv = FakeResponses([[say("A dot.")], [say("Still a dot.")]])
     client = _client(tmp_path, srv.url)
