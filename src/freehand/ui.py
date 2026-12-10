@@ -3304,6 +3304,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     if json_out is not None:
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})
+    t0 = time.monotonic()
     try:
         if message is None:
             rc = agent.run()
@@ -3331,6 +3332,10 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         return 130, ""
     renderer.settle()
     renderer.close_line()
+    # run() and start() have now loaded the session configuration.
+    turn_cwd = Path(agent.cfg.get("workdir") or Path.cwd())
+    hooks.run_event("post_turn", {"session": session_dir.name, "cwd": str(turn_cwd), "status": status,
+                                  "elapsed_s": round(time.monotonic() - t0, 1)}, cwd=turn_cwd, blocking=False)
     meta = agent.meta
     if json_out is not None:
         renderer.emit({"type": "result", "status": status, "summary": summary,

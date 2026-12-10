@@ -220,6 +220,7 @@ def test_print_mode_uses_a_trusted_projects_commands(tmp_path, monkeypatch):
 
 def test_print_mode_continues_the_last_session_of_the_directory(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[say("first done")], [say("The second answer.")]])
+    session.save_setting("hooks", {"post_turn": ["cat >> turns.jsonl"]})
     try:
         session.save_setting("api_base", srv.url)
         monkeypatch.chdir(tmp_path)
@@ -233,6 +234,10 @@ def test_print_mode_continues_the_last_session_of_the_directory(tmp_path, monkey
     assert srv.requests[1]["model"] == "other-model"
     found = session.for_cwd(tmp_path, interactive_only=False)
     assert len(found) == 1 and found[0]["meta"]["status"] == "idle"
+    turns = [json.loads(line) for line in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    assert [turn["status"] for turn in turns] == ["done", "replied"]
+    assert all(turn["session"] == found[0]["path"].name and turn["cwd"] == str(tmp_path)
+               and turn["elapsed_s"] >= 0 for turn in turns)
 
     assert cli.main(["--resume", "no-such-session", "-p", "x"]) == 2
 
