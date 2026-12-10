@@ -1640,16 +1640,19 @@ class Agent:
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
     def add_user_context(self, text: str) -> None:
-        """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`)."""
-        self.load_transcript_if_edited(when="between turns")
-        self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
-        self.journal("user", text=text, context_only=True)
-        self.save_transcript()
+        """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
+        Raises SessionBusy while another process runs a turn in this session."""
+        with self._session_lock():
+            self.sync()
+            self.load_transcript_if_edited(when="between turns")
+            self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
+            self.journal("user", text=text, context_only=True)
+            self.save_transcript()
 
-    def submit(self, text: str, images: list[dict[str, Any]] | None = None,
-               clear_cancel: bool = True) -> tuple[str, str]:
+    def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
+               on_cancel: Callable[[], None] | None = None) -> tuple[str, str]:
         """Interactive: add the person's message (and any images) and run one turn. Returns (status, summary or reply
-        text)."""
+        text). *on_cancel* tidies a stopped turn before the session is released to another process."""
         with self._session_lock():
             if clear_cancel:
                 self.reset_cancel()
@@ -1661,7 +1664,13 @@ class Agent:
             self.journal("user", text=text, images=len(images or []))
             self.meta["status"] = "running"
             self.save_transcript()
-            status, summary = self.run_turn(interactive=True)
+            try:
+                status, summary = self.run_turn(interactive=True)
+            except (Cancelled, KeyboardInterrupt):
+                # saved after the lock was let go, the stopped turn's state would overwrite a turn begun meanwhile
+                if on_cancel is not None:
+                    on_cancel()
+                raise
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
             if status == "error":
