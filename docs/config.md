@@ -347,9 +347,25 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
-| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
+| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `pre_turn`, `pre_bash`, `post_bash`, `pre_reply`, `post_turn`); non-zero `pre_turn` refuses your message, `pre_bash` blocks the command, `pre_reply` sends the model back (below) |
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
+
+Each entry is a command, or `{"command": "...", "timeout_s": 15}` (1 to 120 seconds). A hook gets one JSON object on
+standard input: `event`, `session`, `cwd`, and per event `message` (`pre_turn`), `command` (`pre_bash`,
+`post_bash`), `exit_code` and `duration_s` (`post_bash`), `reply` and `refusals` (`pre_reply`), `status` and
+`elapsed_s` (`post_turn`). Three events can refuse, with a non-zero exit; a hook that times out or cannot start
+refuses too. The reason is what it wrote to standard error, or else to standard output.
+
+- `pre_turn` runs before your message is sent. A refusal shows you the reason; the message is not sent, nothing is
+  added to the session, and in the terminal and the browser it goes back to the input. Messages you send while a
+  turn runs join that turn and are not checked on their own.
+- `pre_bash` runs before each command of the model. A refusal returns the reason to the model as the command's result.
+- `pre_reply` runs when the model replies without a command, which would end the turn. A refusal keeps the turn
+  going: the reason goes to the model as a harness note and the model is called again. It does so at most
+  `max_reply_refusals` times in one turn (an integer under `hooks`, 1 to 10, default 2); the reply after that ends
+  the turn without another check. Each refusal is written to the session's `log/harness.log` and
+  `log/journal.jsonl`.
 
 Freehand waits for a hook's own command; processes the hook starts in the background keep running after it exits.
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a

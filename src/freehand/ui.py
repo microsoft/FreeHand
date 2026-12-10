@@ -1920,11 +1920,15 @@ class Interactive:
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
-                if self.prompt is not None and self.prompt.app.is_running:
-                    self.prompt.give_back("\n\n".join(restored))
-                else:
-                    # A picker has closed read(); its next read resets the buffer from prefill.
-                    self.prefill = "\n\n".join([*restored, *([self.prefill] if self.prefill else [])])
+                self.give_back("\n\n".join(restored))
+
+    def give_back(self, text: str) -> None:
+        """Put messages that were not sent back in the input."""
+        if self.prompt is not None and self.prompt.app.is_running:
+            self.prompt.give_back(text)
+        else:
+            # A picker has closed read(); its next read resets the buffer from prefill.
+            self.prefill = "\n\n".join([text, *([self.prefill] if self.prefill else [])])
 
     def search_history(self) -> None:
         """Ctrl-R: what was sent, newest first, filtered by typing; the pick goes in the input, else what was there."""
@@ -1970,6 +1974,12 @@ class Interactive:
 
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
+        refused = hooks.refuse_turn(self.dir, self.cwd, text)
+        if refused:                          # before anything is recorded: the message goes back to the input
+            self.renderer.settle(finished=False)
+            self.renderer.close_turn(Text(f"Not sent: a pre_turn hook refused it: {refused}", style="err"))
+            self.give_back(text)
+            return False
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
 
@@ -3326,6 +3336,14 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+            refused = hooks.refuse_turn(session_dir, workdir, message)
+            if refused:
+                summary = f"A pre_turn hook refused this message: {refused}"
+                console.print(Text(summary))
+                if json_out is not None:
+                    renderer.emit({"type": "result", "status": "refused", "summary": summary,
+                                   "session": str(session_dir)})
+                return 1, ""
             status, summary = agent.submit(message)       # leaves the session idle, for the next message
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:

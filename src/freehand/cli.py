@@ -572,7 +572,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
 
-    from freehand import session, ui, usercommands
+    from freehand import hooks, session, ui, usercommands
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
@@ -607,18 +607,24 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         d = session.create(cwd, interactive=False, overrides=overrides)
         agent = runtime.Agent(d)
         agent.load_config()
-        problem = session.credentials_problem(agent.cfg)
-        if problem:                                  # before any request: the service would only answer 401
+
+        def discard(problem: str, status: str, rc: int) -> int:
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
             print(problem, file=sys.stderr)
             if as_json:                              # a script reading the events still gets its result line
-                print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
-            return 2
+                print(json.dumps({"type": "result", "status": status, "summary": problem}), flush=True)
+            return rc
+        problem = session.credentials_problem(agent.cfg)
+        if problem:                                  # before any request: the service would only answer 401
+            return discard(problem, "error", 2)
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
+        refused = hooks.refuse_turn(d, cwd, task)
+        if refused:
+            return discard(f"A pre_turn hook refused this message: {refused}", "refused", 1)
         (d / "task.md").write_text(session.context_block(cwd, project=trusted)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)

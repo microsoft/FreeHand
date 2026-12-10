@@ -662,6 +662,11 @@ class Controller:
         return None
 
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+        refused = hooks.refuse_turn(self.dir, self.cwd, text)
+        if refused:                          # before anything is recorded: the message goes back to the input
+            self.emit({"type": "turn_end", "status": "error", "not_sent": [text], "give_back": [text],
+                       "summary": f"A pre_turn hook refused this message: {refused}"})
+            return False
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
         snap: dict[str, Any] = {}

@@ -6,7 +6,8 @@ boundary around Freehand, and inside it every decision is the model's.
 - **Commands run as you.** Every command the model runs can read and write any file your account can, use the
   network, and use your credentials (SSH keys, git, cloud CLIs). Nothing asks first, in the terminal, the browser or a
   headless run or an ACP client. A `pre_bash` hook in `~/.freehand/config.json` sees each command first and can
-  refuse it.
+  refuse it; a `pre_turn` hook can refuse your message before it is sent, and a `pre_reply` hook can send the
+  model back before a turn ends ([config.md](config.md#commands-trust-and-hooks)). A repository cannot add a hook.
 - **For code you do not trust, use a container or a VM.** [container.md](container.md) has a Dockerfile
   and the commands to run Freehand in it on your project, signed in, without the rest of your home directory.
 - **Repository content is untrusted input.** The first time you start Freehand in a folder it asks whether you trust

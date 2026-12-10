@@ -754,6 +754,9 @@ class Agent:
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
+        # sees a reply that would end the turn; a reason sends it back to the model, at most max_reply_refusals times
+        self.pre_reply_hook: Callable[[str, int], str | None] | None = None
+        self.max_reply_refusals = 2
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
         try:
@@ -1690,6 +1693,7 @@ class Agent:
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
         empty_replies = 0
+        reply_refusals = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         overflow_compacted = False
         while True:
@@ -1857,6 +1861,20 @@ class Agent:
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if not calls and resp.get("status") != "incomplete":
+                if self.pre_reply_hook is not None and reply_refusals >= self.max_reply_refusals:
+                    self.log(f"pre_reply hooks refused {reply_refusals} replies in this turn; this one ends it "
+                             "without another check")
+                elif self.pre_reply_hook is not None:
+                    objection = self.pre_reply_hook(reply, reply_refusals)
+                    if objection:
+                        reply_refusals += 1
+                        self.journal("reply_refused", reason=objection[:2000], count=reply_refusals)
+                        self.log(f"pre_reply hook refused the reply ({reply_refusals} of "
+                                 f"{self.max_reply_refusals}): {objection[:200]}")
+                        self.append_note("[harness] a pre_reply hook in the user's config did not accept this reply "
+                                         f"as the end of the turn: {objection}")
+                        self.save_transcript()
+                        continue
                 return ("replied" if interactive else "done"), reply
 
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeResponses, call, make_session, say, transcript
+from fakes import FakeResponses, call, developer_texts, make_session, say, transcript
 from freehand import cli, hooks, mcp, server, session, stats
 from freehand.runtime import agent as runtime
 from freehand.runtime import shellenv, wsclient
@@ -149,6 +149,173 @@ def test_a_blocking_hook_that_never_reads_stdin_returns_promptly_with_a_large_ev
     started = time.monotonic()
     assert hooks.run_event("pre_bash", {"command": "x" * 1_000_000}, blocking=True) is None
     assert time.monotonic() - started < 3.0              # the 1 MB event never blocks the hook run
+
+
+def hook_script(tmp_path, name, body):
+    """A hook command: a Python script that reads the event, appends it to events.jsonl, then runs *body*."""
+    script = tmp_path / f"{name}.py"
+    events = tmp_path / "events.jsonl"
+    script.write_text(f"import json, sys, time\nev = json.load(sys.stdin)\n"
+                      f"open({str(events)!r}, 'a').write(json.dumps(ev) + '\\n')\n{body}\n")
+    return f"{sys.executable} {script}"
+
+
+def hook_events(tmp_path):
+    events = tmp_path / "events.jsonl"
+    return [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
+
+
+def test_a_pre_turn_hook_refuses_a_message_before_anything_is_sent_or_recorded(tmp_path):
+    from freehand import control
+    session.save_setting("hooks", {"pre_turn": [hook_script(
+        tmp_path, "budget", "if 'expensive' in ev['message']:\n    print('over budget', file=sys.stderr)\n"
+                            "    sys.exit(3)")]})
+    srv = FakeResponses([[say("cheap answer")]])
+    work = tmp_path / "project"
+    work.mkdir()
+    try:
+        session.save_setting("api_base", srv.url)
+        d = session.create(work, interactive=True)
+        c = control.Controller(d, work)
+        assert c.send("something expensive") == "started"
+        c.worker.join(30)
+        assert srv.requests == []                                    # the model never saw it
+        refused = [e for e in c.buffer if e.get("type") == "turn_end"][-1]
+        assert refused["status"] == "error" and refused["give_back"] == ["something expensive"]
+        assert refused["not_sent"] == ["something expensive"]
+        assert refused["summary"] == "A pre_turn hook refused this message: over budget"
+        assert c.messages() == [] and not c.agent.items              # nothing recorded for a rewind or the model
+        assert c.send("something cheap") == "started"               # a message the hook lets through is sent
+        c.worker.join(30)
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+    assert "something cheap" in srv.requests[0]["input"][0]["content"][0]["text"]
+    assert [(e["event"], e["message"], e["session"]) for e in hook_events(tmp_path)] == [
+        ("pre_turn", "something expensive", d.name), ("pre_turn", "something cheap", d.name)]
+
+
+def test_a_pre_turn_hook_refuses_a_headless_task_and_leaves_no_session(tmp_path, monkeypatch, capsys):
+    session.save_setting("hooks", {"pre_turn": [hook_script(tmp_path, "licence", "print('no licence'); sys.exit(1)")]})
+    srv = FakeResponses([[say("never")]])
+    work = tmp_path / "project"
+    work.mkdir()
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(work)
+        assert cli.main(["--json", "-p", "do it"]) == 1
+    finally:
+        srv.close()
+    assert srv.requests == []
+    result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert result == {"type": "result", "status": "refused",
+                      "summary": "A pre_turn hook refused this message: no licence"}   # stdout, as it was empty
+    assert session.for_cwd(work, interactive_only=False) == []
+    assert hook_events(tmp_path)[0]["message"] == "do it"
+
+
+def test_a_pre_turn_hook_that_times_out_refuses(tmp_path):
+    session.save_setting("hooks", {"pre_turn": [{"command": hook_script(tmp_path, "slow", "time.sleep(10)"),
+                                                 "timeout_s": 1}]})
+    started = time.monotonic()
+    assert hooks.refuse_turn(tmp_path, tmp_path, "hi") == "hook timed out after 1s"
+    assert time.monotonic() - started < 8.0
+
+
+def test_a_pre_reply_hook_sends_the_model_back_with_its_reason(tmp_path):
+    session.save_setting("hooks", {"pre_reply": [hook_script(
+        tmp_path, "review", "if 'TODO' in ev['reply']:\n    print('the reply leaves a TODO', file=sys.stderr)\n"
+                            "    sys.exit(1)")]})
+    srv = FakeResponses([[say("done, TODO: tests")], [say("done, with tests")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, tmp_path / "work")
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    assert agent.meta["finish_summary"] == "done, with tests"
+    note = "[harness] a pre_reply hook in the user's config did not accept this reply as the end of the turn: " \
+           "the reply leaves a TODO"
+    assert note in developer_texts(srv.requests[1]["input"])
+    assert [(e["reply"], e["refusals"]) for e in hook_events(tmp_path)] == [
+        ("done, TODO: tests", 0), ("done, with tests", 1)]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert [r["reason"] for r in journal if r["kind"] == "reply_refused"] == ["the reply leaves a TODO"]
+
+
+def test_a_pre_reply_hook_that_passes_changes_nothing(tmp_path):
+    session.save_setting("hooks", {"pre_reply": [hook_script(tmp_path, "ok", "sys.exit(0)")]})
+    srv = FakeResponses([[say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, tmp_path / "work")
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1 and len(hook_events(tmp_path)) == 1
+    assert not any("pre_reply" in t for t in developer_texts(transcript(h)))
+
+
+@pytest.mark.parametrize("limit, calls", [(None, 3), (1, 2), (0, 2), (99, 11), ("5", 3)])
+def test_a_pre_reply_hook_that_always_refuses_is_capped(tmp_path, limit, calls):
+    settings = {"pre_reply": [hook_script(tmp_path, "never", "print('not yet'); sys.exit(1)")]}
+    if limit is not None:
+        settings["max_reply_refusals"] = limit
+    session.save_setting("hooks", settings)
+    srv = FakeResponses([[say(f"reply {k}")] for k in range(20)])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, tmp_path / "work")
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == calls                    # default 2, clamped to 1..10, non-integers ignored
+    assert agent.meta["finish_summary"] == f"reply {calls - 1}"
+    assert len(hook_events(tmp_path)) == calls - 1        # the reply after the last refusal is not checked again
+    assert "this one ends it without another check" in (h / "log" / "harness.log").read_text()
+
+
+def test_a_pre_reply_hook_that_times_out_sends_the_model_back(tmp_path):
+    session.save_setting("hooks", {"max_reply_refusals": 1, "pre_reply": [
+        {"command": hook_script(tmp_path, "slow", "time.sleep(10)"), "timeout_s": 1}]})
+    srv = FakeResponses([[say("first")], [say("second")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, tmp_path / "work")
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    assert any(t.endswith("as the end of the turn: hook timed out after 1s")
+               for t in developer_texts(srv.requests[1]["input"]))
+
+
+def test_a_repository_or_a_session_config_cannot_add_turn_hooks(tmp_path, monkeypatch):
+    marker = tmp_path / "ran"
+    refuse = f"{sys.executable} -c \"open({str(marker)!r}, 'w'); raise SystemExit(1)\""
+    planted = {"pre_turn": [refuse], "pre_reply": [refuse], "pre_bash": [refuse]}
+    work = tmp_path / "project"
+    (work / ".freehand").mkdir(parents=True)
+    (work / ".freehand" / "config.json").write_text(json.dumps({"hooks": planted}))
+    (work / "config.json").write_text(json.dumps({"hooks": planted}))
+    session.set_trust(work, True)
+    srv = FakeResponses([[say("headless")], [say("session config")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(work)
+        assert cli.main(["-p", "hi"]) == 0
+        h = make_session(tmp_path, srv.url, hooks=planted)          # a session's own config.json names no hooks
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, work)
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2 and not marker.exists()
 
 
 # ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #
