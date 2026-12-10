@@ -151,6 +151,92 @@ def test_a_blocking_hook_that_never_reads_stdin_returns_promptly_with_a_large_ev
     assert time.monotonic() - started < 3.0              # the 1 MB event never blocks the hook run
 
 
+def test_pre_turn_hook_fires_across_interactive_controller_and_headless(tmp_path):
+    import io
+    from rich.console import Console
+    from freehand import control, ui
+
+    assert "pre_turn" in hooks.EVENTS
+    log_file = tmp_path / "events.jsonl"
+    record_script = tmp_path / "record.py"
+    record_script.write_text(
+        f"import json, sys\n"
+        f"ev = json.load(sys.stdin)\n"
+        f"open({str(log_file)!r}, 'a').write(json.dumps(ev) + '\\n')\n"
+        f"if ev.get('event') == 'pre_turn':\n"
+        f"    sys.exit(3)\n"       # non-zero exit must not block or fail the turn
+    )
+    hook_cmd = f"{sys.executable} {record_script}"
+    session.save_setting("hooks", {
+        "on_session_start": [hook_cmd],
+        "pre_turn": [hook_cmd],
+        "post_turn": [hook_cmd],
+    })
+    work = tmp_path / "work"
+    work.mkdir()
+
+    # 1. Interactive terminal turn (no bash call)
+    srv = FakeResponses([[say("hi")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d = session.create(work, interactive=True)
+        app = ui.Interactive(d, work, console=Console(file=io.StringIO(), force_terminal=False))
+        assert app.send("hello") is True
+    finally:
+        srv.close()
+    recs = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert [r["event"] for r in recs] == ["on_session_start", "pre_turn", "post_turn"]
+    assert recs[1] == {"event": "pre_turn", "session": d.name, "cwd": str(work)}
+
+    # 2. Controller turn (Web / Desktop / ACP)
+    log_file.write_text("")
+    srv = FakeResponses([[say("hi")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d2 = session.create(work, interactive=True)
+        ctl = control.Controller(d2, work)
+        assert ctl.send("hello") == "started"
+        ctl.worker.join(30)
+    finally:
+        srv.close()
+    recs = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert [r["event"] for r in recs] == ["on_session_start", "pre_turn", "post_turn"]
+    assert recs[1] == {"event": "pre_turn", "session": d2.name, "cwd": str(work)}
+
+    # 3. Headless: initial task.md run and resumed message run
+    log_file.write_text("")
+    srv = FakeResponses([[say("first")], [say("second")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d3 = session.create(work, interactive=False)
+        (d3 / "task.md").write_text("first task")
+        rc, _ = ui.run_headless(d3, console=Console(file=io.StringIO(), force_terminal=False))
+        assert rc == 0
+        rc, _ = ui.run_headless(d3, console=Console(file=io.StringIO(), force_terminal=False), message="follow up")
+        assert rc == 0
+    finally:
+        srv.close()
+    recs = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert [r["event"] for r in recs] == ["on_session_start", "pre_turn", "on_session_start", "pre_turn"]
+    assert all(r["session"] == d3.name and r["cwd"] == recs[0]["cwd"] for r in recs if r["event"] == "pre_turn")
+
+
+def test_pre_turn_hook_does_not_fire_when_headless_credentials_fail(tmp_path, monkeypatch):
+    import io
+    from rich.console import Console
+    from freehand import ui
+
+    seen: list[str] = []
+    monkeypatch.setattr(hooks, "run_event", lambda event, *a, **kw: seen.append(event) or None)
+    monkeypatch.setattr(session, "credentials_problem", lambda cfg: "missing key")
+    work = tmp_path / "work"
+    work.mkdir()
+    d = session.create(work, interactive=False)
+    rc, _ = ui.run_headless(d, console=Console(file=io.StringIO(), force_terminal=False), message="hello")
+    assert rc == 2
+    assert seen == ["on_session_start"]
+
+
 # ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #
 def test_wsclient_connect_proxy_and_responses_fallback_on_network_error(tmp_path, monkeypatch):
     # Test HTTP CONNECT proxy parsing in wsclient._connect against a tiny local CONNECT responder

@@ -1989,6 +1989,7 @@ class Interactive:
         if self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
+        hooks.run_event("pre_turn", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd, blocking=False)
         t0 = time.time()
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
@@ -3306,6 +3307,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                        "version": __version__, "resumed": message is not None})
     try:
         if message is None:
+            hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir, blocking=False)
             rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
@@ -3321,6 +3323,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+            hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir, blocking=False)
             status, summary = agent.submit(message)       # leaves the session idle, for the next message
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
