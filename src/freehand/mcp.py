@@ -19,11 +19,13 @@ elicitation) are answered "not supported".
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import queue
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -74,38 +76,71 @@ class Stdio:
         value = str if spec.get("_literal") else expand
         env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
+        # Calls inside tool_bash ($FREEHAND_SESSION) or acp_mcp (_shared_group) keep their owner's killpg scope.
+        self._own_group = (os.name != "nt") and (
+            bool(spec.get("_own_group")) or (not spec.get("_shared_group") and not os.environ.get("FREEHAND_SESSION"))
+        )
+        pgrp_kw: dict[str, Any] = {}
+        if self._own_group:
+            # A distinct process group (without setsid) lets killpg clean up descendants while staying in any PTY SID.
+            pgrp_kw = ({"process_group": 0} if sys.version_info >= (3, 11)
+                       else {"preexec_fn": lambda: os.setpgid(0, 0)})
         try:
-            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=env, cwd=spec.get("cwd") or None)
+            self.proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                cwd=spec.get("cwd") or None,
+                **pgrp_kw,
+            )
         except OSError as exc:
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
+        self._close_lock = threading.Lock()
+        self._closed = False
+        self._reaped = False
         self.inbox: queue.Queue[Any] = queue.Queue()
         self.errors: deque[str] = deque(maxlen=40)
         self._broken = False
-        threading.Thread(target=self._read, daemon=True).start()
-        threading.Thread(target=self._drain, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._drainer = threading.Thread(target=self._drain, daemon=True)
+        self._reader.start()
+        self._drainer.start()
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        for raw in self.proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            try:
-                message = json.loads(line)
-                if isinstance(message, dict):
-                    self.inbox.put(message)
-                else:
+        try:
+            for raw in self.proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                    if isinstance(message, dict):
+                        self.inbox.put(message)
+                    else:
+                        self.errors.append(line)
+                except ValueError:                       # a server that prints something else on stdout: not a message
                     self.errors.append(line)
-            except ValueError:                       # a server that prints something else on stdout: not a message
-                self.errors.append(line)
-        self._broken = True
-        self.inbox.put(None)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._broken = True
+            with contextlib.suppress(OSError, ValueError):
+                self.proc.stdout.close()
+            self.inbox.put(None)
 
     def _drain(self) -> None:
         assert self.proc.stderr is not None
-        for raw in self.proc.stderr:
-            self.errors.append(raw.decode("utf-8", "replace").rstrip())
+        try:
+            for raw in self.proc.stderr:
+                self.errors.append(raw.decode("utf-8", "replace").rstrip())
+        except (OSError, ValueError):
+            pass
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                self.proc.stderr.close()
 
     def said(self) -> str:
         tail = "\n".join(self.errors).strip()
@@ -119,15 +154,19 @@ class Stdio:
         try:
             self.proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
             self.proc.stdin.flush()
-        except (BrokenPipeError, OSError):
+        except (BrokenPipeError, OSError, ValueError):
             self._broken = True
             raise McpError("the server stopped" + self.said()) from None
 
     def receive(self, timeout: float) -> dict[str, Any]:
+        if self._closed:
+            raise McpError("the server stopped" + self.said())
         try:
             message = self.inbox.get(timeout=timeout)
         except queue.Empty:
             raise McpError(f"no answer from the server in {timeout:g} seconds" + self.said()) from None
+        if self._closed:
+            raise McpError("the server stopped" + self.said())
         if message is None:
             self.inbox.put(None)
             try:
@@ -137,13 +176,49 @@ class Stdio:
             raise McpError(f"the server stopped (exit status {self.proc.returncode})" + self.said())
         return message
 
-    def close(self) -> None:
-        try:
-            if self.proc.stdin:
-                self.proc.stdin.close()
-            self.proc.wait(3)
-        except (OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
+    def close(self, grace: float = 3.0, term_wait: float = 1.0) -> None:
+        self._closed = True
+        self.inbox.put(None)
+        with self._close_lock:
+            if self._reaped:
+                return
+            self._reaped = True
+            pgid = self.proc.pid
+            with contextlib.suppress(OSError, ValueError):
+                if self.proc.stdin:
+                    self.proc.stdin.close()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.proc.wait(grace)
+            if self._own_group:
+                with contextlib.suppress(OSError):
+                    os.killpg(pgid, signal.SIGTERM)
+                if self.proc.poll() is None:
+                    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                        self.proc.wait(term_wait)
+                else:
+                    # The leader exited on stdin EOF, so give remaining children in its group a brief grace window.
+                    deadline = time.monotonic() + min(0.5, term_wait)
+                    while time.monotonic() < deadline:
+                        try:
+                            os.killpg(pgid, 0)
+                        except (ProcessLookupError, PermissionError, OSError):
+                            break
+                        time.sleep(0.05)
+                with contextlib.suppress(OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+            elif self.proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    self.proc.terminate()
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    self.proc.wait(term_wait)
+                if self.proc.poll() is None:
+                    with contextlib.suppress(OSError):
+                        self.proc.kill()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.proc.wait(2)
+            for thread in (self._reader, self._drainer):
+                if thread is not threading.current_thread():
+                    thread.join(0.2)
 
 
 class Http:
@@ -357,72 +432,127 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     finally:
         os.umask(old_umask)
     srv.listen(16)
-    srv.settimeout(1.0)
+    srv.settimeout(0.25)
     lock = threading.Lock()
-    last_active = time.time()
-
+    stopping = [False]
+    active: dict[str, Any] = {"transport": None, "conn": None}
+    prev_signals: list[tuple[int, Any]] = []
     def _release_socket() -> None:
-        try:
+        with contextlib.suppress(OSError):
             srv.close()
-        except OSError:
-            pass
         _unlink_socket(sock_path, sock_id)
 
+    if threading.current_thread() is threading.main_thread():
+        def abort_inflight() -> None:
+            _release_socket()
+            c = active.get("conn")
+            if c is not None:
+                with contextlib.suppress(OSError):
+                    c.shutdown(socket.SHUT_RDWR)
+                with contextlib.suppress(OSError):
+                    c.close()
+            tr = active.get("transport")
+            if isinstance(tr, Stdio):
+                tr.close(grace=0.2, term_wait=0.3)
+            elif tr is not None:
+                tr.close()
+
+        def on_term(*_args: Any) -> None:
+            if not stopping[0]:
+                stopping[0] = True
+                threading.Thread(target=abort_inflight, name="freehand-mcp-stop", daemon=True).start()
+
+        for sig_name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    cur = signal.getsignal(sig)
+                    if sig_name == "SIGHUP" and cur == signal.SIG_IGN:
+                        continue
+                    prev_signals.append((sig, cur))
+                    signal.signal(sig, on_term)
+    last_active = time.time()
     try:
-        with Client(name, {**spec, "persistent": False}) as client:
-            while time.time() - last_active < idle_s and _client_alive(client):
+        client = Client(name, {**spec, "persistent": False, "_own_group": True})
+        active["transport"] = client.transport
+        if stopping[0]:
+            client.transport.close()
+            return 0
+        with client:
+            while not stopping[0] and time.time() - last_active < idle_s and _client_alive(client):
                 try:
                     conn, _ = srv.accept()
                 except socket.timeout:
                     continue
+                except OSError:
+                    break
                 last_active = time.time()
-                with conn:
-                    conn.settimeout(TIMEOUT_S)
-                    buf = b""
-                    while not buf.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
+                active["conn"] = conn
+                try:
+                    with conn:
+                        if stopping[0]:
                             break
-                        buf += chunk
-                    try:
-                        req = json.loads(buf.decode("utf-8", "replace") or "{}")
-                        op = req.get("op")
-                        req_timeout = req.get("timeout")
-                        with lock:
-                            client.timeout = (float(req_timeout)
-                                              if isinstance(req_timeout, (int, float))
-                                              and not isinstance(req_timeout, bool)
-                                              and 0 < req_timeout < float("inf")
-                                              else TIMEOUT_S)
-                            if op == "ping":
-                                reply: dict[str, Any] = (
-                                    {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
-                                )
-                            elif op == "tools":
-                                reply = {"tools": client.tools()}
-                            elif op == "call":
-                                reply = {"result": client.call(str(req.get("tool") or ""),
-                                                               dict(req.get("arguments") or {}))}
-                            elif op == "stop":
-                                _release_socket()
-                                conn.sendall(b'{"ok":true}\n')
+                        conn.settimeout(TIMEOUT_S)
+                        buf = b""
+                        try:
+                            while not buf.endswith(b"\n"):
+                                chunk = conn.recv(65536)
+                                if not chunk:
+                                    break
+                                buf += chunk
+                        except OSError:
+                            if stopping[0]:
                                 break
-                            else:
-                                reply = {"error": f"unknown op {op!r}"}
-                    except Exception as exc:  # noqa: BLE001
-                        reply = {"error": str(exc) or exc.__class__.__name__}
-                    dead = not _client_alive(client)
-                    if dead:
-                        # Release the path before replying so the next call starts a fresh daemon right away.
-                        _release_socket()
-                    try:
-                        conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
-                    except OSError:
-                        pass
-                    if dead:
-                        break
+                            continue
+                        try:
+                            req = json.loads(buf.decode("utf-8", "replace") or "{}")
+                            op = req.get("op")
+                            req_timeout = req.get("timeout")
+                            with lock:
+                                client.timeout = (float(req_timeout)
+                                                  if isinstance(req_timeout, (int, float))
+                                                  and not isinstance(req_timeout, bool)
+                                                  and 0 < req_timeout < float("inf")
+                                                  else TIMEOUT_S)
+                                if op == "ping":
+                                    reply: dict[str, Any] = (
+                                        {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
+                                    )
+                                elif op == "tools":
+                                    reply = {"tools": client.tools()}
+                                elif op == "call":
+                                    reply = {"result": client.call(str(req.get("tool") or ""),
+                                                                   dict(req.get("arguments") or {}))}
+                                elif op == "stop":
+                                    _release_socket()
+                                    conn.sendall(b'{"ok":true}\n')
+                                    break
+                                else:
+                                    reply = {"error": f"unknown op {op!r}"}
+                        except Exception as exc:  # noqa: BLE001
+                            if stopping[0]:
+                                break
+                            reply = {"error": str(exc) or exc.__class__.__name__}
+                        dead = not _client_alive(client)
+                        if dead:
+                            # Release the path before replying so the next call starts a fresh daemon right away.
+                            _release_socket()
+                        try:
+                            conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+                        except OSError:
+                            pass
+                        if dead:
+                            break
+                finally:
+                    active["conn"] = None
                 last_active = time.time()
+    except McpError:
+        if not stopping[0]:
+            raise
     finally:
+        for sig, prev in prev_signals:
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(sig, prev)
         _release_socket()
     return 0
 
@@ -444,9 +574,10 @@ class PersistentClient:
                 _unlink_socket(self.sock, sock_id)
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        proc = subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        threading.Thread(target=proc.wait, name="freehand-mcp-reap", daemon=True).start()
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():
