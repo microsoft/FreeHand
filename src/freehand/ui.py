@@ -225,7 +225,9 @@ def key_text(env: str) -> str:
         env and providers.api_key(env) else ""
 
 
-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
+# subscriptions: paid by the month, not by the token
+PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot", "Z.ai Coding Plan")
+ZAI_CODING_SERVICES = ("zai-coding", "zai-coding-anthropic", "zai-coding-responses")
 
 
 def service_text(cfg: dict[str, Any], kind: str = "") -> str:
@@ -239,6 +241,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = ""
     if provider == providers.COPILOT:
         return "GitHub Copilot"
+    if not cfg.get("gateway") and session.service_of(provider, base) in ZAI_CODING_SERVICES:
+        return "Z.ai Coding Plan"
     if base and own and base != own:
         # a server of the person's own is one service whichever API it is spoken to in: a gateway that serves GPT
         # and Claude is not three

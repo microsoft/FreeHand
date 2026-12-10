@@ -476,6 +476,27 @@ def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_
     drv.quit()
 
 
+def test_a_first_start_can_pick_zai_coding_plan(tmp_path, isolated_home, monkeypatch):
+    for name in ("ZAI_API_KEY", "ZAI_CODING_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("z.ai coding plan\r")
+    drv.asked("Z.ai Coding Plan API key")
+    drv.send("zai-coding-key-never-shown\r")
+    drv.back()
+    assert providers.api_key("ZAI_CODING_API_KEY") == "zai-coding-key-never-shown"
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "openai-chat" and cfg["model"] == "glm-5.4"
+    assert cfg["api_base"] == "https://api.z.ai/api/coding/paas/v4"
+    assert "zai-coding-key-never-shown" not in drv.out
+    drv.quit()
+
+
 def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back(tmp_path, monkeypatch):
     # Copied off the screen, a link with the thread's indent in every wrapped line does not open.
     url = "https://auth.example/authorize?" + "&".join(f"p{i}=value{i}" for i in range(30))
