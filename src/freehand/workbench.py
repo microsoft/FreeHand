@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, providers
 from freehand.terminals import Terminal
 
 
@@ -387,10 +387,19 @@ class Workbench:
               "note": "Local session estimates, not a provider bill or remaining subscription quota."}
         if action == "limits":
             rows = []
+            settings = session.load_settings()
+            active = self.hub.current_service(settings)
+            fresh = data.get("fresh") == "1"
             for cred in self.hub.credentials():      # a service nothing can report on has no row: none is made up
-                found = limits.read(cred["id"], data.get("fresh") == "1") if cred["present"] else None
+                service = cred["id"]
+                if service == active == "opencode-go":
+                    provider = providers.get(settings.get("provider"))
+                    key_env = settings.get("api_key_env") or provider.api_key_env
+                    found = limits.read(service, fresh, key_env=key_env)
+                else:
+                    found = limits.read(service, fresh) if cred["present"] else None
                 if found:
-                    rows.append({"id": cred["id"], "name": cred["name"], **found})
+                    rows.append({"id": service, "name": cred["name"], **found})
             return {"items": rows}
         if action == "model-metadata":
             model = data.get("model", "")

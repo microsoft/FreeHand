@@ -425,6 +425,26 @@ def test_a_first_start_can_pick_amazon_bedrock_and_name_its_region(tmp_path, iso
     drv.quit()
 
 
+def test_a_first_start_can_pick_opencode_go_and_use_it(tmp_path, isolated_home, monkeypatch):
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("opencode go\r")
+    drv.asked("OpenCode Go API key")
+    drv.send("opencode-key-never-shown\r")
+    drv.back()
+    assert providers.api_key("OPENCODE_API_KEY") == "opencode-key-never-shown"
+    cfg = drv.app.agent.cfg
+    assert cfg["provider"] == "openai-chat" and cfg["model"] == "kimi-k3.1-pro"
+    assert cfg["api_base"] == "https://opencode.ai/inference/go/openai/v1"
+    assert "opencode-key-never-shown" not in drv.out
+    drv.quit()
+
+
 def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deployment(tmp_path, isolated_home,
                                                                                  monkeypatch):
     monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)
