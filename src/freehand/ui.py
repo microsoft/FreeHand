@@ -1607,17 +1607,19 @@ class Interactive:
 
     def replay(self, resumed: bool = True, every: bool = False) -> None:
         """The conversation so far, drawn as it looked live: each turn closed by its receipt ("Worked for …", as
-        long as it took from your message to its last step), or by how it ended. The last REPLAY_STEPS steps, unless
-        *every* (ctrl+o draws them all)."""
+        long as it took from your message to its last step), or by how it ended. Keep at least the last REPLAY_STEPS
+        entries, starting at their turn's user message; *every* (ctrl+o) draws them all."""
         entries = [e for e in export.timeline(self.dir) if e["kind"] not in ("step", "shared", "refusal")]
         r = self.renderer
-        self.hidden_steps = 0 if every else max(len(entries) - REPLAY_STEPS, 0)
+        cutoff = 0 if every else max(len(entries) - REPLAY_STEPS, 0)
+        # Keep the turn containing the cutoff: searching forward can discard an entire long final turn,
+        # or every entry when the session consists of just that turn.
+        self.hidden_steps = next((i for i in range(cutoff, -1, -1)
+                                  if i < len(entries) and entries[i]["kind"] == "user"
+                                  and not entries[i].get("queued")), 0)
         if self.hidden_steps:
             r.notice(f"… {self.hidden_steps} earlier steps · ctrl+o shows them (/export the whole session)")
-            entries = entries[-REPLAY_STEPS:]
-            while entries and entries[0]["kind"] != "user":     # from the start of a turn, not halfway into one
-                self.hidden_steps += 1
-                entries.pop(0)
+            entries = entries[self.hidden_steps:]
         started = last = None
 
         def close() -> None:
