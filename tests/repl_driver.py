@@ -10,7 +10,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
-from freehand import ui
+from freehand import tui, ui
 
 
 def wait_until(cond, timeout=20.0, what="condition"):
@@ -20,6 +20,19 @@ def wait_until(cond, timeout=20.0, what="condition"):
             return
         time.sleep(0.02)
     raise AssertionError(f"timed out waiting for {what}")
+
+
+def open_question(timeout=20.0):
+    """The question on screen, once it runs. Interactive.asking is set before the question is listed and started,
+    so a test that reads tui._questions as soon as the title shows can find nothing, or an app not yet drawn."""
+    found = []
+
+    def running():
+        found[:] = [app for app in tui._questions[-1:] if app.is_running]
+        return found
+
+    wait_until(running, timeout, "the question to run")
+    return found[0]
 
 
 class Driver:
