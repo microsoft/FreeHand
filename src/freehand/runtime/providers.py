@@ -1129,7 +1129,10 @@ class Chat:
             model = chunk.get("model") or model
             if chunk.get("usage"):
                 usage = chunk["usage"]
-            for choice in chunk.get("choices") or []:
+            for pos, choice in enumerate(chunk.get("choices") or []):
+                idx = choice.get("index")
+                if (pos if idx is None else idx) != 0:
+                    continue
                 delta = choice.get("delta") or {}
                 refused = refused or bool(delta.get("refusal"))
                 if delta.get("reasoning_details"):
