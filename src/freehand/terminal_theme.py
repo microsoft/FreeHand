@@ -9,11 +9,18 @@ from prompt_toolkit.output.plain_text import PlainTextOutput
 
 from freehand import style
 
-_REPORT = re.compile(r"\x1b\[\?997;([0-9;]*)n|\x1b\[\?2031;([0-9;]*)\$y|"
-                     r"\x1b\]11;([^\x07\x1b]*)(?:\x07|\x1b\\)")
-_STARTS = ("\x1b[?997;", "\x1b[?2031;", "\x1b]11;")
+_REPORT = re.compile(
+    r"\x1b\[\?997;([0-9;]*)n|\x1b\[\?2031;([0-9;]*)\$y|"
+    r"\x1b\]11;([^\x07\x1b]*)(?:\x07|\x1b\\)|"
+    r"\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)|"
+    r"\x1b\[\?([0-9;]*)c"
+)
+_STARTS = ("\x1b[?997;", "\x1b[?2031;", "\x1b]11;", "\x1b]7501;", "\x1b[?")
 _PASTE = "\x1b[200~"
-_PARTIAL = re.compile(r"\x1b\[\?997;[0-9;]*|\x1b\[\?2031;[0-9;]*\$?|\x1b\]11;[^\x07\x1b]*\x1b?")
+_PARTIAL = re.compile(
+    r"\x1b\[\?997;[0-9;]*|\x1b\[\?2031;[0-9;]*\$?|"
+    r"\x1b\]11;[^\x07\x1b]*\x1b?|\x1b\]7501;[^\x07\x1b]*\x1b?|\x1b\[\?[0-9;]*"
+)
 
 
 class ColorParser(Vt100Parser):
@@ -64,8 +71,11 @@ class ColorParser(Vt100Parser):
 class TerminalTheme:
     """Negotiate mode 2031; unsupported terminals still answer explicit OSC 11 refreshes if they can."""
 
-    def __init__(self, input: Any, output: Any, changed: Callable[[str], None]) -> None:
+    def __init__(self, input: Any, output: Any, changed: Callable[[str], None],
+                 *, status_reply: Callable[[str], None] | None = None,
+                 da1_reply: Callable[[str], None] | None = None) -> None:
         self.input, self.output, self.changed = input, output, changed
+        self._status_reply, self._da1_reply = status_reply, da1_reply
         self.original = None if isinstance(output, PlainTextOutput) else getattr(input, "vt100_parser", None)
         self.auto = False
         self.mode: str | None = None
@@ -103,7 +113,15 @@ class TerminalTheme:
         self.write("\x1b]11;?\x1b\\")
 
     def report(self, match: re.Match[str]) -> None:
-        scheme, mode, background = match.groups()
+        scheme, mode, background, status_reply, da1 = match.groups()
+        if status_reply is not None:
+            if self._status_reply is not None:
+                self._status_reply(status_reply)
+            return
+        if da1 is not None:
+            if self._da1_reply is not None:
+                self._da1_reply(da1)
+            return
         if mode is not None:
             if self.mode is None:                     # remember the original mode, not our own enablement
                 self.mode = mode

@@ -391,6 +391,12 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |
+| `FREEHAND_PROGRAM_STATUS` | `0` disables OSC 7501 program status reports; `1` reports unconditionally on a TTY instead of waiting for terminal detection |
+
+When writing to a real terminal, Freehand emits OSC 7501 (`Program Status Protocol`) reports (`idle`, `working`,
+`done`, `blocked`, `error`, `clear`) so terminals and agent dashboards can track session state without screen
+scraping; piped or non-TTY output stays silent. Multiplexers such as `tmux` and `screen` do not forward OSC 7501
+reports.
 
 An entry of `mcp_servers` is `{"command": "...", "args": [...], "env": {...}}` for a server started as a process,
 or `{"url": "...", "headers": {...}}` for one over HTTP. `${NAME}` in `env` and `headers` values is read from the
