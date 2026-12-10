@@ -85,7 +85,7 @@ input and a footer with the model, context use and cost.
 
 Type `/` for commands and `@` for files (the model reads a file itself if it wants to). A long paste is shown
 collapsed. Start a line with `!` to run a command yourself and share its output with the model; `!!` runs it without
-sharing.
+sharing. Start with `!&` or `!!&` (or press Ctrl-B while a `!` command runs) to run it in the background.
 
 | Command | What it does |
 |---|---|
@@ -104,6 +104,7 @@ sharing.
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
+| `/jobs` | background `!` commands in this session: list, view output (`/jobs N`), or stop (`/jobs stop N`) |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
