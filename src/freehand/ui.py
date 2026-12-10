@@ -2165,7 +2165,8 @@ class Interactive:
         text = shown[pick]["text"]
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
-        if record and record.get("commit") and not self.snaps.disabled:
+        if (record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.changes_since(record["commit"])
             except SnapshotError:
@@ -2188,11 +2189,11 @@ class Interactive:
         if "code" in what and record:
             try:
                 try:
-                    self.snaps.restore_to(record["commit"])
+                    self.snaps.restore_to(record["commit"], require_end=True)
                 except SnapshotConflict as exc:
                     if not self.overwrite_ok(exc):
                         return
-                    self.snaps.restore_to(record["commit"], force=True)
+                    self.snaps.restore_to(record["commit"], require_end=True, force=True)
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return

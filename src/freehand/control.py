@@ -930,7 +930,8 @@ class Controller:
         if self._last_snap is not None and not self._last_snap.is_set():
             return {"files": [],
                     "off": "The file checkpoint is still being saved. Only the conversation will be undone."}
-        if self.snaps.disabled or not record or not record.get("commit"):
+        if (self.snaps.disabled or not record or not record.get("commit")
+                or not self.snaps.has_checkpoint(record["commit"])):
             return {"files": [], "off": self.snaps.disabled or "No saved file checkpoint for this message."}
         try:
             return {"files": self.snaps.preview_restore_to(record["commit"])}
@@ -954,7 +955,8 @@ class Controller:
         text = shown[n]["text"]
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
-        if record and record.get("commit") and not self.snaps.disabled:
+        if (record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.changes_since(record["commit"])
             except SnapshotError:

@@ -127,3 +127,17 @@ def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
         other.busy = False
     c.save_messages([])
     assert 'No saved file checkpoint' in preview(project, c)['off']
+
+
+def test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind(project):
+    c = conversation(project)
+    commit = message(c, 'Change a file')
+    (c.cwd / 'changed.txt').write_text('agent edit\n')
+    finish(c, commit)
+    at = f'/api/sessions/{c.dir.name}'
+    assert project.request(at + '/undo', {})[0] == 200
+    (c.cwd / 'changed.txt').write_text('later edit\n')
+    data = project.request(at + '/rewind-preview?n=0')[1]
+    assert data['files'] == [] and 'No saved file checkpoint' in data['off']
+    assert project.request(at + '/rewind', {'n': 0, 'what': 'code'})[0] == 409
+    assert (c.cwd / 'changed.txt').read_text() == 'later edit\n'

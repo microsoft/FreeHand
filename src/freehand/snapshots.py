@@ -176,6 +176,18 @@ class Snapshots:
         except (FileNotFoundError, ValueError):
             return []
 
+    def has_checkpoint(self, commit: str) -> bool:
+        """Whether *commit* is still one of this session's checkpoints (an undo drops it)."""
+        return any(entry.get("commit") == commit for entry in self.entries())
+
+    # The message record can outlive the checkpoint after an undo. Treating an unknown commit as "restore
+    # everything since it" would bypass the conflict check and overwrite later edits.
+    def _checkpoint_index(self, commit: str, entries: list[dict[str, Any]]) -> int:
+        at = next((i for i, entry in enumerate(entries) if entry.get("commit") == commit), None)
+        if at is None:
+            raise SnapshotError("That file checkpoint is no longer in this session; only the conversation can go back.")
+        return at
+
     def _save(self, entries: list[dict[str, Any]]) -> None:
         self.index.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
 
@@ -446,7 +458,7 @@ class Snapshots:
         whether someone else's change in it is "kept" or in "conflict" with the turns' own edits."""
         with self._locked():
             entries = self.entries()
-            at = next((i for i, e in enumerate(entries) if e["commit"] == commit), len(entries))
+            at = self._checkpoint_index(commit, entries)
             planned = self.plan(entries[at:])
             if planned is None:
                 raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
@@ -475,7 +487,7 @@ class Snapshots:
         were are then in `overwritten` for restore_paths()."""
         with self._locked():
             entries = self.entries()
-            at = next((i for i, e in enumerate(entries) if e["commit"] == commit), len(entries))
+            at = self._checkpoint_index(commit, entries)
             planned = self.plan(entries[at:])
             if require_end and planned is None:
                 raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
