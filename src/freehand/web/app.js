@@ -724,7 +724,9 @@ function add(node, where) {
   const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
     : null) : null;
   if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
-  if (stick) toBottom(); else syncLatest();
+  // A session read back is built whole before it is shown: laying the growing page out after each message would
+  // make opening a long conversation quadratic in its length. drawHistory scrolls once, when the log is complete.
+  if (!view.replaying) { if (stick) toBottom(); else syncLatest(); }
   return node;
 }
 
@@ -1115,7 +1117,7 @@ function foldTurn(end = view.clock) {
       answer.querySelector(":scope > .foot").before(changed);
     }
   }
-  if (stick) toBottom();                              // else what the person is reading stays where it is
+  if (stick && !view.replaying) toBottom();           // else what the person is reading stays where it is
   else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
 }
 
@@ -1680,7 +1682,7 @@ function showEvent(ev) {
       if (view.state && !view.state.title && !$("title").isContentEditable) {
         $("title").textContent = clipTitle(ev.text);
       }
-      toBottom();
+      if (!view.replaying) toBottom();
       break;
     case "returned": {
       if (view.replaying) break;
@@ -1729,7 +1731,7 @@ function showEvent(ev) {
         : "Not shared with the model"));
       view.group.classList.add("mine");               // the person's own command: no summary line over it
       endGroup();
-      toBottom();
+      if (!view.replaying) toBottom();
       break;
     }
     case "model_call":
@@ -2014,8 +2016,9 @@ function drawHistory(history, busy = false) {
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
 function renderMarkdown(node, text) {
-  const selected = getSelection();
-  if (!selected.isCollapsed && node.contains(selected.anchorNode)) {
+  // Reading history back keeps no selection or focus: asking for them lays the growing log out again per message.
+  const selected = view.replaying ? null : getSelection();
+  if (selected && !selected.isCollapsed && node.contains(selected.anchorNode)) {
     clearTimeout(node._renderTimer);
     node._renderTimer = setTimeout(() => { if (node.isConnected) renderMarkdown(node, text); }, 200);
     return;
@@ -2025,7 +2028,7 @@ function renderMarkdown(node, text) {
   template.innerHTML = markdown(text);
   // Moving a live image into a template's inert document restarts its load, even if its src is unchanged.
   const content = document.adoptNode(template.content);
-  const focus = node.contains(document.activeElement) ? document.activeElement : null;
+  const focus = view.replaying ? null : node.contains(document.activeElement) ? document.activeElement : null;
   const old = [...node.querySelectorAll(".code")];
   const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
   content.querySelectorAll(".code").forEach((block, i) => {
