@@ -1099,7 +1099,8 @@ class Agent:
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
-            key = _providers.api_key(self.cfg.get("api_key_env") or self.provider.api_key_env)
+            key = _providers.api_key(self.cfg.get("api_key_env") or self.provider.api_key_env,
+                                     str(self.cfg.get("api_base") or self.provider.api_base))
             if key:
                 return key, "api_key"
         return None, "none"

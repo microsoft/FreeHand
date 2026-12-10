@@ -11,11 +11,14 @@ logged or printed. Standard library only, Python 3.9+.
 from __future__ import annotations
 
 import base64
+import configparser
 import contextlib
 import hashlib
+import hmac
 import importlib.util
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -125,6 +128,78 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
         headers["Authorization"] = f"Bearer {token}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
         return json.loads(resp.read())
+
+
+# ----------------------------------------------------------------------------------------------------------------- #
+# Amazon Bedrock with an AWS access key. Bedrock's Anthropic and OpenAI routes take a bearer token; AWS documents a
+# short-term one as a SigV4-presigned request that the account's own access key signs (what the
+# aws-bedrock-token-generator package makes), so no key needs to be created in the console.
+BEDROCK_TOKEN_ENV = "AWS_BEARER_TOKEN_BEDROCK"
+AWS_KEY_ENVS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+BEDROCK_ADDRESS = re.compile(r"https://bedrock-runtime\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.amazonaws\.com(?:/|$)")
+BEDROCK_TOKEN_SECONDS = 43200       # the longest AWS allows; the token is made again for every request anyway
+
+
+def aws_credentials() -> tuple[tuple[str, str, str], str] | None:
+    """An AWS access key as ((access key ID, secret, session token or ""), where it was found): the environment, what
+    `freehand login bedrock` saved, or the AWS_PROFILE (default) profile of the shared credentials file. None when
+    there is none. Only keys written down are read: single sign-on and role profiles are not."""
+    key_id, secret, token = AWS_KEY_ENVS
+    env = {n: os.environ.get(n, "").strip() for n in AWS_KEY_ENVS}
+    if env[key_id] and env[secret]:
+        return (env[key_id], env[secret], env[token]), "environment"
+    try:
+        saved = Store().api_keys()
+    except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
+        saved = {}
+    if saved.get(key_id) and saved.get(secret):
+        return (saved[key_id], saved[secret], saved.get(token, "")), "saved"
+    path = Path(os.environ.get("AWS_SHARED_CREDENTIALS_FILE") or "~/.aws/credentials").expanduser()
+    profile = os.environ.get("AWS_PROFILE") or os.environ.get("AWS_DEFAULT_PROFILE") or "default"
+    ini = configparser.RawConfigParser()         # raw: a secret may contain "%"
+    try:
+        ini.read(path, encoding="utf-8")
+        section = ini[profile]
+        found = (section["aws_access_key_id"].strip(), section["aws_secret_access_key"].strip(),
+                 section.get("aws_session_token", "").strip())
+    except (OSError, configparser.Error, KeyError, UnicodeDecodeError):
+        return None
+    return (found, f"profile {profile} in {path}") if found[0] and found[1] else None
+
+
+def bedrock_token(credentials: tuple[str, str, str], region: str, now: float | None = None,
+                  seconds: int = BEDROCK_TOKEN_SECONDS) -> str:
+    """A short-term Bedrock API key for *region*, signed with *credentials* (access key ID, secret, session token)."""
+    access, secret, session = credentials
+    host, service = "bedrock.amazonaws.com", "bedrock"
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    scope = f"{stamp[:8]}/{region}/{service}/aws4_request"
+    params = [("Action", "CallWithBearerToken"), ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+              ("X-Amz-Credential", f"{access}/{scope}"), ("X-Amz-Date", stamp), ("X-Amz-Expires", str(seconds)),
+              ("X-Amz-SignedHeaders", "host")]
+    if session:
+        params.append(("X-Amz-Security-Token", session))
+
+    def encode(pairs: list[tuple[str, str]]) -> str:
+        return "&".join(f"{urllib.parse.quote(k, safe='-_.~')}={urllib.parse.quote(v, safe='-_.~')}" for k, v in pairs)
+
+    canonical = "\n".join(["POST", "/", encode(sorted(params)), f"host:{host}\n", "host",
+                           hashlib.sha256(b"").hexdigest()])
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    signing = ("AWS4" + secret).encode()
+    for part in (stamp[:8], region, service, "aws4_request"):
+        signing = hmac.new(signing, part.encode(), hashlib.sha256).digest()
+    signature = hmac.new(signing, to_sign.encode(), hashlib.sha256).hexdigest()
+    url = f"{host}/?{encode(params)}&X-Amz-Signature={signature}&Version=1"
+    return "bedrock-api-key-" + base64.b64encode(url.encode()).decode()
+
+
+def bedrock_key(api_base: str) -> str | None:
+    """A short-term Bedrock API key made from an AWS access key, for a Bedrock runtime address in the region it
+    names; None for any other address and when there is no access key."""
+    address = BEDROCK_ADDRESS.match(str(api_base or ""))
+    found = aws_credentials() if address else None
+    return bedrock_token(found[0], address[1]) if found and address else None
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
