@@ -404,7 +404,9 @@ class Hub:
                     raw = (d / "log" / "journal.jsonl").read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
-                if needle not in raw.lower():                   # most sessions are passed over without parsing
+                # most sessions are passed over without parsing, so q is looked for as Agent.journal() writes it
+                # (JSON with ensure_ascii=False: `"` and `\` escaped, other text as it is)
+                if json.dumps(needle, ensure_ascii=False)[1:-1] not in raw.lower():
                     continue
                 said = (e.get("text") or "" for e in export.timeline(d) if e["kind"] in ("user", "assistant"))
                 line = next((ln.strip() for text in said for ln in text.splitlines() if needle in ln.lower()), "")

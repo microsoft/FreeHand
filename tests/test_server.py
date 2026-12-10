@@ -1060,6 +1060,23 @@ def test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names(tmp_
         srv.close()
 
 
+def test_the_sidebar_search_finds_text_with_quotes_and_backslashes(tmp_path):
+    from freehand import server as srv_mod
+    srv = FakeResponses([[say('Call print("hi") from C:\\work\\app.')]])
+    try:
+        session.save_setting("api_base", srv.url)
+        hub = srv_mod.Hub(tmp_path)
+        d = session.create(tmp_path, interactive=True)
+        c = hub.controller(d.name)
+        c.send('why does "x" fail?')
+        c.worker.join(20)
+        for q in ('print("hi")', "c:\\work\\app", '"x" fail'):
+            assert [h["id"] for h in hub.search(q)] == [d.name], q
+        assert not hub.search('print("bye")')
+    finally:
+        srv.close()
+
+
 def test_listed_sessions_name_their_project_for_the_quick_switcher(tmp_path):
     from freehand import server as srv_mod
     hub = srv_mod.Hub(tmp_path)
