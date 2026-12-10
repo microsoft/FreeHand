@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Copying to the clipboard no longer lets `wl-copy` or `xclip` print their diagnostics straight into the terminal,
+  where they would garble the interface; a failed attempt still falls back to OSC 52.
+
 ## [0.1.5] - 2026-12-09
 
 ### Changed
