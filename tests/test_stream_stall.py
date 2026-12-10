@@ -157,28 +157,37 @@ def test_a_websocket_that_only_pings_times_out_and_is_retried(tmp_path):
 
 
 def test_a_slow_reply_between_keepalives_is_not_cut(tmp_path, monkeypatch):
-    """Each part of the reply comes within the limit; the whole of it takes several times as long."""
+    """Each part of the reply comes well within the limit; the whole of it takes longer than the limit."""
     srv, h, _head = anthropic(tmp_path, monkeypatch)
     handler = srv.httpd.RequestHandlerClass
+    took = []
 
     def do_POST(self):
         srv.requests.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for name, payload in srv.events([text("slow but "), text("done")], "end_turn", "claude-opus-5-5"):
+        began = time.monotonic()
+        for name, payload in srv.events([text("slow "), text("but "), text("all "), text("there")], "end_turn",
+                                        "claude-opus-5-5"):
             self.wfile.write(_event(name, payload))
-            for _ in range(3):
+            for _ in range(2):
                 self.wfile.write(PING + COMMENT)
                 self.wfile.flush()
-                time.sleep(0.04)
+                time.sleep(0.05)
+        took.append(time.monotonic() - began)
 
     handler.do_POST = do_POST
     try:
-        assert quick(load_runtime(h)).Agent(h).run() == 0
+        mod = quick(load_runtime(h))
+        # A twelfth of the limit between two parts: a loaded machine that stretches the sleeps does not reach it.
+        mod._providers.KEEPALIVE_GRACE = 4
+        limit = mod._providers.stall_timeout(SimpleNamespace(cfg={"stream_idle_timeout_ms": 300}))
+        assert mod.Agent(h).run() == 0
     finally:
         srv.close()
-    assert len(srv.requests) == 1 and "slow but " in json.dumps(transcript(h))
+    assert limit == 1.2 and took[0] > limit, "the reply has to outlast the limit for this to show anything"
+    assert len(srv.requests) == 1 and "there" in json.dumps(transcript(h))
 
 
 def test_only_reply_data_resets_the_stall_watch():
