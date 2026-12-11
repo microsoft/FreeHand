@@ -1290,7 +1290,7 @@ async function fileMenu(anchor, sid, path, extra = []) {
       info.name,
       [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
         if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
-        else previewFile(sid, path);
+        else previewFile(sid, path, Number(anchor.dataset.line));
       }],
       ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
       ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
@@ -1313,7 +1313,7 @@ function fileClick(event) {
   const sid = view.session, path = target.dataset.file || target.dataset.path;
   if (event.type === "contextmenu" || target.classList.contains("file-more")) void fileMenu(target, sid, path);
   else if (target.matches("img.md-img")) viewPicture({ target });
-  else previewFile(sid, path);
+  else previewFile(sid, path, Number(target.dataset.line));
 }
 
 // Every image entry point shares the same fitted, zoomable viewer; documents keep their side-panel tabs.
@@ -2118,7 +2118,7 @@ function previewIcon(name, label, action) {
   button.addEventListener("click", action);
   return button;
 }
-function previewFile(sid, path) {
+function previewFile(sid, path, line = 0) {
   if (sid !== view.session) return;
   if (isImagePath(path)) {
     void showPicture(authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}`), baseName(path));
@@ -2131,7 +2131,10 @@ function previewFile(sid, path) {
     fileTabs.push(tab);
     if (fileTabs.length > 12) fileTabs.shift().panel?.remove();
   }
-  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading) return;
+  if (Number.isSafeInteger(line) && line > 0) tab.pendingLine = line;
+  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading && !tab.pendingLine) {
+    return;
+  }
   if (view.drawer === "files") savePreviewScroll();
   activeFile = tab;
   drawFilePreview();
@@ -2236,6 +2239,11 @@ function drawFilePreview() {
   }
   tools.append(refresh, more);
   toolbar.append(files, breadcrumb, tools);
+  if (tab.pendingLine && !tab.source && ["html", "text"].includes(tab.data?.kind)) {
+    tab.source = true;
+    tab.panel?.remove();
+    tab.panel = null;
+  }
   if (!tab.panel || tab.panelLoading !== tab.loading) {
     tab.panelLoading = tab.loading;
     tab.panel?.remove();
@@ -2325,10 +2333,45 @@ function drawFilePreview() {
   }
   openDrawer("files", "File preview", [tabs], [toolbar, host]);
   tab.panel.scrollTop = tab.scroll;
+  if (tab.pendingLine && !tab.loading) {
+    const code = tab.panel.querySelector(".preview-source pre code");
+    if (code) revealSourceLine(code, tab.pendingLine);
+    delete tab.pendingLine;
+  }
   $("drawer-body").dataset.previewKey = previewKey;
   const selectedTab = tabs.querySelector('[aria-selected="true"]');
   if (focusTabs) selectedTab?.focus({ preventScroll: true });
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// Syntax highlighting can split one source line across several text nodes, or span multiple lines.
+function revealSourceLine(code, line) {
+  const previous = code.querySelector(".source-position");
+  if (previous) {
+    const parent = previous.parentNode;
+    previous.remove();
+    parent.normalize();  // Rejoin the text node split by insertNode before placing the next marker.
+  }
+  const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+  let remaining = line - 1;
+  for (let node; (node = walk.nextNode());) {
+    const text = node.data;
+    let offset = 0;
+    while (remaining > 0) {
+      const newline = text.indexOf("\n", offset);
+      if (newline < 0) break;
+      remaining--;
+      offset = newline + 1;
+    }
+    if (remaining) continue;
+    const marker = el("span", "source-position");
+    marker.title = `L${line}`;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.insertNode(marker);
+    marker.scrollIntoView({ block: "center", inline: "nearest" });
+    return;
+  }
 }
 
 // The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
