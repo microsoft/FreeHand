@@ -1105,6 +1105,19 @@ def test_two_folders_of_one_name_are_told_apart_by_the_folder_above(tmp_path, cl
     assert names[str(tmp_path.resolve())] == tmp_path.name                    # a name met once stays as it is
 
 
+def test_project_labels_add_only_enough_parents_to_tell_folders_apart(tmp_path, client):
+    root = tmp_path.resolve()
+    a, b, c = root / "client-a/src/app", root / "client-b/src/app", root / "tools/app"
+    for folder in (a, b, c):
+        folder.mkdir(parents=True)
+    session.save_setting("web_projects", {"added": [str(a), str(b), str(c)]})
+
+    names = {p["path"]: p["name"] for p in client.request("/api/state")[1]["projects"]}
+    assert names[str(a)] == "client-a/src/app"
+    assert names[str(b)] == "client-b/src/app"
+    assert names[str(c)] == "tools/app"
+
+
 def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     from freehand.runtime.agent import Cancelled
 

@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -350,14 +351,22 @@ class Hub:
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
         every = set(every)
         shown = [p for p in list(rows) + fresh if p not in hidden]
-        # two folders of one name (~/a/proj, ~/b/proj) read as two "proj": the one above tells them apart
-        names = [Path(p).name or p for p in shown]
-        twice = {n for n in names if names.count(n) > 1}
-        return [{"path": p, "name": f"{Path(p).parent.name}/{n}" if n in twice and Path(p).parent.name else n,
+        # Keep labels as short as possible, even when other projects need more parents to tell them apart.
+        path_parts = {p: Path(p).parts for p in shown}
+        suffix_counts = Counter(parts[i:] for parts in path_parts.values() for i in range(len(parts)))
+        names = {}
+        for p, parts in path_parts.items():
+            names[p] = p
+            for i in range(len(parts) - 1, -1, -1):
+                suffix = parts[i:]
+                if suffix_counts[suffix] == 1:
+                    names[p] = Path(*suffix).as_posix()
+                    break
+        return [{"path": p, "name": names[p],
                  "missing": not Path(p).is_dir(),
                  "sessions": rows.get(p, []) if p in every else rows.get(p, [])[:MAX_LISTED],
                  "count": len(rows.get(p, [])), "archived": archived.get(p, 0)}
-                for p, n in list(zip(shown, names))[:max(limit, 1)]]
+                for p in shown[:max(limit, 1)]]
 
     def row(self, s: dict[str, Any]) -> dict[str, Any]:
         """A session as the sidebar lists it."""
