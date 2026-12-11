@@ -450,6 +450,45 @@ def test_to_anthropic_sanitizes_tool_call_ids_that_violate_messages_api_pattern(
     assert len(tid) <= 64 and "|" not in tid and claude[1]["content"][0]["tool_use_id"] == tid
 
 
+def test_parallel_anthropic_tool_results_with_images_stay_contiguous_in_chat_and_responses():
+    img_a = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}
+    img_b = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "REVG"}}
+    assistant = {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "a", "name": "bash", "input": {"command": "echo a"}},
+        {"type": "tool_use", "id": "b", "name": "bash", "input": {"command": "echo b"}},
+    ]}
+    # Single user turn containing both parallel tool_result blocks (joined wire/edited form).
+    combined = [assistant, {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "a", "content": [{"type": "text", "text": "a"}, img_a]},
+        {"type": "tool_result", "tool_use_id": "b", "content": "b"},
+    ]}]
+    chat = providers.convert(combined, providers.ANTHROPIC, providers.CHAT)
+    assert [m["role"] for m in chat] == ["assistant", "tool", "tool", "user"]
+    assert [m["tool_call_id"] for m in chat if m["role"] == "tool"] == ["a", "b"]
+    assert chat[-1]["content"] == [{"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}]
+
+    resp = providers.convert(combined, providers.ANTHROPIC, providers.RESPONSES)
+    assert [it["type"] for it in resp] == ["function_call", "function_call",
+                                           "function_call_output", "function_call_output", "message"]
+    assert [it["call_id"] for it in resp if it["type"] == "function_call_output"] == ["a", "b"]
+
+    # Adjacent separate user turns (as Agent appends parallel tool results before joined_results),
+    # plus a trailing assistant turn to verify images flush before the next role.
+    adjacent = [
+        assistant,
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "a", "content": [{"type": "text", "text": "a"}, img_a]}]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "b", "content": [{"type": "text", "text": "b"}, img_b]}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "Done."}]},
+    ]
+    chat_adj = providers.convert(adjacent, providers.ANTHROPIC, providers.CHAT)
+    assert [m["role"] for m in chat_adj] == ["assistant", "tool", "tool", "user", "assistant"]
+    assert [m["tool_call_id"] for m in chat_adj if m["role"] == "tool"] == ["a", "b"]
+    assert [p["image_url"]["url"] for p in chat_adj[3]["content"]] == [
+        "data:image/png;base64,QUJD", "data:image/png;base64,REVG"]
+
+
 def test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field(tmp_path):
     """DeepSeek thinking mode requires `reasoning_content` on assistant messages with tool_calls."""
     def second_turn(body):

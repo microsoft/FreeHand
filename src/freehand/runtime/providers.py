@@ -1784,15 +1784,24 @@ def _responses_parts(blocks: list[Any]) -> list[dict[str, Any]]:
 
 def to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A Messages API transcript as Responses items. Thinking blocks only verify for the model that wrote them, so
-    they are left out; an image inside a tool result follows the output as a user message."""
+    they are left out; images inside tool results follow all adjacent tool outputs as a user message."""
     out: list[dict[str, Any]] = []
+    pending_images: list[dict[str, Any]] = []
+
+    def flush_images() -> None:
+        if pending_images:
+            out.append({"type": "message", "role": "user", "content": list(pending_images)})
+            pending_images.clear()
+
     for it in items:
         role, c = it.get("role"), it.get("content")
         if role == "system":
+            flush_images()
             out.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": _plain(c)}]})
             continue
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [b for b in c or [] if isinstance(b, dict)]
         if role == "assistant":
+            flush_images()
             texts: list[dict[str, Any]] = []
             for b in blocks:
                 if b.get("type") == "text" and b.get("text"):
@@ -1813,13 +1822,16 @@ def to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     sub = _responses_parts(rc) if isinstance(rc, list) else []
                     text = _plain(rc) if isinstance(rc, list) else str(rc or "")
                     out.append({"type": "function_call_output", "call_id": b.get("tool_use_id"), "output": text})
-                    images = [p for p in sub if p["type"] == "input_image"]
-                    if images:
-                        out.append({"type": "message", "role": "user", "content": images})
+                    # Defer images so parallel tool_result outputs stay contiguous in Responses and Chat transcripts.
+                    pending_images.extend(p for p in sub if p["type"] == "input_image")
                 else:
                     parts += _responses_parts([b])
             if parts:
-                out.append({"type": "message", "role": "user", "content": parts})
+                out.append({"type": "message", "role": "user", "content": [*pending_images, *parts]})
+                pending_images.clear()
+        else:
+            flush_images()
+    flush_images()
     return out
 
 
