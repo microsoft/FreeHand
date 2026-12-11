@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from fake_providers import FakeAnthropic, FakeChat, text, thinking, tool_use
-from fakes import expected_prompt, load_runtime, make_session, meta, transcript
+from fake_providers import FakeAnthropic, FakeChat, _Server, text, thinking, tool_use
+from fakes import expected_prompt, load_runtime, make_session, meta, send_json, transcript
 from freehand import session
 from freehand.runtime import providers
 
@@ -360,6 +360,56 @@ def test_chat_service_that_ignores_stream_still_works(tmp_path):
     finally:
         srv.close()
     assert meta(h)["finish_summary"] == "json ok" and srv.requests[0]["reasoning"] == {"effort": "low"}
+
+
+def test_chat_loop_handles_object_valued_tool_arguments(tmp_path):
+    replies = [
+        {"model": "some/model", "usage": {"prompt_tokens": 100, "completion_tokens": 20}, "choices": [{
+            "index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": "",
+                "tool_calls": [{"id": "call_obj_1", "type": "function",
+                                "function": {"name": "bash", "arguments": {"command": "echo obj-ok"}}}],
+            }}]},
+        {"model": "some/model", "usage": {"prompt_tokens": 120, "completion_tokens": 10}, "choices": [{
+            "index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": "done"}}]},
+    ]
+    srv = _Server(lambda handler, k, body: send_json(handler, 200, replies[k]))
+    try:
+        h = chat_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2 and meta(h)["status"] == "done"
+    second = srv.requests[1]["messages"]
+    assistant = second[2]
+    sent_args = assistant["tool_calls"][0]["function"]["arguments"]
+    assert isinstance(sent_args, str) and json.loads(sent_args) == {"command": "echo obj-ok"}
+    assert second[3]["role"] == "tool" and "obj-ok" in second[3]["content"]
+
+
+def test_run_turn_handles_non_string_call_arguments_without_crashing(tmp_path, monkeypatch):
+    srv = FakeChat([{"content": "ok"}, {"content": "recovered"}])
+    try:
+        h = chat_session(tmp_path, srv.url)
+        rt = load_runtime(h)
+        orig_digest = rt._providers.Chat.digest
+        calls_seen = []
+
+        def bad_digest(self, resp, keep_reasoning=True):
+            if not calls_seen:
+                calls_seen.append(True)
+                return ([{"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "call_bad", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]}],
+                    [{"call_id": "call_bad", "name": "bash", "arguments": {"command": "ls"}}], "")
+            return orig_digest(self, resp, keep_reasoning)
+
+        monkeypatch.setattr(rt._providers.Chat, "digest", bad_digest)
+        assert rt.Agent(h).run() == 0
+    finally:
+        srv.close()
+    tool_msgs = [m for m in srv.requests[1]["messages"] if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1 and "arguments are not valid JSON" in tool_msgs[0]["content"]
 
 
 def test_chat_transcript_helpers():

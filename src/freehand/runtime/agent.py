@@ -1843,9 +1843,10 @@ class Agent:
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
+                raw_args = call.get("arguments")
                 try:
-                    args = json.loads(call.get("arguments") or "{}")
-                except json.JSONDecodeError as exc:
+                    args = json.loads("{}" if raw_args is None or raw_args == "" else raw_args)
+                except (json.JSONDecodeError, TypeError) as exc:
                     args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)

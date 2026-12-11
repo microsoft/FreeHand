@@ -214,6 +214,16 @@ def _text(parts: Any) -> str:
     return "".join(p.get("text", "") for p in parts or [] if isinstance(p, dict) and p.get("type") in ("text", "output_text"))
 
 
+def _string_arguments(value: Any) -> str:
+    """Tool arguments as the JSON string the rest of the harness expects: some OpenAI-compatible
+    servers (llama.cpp, Ollama) send them already parsed (issue #536)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return "" if value is None else str(value)
+
+
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
@@ -271,10 +281,14 @@ class Responses:
                              "content": it.get("content", [])})
                 text += _text(it.get("content"))
             elif t == "function_call":
-                kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
+                fc = {k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it}
+                if "arguments" in fc and not isinstance(fc["arguments"], str):
+                    fc["arguments"] = _string_arguments(fc["arguments"]) or "{}"
+                kept.append(fc)
             else:
                 kept.append(it)
-        calls = [{"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
+        calls = [{"call_id": it.get("call_id"), "name": it.get("name"),
+                  "arguments": _string_arguments(it.get("arguments")) or "{}"}
                  for it in resp.get("output") or [] if it.get("type") == "function_call"]
         return kept, calls, text
 
@@ -925,8 +939,18 @@ class Chat:
         if not keep_reasoning:
             for k in ("reasoning_content", "reasoning", "reasoning_details"):
                 msg.pop(k, None)
+        if msg.get("tool_calls"):
+            msg["tool_calls"] = [
+                {**c, "function": {**c["function"],
+                                   "arguments": _string_arguments(c["function"].get("arguments")) or "{}"}}
+                if isinstance(c, dict) and isinstance(c.get("function"), dict)
+                and not isinstance(c["function"].get("arguments"), str)
+                else c
+                for c in msg["tool_calls"]
+            ]
         calls = [{"call_id": c.get("id"), "name": (c.get("function") or {}).get("name"),
-                  "arguments": (c.get("function") or {}).get("arguments") or "{}"} for c in msg.get("tool_calls") or []]
+                  "arguments": _string_arguments((c.get("function") or {}).get("arguments")) or "{}"}
+                 for c in msg.get("tool_calls") or []]
         return [msg], calls, _text(msg.get("content"))
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -1151,7 +1175,7 @@ class Chat:
                     slot["id"] = tc.get("id") or slot["id"]
                     fn = tc.get("function") or {}
                     slot["function"]["name"] += fn.get("name") or ""
-                    slot["function"]["arguments"] += fn.get("arguments") or ""
+                    slot["function"]["arguments"] += _string_arguments(fn.get("arguments"))
                     # Keep vendor tool-call fields (e.g. Gemini 2.5/3 `extra_content.google.thought_signature`).
                     for k, v in tc.items():
                         if k not in ("index", "id", "type", "function") and v is not None:
