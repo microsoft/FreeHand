@@ -28,7 +28,7 @@ from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
-                  providers.COPILOT: "auto"}
+                  providers.COPILOT: "auto", providers.GOOGLE_VERTEX: "gemini-4-neon"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
@@ -210,6 +210,8 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
         return {"provider": providers.ANTHROPIC, **route,
                 "api_base": gw.get("anthropic_api_base") or (base[:-3] if base.endswith("/v1") else base)}
     if "gemini-" in model:
+        if gw.get("vertex_api_base"):
+            return {"provider": providers.GOOGLE_VERTEX, "api_base": str(gw["vertex_api_base"]).rstrip("/"), **route}
         return {"provider": providers.CHAT, "api_base": base, **route}
     return {"provider": providers.RESPONSES, "api_base": base, **route}
 

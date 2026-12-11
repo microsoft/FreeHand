@@ -1264,6 +1264,8 @@ def said_item(provider: str, text: str) -> dict[str, Any] | None:
         return {"role": "assistant", "content": text}
     if provider == providers.ANTHROPIC:
         return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+    if provider == providers.GOOGLE_VERTEX:
+        return {"role": "model", "parts": [{"text": text}]}
     return None
 
 
