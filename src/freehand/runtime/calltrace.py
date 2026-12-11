@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -72,11 +73,14 @@ class Trace:
         self.blobs, self.requests = self.dir / "blobs.jsonl", self.dir / "requests.jsonl"
         self.seen: set[str] = set()
         self.n, self.last = 0, []                       # the last request's number and item hashes
+        self.ended: set[Path] = set()                   # the files whose last line this Trace has checked (_append)
         if self.blobs.exists():
-            with open(self.blobs, encoding="utf-8") as f:
+            with open(self.blobs, "rb") as f:           # bytes: a cut can also fall inside a multi-byte character
                 for line in f:
-                    if line.startswith('{"h":"'):
-                        self.seen.add(line[6:70])
+                    # A line cut by a crash mid-write holds no usable value: it has no newline or, written by an older
+                    # version, the next record was appended onto it. put() writes such a value again.
+                    if line.startswith(b'{"h":"') and line.endswith(b"\n") and line.find(b'{"h":"', 6) < 0:
+                        self.seen.add(line[6:70].decode("ascii", "replace"))
         for rec in _lines(self.requests):
             if rec.get("kind") == "request":
                 self.n, self.last = rec["n"], self.last[:rec["keep"]] + rec["add"]
@@ -85,8 +89,7 @@ class Trace:
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
-            with open(self.blobs, "a", encoding="utf-8") as f:
-                f.write(f'{{"h":"{h}","v":{text}}}\n')
+            self._append(self.blobs, f'{{"h":"{h}","v":{text}}}\n')
             self.seen.add(h)
         return h
 
@@ -125,14 +128,26 @@ class Trace:
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
-        with open(self.requests, "a", encoding="utf-8") as f:
-            f.write(_json(rec) + "\n")
+        self._append(self.requests, _json(rec) + "\n")
+
+    def _append(self, path: Path, line: str) -> None:
+        with open(path, "ab+") as f:                 # appending: every write lands at the end, whatever was read
+            if path not in self.ended:
+                # A crash can leave the last line cut short: end it, or this record would join it and be skipped
+                # with it. Checked on this Trace's first write, so a process that only opens a session writes nothing.
+                end = f.seek(0, os.SEEK_END)
+                if end:
+                    f.seek(end - 1)
+                    if f.read(1) != b"\n":
+                        f.write(b"\n")
+                self.ended.add(path)
+            f.write(line.encode("utf-8"))
 
 
 # ---- reading ---------------------------------------------------------------------------------------------------- #
 def _lines(path: Path) -> Iterator[dict[str, Any]]:
     try:
-        f = open(path, encoding="utf-8")
+        f = open(path, "rb")                          # bytes: a cut can also fall inside a multi-byte character
     except FileNotFoundError:
         return
     with f:
