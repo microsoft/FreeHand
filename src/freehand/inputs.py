@@ -44,23 +44,31 @@ def existing(raw: str, cwd: Path) -> Path | None:
     return None
 
 
+def windows_path(raw: str) -> Path | None:
+    """Translate an absolute Windows input on Linux, or None if unavailable. Callers try literal paths first."""
+    if len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    if sys.platform != "linux" or not PureWindowsPath(raw).is_absolute():
+        return None
+    # WSL owns the drive/UNC mount layout; argv preserves spaces, Unicode and shell metacharacters literally.
+    try:
+        out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    translated = out.stdout.rstrip("\r\n")
+    if out.returncode == 0 and not any(c in translated for c in "\0\r\n") and Path(translated).is_absolute():
+        return Path(translated)
+    return None
+
+
 def _image_file(raw: str, cwd: Path, *, shell_escaped: bool) -> Path | None:
     """Try the literal filename first: backslashes may be part of a POSIX name or a Windows path separator."""
     path = existing(raw, cwd)
     if path is not None:
         return path
     if PureWindowsPath(raw).is_absolute():
-        # Terminal can paste Windows paths into WSL unchanged; wslpath knows the actual drive and UNC mounts.
-        if sys.platform != "linux":
-            return None
-        try:
-            out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        translated = out.stdout.rstrip("\r\n")
-        if out.returncode == 0 and Path(translated).is_absolute():
-            return existing(translated, cwd)
-        return None
+        translated = windows_path(raw)
+        return existing(str(translated), cwd) if translated is not None else None
     if shell_escaped:
         unescaped = re.sub(r"\\(.)", r"\1", raw)
         if unescaped != raw:
