@@ -362,6 +362,34 @@ def test_chat_service_that_ignores_stream_still_works(tmp_path):
     assert meta(h)["finish_summary"] == "json ok" and srv.requests[0]["reasoning"] == {"effort": "low"}
 
 
+def test_chat_content_sent_as_typed_parts_is_read_as_text(tmp_path):
+    # Mistral streams delta.content as [{"type": "thinking", ...}, {"type": "text", "text": "..."}] on some turns (#468).
+    parts = [{"type": "thinking", "thinking": [{"type": "text", "text": " weighing it"}]}, {"type": "text", "text": "Typed answer."}]
+    srv = FakeChat([{"content": parts}])
+    try:
+        h = chat_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "Typed answer."
+    assert [i for i in transcript(h) if i.get("role") == "assistant"][0]["content"] == "Typed answer."
+
+
+@pytest.mark.parametrize("content, expected", [
+    ("Plain string.", "Plain string."),
+    ([{"type": "text", "text": "Only"}], "Only"),
+    ([{"type": "thinking", "thinking": "quiet"}, {"type": "text", "text": "Shown"}], "Shown"),
+    ([{"type": "text", "text": "Two "}, {"type": "text", "text": "parts"}], "Two parts"),
+    ([{"type": "thinking", "thinking": "quiet"}], ""),
+    ([], ""),
+    (["not a part", {"type": "text", "text": "Kept"}, 3], "Kept"),
+    ({"type": "text", "text": "an object, not a list"}, ""),
+    (None, ""),
+])
+def test_chat_delta_text_reads_only_the_text_parts(content, expected):
+    assert providers.Chat.delta_text({"content": content}) == expected
+
+
 def test_chat_transcript_helpers():
     p = providers.Chat()
     assert p.user([{"type": "input_text", "text": "hi"}]) == {"role": "user", "content": "hi"}

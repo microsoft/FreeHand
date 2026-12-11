@@ -1107,6 +1107,17 @@ class Chat:
             out["cost_usd"] = float(u["cost"])
         return out
 
+    @staticmethod
+    def delta_text(delta: dict[str, Any]) -> str:
+        # Some models (e.g. Mistral) stream `delta.content` as typed parts instead of a string.
+        # Only text parts are the reply; other kinds (thinking) are not answer text.
+        content = delta.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "".join(p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text")
+        return ""
+
     def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
         content, reasoning, model, finish = "", "", None, None
         reasoning_details: list[dict[str, Any]] = []
@@ -1142,9 +1153,10 @@ class Chat:
                             agent._on_stream("response.reasoning_summary_part.added", {})
                         reasoning += piece
                         agent._on_stream("response.reasoning_summary_text.delta", {"delta": piece})
-                if delta.get("content"):
-                    content += delta["content"]
-                    agent._on_stream("response.output_text.delta", {"delta": delta["content"]})
+                piece = self.delta_text(delta)
+                if piece:
+                    content += piece
+                    agent._on_stream("response.output_text.delta", {"delta": piece})
                 for tc in delta.get("tool_calls") or []:
                     slot = calls.setdefault(int(tc.get("index", len(calls))),
                                             {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
