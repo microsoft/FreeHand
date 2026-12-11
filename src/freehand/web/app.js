@@ -388,7 +388,7 @@ const when = (ts) => {
   const s = Math.max(Date.now() / 1000 - ts, 0);
   return s < 90 ? "now" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h`
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
-      : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      : new Date(ts * 1000).toLocaleDateString(document.documentElement.lang || undefined, { month: "short", day: "numeric" });
 };
 const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
@@ -1556,8 +1556,8 @@ const sayNode = (text, cls = "say") => fillSay(el("div", cls), text);
 function clockTime(ms) {
   const d = new Date(ms);
   const options = { hour: "2-digit", minute: "2-digit" };
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], options)
-    : d.toLocaleString([], { month: "short", day: "numeric", ...options });
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(document.documentElement.lang || undefined, options)
+    : d.toLocaleString(document.documentElement.lang || undefined, { month: "short", day: "numeric", ...options });
 }
 
 // Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
@@ -1578,7 +1578,7 @@ function answerFoot(node, n, ended) {
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
-    time.title = new Date(ended).toLocaleString();
+    time.title = new Date(ended).toLocaleString(document.documentElement.lang || undefined);
     foot.append(time);
   }
   node.append(foot);
@@ -2589,7 +2589,9 @@ function setState(state) {
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = state?.title || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
+    const language = document.documentElement.lang;
+    $("title").textContent = state?.title || (language === "zh-CN" ? "新建会话"
+      : language === "ru-RU" ? "Новый диалог" : "New conversation");
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
   drawTitle();
@@ -3772,7 +3774,7 @@ function drawThumbs() {
   view.files.forEach((file, i) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
-    chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
+    chip.title = `${file.name} · ${file.text.length.toLocaleString(document.documentElement.lang || undefined)} characters, sent with the message`;
     const type = el("span", "attachment-type");
     type.innerHTML = fileIcon(file.name);
     chip.append(type, el("span", "", file.name),
@@ -5375,7 +5377,7 @@ const SETTINGS_HEADS = {
   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
   shortcuts: ["Shortcuts", "Keys for what you do most. Choose one and press the new keys."],
   account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
-  context: ["Context", "What happens when a long conversation outgrows the model's context window."],
+  context: ["Context", "How Freehand keeps a long conversation inside the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],

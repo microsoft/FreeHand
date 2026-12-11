@@ -252,12 +252,18 @@
     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
     [/^Show (\d+) more$/, "再显示 $1 个"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
   ];
-  const translate = (source) => {
+  const translate = (source, lang = language) => {
+    if (lang === "en") return null;
     const key = source.trim();
-    if (zh[key]) return zh[key];
-    for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
+    const dictionary = lang === "ru" ? ru : zh;
+    if (dictionary[key]) return dictionary[key];
+    for (const [re, to] of (lang === "ru" ? ruPatterns : patterns)) {
+      if (re.test(key)) return key.replace(re, typeof to === "function" ? (...args) => to(...args) : to);
+    }
     return null;
   };
+  // workbench.js and panels.js ask this before falling back to their inline English/Chinese text.
+  window.freehandTranslate = (source) => translate(source, language);
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
     "Medium": "中", "Low": "低", "Minimal": "最低", "Max": "最高", "Extra high": "极高" });
   // What a walk through every page in Chinese still found in English: page bodies, tooltips, the pickers.
@@ -436,8 +442,8 @@
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
     "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-    "What happens when a long conversation outgrows the model's context window.":
-      "长对话超出模型上下文窗口时的处理方式。",
+    "How Freehand keeps a long conversation inside the model's context window.":
+      "Freehand 如何让长对话保持在模型上下文窗口内。",
     "Tools from MCP servers. The model reaches them from bash with freehand mcp.":
       "来自 MCP 服务器的工具。模型通过 bash 中的 freehand mcp 使用它们。",
     "Instructions you keep for particular kinds of task, read by the model when one matches.":
@@ -515,6 +521,8 @@
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
   );
+  const ru = window.FREEHAND_RU || {};
+  const ruPatterns = window.FREEHAND_RU_PATTERNS || [];
   const originals = new WeakMap();
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
@@ -532,11 +540,13 @@
         const node = walker.currentNode;
         if (node.parentElement?.closest(excluded)) continue;
         let source = originals.get(node) || node.nodeValue;
-        if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
-        const translated = translate(source);
-        if (!translated) continue;
+        // A previous language's translation is still the same source; a genuinely new text is not.
+        const known = (text) => ["zh", "ru"].some((lang) => translate(text, lang) === node.nodeValue);
+        if (node.nodeValue !== source && !known(source)) source = node.nodeValue;
+        const translated = translate(source, language);
+        if (language !== "en" && !translated) continue;
         originals.set(node, source);
-        const value = language === "zh" ? translated : source;
+        const value = language === "en" ? source : translated;
         if (node.nodeValue !== value) node.nodeValue = value;
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
@@ -546,12 +556,17 @@
           const now = node.getAttribute(key);
           let original = node.getAttribute(originalKey) || now;
           // set anew by the page since (a tooltip that says what is current): that is the original now
-          if (now !== null && now !== original && now !== translate(original)) original = now;
+          const known = (text) => ["zh", "ru"].some((lang) => translate(text, lang) === now);
+          if (now !== null && now !== original && !known(original)) original = now;
           // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
-          const to = original === null ? null : translate(original);
-          if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
+          const to = original === null ? null : translate(original, language);
+          if (!to) {
+            if (original !== null && now !== original) node.setAttribute(key, original);
+            if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey);
+            continue;
+          }
           node.setAttribute(originalKey, original);
-          node.setAttribute(key, language === "zh" ? to : original);
+          node.setAttribute(key, language === "en" ? original : to);
         }
       }
     }
@@ -562,7 +577,7 @@
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   window.freehandLanguage = (value) => {
     language = value;
-    document.documentElement.lang = value === "zh" ? "zh-CN" : "en";
+    document.documentElement.lang = value === "zh" ? "zh-CN" : value === "ru" ? "ru-RU" : "en";
     update();
   };
 })();

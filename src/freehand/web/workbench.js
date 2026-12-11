@@ -8,7 +8,8 @@
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
   // The active language may change after the startup preferences were loaded.
-  const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
+  const tr = (en, zh, ru) => document.documentElement.lang === "zh-CN" ? zh || en
+    : document.documentElement.lang === "ru-RU" ? ru || window.freehandTranslate?.(en) || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
@@ -271,7 +272,7 @@
     const key = (t) => { const d = new Date(t * 1000);
       return byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
     const buckets = [], now = new Date();
-    const name = (d) => d.toLocaleDateString(undefined, byMonth ? { month: "short" }
+    const name = (d) => d.toLocaleDateString(document.documentElement.lang || undefined, byMonth ? { month: "short" }
       : { month: "short", day: "numeric" });
     if (byMonth) {                                  // the whole year, the months still to come drawn empty
       for (let m = 0; m < 12; m++) { const d = new Date(now.getFullYear(), m, 1);
@@ -1233,13 +1234,58 @@
         const overrides = field(tr("Per-model overrides (JSON)", "按模型覆盖（JSON）"),
           saved.model_overrides ? JSON.stringify(saved.model_overrides, null, 2) : "", "textarea");
         overrides.input.placeholder = '{ "model-name": { "threshold_tokens": 150000 } }';
+        const example = text("", "note context-example");
+        const updateExample = () => {
+          // Defaults can be used with a different model, so a window-based example would be misleading there.
+          if (!enabled || !current) { example.hidden = true; return; }
+          const window = Number(view.state?.context_window);
+          const reserveTokens = Number(reserve.value);
+          const fixed = threshold.value.trim() ? Number(threshold.value) : null;
+          if (!Number.isFinite(reserveTokens) || reserveTokens < 0
+              || (fixed !== null && (!Number.isFinite(fixed) || fixed < 1))) {
+            example.hidden = true;
+            return;
+          }
+          const number = (n) => n.toLocaleString();
+          let value;
+          if (window > 0) {
+            const cap = Math.max(1, window - reserveTokens);
+            if (fixed === null) {
+              value = tr(`This model: summarization starts at ${number(cap)} tokens (window ${number(window)} − headroom ${number(reserveTokens)}).`,
+                `此模型：达到 ${number(cap)} 个 token 时开始摘要（窗口 ${number(window)} − 预留空间 ${number(reserveTokens)}）。`);
+            } else if (fixed > cap) {
+              value = tr(`This model: summarization starts at ${number(cap)} tokens (Start at ${number(fixed)} is capped at window minus headroom).`,
+                `此模型：达到 ${number(cap)} 个 token 时开始摘要（触发阈值 ${number(fixed)} 被截到“窗口减预留空间”）。`);
+            } else {
+              value = tr(`This model: summarization starts at ${number(fixed)} tokens (Start at).`,
+                `此模型：达到 ${number(fixed)} 个 token 时开始摘要（触发阈值）。`);
+            }
+          } else if (fixed !== null) {
+            value = tr(`This model's context window is unknown; summarization starts at ${number(fixed)} tokens (Start at).`,
+              `该模型的上下文窗口未知；达到 ${number(fixed)} 个 token 时开始摘要（触发阈值）。`);
+          } else {
+            value = tr("This model's context window is unknown. Set Start at explicitly to enable automatic summaries.",
+              "该模型的上下文窗口未知。请明确填写“触发阈值”以启用自动摘要。");
+          }
+          example.textContent = value;
+          example.hidden = false;
+        };
+        threshold.addEventListener("input", updateExample);
+        reserve.addEventListener("input", updateExample);
         const tuning = el("div", "settings-block");
         tuning.append(el("h3", "", tr("When to summarize", "何时压缩")),
-          card(tr("Start at", "触发阈值"), tr("Tokens in context. Empty: the window, less the headroom",
-            "上下文中的 tokens。留空：窗口减去预留空间"), unit(threshold, "tokens")),
-          card(tr("Headroom", "预留空间"), tr("Kept free for the model's reply", "为模型回复预留"),
+          card(tr("Start at", "触发阈值"), tr("Context size that triggers a summary. Auto uses the model window "
+            + "minus Headroom. Freehand summarizes when the context exceeds this value; a larger value is capped "
+            + "at the window minus Headroom. If the window is unknown, set a value explicitly.",
+            "触发摘要的上下文大小。自动使用“模型窗口减去预留空间”。上下文超过该值时开始摘要；更大的值会被"
+            + "截到“窗口减预留空间”。如果窗口未知，请明确填写。"), unit(threshold, "tokens")),
+          card(tr("Headroom", "预留空间"), tr("Tokens kept free for the model's next reply and tool calls. "
+            + "A larger value starts summarization earlier and reduces overflow risk.",
+            "为模型的下一次回复和工具调用预留的 token。该值越大，摘要开始得越早，溢出风险越低。"),
             unit(reserve, "tokens")),
-          card(tr("Keep recent", "保留最近"), tr("The newest messages, kept word for word", "最新消息原样保留"),
+          card(tr("Keep recent", "保留最近"), tr("Tokens kept verbatim after summarizing, rounded to whole "
+            + "messages. Tool calls stay with their results. Larger values preserve more detail.",
+            "摘要后原样保留的 token 数，会取整到完整消息。工具调用与其结果不会被拆开。该值越大，保留的细节越多。"),
             unit(recent, "tokens")),
           disclosure(tr("Per-model overrides", "按模型覆盖"), overrides.wrap));
         tuning.hidden = !enabled;
@@ -1247,6 +1293,11 @@
           ...(sid ? [["current", tr("This conversation and new ones", "当前会话及新会话")]] : [])], scope,
         (v) => { scope = v; draw(); });
         target.setAttribute("aria-label", tr("Apply to", "应用于"));
+        const applyHelp = current
+          ? tr("Save for this conversation and as the default for new ones. Other conversations keep their own settings.",
+            "保存到当前会话，并作为新会话的默认值。其他会话保留自己的设置。")
+          : tr("Save as the default for new conversations. Other conversations keep their own settings.",
+            "保存为新会话的默认值。其他会话保留自己的设置。");
         const save = button(tr("Save", "保存"), async () => {
           const next = { enabled, threshold_tokens: threshold.value.trim() ? Number(threshold.value) : null,
             reserve_tokens: Number(reserve.value), keep_recent_tokens: Number(recent.value) };
@@ -1263,16 +1314,20 @@
           }
         }, "ink");
         body.replaceChildren(
-          card(tr("Summarize automatically", "自动压缩"), tr("Off: the model manages its own context. On: older "
-            + "messages are summarized once the context fills up, and the original is archived.", "关闭：模型自主管理"
-            + "上下文。开启：上下文将满时总结较早消息，并归档原文。"), toggle(enabled, (on) => {
-            enabled = on; tuning.hidden = !on;
+          card(tr("Summarize automatically", "自动压缩"), tr("Off: Freehand does not summarize; the model manages "
+            + "its own transcript. On: before a request would overflow, older messages are replaced with a summary "
+            + "and the newest messages stay word for word. The full transcript is archived.",
+            "关闭：Freehand 不进行摘要，由模型自行管理对话记录。开启：在请求即将超出上下文时，较早的消息会被"
+            + "摘要替换，最新消息保持原文。完整对话记录会归档。"), toggle(enabled, (on) => {
+            enabled = on; tuning.hidden = !on; updateExample();
           }, tr("Summarize automatically", "自动压缩"))),
-          ...(sid ? [card(tr("Apply to", "应用于"), "", target)] : []),
+          ...(sid ? [card(tr("Apply to", "应用于"), applyHelp, target)] : []),
           tuning,
+          example,
           actions("", save),
-          text(tr("A summary loses detail and costs tokens of its own. A start above the window, less the headroom, "
-            + "is capped there.", "摘要会丢失细节，并产生额外用量。超过“窗口减预留”的阈值会被截到该值。")));
+          text(tr("Summaries lose detail and cost extra tokens. The full transcript is archived before older "
+            + "messages are replaced.", "摘要会丢失细节，并产生额外用量。替换较早消息前会归档完整对话记录。")));
+        updateExample();
       };
       draw();
     },
@@ -2547,7 +2602,8 @@
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
       const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
+      const language = select([["en", "English"], ["zh", "简体中文"], ["ru", "Русский"]], prefs.language,
+        (v) => change("language", v));
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
       language.setAttribute("aria-label", "Language");
       body.append(el("h3", "", tr("Appearance", "外观")),
@@ -2645,8 +2701,8 @@
         }
       }, "danger"));
       body.replaceChildren(el("h3", "", tr("Local service", "本机服务")),
-        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString()}`,
-          `启动于 ${new Date(data.started * 1000).toLocaleString()}`), value(data.busy ? tr("Working", "运行中")
+        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString(document.documentElement.lang || undefined)}`,
+          `启动于 ${new Date(data.started * 1000).toLocaleString(document.documentElement.lang || undefined)}`), value(data.busy ? tr("Working", "运行中")
           : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
@@ -2681,7 +2737,9 @@
     }
   }, true);
   function applyAppearance() {
-    document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
+    // i18n must know the language before tr() writes labels that the DOM walker does not own (the title, the input).
+    window.freehandLanguage?.(prefs.language);
+    document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : prefs.language === "ru" ? "ru-RU" : "en";
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
@@ -2691,8 +2749,9 @@
       const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);
     }
     input.placeholder = tr("Ask anything, or describe a task", "问个问题，或描述你想完成的任务");
+    input.setAttribute("aria-label", tr("Message to the model", "发给模型的消息"));
+    document.querySelector(".term-input")?.setAttribute("aria-label", tr("Terminal input", "终端输入"));
     if (!view.state?.title && !$("title").isContentEditable) $("title").textContent = tr("New conversation", "新建会话");
-    window.freehandLanguage?.(prefs.language);
   }
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());
