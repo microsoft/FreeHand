@@ -6,6 +6,11 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Web: "Show more" under a project or the conversations adds ten sessions at a time instead of the whole list, so a
+  project with a long history no longer pushes the others out of the sidebar. Once a list has grown, a small arrow
+  at the end of that line shows fewer again; at the end of the list the button reads "Show fewer", as before.
+
 ## [0.1.5] - 2026-12-09
 
 ### Changed

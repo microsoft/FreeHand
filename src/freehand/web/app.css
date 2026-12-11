@@ -205,6 +205,12 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
   display: block; font-size: 12px; color: var(--faint); padding: 3px 8px 4px 24px;
 }
 .proj .all:hover:not(:disabled), #conversation-list .all:hover:not(:disabled) { color: var(--ink); }
+/* more on the left, where it was; fewer as a quiet mark on the right, where a row has its menu */
+/* a list brought into sight after it shrank stays clear of the headings stuck at either end of the sidebar */
+#sessions .proj, #conversation-list { scroll-margin: 90px 0; }
+#sessions .more-line { display: flex; align-items: center; }
+#sessions .more-line .fewer { width: 24px; height: 24px; margin: -2px 3px -2px auto; color: var(--faint); }
+#sessions .more-line .fewer:hover { color: var(--ink); }
 #sessions .row { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 5px 8px 5px 24px;
                  border-radius: 8px; cursor: pointer; }
 /* a conversation's row keeps room on its left for its dot (working, finished), as a project's rows do: the dot

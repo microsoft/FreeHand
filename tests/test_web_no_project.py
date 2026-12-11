@@ -145,13 +145,17 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
         # An old folded 'No project' preference must not hide the independent Conversations list.
         page.eval("view.folded.add(null); drawSessions()")
         assert page.eval(f"{rows}.length") == 6
-        page.eval("document.querySelector('#conversations .all').click()")
-        page.wait_for(f"{rows}.length === {count}")
+
+        def every():                                       # ten more at each "Show more", to the end of the list
+            for shown in [*range(16, count, 10), count]:
+                page.eval("document.querySelector('#conversations .all').click()")
+                page.wait_for(f"{rows}.length === {shown}")
+
+        every()
         assert page.eval("view.overview.no_project.sessions.length") == count
         page.eval("document.querySelector('#conversations .all').click()")
         assert page.eval(f"{rows}.length") == 6
-        page.eval("document.querySelector('#conversations .all').click()")
-        page.wait_for(f"{rows}.length === {count}")
+        every()
         page.eval(menu)
         page.eval(pick % "Pin to the top")
         page.wait_for("document.querySelector('#conversations .row.pinned .name')?.textContent === "

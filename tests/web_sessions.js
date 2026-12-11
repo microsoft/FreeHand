@@ -7,7 +7,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function browser(render = false) {
   const requests = [], streams = [], shown = [];
-  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], unfolded: new Set(), state: null,
+  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], shown: new Map(), state: null,
                  stream: null, overview: null };
   let visible = [], hash = "";
   const input = { value: "", focus() {} };

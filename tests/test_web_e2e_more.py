@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import browser_ui as ui
 import test_web_e2e as e2e
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
 from freehand import server, session
@@ -475,13 +476,97 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
         page.wait_for(f"document.querySelectorAll('#sessions .proj').length === {server.MAX_LISTED + 3}")
         box = "[...document.querySelectorAll('#sessions .proj')].find(p => p.querySelector('.proj-head').title"
         box += ".endsWith('proj-00'))"
+        # a step at a time; the sessions the server kept back are asked for only when a step reaches past them
+        for shown in range(16, server.MAX_LISTED, 10):
+            page.eval(f"{box}.querySelector('.all').click()")
+            page.wait_for(f"{box}.querySelectorAll('.row').length === {shown}")
+        sent = "view.overview.projects.find(p => p.path.endsWith('proj-00')).sessions.length"
+        assert page.eval(f"[view.overview.listed, {sent}]") == [server.MAX_LISTED, server.MAX_LISTED]
         page.eval(f"{box}.querySelector('.all').click()")
         page.wait_for(f"{box}.querySelectorAll('.row').length === {server.MAX_LISTED + 1}")
+        assert page.eval(f"[{sent}, {box}.querySelector('.all').textContent]") == [server.MAX_LISTED + 1, "Show fewer"]
+        page.eval("loadOverview()")                       # and a poll keeps asking for all of it
+        assert page.eval(f"[{sent}, {box}.querySelectorAll('.row').length]") == [server.MAX_LISTED + 1] * 2
+        page.eval(f"{box}.querySelector('.all').click()")
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 6")
+        # shown whole again at once, from the list still here: the next poll must not cut it short
+        for shown in [*range(16, server.MAX_LISTED, 10), server.MAX_LISTED + 1]:
+            page.eval(f"{box}.querySelector('.all').click()")
+            page.wait_for(f"{box}.querySelectorAll('.row').length === {shown}")
+        page.eval("loadOverview()")
+        assert page.eval(f"{box}.querySelectorAll('.row').length") == server.MAX_LISTED + 1
+        page.eval(f"{box}.querySelector('.all').click()")
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 6")
+        page.eval("loadOverview()")                       # folded: what is polled is small again
+        assert page.eval(sent) == server.MAX_LISTED
         page.eval("search(true)")
         page.call("Input.insertText", {"text": "proj-01"})
         page.wait_for("Boolean(document.querySelector('#sessions .row.project'))")
         page.eval("document.querySelector('#sessions .row.project').click()")
         page.wait_for("view.cwd.endsWith('proj-01') && $('find').parentNode.hidden")
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+def test_show_more_adds_a_step_of_sessions_and_an_arrow_shows_fewer(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    here = (tmp_path / "here").resolve()
+    here.mkdir()
+    busy = (tmp_path / "busy").resolve()
+    busy.mkdir()
+    for i in range(28):
+        _listed(session.create(busy, interactive=True), f"task {i}", 500.0 + i)
+    after = (tmp_path / "after").resolve()
+    after.mkdir()
+    _listed(session.create(after, interactive=True), "below", 100.0)
+    for i in range(8):                                             # and conversations outside a project
+        _listed(session.create(None, interactive=True), f"loose {i}", 300.0 + i)
+    httpd, hub = serve(here, srv.url, page)
+    try:
+        page.set_viewport(1280, 700)
+        box = "[...document.querySelectorAll('#sessions .proj')].find(p => p.querySelector('.proj-head').title"
+        box += ".endsWith('busy'))"
+        more, fewer = "#sessions .all[data-group$='busy']", "#sessions .more-line .fewer"
+        state = (f"(() => {{ const b = {box}; return [b.querySelectorAll('.row').length, "
+                 "b.querySelector('.all').textContent, Boolean(b.querySelector('.fewer'))]; })()")
+        assert page.eval(state) == [6, "Show 10 more", False]
+        ui.click(page, more)
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 16")
+        assert page.eval(state) == [16, "Show 10 more", True]
+        assert page.eval("document.querySelector('#sessions .fewer').getAttribute('aria-label')") == "Show fewer"
+        # the button is drawn again and keeps the focus: Enter asks for the next step
+        assert page.eval(f"document.activeElement === {box}.querySelector('.all')")
+        ui.key(page, "Enter")
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 26")
+        assert page.eval(state) == [26, "Show 2 more", True]
+        ui.click(page, more)
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 28")
+        assert page.eval(state) == [28, "Show fewer", False]       # at the end, the words say it
+        ui.click(page, more)
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 6")
+        assert page.eval(state) == [6, "Show 10 more", False]
+        ui.click(page, more)
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 16")
+        ui.click(page, fewer)                                       # part of the way: the arrow goes back
+        page.wait_for(f"{box}.querySelectorAll('.row').length === 6")
+        assert page.eval(state) == [6, "Show 10 more", False]
+        assert page.eval(f"document.activeElement === {box}.querySelector('.all')")
+        # what is left of the list is in sight, and not under a heading stuck to the top or the bottom
+        assert page.eval(f"""(() => {{ const r = {box}.getBoundingClientRect();
+          return [[r.x + 40, r.y + 8], [r.x + 40, r.bottom - 8]].every(([x, y]) =>
+            {box}.contains(document.elementFromPoint(x, y))); }})()""")
+        page.eval("$('sessions').scrollTop = 0")
+        # the project below has few sessions: no button. The conversations outside a project have theirs
+        assert page.eval("document.querySelectorAll('#project-list .all').length") == 1
+        loose = "document.querySelector('#conversation-list')"
+        assert page.eval(f"{loose}.querySelector('.all').textContent") == "Show 2 more"
+        ui.click(page, "#conversation-list .all")
+        page.wait_for(f"{loose}.querySelectorAll('.row').length === 8")
+        assert page.eval(f"{loose}.querySelector('.all').textContent") == "Show fewer"
+        assert page.eval(f"{box}.querySelectorAll('.row').length") == 6       # each list has its own count
+        ui.click(page, "#conversation-list .all")
+        page.wait_for(f"{loose}.querySelectorAll('.row').length === 6")
         assert not page.exceptions, page.exceptions
     finally:
         stop(httpd, srv)

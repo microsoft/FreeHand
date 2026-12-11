@@ -99,7 +99,7 @@ const recall = (key, fallback) => {
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
-view.unfolded = new Set();                            // projects showing every session, not only the latest few
+view.shown = new Map();                               // sessions listed for a project, once more were asked for
 view.next = recall("next", null);                     // the model and effort picked before there is a session
 
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
@@ -2793,8 +2793,10 @@ async function loadOverview(cwd, current = () => true) {
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.projectsShown) query.set("projects", String(view.projectsShown));
-  if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
-  if (view.unfolded.has(null)) query.set("all_no_project", "1");
+  // a list that shows more sessions than the server sends of one at first: all of it is asked for, while it does
+  const whole = [...view.shown].filter(([, shown]) => shown > (view.overview?.listed || 0)).map(([path]) => path);
+  if (whole.some((p) => p !== null)) query.set("all", whole.filter((p) => p !== null).join("\n"));
+  if (whole.includes(null)) query.set("all_no_project", "1");
   const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
@@ -2848,6 +2850,7 @@ async function loadCommands(cwd = view.cwd) {
 }
 
 const SHOWN = 6;                                      // leave room for both conversations and projects
+const MORE = 10;                                      // what one "Show more" adds to a project's list
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
@@ -3009,26 +3012,49 @@ function projectHead(p, open) {
 function appendSessions(box, group) {
   const sessions = orderSessions(group.sessions);
   const at = sessions.findIndex((s) => s.id === view.session);
-  const count = view.unfolded.has(group.path) ? sessions.length : Math.max(SHOWN, at + 1);
+  const count = Math.min(sessions.length, Math.max(view.shown.get(group.path) || SHOWN, at + 1));
   for (const s of sessions.slice(0, count)) box.append(sessionRow(s, when(s.updated)));
   if (!group.sessions.length) {
     const kind = group.path === null ? "conversations" : "sessions";
     box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   }
+  const grown = view.shown.has(group.path);
+  const button = (label) => {
+    const b = el("button", "all", label);
+    b.type = "button";
+    b.dataset.group = String(group.path);
+    return b;
+  };
+  const fold = () => {
+    view.shown.delete(group.path);
+    drawSessions();
+    // what is left of the list, in sight, and the keys with it
+    const again = [...$("sessions").querySelectorAll(".all[data-group]")]
+      .find((b) => b.dataset.group === String(group.path));
+    again?.focus({ preventScroll: true });
+    again?.parentNode.scrollIntoView({ block: "nearest" });
+  };
   if (group.count > count) {
-    const all = el("button", "all", `Show ${group.count - count} more`);
-    all.type = "button";
+    // a step at a time: a project with hundreds of sessions does not push the others out of the sidebar
+    const all = button(`Show ${Math.min(MORE, group.count - count)} more`);
     all.addEventListener("click", guard(async () => {
-      const had = view.unfolded.has(group.path);
-      view.unfolded.add(group.path);
-      if (had || group.sessions.length >= group.count) drawSessions();
-      else { all.disabled = true; await loadOverview(); }      // the rest of them, from the server
+      view.shown.set(group.path, count + MORE);
+      // past what the server sent of this list at first: the rest of it, from the server
+      if (count + MORE > group.sessions.length && group.sessions.length < group.count) await loadOverview();
+      else drawSessions();
     }));
-    box.append(all);
-  } else if (view.unfolded.has(group.path) && group.count > SHOWN) {
-    const fewer = el("button", "all", "Show fewer");
+    if (!grown) return void box.append(all);
+    const line = el("div", "more-line"), fewer = el("button", "icon fewer");
     fewer.type = "button";
-    fewer.addEventListener("click", () => { view.unfolded.delete(group.path); drawSessions(); });
+    fewer.title = "Show fewer";
+    fewer.setAttribute("aria-label", "Show fewer");
+    fewer.append(icon("up"));
+    fewer.addEventListener("click", fold);
+    line.append(all, fewer);
+    box.append(line);
+  } else if (grown && group.count > SHOWN) {
+    const fewer = button("Show fewer");
+    fewer.addEventListener("click", fold);
     box.append(fewer);
   }
 }
@@ -3037,11 +3063,19 @@ function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
   const focused = root.contains(active) ? active.closest?.(".row") : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
+  // the button under a list is drawn again as its rows are: the key that asked for more sessions can ask again,
+  // and the rows it adds are where it was
+  const more = root.contains(active) && active.matches(".all[data-group]") ? active.dataset.group : null;
   drawSessionLists();
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
     const target = active.tagName === "BUTTON" ? button : button?.closest(".row");
     target?.focus({ preventScroll: true });
+    root.scrollTop = scroll;
+  }
+  if (more !== null) {
+    const again = [...root.querySelectorAll(".all[data-group]")].find((b) => b.dataset.group === more);
+    again?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
 }
