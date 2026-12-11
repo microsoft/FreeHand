@@ -177,7 +177,11 @@ class Snapshots:
             return []
 
     def _save(self, entries: list[dict[str, Any]]) -> None:
-        self.index.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
+        """Through a temporary file: an interrupted write must not leave a truncated index that reads as no
+        checkpoints at all (which silently drops the file history of every turn)."""
+        tmp = self.index.with_name(f".{self.index.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, self.index)
 
     def _commit(self, message: str) -> str:
         with self._locked():
@@ -278,11 +282,22 @@ class Snapshots:
             return None
         self._consecutive_timeouts = 0
         self.disabled = None
-        entries = self.entries()
-        entries.append({"commit": commit, "label": label[:200], "time": time.time(),
-                        "owner": self.index.parent.name})
-        self._save(entries)
+        with self._locked():                          # read, append and write as one step across processes
+            entries = self.entries()
+            entries.append({"commit": commit, "label": label[:200], "time": time.time(),
+                            "owner": self.index.parent.name})
+            self._save(entries)
         return commit
+
+    def drop(self, commit: str) -> bool:
+        """Forget one checkpoint, under the lock so a checkpoint another process adds meanwhile is not lost."""
+        with self._locked():
+            entries = self.entries()
+            kept = [entry for entry in entries if entry.get("commit") != commit]
+            if len(kept) == len(entries):
+                return False
+            self._save(kept)
+            return True
 
     def finish(self, commit: str, end: str) -> None:
         """Record the end of a turn, so undo cannot claim later edits as that turn's work."""
@@ -428,11 +443,11 @@ class Snapshots:
     def undo(self, require_end: bool = False,
              force: bool = False) -> tuple[dict[str, Any], list[tuple[str, str]]] | None:
         """Take back the last turn's edits and drop its checkpoint. Returns (checkpoint, changes), or None."""
-        entries = self.entries()
-        if not entries:
-            return None
-        last = entries[-1]
         with self._locked():
+            entries = self.entries()
+            if not entries:
+                return None
+            last = entries[-1]
             planned = self.plan([last])
             if require_end and planned is None:
                 raise SnapshotError("This checkpoint has no recorded turn end. Its authorship cannot be established; "

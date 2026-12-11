@@ -2280,7 +2280,7 @@ class Interactive:
         last = entries[-1]
         changes = self.snaps.changes_since(last["commit"])
         if not changes:
-            self.snaps._save(entries[:-1])
+            self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")
             return
         names = {"A": "remove (added)", "M": "restore", "D": "restore (deleted)"}

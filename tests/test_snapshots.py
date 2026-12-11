@@ -371,6 +371,34 @@ def test_the_same_lines_changed_between_turns_stop_the_rewind_until_forced_and_c
     assert (work / "a.txt").read_text() == "a1-human\n" and (work / "b.txt").read_text() == "b0\n"
 
 
+def test_an_interrupted_index_write_keeps_the_previous_checkpoints(tmp_path, monkeypatch):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    turn("turn 1", {"a.txt": "a1\n"})
+    before = snaps.index.read_text()
+
+    def full(src, dst):
+        raise OSError("no space left on device")
+    monkeypatch.setattr("freehand.snapshots.os.replace", full)
+    with pytest.raises(OSError):
+        snaps._save([])
+    assert snaps.index.read_text() == before and len(snaps.entries()) == 1
+
+
+def test_the_index_is_changed_while_the_snapshot_lock_is_held(tmp_path, monkeypatch):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    held = []
+    real = Snapshots._save
+
+    def spy(self, entries):
+        held.append(self._held)
+        return real(self, entries)
+    monkeypatch.setattr(Snapshots, "_save", spy)
+    commit = snaps.checkpoint("turn 1")
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    assert snaps.drop(commit) and not snaps.drop(commit)
+    assert held and set(held) == {1}               # every read-modify-write ran inside _locked()
+
+
 def test_undo_keeps_a_later_edit_elsewhere_in_the_file(tmp_path):
     work, snaps, turn = turns(tmp_path, {"a.txt": LINES})
     turn("turn 1", {"a.txt": LINES.replace("line 2\n", "agent 2\n")})
