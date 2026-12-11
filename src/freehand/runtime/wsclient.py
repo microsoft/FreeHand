@@ -135,7 +135,7 @@ class WebSocket:
             raise
 
     def send_json(self, obj: Any) -> None:
-        self._send(0x1, json.dumps(obj).encode("utf-8"))
+        self._send(0x1, json.dumps(obj, ensure_ascii=False).encode("utf-8", "backslashreplace"))
 
     def _send(self, opcode: int, data: bytes) -> None:
         n, mask = len(data), os.urandom(4)
