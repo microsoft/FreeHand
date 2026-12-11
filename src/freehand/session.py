@@ -835,6 +835,19 @@ def clean_title(reply: str) -> str:
     return line.rstrip(".。!！").strip()[:80]
 
 
+def closed_fence(text: str) -> str:
+    """*text* with the code block it leaves open closed: a reply stopped while it streamed one would otherwise take
+    what follows it in the export into that block."""
+    from markdown_it import MarkdownIt
+    lines = text.count("\n") + 1
+    # With a line after the text, a block the text leaves open runs on past its last line; one it closes, or one
+    # its list item ends, does not.
+    for t in MarkdownIt("commonmark").parse(f"{text}\nafter\n"):
+        if t.type == "fence" and t.map and t.map[1] > lines:
+            return f"{text}\n{t.markup}"
+    return text
+
+
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     """The whole session as Markdown, from its journal: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
@@ -867,11 +880,12 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             open_console = False
         if kind == "user" and not ev.get("context_only"):
             text = export.user_text(str(ev.get("text", "")))
-            out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "", text, ""]
+            out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "",
+                    closed_fence(text), ""]
         elif kind == "user":
             out += ["## You (shared)", "", f"{fence}text", str(ev.get("text", "")), fence, ""]
         elif kind == "assistant" and ev.get("text"):
-            out += ["## Model", "", str(ev["text"]), ""]
+            out += ["## Model", "", closed_fence(str(ev["text"])), ""]
         elif kind == "tool_call":
             args = export._args(str(ev.get("args") or ""), known)
             if ev.get("tool") == "bash":
