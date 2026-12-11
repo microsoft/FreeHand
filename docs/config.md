@@ -240,12 +240,14 @@ sign-in as the conversation, and may incur extra charges or subscription usage. 
 the conversation's token/cost counter. Cancelling cannot refund tokens already processed by the service.
 
 A suggestion appears in grey, not in the draft or transcript. Only **Tab** or **Right** accepts it into the
-editor; clicking only focuses the editor. **Enter does not accept or send a grey suggestion**. Type, attach a file,
-use an IME, press Escape or disable the feature to dismiss it. Switching conversations only hides an already-generated suggestion: returning restores
-it from that conversation's cache, with no new model request. A still-pending request is cancelled when leaving.
-An accepted suggestion still needs a normal Send/Enter.
-If you clear the editor after accepting, the same suggestion reappears without another model request. Escape
-explicitly dismisses it for this turn.
+editor; clicking only focuses the editor. **Enter does not accept or send a grey suggestion**. An accepted suggestion
+still needs a normal Send/Enter. Typing a draft hides a ready suggestion. Clearing the editor after typing or accepting
+brings back the same suggestion without another model request.
+
+Typing before the suggestion is ready, attaching a file, using an IME, opening an autocomplete menu, pressing Escape
+or disabling the feature dismisses the suggestion. Switching conversations only hides an already-generated suggestion:
+returning restores it from that conversation's cache, with no new model request. A still-pending request is cancelled
+when leaving.
 
 Each completed turn permits at most one attempt. The service caches the result (including empty, failed and
 cancelled attempts) so reloads, reconnects and multiple tabs do not start another request for that turn. Background

@@ -123,7 +123,10 @@ def test_late_responses_cannot_replace_typing_or_cross_turns_or_sessions(page):
     page.eval("suggestionReplies.shift()()")
     pause(page)
     assert not page.eval(GHOST) and page.eval("$('input').value") == "do not replace this"
-    page.eval("setInput(''); grow(); setState({...view.state,suggestion_turn:'old'})")
+    page.eval("$('input').select(); document.execCommand('delete')")
+    assert not page.eval(GHOST)
+    assert page.eval("suggestionCalls.map(call => Boolean(call.body.cancel))") == [False, True]
+    page.eval("setState({...view.state,suggestion_turn:'old'})")
     page.wait_for("suggestionReplies.length === 1")
     page.eval("setState({...view.state,suggestion_turn:'new'})")
     page.wait_for("suggestionReplies.length === 2")
@@ -259,6 +262,26 @@ def test_accepted_suggestion_returns_when_draft_is_cleared_without_another_reque
     pause(page)
     assert not page.eval(GHOST)
     assert page.eval("suggestionCalls.filter(c => !c.body.cancel).length") == 1
+
+
+def test_ready_suggestion_returns_after_clearing_a_typed_draft(page):
+    setup(page)
+    page.wait_for(GHOST)
+    page.call("Input.insertText", {"text": "my own question"})
+    assert not page.eval(GHOST) and page.eval("$('input').value") == "my own question"
+
+    page.eval("$('input').select(); document.execCommand('delete')")
+    assert page.eval("$('input').value") == "" and page.eval(GHOST)
+    assert page.eval("$('next-question-text').textContent") == "Add a regression test"
+    assert page.eval("drafts[draftKey()] || ''") == ""
+    pause(page)
+    assert page.eval("suggestionCalls.length") == 1
+
+    ui.key(page, "Escape")
+    page.call("Input.insertText", {"text": "another question"})
+    page.eval("$('input').select(); document.execCommand('delete')")
+    assert not page.eval(GHOST)
+    assert page.eval("suggestionCalls.map(call => Boolean(call.body.cancel))") == [False, True]
 
 
 def test_accepted_suggestion_does_not_return_after_a_turn_or_session_change_or_attachment(page):

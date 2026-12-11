@@ -8,7 +8,7 @@
   const empty = () => !input.value && !attachments();
   const current = (item) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
-  const restorable = () => job?.accepted && !job.dismissed && current(job) && !attachments();
+  const restorable = () => job?.text && !job.dismissed && current(job) && !attachments();
   const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
     && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
@@ -68,8 +68,6 @@
   const accept = () => {
     if (hint.hidden || !job?.text || !matches(job) || job.dismissed) return false;
     const text = job.text;
-    // Acceptance is not dismissal: clearing this draft may restore the same already-paid-for suggestion.
-    job.accepted = true;
     hide();
     setInput(text);
     grow();
