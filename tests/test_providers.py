@@ -328,8 +328,13 @@ def chat_session(tmp_path, url, **cfg):
     return make_session(tmp_path, url + "/v1", provider="openai-chat", **cfg)
 
 
-def test_chat_loop_streams_tool_calls_and_keeps_reasoning_out_of_requests(tmp_path):
-    srv = FakeChat([{"reasoning": "let me look", "content": "Checking.", "tool_calls": [("bash", {"command": "echo hi"})]},
+@pytest.mark.parametrize("content", [
+    "Checking.",
+    [{"type": "text", "text": "Check"}, {"type": "image_url", "image_url": "https://example.invalid/image.png"},
+     {"type": "text", "text": "ing."}],
+], ids=["string", "parts"])
+def test_chat_loop_streams_tool_calls_and_keeps_reasoning_out_of_requests(tmp_path, content):
+    srv = FakeChat([{"reasoning": "let me look", "content": content, "tool_calls": [("bash", {"command": "echo hi"})]},
                     {"content": "said hi"}])
     try:
         h = chat_session(tmp_path, srv.url)
