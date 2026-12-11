@@ -58,6 +58,22 @@ def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     assert len(problems) == 1 and "fake.png was not attached (not a valid image)" in problems[0]
 
 
+def test_an_unreadable_image_is_reported_and_the_others_still_attach(tmp_path, monkeypatch):
+    (tmp_path / "locked.png").write_bytes(PNG)
+    (tmp_path / "open.png").write_bytes(PNG)
+    read_bytes = inputs.Path.read_bytes
+
+    def refuse(self):
+        if self.name == "locked.png":       # chmod 000 cannot stop root or Windows, so refuse the read here
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(inputs.Path, "read_bytes", refuse)
+    images, problems = inputs.find_images("compare locked.png with open.png", tmp_path)
+    assert [p.name for p, _ in images] == ["open.png"]
+    assert len(problems) == 1 and "locked.png was not attached (Permission denied)" in problems[0]
+
+
 def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_path):
     # macOS writes "…11.27.37\u202fAM.png"; a terminal escapes a dragged file's plain spaces but not that one
     (tmp_path / "Screenshot 2026-11-03 at 11.27.37\u202fAM.png").write_bytes(PNG)
