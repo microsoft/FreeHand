@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler
 
+import pytest
+
 from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
@@ -14,6 +16,21 @@ def reply(k, output):
             "output": [{"type": "reasoning", "id": f"rs{k}", "summary": [], "encrypted_content": f"enc{k}"}] + output,
             "usage": {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 10,
                       "output_tokens_details": {"reasoning_tokens": 5}}}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "removed", "added"),
+    [("abaca", "a", "baca", ""), ("a", "abaca", "", "baca"), ("aba", "aab", "", "")],
+    ids=["remove-duplicates", "add-duplicates", "reorder"],
+)
+def test_edit_records_net_item_occurrences_in_order(tmp_path, before, after, removed, added):
+    trace = calltrace.Trace(tmp_path)
+    trace.edit(1, "between turns", [{"role": "user", "content": x} for x in before],
+               [{"role": "user", "content": x} for x in after])
+    reader = calltrace.Reader(tmp_path)
+    (edit,) = reader.edits
+    for field, expected in (("removed", removed), ("added", added), ("after", after)):
+        assert [reader.blobs[h]["content"] for h in edit[field]] == list(expected)
 
 
 def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut(tmp_path):
