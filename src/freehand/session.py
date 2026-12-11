@@ -649,6 +649,7 @@ def _transcript_items(d: Path) -> list[dict[str, Any]]:
 
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
+    from freehand import export
     for it in _transcript_items(d):
         if it.get("role") == "user":
             content = it.get("content") or []
@@ -659,7 +660,7 @@ def first_user_text(d: Path) -> str:
                 text = "".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
             else:
                 text = ""
-            text = text.rsplit("</context>", 1)[-1].strip()
+            text = export.user_text(text)
             return clip_title(text.splitlines()[0]) if text else ""
     return ""
 
