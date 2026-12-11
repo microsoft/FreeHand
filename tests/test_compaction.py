@@ -420,3 +420,43 @@ def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path):
     assert a.run_turn(interactive=True) == ("replied", "finished")
     assert seen == [False, True, False]
 
+
+def test_copilot_compaction_does_not_inject_max_output_tokens(tmp_path):
+    a, _ = agent(tmp_path, url=providers.Copilot.api_base, provider=providers.COPILOT,
+                 auth="auto", request_extra={}, max_output_tokens=None)
+    requests = []
+
+    class Bridge:
+        def request(self, method, body, **kw):
+            requests.append((method, body))
+            return {"output": {"role": "assistant", "content": "checkpoint"},
+                    "status": "completed", "usage": {"input_tokens": 10, "output_tokens": 1}}
+
+    a.provider.bridge = Bridge()
+    events = []
+    a.observer = lambda kind, data: events.append((kind, data))
+    assert a.compact_context(force=True) is True
+    assert len(requests) == 1 and requests[0][0] == "call" and requests[0][1]["tools"] == []
+    assert not [d for k, d in events if k == "compaction_failed"]
+    assert c.text(a.items[0]["content"]) == c.PREFIX + "checkpoint" + c.SUFFIX
+
+
+def test_copilot_compaction_still_rejects_explicit_max_output_tokens(tmp_path):
+    a, _ = agent(tmp_path, url=providers.Copilot.api_base, provider=providers.COPILOT,
+                 auth="auto", request_extra={}, max_output_tokens=500)
+    requests = []
+
+    class Bridge:
+        def request(self, method, body, **kw):
+            requests.append((method, body))
+            return {"output": {"role": "assistant", "content": "checkpoint"},
+                    "status": "completed", "usage": {"input_tokens": 10, "output_tokens": 1}}
+
+    a.provider.bridge = Bridge()
+    events = []
+    a.observer = lambda kind, data: events.append((kind, data))
+    assert a.compact_context(force=True) is False
+    assert requests == []
+    failures = [d for k, d in events if k == "compaction_failed"]
+    assert len(failures) == 1 and "max_output_tokens" in failures[0]["error"]
+

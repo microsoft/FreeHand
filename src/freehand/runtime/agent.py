@@ -1443,7 +1443,9 @@ class Agent:
                             "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
                             "response_format", "text"):
                     extra.pop(key, None)
-                request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
+                # Copilot's SDK bridge rejects max_output_tokens; keep the original setting instead of injecting a cap.
+                max_output = original_cfg.get("max_output_tokens") if self.provider.name == _providers.COPILOT else cap
+                request.cfg = {**original_cfg, "max_output_tokens": max_output, "mid_turn_steering": "off",
                                "parallel_tool_calls": True, "request_extra": extra}
                 resp = self.call_model()
                 self.account(resp)
