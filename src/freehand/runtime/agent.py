@@ -921,9 +921,10 @@ class Agent:
         except FileNotFoundError:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
-        # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        # Use $FREEHAND_SESSION so the rendered system prompt stays byte-identical across sessions and prefix caches
+        # can hit; bash commands always receive FREEHAND_SESSION in their environment, and {image_part} names the
+        # API's image format.
+        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", "$FREEHAND_SESSION/transcript.json")
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
