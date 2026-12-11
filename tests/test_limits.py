@@ -1,6 +1,7 @@
 """Plan limits: the Codex app server is a scripted stand-in; nothing here reaches a real service."""
 import json
 import os
+import shlex
 import stat
 import sys
 
@@ -12,8 +13,7 @@ from freehand import limits
 client = test_workbench.client          # the fixture, under its own name here
 get = test_workbench.get
 
-FAKE = '''#!{python}
-import json, sys
+FAKE = '''import json, sys
 reply = json.loads({reply!r})
 for line in sys.stdin:
     msg = json.loads(line)
@@ -30,12 +30,16 @@ SNAPSHOT = {"limitId": "codex", "planType": "plus",
             "secondary": {"usedPercent": 41.5, "windowDurationMins": 10080, "resetsAt": 1797074431}}
 
 
+def _py_wrapper(code: str) -> str:
+    return f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(code)} "$@"\n'
+
+
 @pytest.fixture()
 def codex(tmp_path, monkeypatch):
     def install(reply):
         path = tmp_path / "bin" / "codex"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(FAKE.format(python=sys.executable, reply=json.dumps(reply)), encoding="utf-8")
+        path.write_text(_py_wrapper(FAKE.format(reply=json.dumps(reply))), encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         monkeypatch.setenv("PATH", str(path.parent) + os.pathsep + os.environ["PATH"])
     limits._cache.clear()
@@ -90,9 +94,10 @@ def test_install_runs_the_fixed_npm_command_only_when_confirmed(client, tmp_path
     bin_dir, log = tmp_path / "bin", tmp_path / "npm.log"
     bin_dir.mkdir()
     npm = bin_dir / "npm"                   # "installs" by writing a codex next to itself, and records its arguments
-    npm.write_text(f"#!{sys.executable}\nimport sys, pathlib\npathlib.Path({str(log)!r}).write_text(' '.join("
-                   f"sys.argv[1:]))\nc = pathlib.Path({str(bin_dir / 'codex')!r})\nc.write_text('#!/bin/sh\\n')\n"
-                   "c.chmod(0o755)\n", encoding="utf-8")
+    npm.write_text(_py_wrapper(
+        f"import sys, pathlib\npathlib.Path({str(log)!r}).write_text(' '.join(sys.argv[1:]))\n"
+        f"c = pathlib.Path({str(bin_dir / 'codex')!r})\nc.write_text('#!/bin/sh\\n')\nc.chmod(0o755)\n"
+    ), encoding="utf-8")
     npm.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setattr(limits.Path, "home", lambda: tmp_path)
