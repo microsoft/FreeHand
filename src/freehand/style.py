@@ -1,7 +1,8 @@
 """Colours for the terminal, shared by the scrollback (rich) and the input area (prompt_toolkit).
 
-Two palettes: dark (the default) and light. `"theme": "light"` in ~/.freehand/config.json (or /theme) picks one;
-without a setting the terminal is asked for its background colour (OSC 11), and COLORFGBG is the fallback.
+Built-in palettes: dark (the default) and light. User-defined palettes live in `$FREEHAND_HOME/themes/<name>.json`.
+`"theme": "light"` (or a custom theme name) in `~/.freehand/config.json` (or `/theme`) picks one; without a setting
+the terminal is asked for its background colour (OSC 11), and COLORFGBG is the fallback.
 
 The roles follow the logo (logo/script-f-sunset), sparingly: its sunset spectrum is drawn once, on the f in the
 welcome; what a person acts on, the context bar and the working dot are violet; the shell's `$` and `!` are pink;
@@ -9,14 +10,18 @@ green, red and amber mean ok, error and warning and nothing else. The rest is in
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
 import time
+from pathlib import Path
 
 import rich._wrap
 from rich.style import Style
 from rich.theme import Theme
+
+from freehand.runtime import auth
 
 # rich wraps at spaces, so a run of Chinese or Japanese text, which has none, is one "word": a sentence that does
 # not fit the rest of a line moves to the next one whole and leaves the line half empty. Here every CJK character is
@@ -104,11 +109,96 @@ def background_theme(reply: str) -> str | None:
 
 
 THEMES = ("auto", *PALETTES)
+_RESERVED_THEMES = frozenset(THEMES)
+_THEME_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_SPECTRUM_KEYS = tuple(f"s{i}" for i in range(1, 9))
+_ROLE_KEYS = frozenset(k for k in PALETTES["dark"] if k not in _SPECTRUM_KEYS)
+
+
+def themes_dir() -> Path:
+    return auth.home() / "themes"
+
+
+def _is_hex(value: object) -> bool:
+    return isinstance(value, str) and bool(_HEX_COLOR.fullmatch(value.strip()))
+
+
+def _load_theme_file(path: Path) -> dict[str, str] | None:
+    """Parse one custom theme JSON file, inheriting omitted roles from its base palette, or None if invalid."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    base = data.get("base", "dark")
+    if not isinstance(base, str) or base not in PALETTES:
+        return None
+    merged = dict(PALETTES[base])
+    for key in _ROLE_KEYS:
+        if key in data:
+            if not _is_hex(data[key]):
+                return None
+            merged[key] = data[key].strip()
+    if "spectrum" in data:
+        raw = data["spectrum"]
+        stops = raw.split() if isinstance(raw, str) else raw if isinstance(raw, list) else None
+        if stops is None or len(stops) != len(_SPECTRUM_KEYS) or not all(_is_hex(c) for c in stops):
+            return None
+        for key, color in zip(_SPECTRUM_KEYS, stops):
+            merged[key] = color.strip()
+    for key in _SPECTRUM_KEYS:
+        if key in data:
+            if not _is_hex(data[key]):
+                return None
+            merged[key] = data[key].strip()
+    return merged
+
+
+def custom_palettes(directory: Path | None = None) -> dict[str, dict[str, str]]:
+    """Valid user-defined palettes from `$FREEHAND_HOME/themes/*.json`, sorted by name."""
+    root = themes_dir() if directory is None else directory
+    if not root.is_dir():
+        return {}
+    found: dict[str, dict[str, str]] = {}
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.stem.lower())
+    except OSError:
+        return {}
+    for entry in entries:
+        if entry.suffix.lower() != ".json" or not entry.is_file():
+            continue
+        name = entry.stem
+        if name in _RESERVED_THEMES or not _THEME_NAME.fullmatch(name):
+            continue
+        loaded = _load_theme_file(entry)
+        if loaded is not None:
+            found[name] = loaded
+    return found
+
+
+def palettes(directory: Path | None = None) -> dict[str, dict[str, str]]:
+    """Built-in palettes merged with user-defined palettes."""
+    return {**PALETTES, **custom_palettes(directory)}
+
+
+def themes(directory: Path | None = None) -> tuple[str, ...]:
+    """Every selectable theme name: `auto`, built-ins, then user-defined themes."""
+    return ("auto", *palettes(directory))
+
+
+def palette(name: str, directory: Path | None = None) -> dict[str, str]:
+    """Palette dict for *name*, falling back to auto-detected built-in when *name* is no longer present."""
+    all_palettes = palettes(directory)
+    if name in all_palettes:
+        return all_palettes[name]
+    return PALETTES[detect()]
 
 
 def detect(setting: str | None = None) -> str:
-    """The palette for *setting*: dark or light as named, else ("auto", or none) by the terminal's background."""
-    if setting in PALETTES:
+    """The palette for *setting*: named built-in or custom theme, else ("auto", or none) by terminal background."""
+    if setting in palettes():
         return str(setting)
     if not _asked:
         _asked.append(ask_background())

@@ -693,12 +693,13 @@ class Renderer:
         return text.split("\n", 1)[1] if text.startswith("$ ") and "\n" in text else text
 
     def set_theme(self, name: str) -> None:
-        if getattr(self, "theme", None) == name:
+        palette = style.palette(name)
+        if getattr(self, "theme", None) == name and getattr(self, "p", None) == palette:
             return
         if hasattr(self, "theme"):
             self.c.pop_theme()
         self.theme = name
-        self.p = style.PALETTES[name]
+        self.p = palette
         self.syntax = style.syntax_theme(self.p)
         self.c.push_theme(style.rich_theme(self.p))
 
@@ -1407,7 +1408,7 @@ class Interactive:
         return style.pt_style(self.renderer.p)
 
     def apply_theme(self, name: str) -> None:
-        if name == self.renderer.theme:
+        if name == self.renderer.theme and style.palette(name) == self.renderer.p:
             return
         with self.logc.lock if self.logc else contextlib.nullcontext():
             self.renderer.set_theme(name)
@@ -1421,7 +1422,7 @@ class Interactive:
         self.refresh()
 
     def terminal_appearance(self, name: str) -> None:
-        if self.theme_setting not in style.PALETTES:
+        if self.theme_setting not in style.palettes():
             style._asked[:] = [name]
             self.apply_theme(name)
 
@@ -1669,7 +1670,7 @@ class Interactive:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
-                    self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    self.terminal_theme.set_auto(self.theme_setting not in style.palettes())
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()
@@ -2488,17 +2489,20 @@ class Interactive:
             session.save_setting("show_thinking", arg)
             self.say(f"Reasoning summaries: {arg} (the full text is always kept in the transcript)")
         elif cmd == "/theme":
-            names = list(style.THEMES)
-            about = {"auto": "follow terminal appearance; /theme auto refreshes the background"}
+            available = style.palettes()
+            names = ["auto", *available]
+            about = {"auto": "follow terminal appearance; /theme auto refreshes the background",
+                     **{n: "custom" for n in available if n not in style.PALETTES}}
             current = self.theme_setting if self.theme_setting in names else "auto"
             if not arg:
                 pick = self.select("Theme", [(n, " · ".join(t for t in ("current" if n == current else "",
                                                                          about.get(n, "")) if t))
-                                             for n in names], initial=names.index(current), filterable=False)
+                                             for n in names], initial=names.index(current),
+                                   filterable=len(names) > len(style.THEMES))
                 arg = names[pick] if pick is not None else ""
             if arg in names:
                 self.theme_setting = arg
-                if arg in style.PALETTES:
+                if arg in available:
                     self.apply_theme(arg)
                 session.save_setting("theme", arg)
                 if self.terminal_theme:

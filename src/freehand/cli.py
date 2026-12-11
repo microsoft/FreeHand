@@ -555,7 +555,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
     from freehand import session, style, tui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
+    palette = style.palette(style.detect(session.load_settings().get("theme")))
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
     pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
@@ -679,7 +679,7 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
     if latest:
         return found[0]["path"]
     from freehand import style, tui, ui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
+    palette = style.palette(style.detect(session.load_settings().get("theme")))
     pick = tui.select("Resume a session", ui.session_rows(found), style=style.pt_style(palette),
                       subtitle="Esc starts a new session")
     return found[pick]["path"] if pick is not None else None
