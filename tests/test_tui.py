@@ -88,6 +88,20 @@ def test_html_export_has_messages_commands_output_and_images(tmp_path):
     assert "data:image/png;base64," in page and "Model calls" in page
 
 
+def test_history_and_exports_preserve_unicode_separators_inside_journal_records(tmp_path):
+    from freehand.runtime.agent import Agent
+
+    saved = session.create(tmp_path, interactive=True)
+    agent = Agent(saved)
+    messages = ["before", "A\u2028B", "C\u2029D", "after"]
+    for message in messages:
+        agent.journal("user", text=message)
+    assert [event["text"] for event in export.timeline(saved)] == messages
+    html = export.export_html(saved)
+    markdown = session.export_markdown(saved)
+    assert all(message in html and message in markdown for message in messages)
+
+
 def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
     import json
     long_reply = "很长的回答。" * 400                                         # far past the old 3000-character cut
