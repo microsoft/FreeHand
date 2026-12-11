@@ -79,7 +79,10 @@ last connection check found, plus names typed into **Add model ID**) and **Save 
 the profile's `name` and `config` in `config.json` (a `models` key), and the composer's model picker — in a
 conversation and on the new-session page — and the terminal's `/model` then offer exactly that list without asking
 the service. **Use the service's list** removes the key and pickers ask the service again; the connection check and
-**Load models** always ask the service live.
+**Load models** always ask the service live. The list belongs to the service it was saved for: saving the connection
+with another protocol, endpoint, key variable, authentication or gateway JSON removes it, and so does moving the
+active connection to another service through **Advanced** or the top-level fields of `config.json`. A rename and a
+change of model, effort, limits or key keep it; for a gateway connection only the gateway JSON counts.
 
 **Model limits** are visible beside the model picker. Choosing or typing a known model ID fills its context
 window and output token limit from a bundled models.dev snapshot and the local metadata cache. This also works

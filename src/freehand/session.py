@@ -245,11 +245,23 @@ CONNECTION_SETTINGS = ("provider", "gateway", "reasoning_effort", *PROVIDER_SETT
 
 
 def sync_connection(data: dict[str, Any]) -> None:
-    """Keep the active profile in step with older CLI and Advanced settings writers."""
+    """Keep the active profile in step with older CLI and Advanced settings writers. A saved model list names one
+    service's models, so it goes when they move the profile to another service, as a Settings save does."""
     cid = data.get("active_connection")
     profiles = data.get("connections", {})
     if cid and isinstance(profiles, dict) and isinstance(profiles.get(cid), dict):
-        profiles[cid]["config"] = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
+        profile = profiles[cid]
+        config = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
+        old = profile.get("config")
+        if "models" in profile and old != config:
+            from freehand.connections import same_service
+            try:
+                same = isinstance(old, dict) and same_service(old, config)
+            except (TypeError, ValueError):     # a provider written by hand that Freehand does not know
+                same = False
+            if not same:
+                del profile["models"]
+        profile["config"] = config
 
 
 def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]:

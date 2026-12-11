@@ -1,10 +1,9 @@
-"""A saved model list per connection: stored beside the profile, served to the pickers without discovery,
-kept by every save path, and never mirrored into top-level settings or session configs."""
+"""A saved model list per connection: stored beside the profile, served to the pickers without discovery, kept by
+every save that keeps the connection's service and dropped by one that changes it, and never mirrored into
+top-level settings or session configs."""
 from __future__ import annotations
 
 import json
-
-import pytest
 
 from freehand import connections, session, ui
 import test_connections as conn
@@ -65,7 +64,7 @@ def test_models_operation_cleans_dedups_removes_and_never_reaches_the_top_level(
     assert item["models"] is None
 
 
-def test_the_list_survives_every_save_path_and_never_leaks_into_sessions(client):
+def test_the_list_survives_saves_that_keep_the_service_and_never_leaks_into_sessions(client):
     cid = conn.add(client, "Work", {"provider": "openai-chat", "api_base": "https://work.example/v1",
                                     "model": "m1"}, default=True)
     models(client, cid, ["m1", "m2"])
@@ -131,24 +130,144 @@ def test_picker_routes_discover_as_before_without_a_saved_list(client, monkeypat
     assert status == 200 and data["models"] == ["live-a"] and calls == [cid, cid]
 
 
-def test_an_old_session_after_an_endpoint_edit_keeps_discovering(client, monkeypatch):
+def test_an_endpoint_edit_drops_the_list_and_every_conversation_discovers(client, monkeypatch):
     cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "old",
                                    "api_base": "http://localhost:9001/v1"}, default=True)
     models(client, cid, ["old", "kept"])
     sid = wb.create(client)
-    # the profile's endpoint is edited: the list stays with the profile, the old session must not use it
+    # the profile's endpoint is edited: the list named the old endpoint's models, so it goes with that endpoint
     assert conn.post(client, id=cid, name="Work", config={"provider": "openai-chat", "auth": "none",
                                                           "api_base": "http://localhost:9002/v1",
                                                           "model": "old"})[0] == 200
-    assert saved(client, cid) == ["old", "kept"]
+    assert saved(client, cid) is None
     calls = []
-    monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.get("connection_id")) or ["live-b"])
+    monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.get("api_base")) or ["live"])
     monkeypatch.setattr(ui, "list_models", ui.models_now)
+    # the old session asks its own endpoint, as before
     status, data = client.request(f"/api/sessions/{sid}/models")
-    assert status == 200 and data["models"] == ["live-b"] and calls == [cid]
-    # a new conversation gets the profile's saved list, still without discovery
-    monkeypatch.setattr(ui, "models_now", lambda cfg: pytest.fail("new conversations use the saved list"))
-    assert client.request("/api/models")[1]["models"] == ["old", "kept"]
+    assert status == 200 and data["models"] == ["live"] and calls == ["http://localhost:9001/v1"]
+    # a new conversation asks the new endpoint instead of being offered the old endpoint's list
+    status, data = client.request("/api/models")
+    assert status == 200 and data["models"] == ["live"]
+    assert calls == ["http://localhost:9001/v1", "http://localhost:9002/v1"]
+
+
+def test_a_session_on_another_address_is_never_offered_the_saved_list(client):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "m",
+                                   "api_base": "http://localhost:9001/v1"}, default=True)
+    models(client, cid, ["m", "n"])
+    assert connections.saved_models(session.new_config(client.hub.cwd, interactive=True)) == ["m", "n"]
+    # a session started with --api-base keeps the connection's id but reaches another address, and an older
+    # session may still hold the profile's previous address: the list names the profile's service, not theirs
+    cfg = session.new_config(client.hub.cwd, interactive=True, overrides={"api_base": "http://localhost:9002/v1"})
+    assert cfg["connection_id"] == cid and connections.saved_models(cfg) is None
+
+
+def test_the_list_goes_exactly_when_the_service_changes(client):
+    # a rename, a model, effort or limits change, the same address with a slash and a new or removed key keep the
+    # list; another address, key variable, authentication, protocol or gateway drops it
+    config = {"provider": "openai-chat", "api_base": "https://work.example/v1", "api_key_env": "FIXTURE_CHECK_KEY",
+              "model": "custom"}
+    cid = conn.add(client, config=config)
+    models(client, cid, ["custom", "other"])
+    for change in ({}, {"auth": "api_key"}, {"model": "other"}, {"reasoning_effort": "low"},
+                   {"max_output_tokens": 500}, {"api_base": "https://work.example/v1/"}):
+        config.update(change)
+        assert conn.post(client, id=cid, name="Renamed", config=config)[0] == 200
+        assert saved(client, cid) == ["custom", "other"], change
+    for extra in ({"key": "fixture-only"}, {"remove_key": True}):
+        assert conn.post(client, id=cid, name="Work", config=config, **extra)[0] == 200
+        assert saved(client, cid) == ["custom", "other"], extra
+    for change in ({"api_base": "https://other.example/v1"}, {"api_key_env": "FIXTURE_OTHER_KEY"},
+                   {"auth": "none"}, {"provider": "openai-responses"},
+                   {"gateway": {"api_base": "https://gateway.example/v1", "api_key_env": "FIXTURE_GATEWAY_KEY"}}):
+        models(client, cid, ["custom", "other"])
+        config.update(change)
+        assert conn.post(client, id=cid, name="Work", config=config)[0] == 200
+        assert saved(client, cid) is None, change
+        assert next(p for p in conn.state(client)["items"] if p["id"] == cid)["models"] is None, change
+
+
+def test_the_new_session_group_of_an_edited_connection_discovers(client, monkeypatch):
+    conn.add(client, "Default", {"provider": "openai-chat", "auth": "none", "model": "d",
+                                 "api_base": "http://localhost:9000/v1"}, default=True)
+    config = {"provider": "openai-chat", "auth": "none", "model": "old", "api_base": "http://localhost:9001/v1"}
+    cid = conn.add(client, "Other", config)
+    models(client, cid, ["old", "kept"])
+    # not the default: only its profile changes, and the new-session group reads nothing but that profile
+    moved = {**config, "api_base": "http://localhost:9002/v1"}
+    assert conn.post(client, id=cid, name="Other", config=moved)[0] == 200
+    calls = []
+    monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.get("api_base")) or ["live"])
+    monkeypatch.setattr(ui, "list_models", ui.models_now)
+    status, data = client.request(f"/api/models?connection={cid}")
+    assert status == 200 and data["models"] == ["live"] and calls == ["http://localhost:9002/v1"]
+
+
+def test_the_key_variable_a_first_save_fills_in_keeps_the_list(client):
+    # use_service("chatgpt") makes a connection that names no key variable; its first save from Settings fills in an
+    # isolated one, which is not a change of service the person made
+    data = session.read_settings()
+    data.update({"provider": "openai-chat", "auth": "none", "api_base": "http://localhost:9000/v1", "model": "local"})
+    session.write_settings(data)
+    client.hub.use_service("chatgpt")
+    cid = session.read_settings()["active_connection"]
+    config = session.read_settings()["connections"][cid]["config"]
+    assert cid != "current" and "api_key_env" not in config
+    models(client, cid, ["gpt-a", "gpt-b"])
+    assert conn.post(client, id=cid, name="ChatGPT", config={**config, "model": "gpt-b"})[0] == 200
+    profile = session.read_settings()["connections"][cid]
+    assert profile["config"]["api_key_env"] == f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
+    assert profile["models"] == ["gpt-a", "gpt-b"]
+
+
+def test_a_gateway_connection_keeps_its_list_while_its_gateway_stays(client):
+    gateway = {"api_base": "https://gw.example/v1", "api_key_env": "FIXTURE_GW_KEY"}
+    config = {"provider": "openai-responses", "model": "gw-a", "gateway": gateway}
+    cid = conn.add(client, config=config)
+    models(client, cid, ["gw-a", "gw-b"])
+    # the gateway routes by model name in place of the connection's own address (docs/config.md), so an address
+    # under it is not a change of service
+    unused = {**config, "api_base": "https://unused.example/v1"}
+    assert conn.post(client, id=cid, name="Gateway", config=unused)[0] == 200
+    assert saved(client, cid) == ["gw-a", "gw-b"]
+    moved = {**config, "gateway": {**gateway, "api_key_env": "FIXTURE_OTHER_GW_KEY"}}
+    assert conn.post(client, id=cid, name="Gateway", config=moved)[0] == 200
+    assert saved(client, cid) is None
+
+
+def test_top_level_settings_writers_drop_the_list_for_another_service(client, monkeypatch):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "m",
+                                   "api_base": "http://localhost:9001/v1"}, default=True)
+    models(client, cid, ["m", "n"])
+    # Advanced: an effort, or the same address with a slash, keeps the service; another address does not
+    values = {"reasoning_effort": "low", "api_base": "http://localhost:9001/v1/"}
+    assert wb.post(client, "advanced", values=values)[0] == 200
+    assert saved(client, cid) == ["m", "n"]
+    assert wb.post(client, "advanced", values={"api_base": "http://localhost:9002/v1"})[0] == 200
+    assert saved(client, cid) is None
+    # config.json edited by hand (or by an older version): Settings shows the connection without the list at once,
+    # the next saved setting stores that, and a new conversation asks the new address
+    models(client, cid, ["m", "n"])
+    data = session.read_settings()
+    data["api_base"] = "http://localhost:9003/v1"
+    session.write_settings(data)
+    item = next(p for p in conn.state(client)["items"] if p["id"] == cid)
+    assert item["config"]["api_base"] == "http://localhost:9003/v1" and item["models"] is None
+    calls = []
+    monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.get("api_base")) or ["live"])
+    monkeypatch.setattr(ui, "list_models", ui.models_now)
+    session.save_setting("web_theme", "dark")
+    assert saved(client, cid) is None
+    assert client.request("/api/models")[1]["models"] == ["live"] and calls == ["http://localhost:9003/v1"]
+
+
+def test_an_unknown_provider_written_by_hand_drops_the_list_instead_of_failing():
+    config = {"provider": "openai-chat", "auth": "none", "api_base": "http://localhost:9001/v1", "model": "m"}
+    data = {**config, "provider": "typo", "active_connection": "w",
+            "connections": {"w": {"name": "Work", "config": dict(config), "models": ["m", "n"]}}}
+    session.sync_connection(data)               # save_setting runs it before each write, a theme change among them
+    assert data["connections"]["w"] == {"name": "Work", "config": {**config, "provider": "typo"}}
 
 
 def test_a_gateway_session_gets_the_gateway_profiles_list(client, monkeypatch):
