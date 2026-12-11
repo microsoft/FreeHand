@@ -594,6 +594,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 @media (pointer: coarse) { #next-question kbd { display: none; } }
 #input:focus { outline: none; }
 #input::placeholder { color: var(--faint); }
+#input-wrap:has(> #next-question:not([hidden])) > #input::placeholder { opacity: 0; }
 #composer .bar { display: flex; align-items: flex-end; gap: 6px; margin-left: -8px; min-width: 0; }
 #composer .bar > .icon, #composer .bar > .chip { margin-bottom: 1px; }
 #composer .bar .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block;

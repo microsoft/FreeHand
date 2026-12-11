@@ -1,7 +1,6 @@
 /* Suggestions are not drafts. Only accepting one writes to the editor; nothing here ever sends a message. */
 (() => {
   const hint = $("next-question"), words = $("next-question-text");
-  const placeholder = input.placeholder;
   let job = null, navigating = false;
 
   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
@@ -15,7 +14,6 @@
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide = () => {
     hint.hidden = true;
-    input.placeholder = placeholder;
     input.removeAttribute("aria-describedby");
   };
   const display = (result, item = job) => {
@@ -25,7 +23,6 @@
     words.textContent = result.text;
     words.title = result.text;
     hint.hidden = false;
-    input.placeholder = "";
     input.setAttribute("aria-describedby", "next-question-text");
   };
   const cancel = () => {
