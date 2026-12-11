@@ -86,6 +86,19 @@ def test_minimax_direct_chat_effort(model, host, effort):
     assert "thinking" not in body
 
 
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
+def test_apple_pcc_chat_effort(effort):
+    # `fm serve` takes low/medium/high for pcc and answers anything else with HTTP 400; the on-device
+    # model takes no effort at all.
+    body = providers.Chat().body(_dummy_agent("pcc", "http://127.0.0.1:1976/v1", effort=effort))
+    if effort in ("low", "medium", "high"):
+        assert body["reasoning_effort"] == effort
+    else:
+        assert "reasoning_effort" not in body
+    assert "reasoning_effort" not in providers.Chat().body(_dummy_agent("system", "http://127.0.0.1:1976/v1",
+                                                                       effort=effort))
+
+
 def test_minimax_m4_keeps_gateway_routing_and_request_overrides():
     chat = providers.Chat()
     router = _dummy_agent("minimax/minimax-m4", "https://openrouter.ai/api/v1", effort="xhigh")
