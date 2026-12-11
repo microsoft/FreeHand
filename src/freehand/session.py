@@ -98,7 +98,10 @@ SERVICES: dict[str, dict[str, Any]] = {
     # Azure names a model by the deployment the person made of it, so the model is asked for ("deployment") and the
     # preset's is only the name offered first. Each key variable is the one its vendor's own SDK reads.
     "azure": {"label": "Azure OpenAI", "provider": providers.RESPONSES, "api_key_env": "AZURE_OPENAI_API_KEY",
-              "api_base": "https://{resource}.openai.azure.com/openai/v1", "model": DEFAULT_MODEL, "deployment": True},
+              "api_base": "https://{resource}.openai.azure.com/openai/v1",
+              "addresses": ("https://{resource}.openai.azure.com/openai/v1",
+                            "https://{resource}.services.ai.azure.com/openai/v1"),
+              "model": DEFAULT_MODEL, "deployment": True},
     "azure-claude": {"label": "Azure Foundry Claude", "provider": providers.ANTHROPIC,
                      "api_key_env": "ANTHROPIC_FOUNDRY_API_KEY",
                      "api_base": "https://{resource}.services.ai.azure.com/anthropic", "model": "claude-opus-5-5",
@@ -318,6 +321,28 @@ def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
         write_settings(data)
 
 
+def service_addresses(spec: dict[str, Any]) -> tuple[str, ...]:
+    """Every address template *spec* recognizes: its primary endpoint and any service-specific host variants."""
+    own = str(spec.get("api_base") or providers.get(spec["provider"]).api_base).rstrip("/")
+    return tuple(dict.fromkeys([own, *(str(addr).rstrip("/") for addr in (spec.get("addresses") or ()))]))
+
+
+def _address_pattern(template: str) -> str:
+    pattern = re.escape(template.rstrip("/"))
+    for place, (allowed, _) in PLACES.items():
+        pattern = pattern.replace(re.escape("{" + place + "}"), allowed.pattern)
+    return pattern
+
+
+def _matches_service_address(service: str | None, value: str) -> bool:
+    """Whether *value* is already a complete, valid endpoint address for *service* (e.g. a Foundry /openai/v1 URL)."""
+    preset = SERVICES.get(service or "") or {}
+    if not preset.get("api_base"):
+        return False
+    candidate = value.rstrip("/")
+    return any(re.fullmatch(_address_pattern(tmpl), candidate) for tmpl in service_addresses(preset))
+
+
 def service_places(service: str) -> dict[str, str]:
     """What *service*'s address leaves open, each with the value offered first: a region or a project from the
     setting the vendor's own tools read, else the preset's; nothing for a resource, whose name only the person
@@ -333,12 +358,16 @@ def service_places(service: str) -> dict[str, str]:
     return places
 
 
-def place_problem(place: str, value: str) -> str | None:
+def place_problem(place: str, value: str, service: str | None = None) -> str | None:
     """What is wrong with *value* for an address's *place*, in words for the person; None when nothing is."""
     pattern, what = PLACES[place]
     if not value:
         return f"Enter {what}."
-    return None if pattern.fullmatch(value) else f"{value!r} is not {what}."
+    if pattern.fullmatch(value):
+        return None
+    if service and len(service_places(service)) == 1 and _matches_service_address(service, value):
+        return None
+    return f"{value!r} is not {what}."
 
 
 def service_settings(service: str, places: dict[str, str] | None = None, model: str | None = None) -> dict[str, Any]:
@@ -349,12 +378,16 @@ def service_settings(service: str, places: dict[str, str] | None = None, model: 
     if not preset.get("api_base"):
         return {}
     base = str(preset["api_base"])
-    for place, offered in service_places(service).items():
+    svc_places = service_places(service)
+    for place, offered in svc_places.items():
         value = str((places or {}).get(place) or offered).strip()
-        problem = place_problem(place, value)
+        problem = place_problem(place, value, service=service)
         if problem:
             raise ValueError(problem)
-        base = base.replace("{" + place + "}", value)
+        if len(svc_places) == 1 and _matches_service_address(service, value):
+            base = value.rstrip("/")
+        else:
+            base = base.replace("{" + place + "}", value)
     return {"api_base": base, **{k: preset[k] for k in ("api_key_env", "model", "auth") if k in preset},
             **({"model": model} if model else {})}
 
@@ -363,11 +396,8 @@ def service_of(provider: str, api_base: str) -> str | None:
     """The preset an address belongs to, in whichever region it names; None for an address of the person's own."""
     base = str(api_base or "").rstrip("/")
     for name, spec in SERVICES.items():
-        own = str(spec.get("api_base") or providers.get(spec["provider"]).api_base).rstrip("/")
-        pattern = re.escape(own)
-        for place, (allowed, _) in PLACES.items():
-            pattern = pattern.replace(re.escape("{" + place + "}"), allowed.pattern)
-        if spec["provider"] == provider and re.fullmatch(pattern, base):
+        if spec["provider"] == provider and any(re.fullmatch(_address_pattern(own), base)
+                                                for own in service_addresses(spec)):
             return name
     return None
 

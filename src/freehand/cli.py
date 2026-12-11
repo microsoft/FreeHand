@@ -143,7 +143,7 @@ def ask_places(args: argparse.Namespace, label: str) -> dict[str, str] | None:
     places: dict[str, str] = {}
     for place, offered in ({} if args.key_env else session.service_places(args.service)).items():
         places[place] = (getattr(args, place, None) or read_line(f"{label} {place}", offered)).strip()
-        problem = session.place_problem(place, places[place])
+        problem = session.place_problem(place, places[place], service=None if args.key_env else args.service)
         if problem:
             print(problem + (f" Pass --{place}." if not places[place] else ""), file=sys.stderr)
             return None

@@ -2693,7 +2693,7 @@ class Interactive:
             if answer is None:                                       # Esc: nothing asked for is saved
                 return None
             places[place] = answer.strip()
-            problem = session.place_problem(place, places[place])
+            problem = session.place_problem(place, places[place], service=service)
             if problem:
                 self.say(f"{problem} Nothing was saved.", "dim")
                 return None
