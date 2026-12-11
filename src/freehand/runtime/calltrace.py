@@ -52,15 +52,17 @@ def _sha(text: str | bytes) -> str:
     return hashlib.sha256(text.encode("utf-8") if isinstance(text, str) else text).hexdigest()
 
 
-def mark_cache_points(items: list[Any], points: list[int] | None) -> list[Any]:
+def mark_cache_points(items: list[Any], points: list[int] | None,
+                      cache_control: dict[str, Any] | None = None) -> list[Any]:
     """*items* with a prompt-cache breakpoint on the last content block of each item in *points*; the items passed in
     are not changed."""
     if not points:
         return items
+    control = cache_control or {"type": "ephemeral"}
     out = list(items)
     for i in points:
         content = list(out[i]["content"])
-        content[-1] = {**content[-1], "cache_control": {"type": "ephemeral"}}
+        content[-1] = {**content[-1], "cache_control": control}
         out[i] = {**out[i], "content": content}
     return out
 
@@ -90,20 +92,26 @@ class Trace:
             self.seen.add(h)
         return h
 
-    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None) -> int:
+    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None,
+                cache_control: dict[str, Any] | None = None) -> int:
         """Record a request about to be sent (its items unmarked, *cache_points* beside them); returns its number for
         response()."""
         hs = [self.put(it) for it in body.get(key) or []]
         keep = 0
         while keep < min(len(hs), len(self.last)) and hs[keep] == self.last[keep]:
             keep += 1
-        sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
+        sent = ({**body, key: mark_cache_points(body.get(key) or [], cache_points, cache_control)}
+                if cache_points else body)
         raw = json.dumps(sent).encode("utf-8")
         self.n += 1
+        cache = {}
+        if cache_points:
+            cache["cache_points"] = list(cache_points)
+            if cache_control:
+                cache["cache_control"] = cache_control
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
-                     "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw),
-                     **({"cache_points": list(cache_points)} if cache_points else {})})
+                     "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw), **cache})
         self.last = hs
         return self.n
 
@@ -169,7 +177,8 @@ class Reader:
         """Request n exactly as it was sent."""
         rec = self.requests[n]
         frame = dict(self.blobs[rec["frame"]])
-        frame[rec["key"]] = mark_cache_points([self.blobs[h] for h in rec["list"]], rec.get("cache_points"))
+        frame[rec["key"]] = mark_cache_points([self.blobs[h] for h in rec["list"]], rec.get("cache_points"),
+                                              rec.get("cache_control"))
         return frame
 
     def check(self, n: int) -> bool:

@@ -73,6 +73,17 @@ def test_profile_save_and_advanced_and_cli_default_writes_stay_in_sync(client):
     assert session.read_settings()["reasoning_effort"] == "low"
 
 
+def test_cache_ttl_is_a_connection_default_a_session_can_override(client):
+    hour = add(client, "Claude hour", {"provider": "anthropic", "cache_ttl": "1h"}, default=True)
+    assert session.new_config(client.hub.cwd, interactive=True)["cache_ttl"] == "1h"
+    assert session.new_config(client.hub.cwd, interactive=True, overrides={"cache_ttl": "5m"})["cache_ttl"] == "5m"
+
+    plain = add(client, "Claude default", {"provider": "anthropic"})
+    for cid, expected in [(plain, None), (hour, "1h")]:
+        assert post(client, operation="activate", id=cid)[0] == 200
+        assert session.new_config(client.hub.cwd, interactive=True).get("cache_ttl") == expected
+
+
 def test_builtin_default_switch_restores_previously_saved_connection(client):
     client.hub.use_service("deepseek")
     session.save_setting("model", "my-deepseek")
@@ -100,7 +111,7 @@ def test_delete_requires_nondefault_and_keeps_shared_keys_and_sessions(client):
     {"provider": "typo"}, {"api_base": "http://remote.example/v1"},
     {"auth": "chatgpt", "api_base": "https://proxy.example/v1"},
     {"provider": "openai-chat", "auth": "chatgpt"}, {"api_key_env": "BAD NAME"},
-    {"context_window": True}, {"max_output_tokens": 0},
+    {"context_window": True}, {"max_output_tokens": 0}, {"cache_ttl": "10m"},
     {"model_options": {"private": {"headers": {"secret": "not-supported"}}}},
     {"model_options": {"private": {"context_window": -1}}},
 ])

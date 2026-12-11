@@ -2155,6 +2155,18 @@
       };
       provider.addEventListener("change", showTiers);
       showTiers();
+      const cacheTtl = select([["", tr("API default (5 minutes)", "API 默认（5 分钟）")],
+        ["5m", tr("5 minutes", "5 分钟")], ["1h", tr("1 hour", "1 小时")]], values.cache_ttl || "");
+      cacheTtl.setAttribute("aria-label", tr("Prompt cache TTL", "Prompt 缓存 TTL"));
+      fields.cache_ttl = cacheTtl;
+      const cacheCard = card(tr("Prompt cache TTL", "Prompt 缓存 TTL"), tr(
+        "Anthropic Messages only. One hour can avoid rewriting a large cache after a pause; its cache writes cost "
+          + "more. Applies to new conversations; a session's own config.json can override it.",
+        "仅用于 Anthropic Messages。1 小时 TTL 可避免暂停后重写大缓存，但缓存写入费用更高；"
+          + "仅影响新会话，单个会话可在自己的 config.json 中覆盖。"), cacheTtl);
+      const showCacheTtl = () => { cacheCard.hidden = provider.value !== "anthropic"; };
+      provider.addEventListener("change", showCacheTtl);
+      showCacheTtl();
       const connection = [
         card(tr("Protocol", "协议"), tr("How Freehand talks to the service", "Freehand 与服务通信的方式"), provider),
         entry("api_base", tr("Endpoint", "接口地址"), tr("Empty: the service's own. OpenAI APIs usually include /v1.",
@@ -2390,7 +2402,9 @@
           }
         }
         for (const [name, node] of Object.entries(fields)) {
-          const typed = name === "service_tier" && provider.value !== "openai-responses" ? "" : node.value.trim();
+          const wrongProvider = (name === "service_tier" && provider.value !== "openai-responses")
+            || (name === "cache_ttl" && provider.value !== "anthropic");
+          const typed = wrongProvider ? "" : node.value.trim();
           const automatic = automaticLimits.has(name) && typed === automaticLimits.get(name);
           if (automatic || scopedLimits.has(name) && selectedModel) {
             // Edits to a suggested limit must change that model's value, not a lower-priority connection default.
@@ -2476,7 +2490,7 @@
       showKey();
       if (modelOnly) {
         body.replaceChildren(...identity, ...(checkCard ? [checkCard] : []), model, ...budgets, limitNote,
-          effort, tierCard, keyCard, ...forNew, signInHint,
+          effort, tierCard, cacheCard, keyCard, ...forNew, signInHint,
           disclosure(tr("Endpoint and authentication", "接口与认证"), ...connection, ...requestFields),
           disclosure(tr("Per-model overrides", "单模型覆盖"), modelOptions),
           actions("", ...(options.footer || []), save));

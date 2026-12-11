@@ -9,7 +9,7 @@ import pytest
 from fake_providers import FakeAnthropic, FakeChat, text, thinking, tool_use
 from fakes import expected_prompt, load_runtime, make_session, meta, transcript
 from freehand import session
-from freehand.runtime import providers
+from freehand.runtime import calltrace, providers
 
 
 def anthropic_session(tmp_path, url, monkeypatch, **cfg):
@@ -57,6 +57,29 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert m["input_tokens"] == 2 * 1000 and m["cached_tokens"] == 2 * 850 and m["cache_write_tokens"] == 2 * 50
     expected = 2 * (100 * 4 + 850 * 0.20 + 50 * 5 + 40 * 20) / 1e6
     assert m["cost_usd"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_anthropic_cache_ttl_moves_the_last_breakpoint_to_a_block_and_is_priced(tmp_path, monkeypatch):
+    srv = FakeAnthropic([[tool_use("bash", 1, command="echo hi")], [text("printed hi")]])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, model="claude-opus-4-6", cache_ttl="1h")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    control = {"type": "ephemeral", "ttl": "1h"}
+    first, second = srv.requests
+    assert "cache_control" not in first
+    assert first["messages"][-1]["content"][-1]["cache_control"] == control
+    assert "cache_control" not in second and [m["role"] for m in second["messages"]][-2:] == ["user", "user"]
+    assert second["messages"][0]["content"][-1]["cache_control"] == control
+    assert second["messages"][-1]["content"][-1]["cache_control"] == control
+
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert trace.check(2)
+    assert trace.body(2)["messages"][0]["content"][-1]["cache_control"] == control
+    assert trace.body(2)["messages"][-1]["content"][-1]["cache_control"] == control
+    expected = 2 * (100 * 5 + 850 * 0.50 + 50 * 10 + 40 * 25) / 1e6
+    assert meta(h)["cost_usd"] == pytest.approx(expected, rel=1e-6)
 
 
 @pytest.mark.parametrize("message", [
@@ -205,6 +228,14 @@ def test_anthropic_transcript_helpers():
             {"role": "user", "content": [{"type": "text", "text": "b"}]},
             {"role": "user", "content": [{"type": "text", "text": "c"}]}]
     assert providers.Anthropic.cache_points([2, 3, 4], msgs) == [0, 2]
+    # with a cache TTL the final message carries the breakpoint itself, unless its last block cannot
+    one_h = {"type": "ephemeral", "ttl": "1h"}
+    params, points = providers.Anthropic.explicit_last({"cache_control": one_h, "messages": msgs}, [0, 2])
+    assert "cache_control" not in params and points == [0, 2, 3]
+    ends_in_system = {"cache_control": one_h, "messages": msgs + [{"role": "system", "content": "note"}]}
+    assert providers.Anthropic.explicit_last(ends_in_system, [0]) == (ends_in_system, [0])
+    no_ttl = {"cache_control": {"type": "ephemeral"}, "messages": msgs}
+    assert providers.Anthropic.explicit_last(no_ttl, [0]) == (no_ttl, [0])
 
 
 def strict_pairing(reply):

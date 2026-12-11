@@ -50,6 +50,13 @@ COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
+def _anthropic_cache_control(ttl: str | None) -> dict[str, str]:
+    control = {"type": "ephemeral"}
+    if ttl:
+        control["ttl"] = ttl
+    return control
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
@@ -1306,6 +1313,26 @@ class Anthropic:
         return added
 
     @staticmethod
+    def cacheable(m: dict[str, Any]) -> bool:
+        """Whether a message's last block can carry a prompt-cache breakpoint."""
+        c = m.get("content")
+        if m.get("role") not in ("user", "assistant") or not isinstance(c, list) or not c:
+            return False
+        last = c[-1]
+        return (isinstance(last, dict) and last.get("type") not in ("thinking", "redacted_thinking")
+                and not (last.get("type") == "text" and not last.get("text")) and "cache_control" not in last)
+
+    @staticmethod
+    def explicit_last(params: dict[str, Any], points: list[int]) -> tuple[dict[str, Any], list[int]]:
+        """With a cache TTL, make explicit the final breakpoint automatic caching would place. Some compatible
+        gateways reject a top-level TTL marker when a request ends in consecutive user messages."""
+        top, messages = params.get("cache_control") or {}, params["messages"]
+        if "ttl" not in top or not messages or not Anthropic.cacheable(messages[-1]):
+            return params, points
+        return ({k: v for k, v in params.items() if k != "cache_control"},
+                sorted(set(points) | {len(messages) - 1}))
+
+    @staticmethod
     def cache_points(ends: list[int], messages: list[dict[str, Any]]) -> list[int]:
         """Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended.
 
@@ -1315,13 +1342,6 @@ class Anthropic:
         further back than that, so the whole prefix would be written again at the cache-write price. A breakpoint
         where each earlier request ended leaves an entry from before the edit. Breakpoints already in the transcript
         count against the API's limit."""
-        def cacheable(m: dict[str, Any]) -> bool:
-            c = m.get("content")
-            if m.get("role") not in ("user", "assistant") or not isinstance(c, list) or not c:
-                return False
-            last = c[-1]
-            return (isinstance(last, dict) and last.get("type") not in ("thinking", "redacted_thinking")
-                    and not (last.get("type") == "text" and not last.get("text")) and "cache_control" not in last)
         used = sum(1 for m in messages if isinstance(m.get("content"), list)
                    for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
         points: list[int] = []
@@ -1329,7 +1349,7 @@ class Anthropic:
             if len(points) >= CACHE_BREAKPOINTS - 1 - used:
                 break
             i = min(end - 1, len(messages) - 2)       # the final message has the automatic breakpoint
-            while i >= 0 and not cacheable(messages[i]):
+            while i >= 0 and not Anthropic.cacheable(messages[i]):
                 i -= 1
             if i >= 0 and i not in points:
                 points.append(i)
@@ -1515,7 +1535,7 @@ class Anthropic:
             for i, m in enumerate(messages)]
         params: dict[str, Any] = {
             "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
-            "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
+            "tools": self.tools(agent.tools), "cache_control": _anthropic_cache_control(cfg.get("cache_ttl")),
         }
         effort = str(cfg.get("reasoning_effort") or "medium")
         if not old and effort in ("none", "off"):    # Claude has no "none" effort: thinking is turned off instead
@@ -1543,9 +1563,11 @@ class Anthropic:
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
                                   timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
         params = self.params(agent)
-        points = self.cache_points(agent.request_ends, params["messages"])
-        agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
-        wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
+        params, points = self.explicit_last(params, self.cache_points(agent.request_ends, params["messages"]))
+        control = _anthropic_cache_control(agent.cfg.get("cache_ttl"))
+        # the SDK's own serialization may differ from json.dumps(params)
+        agent.sending(params, "messages", points, control)
+        wire = ({**params, "messages": mark_cache_points(params["messages"], points, control)} if points else params)
         try:
             with _SocketTracker(agent) as tracker:
                 _hook_httpx_sockets(client, tracker)

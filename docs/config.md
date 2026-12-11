@@ -29,6 +29,7 @@ replaced by defaults and never written over.
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
+| `cache_ttl` | `5m`, `1h` or `null` | `null` | `anthropic` only: prompt cache TTL; unset omits `ttl`, so the API default applies |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
@@ -43,8 +44,13 @@ replaced by defaults and never written over.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
-`model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
-file; a session started with another `--provider` does not take them.
+`model`, `api_base`, `api_key_env`, `auth`, `request_extra`, `service_tier` and `cache_ttl` belong to the
+`provider` in the same file; a session started with another `--provider` does not take them.
+
+For an Anthropic connection, **Settings → Models → Prompt cache TTL** sets the default for new sessions. Each
+session's own `config.json` decides what it sends, so editing that file to `"cache_ttl": "5m"` or `"1h"` overrides
+the connection default for that session. `1h` avoids rewriting a large cached prefix after pauses longer than five
+minutes, but its cache writes cost more than `5m` writes; continuous traffic is usually cheaper with `5m`.
 
 ### Models settings (web and desktop)
 

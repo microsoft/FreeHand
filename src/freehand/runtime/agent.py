@@ -199,6 +199,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auth": "auto",
     "stream": True,
     "prompt_cache_key": True,
+    "cache_ttl": None,
     "reasoning_effort": "high",
     "reasoning_summary": None,
     "service_tier": None,
@@ -236,6 +237,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
+        "cache_ttl": "anthropic: prompt cache TTL sent as cache_control.ttl: 5m | 1h; null = omit it (the API default)",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
@@ -904,6 +906,8 @@ class Agent:
             _compaction.validate(data.get("compaction"))
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
+            if data.get("cache_ttl") not in (None, "5m", "1h"):
+                raise ValueError("cache_ttl must be 5m, 1h or null")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -1347,10 +1351,11 @@ class Agent:
             retries += 1
         raise self._gave_up(last)
 
-    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
+    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None,
+                cache_control: dict[str, Any] | None = None) -> None:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
-        self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+        self._req = self.trace.request(body, key, self.meta["turn"], cache_points, cache_control)
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -1364,14 +1369,18 @@ class Agent:
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
+        custom_pricing = self.cfg.get("pricing_per_token")
+        pr = custom_pricing or PRICING.get(base_model(priced)) or cached_pricing(priced)
         m = self.meta
         reported_cost = u.get("cost_usd")
         if pr:
             rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
+            write_rate = float(rate.get("cache_write", rate.get("input", 0)))
+            if not custom_pricing and self.cfg.get("provider") == "anthropic" and self.cfg.get("cache_ttl") == "1h":
+                write_rate = 2 * float(rate.get("input", 0))
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
-                    + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
+                    + written * write_rate + out * float(rate.get("output", 0)))
             has_cost = True
         elif isinstance(reported_cost, (int, float)):
             cost = float(reported_cost)
