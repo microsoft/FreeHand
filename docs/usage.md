@@ -89,7 +89,7 @@ sharing.
 
 | Command | What it does |
 |---|---|
-| `/model`, `/effort`, `/thinking`, `/theme`, `/resume` | arrow-key pickers; `/model` also takes a name it does not list |
+| `/model`, `/effort`, `/speed`, `/thinking`, `/theme`, `/resume` | arrow-key pickers. `/model` accepts a model ID or `provider:model` |
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
@@ -235,11 +235,10 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   to correct; a path such as `/usr/local/bin …` is sent. `!command` says it is running, and Esc stops it. Esc keeps
   what the model had written of its reply, for it to go on from. Math in replies ($…$, $$…$$, \(…\), \[…\]) is
   set as math.
-- **Model and effort.** The chip by the send button opens one panel: type to narrow the models (a name the
-  service does not list can still be used), ↑ ↓ and Enter pick one, and the reasoning effort is under them. The list
-  is fetched when the page opens and kept, so the panel does not wait for a gateway. A model's star (⌘D for the
-  highlighted one) keeps it among the favorites; favorites and recent choices are kept in this browser, separately
-  from model configuration.
+- **Model, effort and speed.** Open Models or type `/model` to search by model name or `provider:model`. Use ↑ ↓
+  and Enter to select a result. Devin lists each model family once. Use `/effort` for reasoning effort and
+  `/speed` for Standard, Fast or Ultrafast, where supported. Star a model with ⌘D to keep it among your favorites.
+  Favorites and recent choices stay in this browser.
 - **Finding things.** ⌘K opens a switcher for sessions (including their contents), projects and existing interface
   actions; the shortcut button beside Settings opens it too. In the desktop app ⌘F finds
   words in the conversation, opening folded work where they are (⌘G for the next). ⇧⌘O starts a new session in a

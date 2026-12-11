@@ -28,7 +28,7 @@ from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
-                  providers.COPILOT: "auto"}
+                  providers.DEVIN: "swe-2-1-medium", providers.DEVIN_ACP: "swe-2-1-medium", providers.COPILOT: "auto"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
@@ -59,6 +59,9 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "devin": {"label": "Devin", "provider": providers.DEVIN, "api_key_env": "DEVIN_API_KEY",
+              "api_base": "https://server.codeium.com", "model": "swe-2-1-medium"},
+    "devin-acp": {"label": "Devin (official CLI)", "provider": providers.DEVIN_ACP, "model": "swe-2-1-medium"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
@@ -252,20 +255,185 @@ def sync_connection(data: dict[str, Any]) -> None:
         profiles[cid]["config"] = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
 
 
-def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]:
+def model_efforts(config: dict[str, Any], model: str | None = None, *, catalog: list[str] | None = None) -> list[str]:
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
-    name = str(model if model is not None else config.get("model") or "")
+    config, name = model_route(config, model)
+    if config.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        catalog = devin_models(config) if catalog is None else catalog
+        offered = providers.DevinChat.efforts(name, catalog)
+        variants = providers.DevinChat.variants(name, catalog)
+        _, standard = providers.DevinChat.default_options(name, variants)
+        speed = config.get("speed") or standard
+        return [e for e in offered if (e, speed) in variants] if variants else offered
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+
+
+OPENAI_ULTRAFAST = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol"}
+ANTHROPIC_FAST = {"claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"}
+
+
+def catalog_model(cfg: dict[str, Any], model: str | None) -> str | None:
+    provider = cfg.get("provider")
+    if not model or provider not in (providers.DEVIN, providers.DEVIN_ACP):
+        return model
+    if provider == providers.DEVIN_ACP and model == "auto":
+        return "adaptive"
+    return "fusion" if model.startswith("fusion-") else providers.DevinChat.variant(model)[0]
+
+
+def catalog_models(cfg: dict[str, Any], names: list[str]) -> list[str]:
+    return list(dict.fromkeys(family for name in names if (family := catalog_model(cfg, name))))
+
+
+def devin_models(cfg: dict[str, Any]) -> list[str]:
+    name = cfg.get("provider")
+    cache = models_cache().get("devin_catalogs") or {}
+    return cache.get(devin_catalog_key(name, cfg.get("api_base"))) or cfg.get("devin_models") or []
+
+
+def devin_catalog_key(provider: str, api_base: str | None) -> str:
+    if provider == providers.DEVIN_ACP:
+        return provider
+    own = providers.get(provider).api_base
+    address = str(api_base or own).rstrip("/")
+    return f"{provider}:{address}" if address != own else provider
+
+
+def prepare_model_options(cfg: dict[str, Any]) -> None:
+    """Prime a Devin catalog when controls are selected without first opening the model list."""
+    provider = cfg.get("provider")
+    if provider not in (providers.DEVIN, providers.DEVIN_ACP) or devin_models(cfg):
+        return
+    if cfg.get("auth") == "none" and provider == providers.DEVIN:
+        return
+    try:
+        key = providers.api_key(providers.key_env(cfg, providers.get(provider)))
+        refresh_models(key or "", cfg.get("api_base") or "", provider, timeout=5)
+    except Exception:  # noqa: BLE001  (offline discovery leaves only known built-in effort choices)
+        pass
+
+
+def devin_selection_catalog(cfg: dict[str, Any]) -> list[str]:
+    """Prime family selectors at selection time, while exact legacy UIDs work without discovery."""
+    model = cfg.get("model")
+    if model and catalog_model(cfg, model) == model:
+        prepare_model_options(cfg)
+    return devin_models(cfg)
+
+
+def model_speeds(cfg: dict[str, Any], model: str | None = None, *, catalog: list[str] | None = None) -> list[str]:
+    cfg, name = model_route(cfg, model)
+    provider = cfg.get("provider")
+    if provider in (providers.DEVIN, providers.DEVIN_ACP):
+        catalog = devin_models(cfg) if catalog is None else catalog
+        return providers.DevinChat.speeds(name, catalog, effort=cfg.get("devin_effort"))
+    own = providers.get(provider).api_base
+    if cfg.get("gateway") or str(cfg.get("api_base") or own).rstrip("/") != own:
+        return []
+    model = base_model(name)
+    if provider == providers.ANTHROPIC and model in ANTHROPIC_FAST:
+        return ["standard", "fast"]
+    if provider == providers.RESPONSES:
+        from freehand.runtime.agent import plan_signs
+        if not plan_signs(cfg) and cfg.get("auth") in (None, "auto", "api_key"):
+            if model in OPENAI_ULTRAFAST:
+                return ["standard", "fast", "ultrafast"]
+            if model == "gpt-5.6-sol":
+                return ["standard", "fast"]
+    return []
+
+
+def speed_changes(cfg: dict[str, Any], speed: str) -> dict[str, Any]:
+    prepare_model_options(cfg)
+    if cfg.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        catalog = devin_models(cfg)
+        name = str(cfg.get("model") or "")
+        variants = providers.DevinChat.variants(name, catalog)
+        effort = cfg.get("devin_effort") or providers.DevinChat.default_options(name, variants)[0]
+        offered = [mode for level, mode in variants if level == effort] or model_speeds(cfg)
+    else:
+        offered = model_speeds(cfg)
+    if speed not in offered:
+        raise ValueError(f"{cfg.get('model')} supports {', '.join(offered)}." if offered
+                         else f"The speed of {cfg.get('model')} cannot be set.")
+    if cfg.get("provider") == providers.RESPONSES:
+        return {"speed": speed, "service_tier": "default" if speed == "standard" else speed}
+    if cfg.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        return {"speed": speed, "devin_models": devin_models(cfg)}
+    return {"speed": speed}
+
+
+def effort_changes(cfg: dict[str, Any], effort: str) -> dict[str, Any]:
+    changes: dict[str, Any] = {"reasoning_effort": effort}
+    if cfg.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        changes.update(devin_effort=effort, devin_models=devin_models(cfg))
+    return changes
+
+
+def option_changes(cfg: dict[str, Any], *, effort: str | None = None, speed: str | None = None) -> dict[str, Any]:
+    if effort is None and speed is None:
+        return {}
+    if effort is not None:
+        prepare_model_options(cfg)
+        target = {**cfg, "speed": speed} if speed is not None else cfg
+        offered = model_efforts(target)
+        if effort not in offered:
+            model = cfg.get("model")
+            raise ValueError(f"{model} takes the reasoning effort {', '.join(offered)}." if offered
+                             else f"The reasoning effort of {model} cannot be set.")
+    changes = effort_changes(cfg, effort) if effort is not None else {}
+    if speed is not None:
+        changes.update(speed_changes({**cfg, **changes}, speed))
+    return changes
+
+
+def model_variants(cfg: dict[str, Any], model: str | None = None, *,
+                   catalog: list[str] | None = None) -> dict[str, Any] | None:
+    cfg, name = model_route(cfg, model)
+    if cfg.get("provider") not in (providers.DEVIN, providers.DEVIN_ACP):
+        return None
+    options: dict[str, list[str]] = {}
+    catalog = devin_models(cfg) if catalog is None else catalog
+    variants = providers.DevinChat.variants(name, catalog)
+    for level, speed in variants:
+        options.setdefault(level, []).append(speed)
+    if not options:
+        return None
+    effort, speed = providers.DevinChat.default_options(name, variants)
+    return {"options": options, "effort": cfg.get("devin_effort") or effort or None,
+            "speed": cfg.get("speed") or speed}
+
+
+def current_speed(cfg: dict[str, Any]) -> str:
+    if cfg.get("speed"):
+        return cfg["speed"]
+    if cfg.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        model = str(cfg.get("model") or "")
+        variants = providers.DevinChat.variants(model, devin_models(cfg))
+        return providers.DevinChat.default_options(model, variants)[1]
+    tier = cfg.get("service_tier")
+    return "fast" if tier == "priority" else tier if tier in ("fast", "ultrafast") else "standard"
+
+
+def current_effort(cfg: dict[str, Any]) -> str | None:
+    if cfg.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        model = str(cfg.get("model") or "")
+        variants = providers.DevinChat.variants(model, devin_models(cfg))
+        if not variants:
+            model = providers.DevinChat.selector(model, cfg.get("reasoning_effort"))
+        level, _ = providers.DevinChat.default_options(model, variants)
+        return cfg.get("devin_effort") or level or cfg.get("reasoning_effort")
+    return cfg.get("reasoning_effort")
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
     """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place."""
     if not efforts or effort in efforts:
         return effort
-    levels = modelmetadata.LEVELS
+    levels = providers.DevinChat.TIERS if "minimal" in efforts else modelmetadata.LEVELS
     at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
     choices = [e for e in efforts if e != "none"] or efforts
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
@@ -286,10 +454,130 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
-    fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
+    fitted = fit_effort(effort, model_efforts({**config, **changed, "model": model}))
     if fitted != effort:
         changed["reasoning_effort"] = fitted
     return changed
+
+
+def model_source(cfg: dict[str, Any]) -> str:
+    cid = cfg.get("connection_id")
+    if cid and (cid != "current" or cfg.get("saved_connection")):
+        return f"connection/{cid}"
+    if cfg.get("gateway"):
+        return "gateway"
+    name = cfg.get("provider") or providers.RESPONSES
+    own = providers.get(name).api_base
+    base = str(cfg.get("api_base") or own).rstrip("/")
+    if name == providers.RESPONSES and base == own and cfg.get("auth") == "api_key":
+        return "openai"
+    if base and base != own:
+        return service_of(name, base) or "connection/current"
+    return name
+
+
+def split_model(value: str) -> tuple[str | None, str]:
+    source, colon, model = value.partition(":")
+    if colon and (source in providers.PROVIDERS or source in SERVICES or source == "gateway"
+                  or source.startswith("connection/")):
+        if not model.strip():
+            raise ValueError(f"Choose a model after {source}:")
+        return source, model
+    return None, value
+
+
+def source_config(cfg: dict[str, Any], source: str) -> dict[str, Any]:
+    """Resolve a picker source using local settings and that source's own authentication."""
+    from freehand import connections
+    if source == model_source(cfg):
+        return cfg
+    cwd = Path(cfg.get("workdir") or ".")
+    if source.startswith("connection/"):
+        try:
+            return connections.picker_config(source.split("/", 1)[1], cwd)
+        except connections.WorkbenchError as exc:
+            raise ValueError(str(exc)) from None
+    if source == "gateway":
+        gateway_cfg = new_config(cwd, interactive=True)
+        if not gateway_cfg.get("gateway"):
+            raise ValueError("There is no configured gateway.")
+        return gateway_cfg
+    spec = SERVICES.get(source) if source not in providers.PROVIDERS else None
+    name = spec["provider"] if spec else source
+    prov = providers.get(name)
+    if name == providers.CHAT and not spec:
+        raise ValueError("Choose a saved connection or a service with an API address for Chat Completions.")
+    service = service_settings(source) if spec else {}
+    return {"provider": name, "api_base": prov.api_base, "api_key_env": None,
+            "auth": (spec or {}).get("auth", "api_key") if spec else "auto",
+            "model": DEFAULT_MODELS.get(name), "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"],
+            "workdir": str(cwd), "connection_id": "current", **service}
+
+
+def model_route(cfg: dict[str, Any], value: str | None) -> tuple[dict[str, Any], str]:
+    if value is None:
+        return cfg, str(cfg.get("model") or "")
+    source, model = split_model(value)
+    target = source_config(cfg, source) if source else cfg
+    if target.get("gateway"):
+        target = {**target, **gateway_route(model, target["gateway"])}
+    if model != target.get("model"):
+        target = {**target, "speed": None, "devin_effort": None}
+    return target, model
+
+
+def model_config(cfg: dict[str, Any], value: str) -> dict[str, Any]:
+    """Preview a model selection without changing the default or the running session."""
+    target, model = model_route(cfg, value)
+    source, _ = split_model(value)
+    different = bool(source and source != model_source(cfg))
+    if different:
+        # Reset connection-owned settings before applying the destination profile.
+        route_keys = (*CONNECTION_SETTINGS, "connection_id", "saved_connection", "accounts", "model_defaults",
+                      "devin_models")
+        target = {**cfg, **dict.fromkeys(route_keys), **{k: target[k] for k in route_keys if k in target}}
+        target["model_defaults"] = model_defaults(target)
+    selected = {**target, "model": model}
+    selected["api_key_env"] = providers.key_env(selected, providers.get(selected.get("provider")))
+    if different or model != cfg.get("model"):
+        if cfg.get("speed") and not different:
+            selected["service_tier"] = (target.get("model_defaults") or {}).get("service_tier")
+        selected.update(speed=None, devin_effort=None)
+    selected.update(model_changes(selected, model))
+    if not different and model == cfg.get("model") and cfg.get("speed"):
+        selected["service_tier"] = cfg.get("service_tier")
+    if selected.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        selected["devin_models"] = devin_models(selected)
+    elif "devin_models" in selected:
+        selected["devin_models"] = None
+    return selected
+
+
+def select_model(agent: Any, value: str) -> dict[str, Any]:
+    cfg = agent.cfg
+    selected = model_config(cfg, value)
+    source, _ = split_model(value)
+    if source and source != model_source(cfg):
+        problem = credentials_problem(selected)
+        if problem:
+            raise ValueError(problem)
+    if source:
+        selected["session_local_model"] = True
+    if selected.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        selected["devin_models"] = devin_selection_catalog(selected)
+    changes = {k: v for k, v in selected.items() if cfg.get(k) != v}
+    if selected.get("provider") != cfg.get("provider") or any(
+        k in changes for k in ("api_base", "api_key_env", "auth", "connection_id", "gateway")
+    ):
+        model = selected["model"]
+        route = {k: v for k, v in changes.items() if k not in ("model", "provider")}
+        agent.switch_api(model, selected["provider"], **route)
+    return changes
+
+
+def model_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {k: cfg.get(k) for k in ("reasoning_effort", "context_window", "max_output_tokens",
+                                   "request_extra", "service_tier")}
 
 
 def save_setting(key: str, value: Any) -> None:
@@ -303,6 +591,8 @@ def save_setting(key: str, value: Any) -> None:
 
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
     """A model selected in an older connection must not overwrite a different new-session default."""
+    if config.get("session_local_model"):
+        return
     with _settings_lock():
         data = read_settings()
         if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
@@ -397,6 +687,18 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
+    if name == providers.DEVIN:
+        from freehand.runtime import devinconnect
+        own = str(cfg.get("api_base") or prov.api_base).rstrip("/") == prov.api_base
+        if mode in ("auto", "api_key") and (providers.api_key(env) or (own and devinconnect.load_api_key())):
+            return None
+        return ("No Devin credential. Run `devin auth login` in the Devin CLI, set DEVIN_API_KEY, "
+                "or paste a key with `freehand login devin`.")
+    if name == providers.DEVIN_ACP:
+        from freehand.runtime import devinacp
+        if devinacp.devin_binary():
+            return None
+        return "The devin-acp provider drives the Devin CLI, but `devin` is not installed or not on PATH."
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
@@ -427,7 +729,28 @@ def models_cache() -> dict[str, Any]:
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
                    timeout: float = 60) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
-    if provider == providers.ANTHROPIC:
+    if provider == providers.DEVIN_ACP:
+        from freehand.runtime import devinacp
+        binary = devinacp.devin_binary()
+        if not binary:
+            raise auth.NeedLogin("The Devin CLI is not installed or not on PATH.")
+        data = subprocess.run([binary, "models", "list", "--format", "json"], capture_output=True, text=True,
+                              timeout=timeout)
+        if data.returncode != 0:
+            raise auth.NeedLogin("`devin models list` failed; run `devin auth login` in the Devin CLI")
+        raw = json.loads(data.stdout)
+        models = [{"slug": v["model_uid"],
+                   "display_name": f"{f.get('family_label', '')}: {v.get('label') or v['model_uid']}"}
+                  for f in raw.get("families") or [] for v in f.get("variants") or [] if v.get("model_uid")]
+    elif provider == providers.DEVIN:
+        from freehand.runtime import devinconnect
+        own = providers.get(provider).api_base
+        key = token or (devinconnect.load_api_key() if str(api_base or own).rstrip("/") == own else None)
+        if not key:
+            raise auth.NeedLogin("not signed in to Devin; run `devin auth login` or set DEVIN_API_KEY")
+        models = [{"slug": uid, "display_name": uid}
+                  for uid in devinconnect.fetch_model_uids(key, host=api_base or own, timeout=timeout)]
+    elif provider == providers.ANTHROPIC:
         with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout) as client:
             # One page is enough for discovery; iterating the SDK pager can issue unbounded requests.
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
@@ -450,9 +773,10 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
                                                        "input_modalities") if m.get(k) is not None}}
             known[m["slug"]] = merged
-        cache = {"fetched": time.time(), "models": known}
-        if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
-            cache["efforts"] = previous["efforts"]
+        cache = {**previous, "fetched": time.time(), "models": known}
+        if provider in (providers.DEVIN, providers.DEVIN_ACP):
+            by_service = cache.setdefault("devin_catalogs", {})
+            by_service[devin_catalog_key(provider, api_base)] = [m["slug"] for m in models if m.get("slug")]
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
 
@@ -499,9 +823,9 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
-        _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known,
-                                                          "efforts": efforts or cache.get("efforts") or {}})
+        _atomic_write_json(auth.home() / "models.json", {**cache, "fetched": time.time(), "catalog_synced": time.time(),
+                                                        "models": known,
+                                                        "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
 
 
@@ -528,19 +852,30 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
     return modelmetadata.clean(metadata)
 
 
+def _home_provider() -> str:
+    """The provider an unconfigured session starts at: Devin where its credential exists, else upstream's OpenAI."""
+    from freehand.runtime import devinconnect
+    return providers.DEVIN if devinconnect.load_api_key() else providers.RESPONSES
+
+
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
+    overrides = dict(overrides or {})
+    specified = overrides.get("model")
+    source, _ = split_model(specified) if specified else (None, None)
     settings = load_settings()
     gw = settings.get("gateway")
     gw = gw if isinstance(gw, dict) and gw.get("api_base") else None
-    if (overrides or {}).get("provider"):
+    if overrides.get("provider"):
         gw = None
     route = None
     if gw:
-        model = str((overrides or {}).get("model") or settings.get("model") or DEFAULT_MODEL)
+        model = str((specified if not source else None) or settings.get("model") or DEFAULT_MODEL)
         route = {"model": model, **gateway_route(model, gw)}
-    name = ((route or {}).get("provider") or (overrides or {}).get("provider")
-            or settings.get("provider") or providers.RESPONSES)
+    # this fork's home provider is Devin where its credential exists (the CLI sign-in or DEVIN_API_KEY);
+    # without one the upstream OpenAI default stands, since Devin could not sign a request anyway
+    name = ((route or {}).get("provider") or overrides.get("provider")
+            or settings.get("provider") or _home_provider())
     prov = providers.get(name)
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
                               "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
@@ -548,7 +883,9 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
                               "api_key_env": None, "retry_budget_s": RETRY_BUDGET_S}
     if prov.api_base:
         config["api_base"] = prov.api_base
-    same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
+    elif name == providers.DEVIN_ACP:
+        config["api_base"] = None
+    same = bool(route) or (settings.get("provider") or _home_provider()) == name
     config.update({k: v for k, v in settings.items() if k in USER_SETTINGS and (same or k not in PROVIDER_SETTINGS)})
     config.update(route or {})
     if interactive:
@@ -556,17 +893,38 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         # Someone is watching: tell them what is happening unless they said no. Headless runs keep the runtime's off.
         config.setdefault("progress_updates", True)
     config["gateway"] = gw
-    config["connection_id"] = settings.get("active_connection") or "current"
-    config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
-                                ("reasoning_effort", "context_window", "max_output_tokens",
-                                 "request_extra", "service_tier")}
-    model = str((overrides or {}).get("model") or config.get("model") or "")
-    config.update(model_changes(config, model))
-    config.update(overrides or {})
+    active = settings.get("active_connection") if same else None
+    config["connection_id"] = active or "current"
+    if active:
+        config["saved_connection"] = True
+    config["model_defaults"] = model_defaults({**config, **overrides})
+    speed = overrides.pop("speed", None)
+    source_changed = False
+    if source:
+        overrides.pop("model")
+        source_changed = source != model_source(config)
+        config = model_config(config, specified)
+        if overrides.get("provider") and overrides["provider"] != config["provider"]:
+            raise ValueError(f"{specified} selects {config['provider']}, "
+                             f"but --provider selects {overrides['provider']}.")
+        if (overrides.get("api_base")
+                and overrides["api_base"].rstrip("/") != str(config.get("api_base") or "").rstrip("/")):
+            config.update(api_key_env=None, auth="auto")
+        config["session_local_model"] = True
+    else:
+        model = str(specified or config.get("model") or "")
+        config.update(model_changes(config, model))
+    config.update(overrides)
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
-    # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
+    if source_changed and (problem := credentials_problem(config)):
+        raise ValueError(problem)
+    if config.get("provider") in (providers.DEVIN, providers.DEVIN_ACP):
+        config["devin_models"] = devin_selection_catalog(config) if specified else devin_models(config)
+    effort = overrides.get("reasoning_effort")
+    config.update(option_changes(config, effort=effort, speed=speed))
+    if effort is None:
+        config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     return config
 
 
@@ -574,16 +932,21 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
-    d.mkdir(parents=True)
+    loose = cwd is None
     if cwd is None:
         project = False
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
-        cwd.mkdir(parents=True)
+    config = new_config(cwd, interactive=interactive, overrides=overrides)
+    if (config.get("provider") in (providers.DEVIN, providers.DEVIN_ACP) and not config.get("devin_models")
+            and not (overrides or {}).get("model")):
+        config["devin_models"] = devin_selection_catalog(config)
+    if loose:
+        cwd.mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
-    config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import codecs
+from contextlib import nullcontext
 import json
 import os
 import shutil
@@ -294,13 +295,24 @@ class Controller:
         info = session.info(self.dir)
         with self.lock:
             queued, waiting = list(self.queued), list(self.waiting)
+            pending = dict(self.pending)
+        selected = self.pending_model(cfg, pending)
+        pending_options = None
+        if pending.get("model"):
+            pending_options = {"speed": session.current_speed(selected),
+                               "reasoning_effort": session.current_effort(selected),
+                               "model_family": session.catalog_model(selected, selected.get("model")),
+                               "provider_id": ui.model_provider_id(selected)}
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
-                "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
-                "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
+                "model": cfg.get("model"), "reasoning_effort": session.current_effort(cfg),
+                "model_family": session.catalog_model(cfg, cfg.get("model")), "provider_id": ui.model_provider_id(cfg),
+                "efforts": session.model_efforts(selected), "source": session.model_source(cfg),
+                "speed": session.current_speed(cfg), "speeds": session.model_speeds(selected),
+                "variants": session.model_variants(selected),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
@@ -314,7 +326,22 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
-                "queued_messages": waiting, "pending": dict(self.pending)}
+                "queued_messages": waiting, "pending": pending, "pending_options": pending_options}
+
+    @staticmethod
+    def pending_model(cfg: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
+        try:
+            target = session.model_config(cfg, pending["model"]) if pending.get("model") else cfg
+        except ValueError:                         # a saved connection removed before the running turn ended
+            return cfg
+        if pending.get("speed"):
+            target = {**target, "speed": pending["speed"]}
+        if pending.get("reasoning_effort"):
+            offered = session.model_efforts(target)
+            if offered:
+                effort = session.fit_effort(pending["reasoning_effort"], offered)
+                target = {**target, **session.effort_changes(target, effort)}
+        return target
 
     def invalidate_suggestion(self, *, persist: bool = True) -> None:
         self.suggestions.cancel()
@@ -652,13 +679,26 @@ class Controller:
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
         pending, self.pending = self.pending, {}
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
-            if key == "reasoning_effort":
-                value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
-            try:
+        try:
+            if model := pending.get("model"):
+                self.configure("model", model)
+            effort = pending.get("reasoning_effort")
+            speed = pending.get("speed")
+            if effort or speed:
+                cfg = self.agent.cfg
+                selected = self.pending_model(cfg, pending)
+                offered = session.model_efforts(selected)
+                effort = session.fit_effort(effort, offered) if effort and offered else None
+                with self.agent._session_lock():
+                    ui.persist_session_config(self.agent, session.option_changes(cfg, effort=effort, speed=speed))
+                if effort:
+                    session.save_session_setting(cfg, "reasoning_effort", effort)
+            for key, value in pending.items():
+                if key in ("model", "reasoning_effort", "speed"):
+                    continue
                 self.configure(key, value)
-            except ControlError as exc:
-                return str(exc)
+        except (ControlError, ValueError, SessionBusy) as exc:
+            return str(exc)
         return None
 
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
@@ -1098,14 +1138,7 @@ class Controller:
                 "path": str(self.dir / "transcript.json")}
 
     def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
-        if key == "reasoning_effort":
-            model = self.pending.get("model") or self.agent.cfg.get("model")
-            offered = session.model_efforts(self.agent.cfg, model)
-            if value not in offered:
-                raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
-                                   else f"The reasoning effort of {model} cannot be set.")
+        """A model selection made during a turn takes effect when the turn ends."""
         if key in ("progress_updates", "next_question"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
@@ -1115,32 +1148,45 @@ class Controller:
                 value = validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
-        elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
+        elif key not in ("model", "reasoning_effort", "speed") or not isinstance(value, str) or not value.strip():
             raise ControlError(f"{key} cannot be set here.")
-        with self.lock:
-            if self.busy:
-                self.pending[key] = value
-                return
-        self.suggestions.cancel()
+        try:
+            with self.lock, (nullcontext() if self.busy else self.agent._session_lock()):
+                self._configure(key, value)
+        except (ValueError, SessionBusy) as exc:
+            raise ControlError(str(exc)) from None
+
+    def _configure(self, key: str, value: Any) -> None:
+        cfg = self.agent.cfg
         changes: dict[str, Any] = {key: value}
-        if key == "model":
-            gw = self.agent.cfg.get("gateway")
-            route = session.gateway_route(value, gw) if gw else None
-            if route and route["provider"] != self.agent.provider.name:
-                try:                                 # e.g. GPT -> Claude through one gateway: another transcript format
-                    self.agent.switch_api(value, **route)
-                except ValueError as exc:
-                    raise ControlError(str(exc)) from None
-                changes.update(route)
-            changes.update(session.model_changes(self.agent.cfg, value))
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
-        cfg.update(changes)
-        session._atomic_write_json(self.dir / "config.json", cfg)
-        self.agent.cfg.update(changes)
+        target = self.pending_model(cfg, self.pending) if self.busy and key != "model" else cfg
+        if key == "model" and self.busy:
+            session.model_config(cfg, value)
+            self.pending.pop("speed", None)
+        elif key == "model":
+            changes = session.select_model(self.agent, value)
+        elif key == "speed":
+            changes = session.speed_changes(target, value)
+        elif key == "reasoning_effort":
+            session.prepare_model_options(target)
+            offered = session.model_efforts(target)
+            model = target.get("model")
+            if value not in offered:
+                raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
+                                   else f"The reasoning effort of {model} cannot be set.")
+            changes = session.effort_changes(target, value)
+        if self.busy:
+            self.pending[key] = value
+            return
+        self.suggestions.cancel()
+        ui.persist_session_config(self.agent, changes)
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
-        if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
-        else:
+        if key == "model":
+            if session.split_model(value)[0] is None:
+                session.save_session_setting(cfg, key, self.agent.cfg["model"])
+        elif key == "reasoning_effort":
+            session.save_session_setting(cfg, key, value)
+        elif key != "speed":
             session.save_setting(key, value)

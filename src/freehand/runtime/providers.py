@@ -41,12 +41,18 @@ from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
     from . import auth as _auth
+    from . import devinconnect as _devinconnect
+    from . import devinacp as _devinacp
     from .calltrace import mark_cache_points
 except ImportError:                    # run as a script (container mode)
     import auth as _auth  # noqa: E402
+    import devinconnect as _devinconnect  # noqa: E402
+    import devinacp as _devinacp  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
+DEVIN = "devin"
+DEVIN_ACP = "devin-acp"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
@@ -1180,6 +1186,350 @@ class Chat:
                 "refusal": {"type": "refusal"} if refused or finish == "content_filter" else None,
                 "incomplete_details": {"reason": "length"} if finish == "length" else None}
 
+
+# ----------------------------------------------------------------------------------------------------------------- #
+class DevinChat(Chat):
+    """Devin/Windsurf models through the Devin CLI's Connect-RPC endpoint.
+
+    The transcript remains Chat Completions-shaped. Signed thinking is kept in a `devin_thinking` vendor field on
+    assistant messages so a resumed session can replay it; the field is opaque model state, not a credential.
+    """
+
+    name = DEVIN
+    api_base = "https://server.codeium.com"
+    api_key_env = "DEVIN_API_KEY"
+
+    EFFORT_VARIANTS = {
+        "swe-2": ("medium", "high", "max"),
+        "swe-2-1": ("low", "medium", "high", "xhigh", "max"),
+        "swe-2-flash": ("medium", "high", "max"),
+        "gemini-4-argon": ("low", "medium", "high"),
+    }
+    DEFAULT_EFFORT = {"swe-2": "medium", "swe-2-1": "medium", "swe-2-flash": "medium", "gemini-4-argon": "medium"}
+    ALIASES = {"swe2": "swe-2", "swe-2-0": "swe-2", "swe2-1": "swe-2-1", "swe-2.1": "swe-2-1"}
+    TIERS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+    SPEEDS = ("standard", "fast", "ultrafast")
+    SPEED_SUFFIXES = {"fast": "fast", "priority": "fast", "lightning": "ultrafast", "ultrafast": "ultrafast"}
+    FIXED_THINKING = ("claude-opus-4-6", "claude-sonnet-4-6")
+    BARE_EFFORTS = {"swe-2-1": "medium", "swe-1-7": "max", "glm-5-2": "high"}
+
+    @classmethod
+    def _tier_index(cls, effort: str) -> int:
+        try:
+            return cls.TIERS.index(effort)
+        except ValueError:
+            return -1
+
+    @classmethod
+    def _nearest_variant(cls, effort: str, variants: tuple[str, ...]) -> str:
+        want = cls._tier_index(effort)
+        if want < 0:
+            want = cls._tier_index("medium")
+        have = set(variants)
+        for distance in range(len(cls.TIERS)):
+            higher = want + distance
+            if higher < len(cls.TIERS) and cls.TIERS[higher] in have:
+                return cls.TIERS[higher]
+            lower = want - distance
+            if lower >= 0 and cls.TIERS[lower] in have:
+                return cls.TIERS[lower]
+        return variants[0]
+
+    @classmethod
+    def selector(cls, model: Any, effort: Any = None) -> str:
+        """Map an OpenAI-style model plus reasoning effort to Devin's selector name."""
+        name = str(model or "swe-2-1-medium").strip().lower().replace(".", "-") or "swe-2-1-medium"
+        name = cls.ALIASES.get(name, name)
+        base, suffix = name, ""
+        if "-" in name:
+            maybe_base, maybe_suffix = name.rsplit("-", 1)
+            if cls._tier_index(maybe_suffix) >= 0:
+                base, suffix = cls.ALIASES.get(maybe_base, maybe_base), maybe_suffix
+        variants = cls.EFFORT_VARIANTS.get(base)
+        if not variants:
+            return name
+        chosen = suffix or str(effort or "") or cls.DEFAULT_EFFORT.get(base) or variants[0]
+        return base + "-" + cls._nearest_variant(chosen, variants)
+
+    @classmethod
+    def variant(cls, model: str) -> tuple[str, str, str]:
+        name = cls.ALIASES.get(model, model).replace(".", "-")
+        # A Fusion UID includes the exact IDs of both companion models.
+        if name.startswith("fusion-"):
+            return name, "", "standard"
+        capacity = "-1m" if name.endswith("-1m") else ""
+        wire = name.removesuffix(capacity) if capacity else name
+        base, _, suffix = wire.rpartition("-")
+        if suffix in cls.SPEED_SUFFIXES:
+            family, _, effort = base.rpartition("-")
+            if effort in cls.TIERS:
+                return family + capacity, effort, cls.SPEED_SUFFIXES[suffix]
+            if wire == "swe-2-1-lightning":
+                return base + capacity, "medium", "ultrafast"
+        if suffix in cls.TIERS:
+            return base + capacity, suffix, "standard"
+        if suffix == "thinking" and base in cls.FIXED_THINKING:
+            return base + capacity, "high", "standard"
+        effort = "none" if wire in cls.FIXED_THINKING else cls.BARE_EFFORTS.get(wire, "")
+        return name, effort, "standard"
+
+    @classmethod
+    def variants(cls, model: str, catalog: list[str] | tuple[str, ...]) -> dict[tuple[str, str], str]:
+        family, _, _ = cls.variant(model)
+        variants = {}
+        for uid in catalog:
+            base, effort, speed = cls.variant(uid)
+            if base == family:
+                variants.setdefault((effort, speed), uid)
+        return variants
+
+    @classmethod
+    def default_options(cls, model: str, variants: dict[tuple[str, str], str]) -> tuple[str, str]:
+        family, effort, speed = cls.variant(model)
+        name = cls.ALIASES.get(model, model).replace(".", "-")
+        if not variants or (effort, speed) in variants or name != family:
+            return effort, speed
+        speed = next(mode for mode in cls.SPEEDS if any(s == mode for _, s in variants))
+        levels = tuple(e for e, s in variants if s == speed and e)
+        effort = cls._nearest_variant(effort or cls.DEFAULT_EFFORT.get(family, "medium"), levels) if levels else ""
+        return effort, speed
+
+    @classmethod
+    def efforts(cls, model: str, catalog: list[str] | tuple[str, ...] = ()) -> list[str]:
+        family, _, _ = cls.variant(model)
+        variants = cls.variants(model, catalog)
+        offered = {effort for effort, _ in variants} if variants else cls.EFFORT_VARIANTS.get(family, ())
+        return [effort for effort in cls.TIERS if effort in offered]
+
+    @classmethod
+    def speeds(cls, model: str, catalog: list[str] | tuple[str, ...] = (), effort: str | None = None) -> list[str]:
+        variants = cls.variants(model, catalog)
+        if effort is None:
+            effort, _ = cls.default_options(model, variants)
+        offered = {speed for level, speed in variants if level == effort}
+        return [speed for speed in cls.SPEEDS if speed in offered] if len(offered) > 1 else []
+
+    @classmethod
+    def selected_variant(cls, cfg: dict[str, Any]) -> str:
+        model = str(cfg.get("model") or "swe-2-1-medium")
+        effort, speed = cfg.get("devin_effort"), cfg.get("speed")
+        catalog = cfg.get("devin_models") or ()
+        if model == "fusion" and effort is None and speed is None:
+            composites = [uid for uid in catalog if uid.startswith("fusion-") and "-sidekick-" in uid]
+            if composites:
+                # The catalog puts the provider's recommended standard pair first.
+                return next((uid for uid in composites if all(cls.variant(peer)[2] == "standard"
+                            for peer in uid.removeprefix("fusion-").split("-sidekick-", 1))), composites[0])
+        if effort is None and speed is None:
+            if model in catalog:
+                return model
+            variants = cls.variants(model, catalog)
+            options = cls.default_options(model, variants)
+            if options in variants:
+                return variants[options]
+            return cls.selector(model, cfg.get("reasoning_effort"))
+        family, _, _ = cls.variant(model)
+        variants = cls.variants(model, catalog)
+        default_effort, default_speed = cls.default_options(model, variants)
+        wanted_effort = effort or default_effort
+        wanted_speed = speed or default_speed
+        if (wanted_effort, wanted_speed) in variants:
+            return variants[wanted_effort, wanted_speed]
+        if not variants and wanted_speed == "standard" and effort in cls.EFFORT_VARIANTS.get(family, ()):
+            return cls.selector(family, effort)
+        if speed in (None, "standard") and effort is None and not variants:
+            return model
+        raise HTTPStatusError(400, f"{model} does not offer {wanted_effort or 'default'} "
+                                   f"effort at {wanted_speed} speed")
+
+    @staticmethod
+    def _flatten_content(content: Any) -> tuple[str, list[tuple[str, str]]]:
+        if isinstance(content, str):
+            return content, []
+        texts: list[str] = []
+        images: list[tuple[str, str]] = []
+        for part in content or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") in ("text", "input_text", "output_text"):
+                texts.append(str(part.get("text") or ""))
+                continue
+            raw = part.get("image_url")
+            url = raw.get("url") if isinstance(raw, dict) else raw
+            if isinstance(url, str) and url.startswith("data:") and ";base64," in url:
+                head, data = url[5:].split(";base64,", 1)
+                images.append((data, head))
+        return "\n".join(t for t in texts if t), images
+
+    @staticmethod
+    def _merge_same_source(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for item in items:
+            if out:
+                prev = out[-1]
+                if (prev["source"] == item["source"] and not prev.get("tool_calls") and not item.get("tool_calls")
+                        and not prev.get("thinking") and not item.get("thinking")
+                        and not prev.get("tool_call_id") and not item.get("tool_call_id")
+                        and not prev.get("images") and not item.get("images")):
+                    prev["text"] = (prev.get("text", "") + "\n\n" + item.get("text", "")).strip()
+                    continue
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _type_enums(schema: Any) -> Any:
+        """Add type:string to string-only enum nodes without one; some upstream model families require it."""
+        if isinstance(schema, dict):
+            enum = schema.get("enum")
+            if isinstance(enum, list) and enum and "type" not in schema and all(isinstance(x, str) for x in enum):
+                schema = {**schema, "type": "string"}
+            return {k: DevinChat._type_enums(v) for k, v in schema.items()}
+        if isinstance(schema, list):
+            return [DevinChat._type_enums(v) for v in schema]
+        return schema
+
+    def payload(self, agent: Any) -> dict[str, Any]:
+        cfg = agent.cfg
+        selector = self.selected_variant(cfg)
+        messages: list[dict[str, Any]] = []
+        for item in self.normalize_parts(agent.items):
+            role = item.get("role")
+            text, images = self._flatten_content(item.get("content"))
+            if role == "user":
+                messages.append({"source": 1, "text": text, "images": images})
+            elif role == "assistant":
+                tool_calls = [{"id": str(call.get("id") or ""),
+                               "name": str((call.get("function") or {}).get("name") or ""),
+                               "args": str((call.get("function") or {}).get("arguments") or "")}
+                              for call in item.get("tool_calls") or []]
+                thinking = None
+                vendor = item.get("devin_thinking")
+                if isinstance(vendor, dict):
+                    thinking = dict(vendor)
+                    if thinking.get("selector") and thinking.get("selector") != selector:
+                        thinking = {"text": str(thinking.get("text") or "")}
+                elif item.get("reasoning_content"):
+                    thinking = {"text": str(item.get("reasoning_content") or "")}
+                if not text and not tool_calls and not thinking:
+                    continue
+                messages.append({"source": 2, "text": text, "images": images, "tool_calls": tool_calls,
+                                 "thinking": thinking})
+            elif role == "tool":
+                messages.append({"source": 4, "text": _plain(item.get("content")) or "[tool result]",
+                                 "tool_call_id": str(item.get("tool_call_id") or "")})
+        tools = []
+        for tool in self.tools(agent.tools):
+            fn = tool.get("function") or {}
+            tools.append({"name": fn.get("name"), "description": fn.get("description"),
+                          "parameters": self._type_enums(fn.get("parameters") or {})})
+        return {"system": agent.prompt, "messages": self._merge_same_source(messages), "tools": tools,
+                "selector": selector, "max_tokens": int(cfg.get("max_output_tokens") or 0)}
+
+    @staticmethod
+    def _usage(stats: dict[str, int] | None) -> dict[str, Any]:
+        stats = stats or {}
+        return {"input_tokens": int(stats.get("prompt") or 0),
+                "input_tokens_details": {"cached_tokens": int(stats.get("cached") or 0),
+                                         "cache_write_tokens": int(stats.get("cache_create") or 0)},
+                "output_tokens": int(stats.get("completion") or 0),
+                "output_tokens_details": {"reasoning_tokens": 0}}
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        host = str(agent.cfg.get("api_base") or self.api_base)
+        key = token or (_devinconnect.load_api_key() if host.rstrip("/") == self.api_base
+                        and agent.cfg.get("auth") in (None, "auto", "api_key") else None)
+        if not key:
+            raise HTTPStatusError(401, json.dumps({"error": {"message": "not signed in to Devin; run "
+                                                                       "`devin auth login` or set DEVIN_API_KEY"}}))
+        payload = self.payload(agent)
+        ids = _devinconnect.new_ids(str(agent.meta.get("session_id") or agent.h))
+        content = ""
+        reasoning = ""
+        thinking: dict[str, Any] | None = None
+        calls: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        active = ""
+        finish = "stop"
+        usage: dict[str, int] | None = None
+        reasoning_started = False
+        try:
+            events = _devinconnect.stream_chat(key, payload, ids, host=host, timeout=response_timeout(agent))
+            for event in events:
+                kind_name = event.get("kind")
+                if kind_name == "text":
+                    piece = str(event.get("text") or "")
+                    content += piece
+                    agent._on_stream("response.output_text.delta", {"delta": piece})
+                elif kind_name == "reasoning":
+                    piece = str(event.get("text") or "")
+                    if not reasoning_started:
+                        reasoning_started = True
+                        agent._on_stream("response.reasoning_summary_part.added", {})
+                    reasoning += piece
+                    if thinking is None or thinking.get("signature"):
+                        thinking = {"text": ""}
+                    thinking["text"] = str(thinking.get("text") or "") + piece
+                    agent._on_stream("response.reasoning_summary_text.delta", {"delta": piece})
+                elif kind_name == "redacted":
+                    if thinking is None:
+                        thinking = {"text": ""}
+                    thinking["redacted"] = True
+                elif kind_name == "signature":
+                    if thinking is None:
+                        thinking = {"text": ""}
+                    if event.get("signature"):
+                        thinking["signature"] = event["signature"]
+                    if event.get("signature_type"):
+                        thinking["signature_type"] = event["signature_type"]
+                elif kind_name == "tool_call":
+                    call = event.get("call") or {}
+                    if call.get("id") and call.get("name"):
+                        active = str(call["id"])
+                        if active not in calls:
+                            order.append(active)
+                            calls[active] = {"id": active, "type": "function",
+                                             "function": {"name": str(call["name"]), "arguments": ""}}
+                        if call.get("args"):
+                            calls[active]["function"]["arguments"] += str(call["args"])
+                    elif active and active in calls and call.get("args"):
+                        calls[active]["function"]["arguments"] += str(call["args"])
+                elif kind_name == "finish":
+                    finish = str(event.get("finish") or finish)
+                elif kind_name == "usage":
+                    usage = event.get("usage") or usage
+        except _devinconnect.DevinHTTPError as exc:
+            raise HTTPStatusError(exc.status, exc.body) from None
+        except _devinconnect.DevinError as exc:
+            raise StreamInterrupted(str(exc)) from None
+        if reasoning_started:
+            agent._on_stream("response.reasoning_summary_part.done", {})
+        agent._on_stream("response.output_item.done", {})
+        agent._on_stream("response.completed", {})
+        msg: dict[str, Any] = {"role": "assistant", "content": content or ("" if calls else None)}
+        if calls:
+            msg["tool_calls"] = [calls[cid] for cid in order]
+            for number, call in enumerate(msg["tool_calls"]):
+                if not call.get("id"):
+                    call["id"] = f"call_{number}"
+        if reasoning:
+            msg["reasoning_content"] = reasoning
+        if thinking and (thinking.get("text") or thinking.get("signature") or thinking.get("redacted")):
+            thinking["selector"] = payload["selector"]
+            msg["devin_thinking"] = thinking
+        return {"output": msg, "usage": self._usage(usage), "model": payload["selector"],
+                "status": "incomplete" if finish == "length" else "completed",
+                "refusal": {"type": "refusal"} if finish == "content_filter" else None,
+                "incomplete_details": {"reason": "length"} if finish == "length" else None}
+
+    def strip_reasoning(self, items: list[dict[str, Any]]) -> int:
+        removed = super().strip_reasoning(items)
+        for item in items:
+            if "devin_thinking" in item:
+                del item["devin_thinking"]
+                removed += 1
+        return removed
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 # Claude: adaptive thinking without block_binding (thinking blocks are kept with their signatures, and an edited
 # transcript keeps them as it keeps reasoning items on GPT), the model's maximum output, harness notes as
@@ -1517,6 +1867,8 @@ class Anthropic:
             "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
+        if cfg.get("speed") in ("standard", "fast"):
+            params["speed"] = cfg["speed"]
         effort = str(cfg.get("reasoning_effort") or "medium")
         if not old and effort in ("none", "off"):    # Claude has no "none" effort: thinking is turned off instead
             params["thinking"] = {"type": "disabled"}
@@ -1545,7 +1897,11 @@ class Anthropic:
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
-        wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
+        wire = {**params}
+        if points:
+            wire["messages"] = mark_cache_points(params["messages"], points)
+        if "speed" in wire:
+            wire["extra_body"] = {"speed": wire.pop("speed")}
         try:
             with _SocketTracker(agent) as tracker:
                 _hook_httpx_sockets(client, tracker)
@@ -1630,6 +1986,201 @@ class Anthropic:
             agent._check_cancel()
 
 
+# ----------------------------------------------------------------------------------------------------------------- #
+class DevinACP(Chat):
+    """Devin models through the official Devin CLI: `devin acp` in ask mode carries one stateless prompt
+    per model call, and `devin models list` is the model catalog.
+
+    Freehand runs the tools requested through fenced JSON text. The model must format those blocks correctly,
+    and each call re-sends the conversation inside one prompt."""
+
+    name = DEVIN_ACP
+    api_base = ""
+    api_key_env = ""
+
+    TOOL_BLOCK = re.compile(r"^[ \t]*```tool_call[ \t]*\r?$", re.MULTILINE)
+
+    def __init__(self) -> None:
+        self.client = None
+        self.client_model = None
+
+    def close(self) -> None:
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+    # ---- text protocol: the transcript as one prompt, tool calls as fenced JSON ----
+
+    @staticmethod
+    def serialize_message(item: dict[str, Any]) -> str:
+        role = item.get("role")
+        content = item.get("content")
+        if isinstance(content, list):
+            parts = []
+            for block in content:
+                if isinstance(block, dict) and block.get("type") in ("text", "input_text", "output_text"):
+                    parts.append(str(block.get("text") or ""))
+                elif isinstance(block, dict) and block.get("type") == "image_url":
+                    parts.append("[image: cannot be shown through this interface]")
+            text = "\n".join(p for p in parts if p)
+        else:
+            text = str(content or "")
+        if role == "tool":
+            return "[tool result]\n" + text
+        if role == "assistant":
+            out = "[assistant]\n" + text
+            for call in item.get("tool_calls") or []:
+                fn = call.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    args = {"command": str(fn.get("arguments") or "")}
+                body = json.dumps({"name": fn.get("name"), "arguments": args}, ensure_ascii=False)
+                out += "\n```tool_call\n" + body + "\n```"
+            return out
+        return "[user]\n" + text
+
+    @classmethod
+    def serialize(cls, agent: Any) -> str:
+        tools = []
+        for tool in agent.tools:
+            spec = {"name": tool["name"], "description": tool["description"], "parameters": tool["parameters"]}
+            tools.append(json.dumps(spec, ensure_ascii=False))
+        transcript = "\n\n".join(m for m in (cls.serialize_message(i) for i in agent.items) if m.strip())
+        return (
+            "<system>\n" + agent.prompt + "\n</system>\n\n"
+            "You are the reasoning model inside a harness. Do NOT use any tools you may have in this "
+            "environment (including reading files): they operate on the wrong machine state and break the "
+            "harness. The ONLY way to inspect or change anything is to request it with a tool_call block; "
+            "the harness runs it and pastes the result back as a [tool result] message. "
+            "The conversation so far is inside <conversation>; continue it as the assistant.\n\n"
+            "To request a tool call, output a fenced block in exactly this form:\n\n"
+            "```tool_call\n{\"name\": \"bash\", \"arguments\": {\"command\": \"echo hi\"}}\n```\n\n"
+            "Rules:\n"
+            "- arguments must be valid JSON matching the tool schema; one block per call, several blocks allowed.\n"
+            "- any text outside tool_call blocks is your reply to the user.\n"
+            "- if no tool call is needed, answer in plain text without any tool_call block.\n"
+            "- never use nested fences inside a tool_call block; put newlines in JSON strings as \\n.\n"
+            "- a tool_call block is plain text output, not use of a tool: permission modes, read-only or "
+            "sandbox restrictions of your own environment do not apply to it and are irrelevant here. "
+            "Writing files and running commands is the harness's job on a different machine, where it is "
+            "authorized. Never refuse or claim you cannot act because of a mode or permission; emitting "
+            "the block is all that is ever asked of you.\n\n"
+            "<tools>\n" + "\n".join(tools) + "\n</tools>\n\n"
+            "<conversation>\n" + transcript + "\n</conversation>\n\n"
+            "Continue as the assistant.")
+
+    @classmethod
+    def parse_output(cls, text: str) -> tuple[str, list[dict[str, Any]]]:
+        """Assistant content and tool calls from the model's text. Valid blocks become calls and leave the text;
+        malformed blocks stay visible as literal text, so the model's mistake is at least in the transcript.
+        The closing fence is optional: models often emit complete JSON and forget it, which raw_decode still
+        accepts, while partial JSON (a genuinely truncated response) stays literal."""
+        calls: list[dict[str, Any]] = []
+        remove: list[tuple[int, int]] = []
+        decoder = json.JSONDecoder()
+        for match in cls.TOOL_BLOCK.finditer(text):
+            start = match.end()
+            while start < len(text) and text[start] in " \t\n":
+                start += 1
+            try:
+                data, end = decoder.raw_decode(text, start)
+            except ValueError:
+                continue
+            if not isinstance(data, dict) or not data.get("name"):
+                continue
+            args = data.get("arguments")
+            if not isinstance(args, dict):
+                continue
+            calls.append({"id": f"call_acp_{uuid.uuid4().hex}", "type": "function",
+                          "function": {"name": str(data["name"]),
+                                       "arguments": json.dumps(args, ensure_ascii=False)}})
+            close = end
+            while close < len(text) and text[close] in " \t\n":
+                close += 1
+            if text[close:close + 3] == "```":
+                close += 3
+            else:
+                close = end
+            remove.append((match.start(), close))
+        content = ""
+        pos = 0
+        for start, end in remove:
+            content += text[pos:start]
+            pos = end
+        content += text[pos:]
+        return content.strip(), calls
+
+    # ---- inference ----
+
+    def client_for(self, model: str):
+        if self.client is not None and self.client_model == model and self.client.proc.poll() is None:
+            return self.client
+        self.close()
+        self.client = _devinacp.DevinACPClient(model=model)
+        self.client_model = model
+        return self.client
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        if not _devinacp.devin_binary():
+            raise HTTPStatusError(400, json.dumps({"error": {"message": "devin CLI is not installed or not on PATH"}}))
+        cfg = agent.cfg
+        model = DevinChat.selected_variant(cfg)
+        if model == "auto":
+            model = "adaptive"
+        family, _, _ = DevinChat.variant(model)
+        fixed_thinking = family.removesuffix("-1m") in DevinChat.FIXED_THINKING
+        try:
+            client = self.client_for(model)
+        except _devinacp.ACPError as exc:
+            raise HTTPStatusError(400, json.dumps({"error": {"message": str(exc)}})) from None
+        prompt = self.serialize(agent)
+        agent.sending({"model": model, "messages": [{"role": "user", "content": prompt}]}, "messages")
+        started = time.monotonic()
+        agent._last_transport = "devin-acp"
+        agent._resp = client
+        try:
+            accept_model = (lambda current: current == model) if fixed_thinking else (
+                lambda current: DevinChat.variant(current)[0] == family)
+            session_id = client.new_session(effort=None if fixed_thinking else cfg.get("devin_effort"),
+                                            speed=cfg.get("speed"), accept_model=accept_model)
+        except _devinacp.ACPError as exc:
+            agent._resp = None
+            raise HTTPStatusError(400, str(exc)) from None
+        try:
+            try:
+                result = client.prompt(session_id, prompt,
+                                       on_chunk=lambda piece: agent._on_stream("response.output_text.delta",
+                                                                               {"delta": piece}))
+            finally:
+                client.delete_session(session_id)
+        except _devinacp.ACPError as exc:
+            raise StreamInterrupted(str(exc)) from None
+        finally:
+            agent._resp = None
+        agent._on_stream("response.output_item.done", {})
+        agent._on_stream("response.completed", {})
+        content, calls = self.parse_output(result["text"])
+        msg: dict[str, Any] = {"role": "assistant", "content": content or ("" if calls else None)}
+        if calls:
+            msg["tool_calls"] = calls
+        if result.get("reasoning"):
+            msg["reasoning_content"] = result["reasoning"]
+        usage = result["usage"]
+        stop = result["stop_reason"]
+        incomplete = {"reason": stop} if stop in ("max_tokens", "max_turn_requests") else None
+        return {"output": msg,
+                "usage": {"input_tokens": usage["prompt"],
+                          "input_tokens_details": {"cached_tokens": usage["cached"],
+                                                   "cache_write_tokens": usage["cache_create"]},
+                          "output_tokens": usage["completion"],
+                          "output_tokens_details": {"reasoning_tokens": 0}},
+                "model": model, "status": "incomplete" if incomplete else "completed",
+                "refusal": {"type": "refusal"} if stop == "refusal" else None,
+                "incomplete_details": incomplete,
+                "duration_s": time.monotonic() - started, "stop_reason": stop}
+
+
 class Copilot(Chat):
     """Official SDK inference, using Chat-shaped editable history and Freehand-owned tool execution."""
 
@@ -1677,11 +2228,13 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, DEVIN: DevinChat, DEVIN_ACP: DevinACP,
+           ANTHROPIC: Anthropic, COPILOT: Copilot}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
-FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions"}
+FORMAT_NAMES = {RESPONSES: "OpenAI Responses", ANTHROPIC: "Anthropic Messages", CHAT: "Chat Completions",
+            DEVIN: "Devin Connect", DEVIN_ACP: "Devin ACP (Chat-shaped)"}
 _OTHER_URL_IMAGE = "[harness] an image that was not inline data was left out when the transcript changed format"
 _ANTHROPIC_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -1886,10 +2439,11 @@ def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, A
     """*items* in the transcript format of *dst*, or None when *src* or *dst* is unknown."""
     if src == dst and src in PROVIDERS:
         return items
+    chat_shaped = (CHAT, DEVIN, DEVIN_ACP, COPILOT)
     to_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_responses,
-               CHAT: chat_to_responses, COPILOT: chat_to_responses}.get(src)
+               **{name: chat_to_responses for name in chat_shaped}}.get(src)
     from_resp = {RESPONSES: lambda x: x, ANTHROPIC: to_anthropic,
-                 CHAT: responses_to_chat, COPILOT: responses_to_chat}.get(dst)
+                 **{name: responses_to_chat for name in chat_shaped}}.get(dst)
     return from_resp(to_resp(items)) if to_resp and from_resp else None
 
 def get(name: str | None) -> Any:

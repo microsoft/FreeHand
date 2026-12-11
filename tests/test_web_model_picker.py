@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from importlib import import_module
 
 import pytest
 
@@ -35,7 +36,7 @@ def activate(client, page, cid):
 
 
 def picker(page):
-    page.eval("closeMenus(); pickModelAndEffort()")
+    page.eval("closeMenus(); pickModel()")
     page.wait_for("!view.modelsLoading")
     return page.eval("[...document.querySelectorAll('.model-list button')].map(b => b.title)")
 
@@ -169,17 +170,17 @@ def test_old_discovery_cannot_fill_or_finish_a_new_request_even_after_switching_
               "closeMenus(); window.realApi = api; window.modelRequests = []; "
               "api = (url, body) => /\\/models(?:\\?|$)/.test(url) "
               "? new Promise((resolve, reject) => modelRequests.push({url, resolve, reject})) : realApi(url, body); "
-              "view.models = null; void prefetchModels(); pickModelAndEffort()")
+              "view.models = null; void prefetchModels(); pickModel()")
     assert page.eval("document.querySelectorAll('.model-list button').length") == 0
     activate(client, page, b)
     page.eval("newConversation(); void 0")
     page.wait_for("modelRequests.length === 2")
     assert not page.eval("document.querySelector('.pop.models')")
-    page.eval("pickModelAndEffort()")
+    page.eval("pickModel()")
     assert page.eval("document.querySelectorAll('.model-list button').length") == 0
     page.eval(f"openSession({json.dumps(sid_a)})")
     page.wait_for("modelRequests.length === 3")
-    page.eval("pickModelAndEffort()")
+    page.eval("pickModel()")
     if failure:
         page.eval("modelRequests[0].reject(new Error('old service failed'))")
     else:
@@ -216,7 +217,7 @@ def test_unavailable_discovery_keeps_manual_input_without_advertising_global_his
     assert picker(page) == expected[discovery]
     page.eval(f"document.querySelector('.models input').value = {json.dumps(CLAUDE)}; "
               "document.querySelector('.models input').dispatchEvent(new Event('input'))")
-    assert page.eval("document.querySelector('.model-list button').textContent") == f"Use “{CLAUDE}”"
+    assert page.eval("document.querySelector('.model-list button').textContent") == f"openai-chat:{CLAUDE}"
     assert page.eval("document.querySelector('.model-heading').textContent") == "All models"
     assert page.eval("document.querySelectorAll('.model-list .star').length") == 0
     page.eval("document.querySelector('.models input').value = 'private-model'; "
@@ -307,7 +308,7 @@ def test_discovery_from_a_new_default_cannot_be_shown_under_the_old_scope(client
     assert picker(page) == [CLAUDE, "shared"]
     page.eval("closeMenus()")
     assert connections.post(client, operation="activate", id=b)[0] == 200
-    page.eval("pickModelAndEffort()")
+    page.eval("pickModel()")
     page.wait_for(f"view.overview.model === {json.dumps(DEEPSEEK[0])} && !view.modelsLoading")
     assert not page.eval("document.querySelector('.pop.models')")
     assert picker(page) == [*DEEPSEEK, "shared"]
@@ -346,6 +347,7 @@ def test_safe_discovery_errors_keep_manual_model_entry(
             raise TimeoutError(discovery.PRIVATE)
         monkeypatch.setattr(ui, "models_now", timeout)
     else:
+        import_module("anthropic")          # Cold SDK imports are outside the browser's HTTP response budget.
         model_service.status = failure
     start(page, client, wb.create(client))
     if not existing:

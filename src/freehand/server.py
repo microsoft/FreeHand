@@ -70,7 +70,7 @@ FILES_MAX = 20000              # files looked through for an @ mention
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
-PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
+PAGE_COMMANDS = ("new", "model", "effort", "speed", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
@@ -457,7 +457,11 @@ class Hub:
         return {"version": __version__, "message_modes": ["steer", "queue"],
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
-                "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
+                "model": fresh.get("model"), "reasoning_effort": session.current_effort(fresh),
+                "model_family": session.catalog_model(fresh, fresh.get("model")), "provider_id": ui.model_provider_id(fresh),
+                "source": session.model_source(fresh), "model_sources": ui.model_sources(fresh),
+                "speed": session.current_speed(fresh), "speeds": session.model_speeds(fresh),
+                "variants": session.model_variants(fresh),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
                 "connection": fresh.get("connection_id") or "current",
                 "projects": projects, "projects_total": total, "pinned": pinned,
@@ -477,6 +481,7 @@ class Hub:
         if settings.get("active_connection"):
             from freehand import connections
             return connections.credential(settings)["ready"]
+        cfg["provider"] = cfg["provider"] or session._home_provider()
         return session.credentials_problem({k: v for k, v in cfg.items() if v is not None}) is None
 
     def credentials(self) -> list[dict[str, Any]]:
@@ -496,6 +501,9 @@ class Hub:
         saved = store.api_keys()
         for name, (label, prov, env) in KEYS.items():
             source = "environment" if os.environ.get(env) else "saved" if saved.get(env) else ""
+            if name == "devin" and not source:
+                from freehand.runtime import devinconnect
+                source = "Devin CLI" if devinconnect.load_api_key() else ""
             rows.append({"id": name, "label": label, "name": session.SERVICES[name]["label"], "present": bool(source),
                          "source": source, "detail": env, "provider": prov,
                          "primary": name in ("openai", "anthropic")})
@@ -731,7 +739,7 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, overrides: dict[str, Any] | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -744,12 +752,14 @@ class Hub:
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             from freehand import gitflow
+            if overrides:
+                session.new_config(cwd, interactive=True, overrides=overrides)
             base = str(worktree.get("base") or "")
             target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
             d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True)
+                                                                   "base": base}, web=True, overrides=overrides)
         else:
-            d = session.create(cwd, interactive=True, web=True)
+            d = session.create(cwd, interactive=True, web=True, overrides=overrides)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
@@ -927,6 +937,11 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = connections.picker_config(cid, hub.location(query) or hub.cwd)
             else:
                 cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True)
+            if source := query.get("source"):
+                try:
+                    cfg = session.source_config(cfg, source)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
             try:
                 self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
@@ -1037,8 +1052,13 @@ class Handler(BaseHTTPRequestHandler):
                         "Content-Security-Policy": "sandbox"})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "models":
             c = hub.controller(parts[2])
+            cfg = c.agent.cfg.copy()
+            if source := query.get("source"):
+                try:
+                    cfg = session.source_config(cfg, source)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
             try:
-                cfg = c.agent.cfg.copy()
                 self.json(ui.models_reply(cfg))
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
@@ -1134,7 +1154,17 @@ class Handler(BaseHTTPRequestHandler):
             session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+            overrides = {k: data[k] for k in ("model", "reasoning_effort", "speed") if k in data}
+            if any(not isinstance(value, str) or not value.strip() for value in overrides.values()):
+                raise ApiError(400, "Model, reasoning effort and speed must be nonempty strings.")
+            if overrides.get("reasoning_effort") not in (*ui.EFFORTS, None, "none", "minimal"):
+                raise ApiError(400, "Unknown reasoning effort.")
+            try:
+                return {"id": hub.create(hub.location(data), data.get("worktree"), overrides).dir.name}
+            except (workbench.WorkbenchError, session.SettingsError):
+                raise
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from None
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:

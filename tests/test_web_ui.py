@@ -215,12 +215,11 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     assert page.eval("view.session") is None  # /new uses the existing UI action; nothing is sent to a model
 
 
-def test_model_recent_and_favorites_keep_effort_and_custom_names(page):
+def test_model_recent_and_favorites_keep_custom_names(page):
     page.eval("view.models=['alpha','beta','gamma']; prefetchModels=async()=>{}; chooseModel('beta')")
-    page.eval("pickModelAndEffort()")
+    page.eval("pickModel()")
     assert page.eval("document.querySelector('.model-heading').textContent") == "Recent"
-    # the name as the chip says it, the service's own spelling in the row's tooltip
-    assert page.eval("document.querySelector('.model-list button .name').textContent") == "Beta"
+    assert page.eval("document.querySelector('.model-list button .name').textContent") == "openai:beta"
     assert page.eval("document.querySelector('.model-list button').title") == "beta"
     page.eval("document.querySelector('.model-list .star').click()")          # the row's star, not the row
     assert page.eval("modelList('favorites')") == ["beta"] and page.eval("view.models") is not None
@@ -231,10 +230,10 @@ def test_model_recent_and_favorites_keep_effort_and_custom_names(page):
     page.eval("document.querySelector('.models input').dispatchEvent(new KeyboardEvent('keydown', "
               "{key: 'd', metaKey: true, ctrlKey: true, bubbles: true}))")
     assert page.eval("modelList('favorites')") == []
-    assert page.eval("document.querySelector('.efforts .seg button') !== null")
-    page.eval("closeMenus(); pickModelAndEffort(); document.querySelector('.models input').value='custom'; "
+    assert page.eval("document.querySelector('.pop.models input[type=search]') !== null")
+    page.eval("closeMenus(); pickModel(); document.querySelector('.models input').value='custom'; "
               "document.querySelector('.models input').dispatchEvent(new Event('input'))")
-    assert page.eval("document.querySelector('.model-list button').textContent") == "Use “custom”"
+    assert page.eval("document.querySelector('.model-list button').textContent") == "openai:custom"
 
 
 def diff_fixture():

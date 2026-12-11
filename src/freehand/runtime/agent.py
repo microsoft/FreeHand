@@ -53,6 +53,7 @@ except ImportError:
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
+    from . import devinconnect as _devinconnect
     from . import compaction as _compaction
     from . import progress as _progress
     from . import shellenv as _shellenv
@@ -61,6 +62,7 @@ except ImportError:                    # run as a script (container mode): its o
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
+    import devinconnect as _devinconnect  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
@@ -1099,6 +1101,8 @@ class Agent:
         """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
+        if self.provider.name == _providers.DEVIN_ACP:
+            return None, "devin-acp"
         mode = str(self.cfg.get("auth") or "auto")
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
@@ -1106,6 +1110,11 @@ class Agent:
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
             key = _providers.api_key(_providers.key_env(self.cfg, self.provider))
+            if key:
+                return key, "api_key"
+        if (self.provider.name == _providers.DEVIN and mode in ("auto", "api_key")
+                and str(self.cfg.get("api_base") or self.provider.api_base).rstrip("/") == self.provider.api_base):
+            key = _devinconnect.load_api_key()
             if key:
                 return key, "api_key"
         return None, "none"
