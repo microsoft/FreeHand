@@ -1564,8 +1564,19 @@ class Anthropic:
                     finally:
                         agent._resp = None
         except anthropic.APIStatusError as exc:
+            status = exc.status_code
+            if status == 200 and isinstance(exc.body, dict):
+                # errors like overloaded_error can arrive inside a 200 stream after message_start;
+                # the stream's 200 is not a reply status
+                err = exc.body.get("error")
+                err_type = err.get("type") if isinstance(err, dict) else None
+                if isinstance(err_type, str):
+                    status = {
+                        "overloaded_error": 529, "api_error": 500, "server_error": 500,
+                        "rate_limit_error": 429, "rate_limit_exceeded": 429, "timeout_error": 408,
+                    }.get(err_type, status)
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
+            raise HTTPStatusError(status, body, _retry_after(getattr(exc.response, "headers", None))) from None
         except anthropic.APITimeoutError:
             agent._check_cancel()
             raise TimeoutError("the Anthropic API timed out") from None
@@ -1573,8 +1584,15 @@ class Anthropic:
             agent._check_cancel()
             cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
             raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
-        except Exception:
+        except Exception as exc:
             agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
+            # the SDK translates httpx transport errors when sending a request, not while reading an open stream
+            for cls in type(exc).__mro__:
+                if (cls.__module__ or "").startswith("httpx"):
+                    if cls.__name__ in ("ReadTimeout", "TimeoutException", "ConnectTimeout", "PoolTimeout"):
+                        raise TimeoutError("the Anthropic API stream timed out") from None
+                    if cls.__name__ in ("ConnectError", "ReadError", "WriteError", "RemoteProtocolError"):
+                        raise ConnectionError(f"the Anthropic API stream failed: {exc}") from None
             raise
         finally:
             try:

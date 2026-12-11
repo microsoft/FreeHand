@@ -17,7 +17,7 @@ import pytest
 
 from fake_providers import FakeAnthropic, FakeChat, text
 from fake_ws import GUID, FakeResponsesWS, _frame, _read_frame
-from fakes import FakeResponses, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, load_runtime, make_session, meta, say, transcript
 from freehand.runtime import providers
 
 PING = b'event: ping\ndata: {"type": "ping"}\n\n'
@@ -202,3 +202,68 @@ def test_only_reply_data_resets_the_stall_watch():
     watch.fired = True
     with pytest.raises(providers.StreamStalled, match="only keep-alives and no reply data for 60 s"):
         list(watch.lines(io.BytesIO(body)))
+
+
+def _fail_first(srv, send_fault):
+    """Serve *send_fault(handler)* on the first POST, then hand later POSTs to the scripted server."""
+    srv.script.insert(0, [text("unused")])
+    handler = srv.httpd.RequestHandlerClass
+    scripted = handler.do_POST
+    seen = [0]
+
+    def do_POST(self):
+        seen[0] += 1
+        if seen[0] > 1:
+            return scripted(self)
+        srv.requests.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        send_fault(self)
+
+    handler.do_POST = do_POST
+
+
+def test_anthropic_in_stream_overloaded_error_is_retried(tmp_path, monkeypatch):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    err = _event("error", {"type": "error", "error": {"type": "overloaded_error", "message": "Fake overload."}})
+    _fail_first(srv, lambda handler: (handler.wfile.write(head + err), handler.wfile.flush()))
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    assert meta(h)["status"] == "done"
+    body = json.dumps(transcript(h))
+    assert "done" in body and "Fake overload" not in body
+
+
+def test_anthropic_in_stream_invalid_request_error_is_not_retried(tmp_path, monkeypatch):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+    err = _event("error", {"type": "error", "error": {"type": "invalid_request_error", "message": "Bad param."}})
+    _fail_first(srv, lambda handler: (handler.wfile.write(head + err), handler.wfile.flush()))
+    try:
+        assert quick(load_runtime(h)).Agent(h).run() != 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+
+
+def test_anthropic_silent_stream_times_out_and_is_retried(tmp_path, monkeypatch, capsys):
+    srv, h, head = anthropic(tmp_path, monkeypatch)
+
+    def silent(handler):
+        handler.wfile.write(head)
+        handler.wfile.flush()
+        time.sleep(0.6)
+
+    _fail_first(srv, silent)
+    try:
+        mod = quick(load_runtime(h))
+        mod._providers.KEEPALIVE_GRACE = 4
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    assert "done" in json.dumps(transcript(h))
+    assert "stream retry 1" in capsys.readouterr().err
