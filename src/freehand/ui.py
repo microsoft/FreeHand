@@ -3305,6 +3305,42 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+def _headless_workdir(session_dir: Path, fallback: Path) -> Path:
+    """The working folder saved in config.json, before Agent.start() has loaded it."""
+    try:
+        cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+        return Path(cfg.get("workdir") or fallback)
+    except (OSError, ValueError, TypeError):
+        return fallback
+
+
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
+    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads((session_dir / "messages.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
+
+
+def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
+    if not commit:
+        return
+    try:
+        snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    except SnapshotError:
+        pass
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -3338,7 +3374,17 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
 
     try:
         if message is None:
-            rc = agent.run()
+            task_file = session_dir / "task.md"
+            task_text = task_file.read_text(encoding="utf-8") if task_file.exists() else "No task given."
+            snaps = Snapshots(session_dir, _headless_workdir(session_dir, workdir))
+            turns, sent = agent.meta["turn"], time.time()
+            commit = _headless_record(snaps, task_text)
+            try:
+                rc = agent.run()
+            finally:
+                _headless_finish(snaps, commit)
+                if agent.meta["turn"] > turns:          # it ran: a busy refusal is no message to rewind to
+                    _headless_message(session_dir, task_text, 0, commit, sent)
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
@@ -3353,8 +3399,17 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
-            # leaves the session idle, for the next message
-            status, summary = agent.submit(message, on_cancel=stopped)
+            snaps = Snapshots(session_dir, Path(agent.cfg.get("workdir") or
+                                               _headless_workdir(session_dir, workdir)))
+            turns, sent, at = agent.meta["turn"], time.time(), len(agent.items)
+            commit = _headless_record(snaps, message)
+            try:
+                # leaves the session idle, for the next message
+                status, summary = agent.submit(message, on_cancel=stopped)
+            finally:
+                _headless_finish(snaps, commit)
+                if agent.meta["turn"] > turns:          # it ran: a busy refusal is no message to rewind to
+                    _headless_message(session_dir, message, at, commit, sent)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
         if not tidied:
