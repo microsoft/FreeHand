@@ -365,6 +365,11 @@ class Controller:
         except OSError:
             return 0
 
+    def trusted(self) -> bool:
+        """Whether this session's folder is trusted for project instructions, skills and slash commands."""
+        # Fail closed: require explicit True so missing, null, or rejected config.json never leaks project context.
+        return self.agent.cfg.get("project_instructions") is True
+
     def locked_elsewhere(self) -> bool:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
@@ -681,8 +686,7 @@ class Controller:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+            text = session.context_block(self.cwd, project=self.trusted(), mcp_names=self.mcp_names) + text
             self.fresh = False
         elif self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text

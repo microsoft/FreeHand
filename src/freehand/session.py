@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import stat
 import subprocess
 import time
 import uuid
@@ -938,7 +939,7 @@ def git_root(cwd: Path) -> Path | None:
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
                              timeout=5)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
 
@@ -1029,16 +1030,41 @@ def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
     return dirs
 
 
+def read_regular_text(path: Path, max_bytes: int | None = None, *, truncate: bool = True) -> str | None:
+    """Read a regular UTF-8 file without blocking on FIFOs or slurping unbounded files."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            raw = f.read() if max_bytes is None else f.read(max_bytes if truncate else max_bytes + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if max_bytes is not None and not truncate and len(raw) > max_bytes:
+        raise ValueError(f"File exceeds {max_bytes} bytes.")
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, str]] = {}
     for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
-            try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
-            except OSError:
+        try:
+            files = sorted(root.glob("*/SKILL.md")) if root.is_dir() else []
+        except OSError:
+            continue
+        for f in files:
+            text = read_regular_text(f, max_bytes=32768)
+            if text is None:
                 continue
+            meta = front_matter(text[:8000])
             name = meta.get("name") or f.parent.name
             found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
                            "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
