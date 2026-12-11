@@ -95,8 +95,11 @@ class Suggestions:
             return dict(self.saved)
 
     def work(self, turn: str, cfg: dict[str, Any], text: str, stop: threading.Event) -> None:
+        timeout_s = session.load_settings().get("next_question_timeout_s")
+        if type(timeout_s) is not int or not 1 <= timeout_s <= 300:
+            timeout_s = TIMEOUT_S
         reply, status = "", "empty"
-        timer = threading.Timer(TIMEOUT_S, lambda: self.expire(stop))
+        timer = threading.Timer(timeout_s, lambda: self.expire(stop))
         timer.daemon = True
         timer.start()
         try:
@@ -105,7 +108,7 @@ class Suggestions:
                 root.mkdir()
                 cfg.update(workdir=td, status_line=False, progress_updates=False, reasoning_effort="low",
                            max_output_tokens=512, request_extra={}, parallel_tool_calls=True,
-                           stream_idle_timeout_ms=TIMEOUT_S * 1000)
+                           stream_idle_timeout_ms=timeout_s * 1000)
                 (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
                 (root / "prompt.md").write_text(PROMPT, encoding="utf-8")
                 agent = Agent(root)

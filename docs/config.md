@@ -249,8 +249,13 @@ explicitly dismisses it for this turn.
 
 Each completed turn permits at most one attempt. The service caches the result (including empty, failed and
 cancelled attempts) so reloads, reconnects and multiple tabs do not start another request for that turn. Background
-requests have no tools or hooks, do not edit the main context, do not retry, and are cancelled after 15 seconds.
+requests have no tools or hooks, do not edit the main context, and do not retry.
 A model may return nothing when no natural follow-up is implied; suggestions are never a promise of a next task.
+
+Requests are cancelled after 15 seconds by default. To change the suggestion timeout, add
+`"next_question_timeout_s": 60` to your user `config.json`. Use an integer from 1 to 300; a missing or invalid value
+uses 15 seconds. The same value sets the suggestion's stream idle timeout. New suggestions read this setting without
+restarting Freehand. Changing it does not affect an in-flight suggestion or the main conversation's timeouts.
 
 ### Optional context compaction
 
