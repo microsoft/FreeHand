@@ -112,6 +112,100 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert "feature" in git(tmp_path / "remote.git", "branch")
 
 
+@pytest.mark.parametrize("remote_url, remote, branch, remote_branch, encoded", [
+    ("https://gitlab.com/team/platform/project.git", "origin", "feature/login", "feature/login", "feature%2Flogin"),
+    ("git@gitlab.com:team/platform/project.git", "origin", "fix/#123", "fix/#123", "fix%2F%23123"),
+    ("ssh://git@gitlab.com:22/team/platform/project.git", "team/gitlab", "local", "feature/a&b", "feature%2Fa%26b"),
+])
+def test_pushed_gitlab_branches_offer_a_form_without_gh(client, tmp_path, monkeypatch,
+                                                       remote_url, remote, branch, remote_branch, encoded):
+    def no_gh(*args, **kwargs):
+        pytest.fail("GitLab must not run gh")
+
+    monkeypatch.setattr(gitflow.shutil, "which", lambda name: "/bin/gh" if name == "gh" else None)
+    monkeypatch.setattr(gitflow, "run", no_gh)
+    cwd = client.hub.cwd
+    repo(cwd, tmp_path / "remote.git")
+    if remote != "origin":
+        git(cwd, "remote", "rename", "origin", remote)
+    target = "release/#stable"
+    git(cwd, "push", remote, f"main:refs/heads/{target}")
+    git(cwd, "symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/{target}")
+    git(cwd, "switch", "-c", branch)
+    git(cwd, "commit", "--allow-empty", "-m", "work")
+    git(cwd, "push", "-u", remote, f"{branch}:refs/heads/{remote_branch}")
+    git(cwd, "remote", "set-url", remote, remote_url)
+    sid = create(client)
+    url = ("https://gitlab.com/team/platform/project/-/merge_requests/new?"
+           f"merge_request%5Bsource_branch%5D={encoded}&merge_request%5Btarget_branch%5D=release%2F%23stable")
+    status, summary = get(client, "git-summary", sid)
+    assert status == 200 and summary["quick"] == {"label": "Create MR", "action": "mr"}
+    assert summary["mr_url"] == url and summary["pr"] is None
+
+    def no_push(*args, **kwargs):
+        pytest.fail("Opening a GitLab form must not push")
+
+    monkeypatch.setattr(gitflow, "push", no_push)
+    assert gitflow.create_pr(cwd) == {"url": url, "created": False}
+    (cwd / "a.txt").write_text("uncommitted")
+    assert get(client, "git-summary", sid)[1]["quick"]["action"] == "commit-push"
+    git(cwd, "commit", "-am", "local change")
+    summary = get(client, "git-summary", sid)[1]
+    assert summary["quick"]["action"] == "push" and summary["mr_url"] is None
+    git(cwd, "switch", "-c", "not-pushed")
+    summary = get(client, "git-summary", sid)[1]
+    assert summary["quick"]["action"] == "push" and summary["mr_url"] is None
+    git(cwd, "switch", "-c", target, f"{remote}/{target}")
+    summary = get(client, "git-summary", sid)[1]
+    assert summary["quick"]["action"] is None and summary["mr_url"] is None
+
+
+def test_gitlab_push_without_upstream_lets_the_site_pick_an_unknown_target(tmp_path):
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    repo(cwd, tmp_path / "remote.git")
+    git(cwd, "config", "push.autoSetupRemote", "false")
+    git(cwd, "switch", "-c", "feature")
+    git(cwd, "commit", "--allow-empty", "-m", "work")
+    git(cwd, "push", "origin", "feature")
+    git(cwd, "remote", "set-url", "origin", "https://gitlab.com/team/project.git")
+    summary = gitflow.summary(cwd)
+    assert not summary["upstream"] and not summary["default"] and summary["ahead"] == 0
+    assert summary["quick"] == {"label": "Create MR", "action": "mr"}
+    assert summary["mr_url"] == ("https://gitlab.com/team/project/-/merge_requests/new?"
+                                 "merge_request%5Bsource_branch%5D=feature")
+    git(cwd, "commit", "--allow-empty", "-m", "not pushed")
+    summary = gitflow.summary(cwd)
+    assert summary["quick"] == {"label": "Push", "action": "push"} and summary["mr_url"] is None
+    assert summary["ahead"] == 1
+
+
+@pytest.mark.parametrize("remote", ["github.com", "gitlab.example.com", "gitlab.com.example.com"])
+def test_only_gitlab_com_bypasses_the_existing_gh_workflow(client, tmp_path, monkeypatch, remote):
+    calls = []
+    url = "https://github.com/me/proj/pull/42"
+
+    def gh(root, args, *, timeout):
+        calls.append(args)
+        return "{}" if args[2] == "view" else url
+
+    monkeypatch.setattr(gitflow.shutil, "which", lambda name: "/bin/gh" if name == "gh" else None)
+    monkeypatch.setattr(gitflow, "run", gh)
+    cwd = client.hub.cwd
+    repo(cwd, tmp_path / "remote.git")
+    git(cwd, "switch", "-c", "feature")
+    git(cwd, "push", "-u", "origin", "feature")
+    git(cwd, "remote", "set-url", "origin", f"git@{remote}:me/proj.git")
+    sid = create(client)
+    status, summary = get(client, "git-summary", sid)
+    assert status == 200 and summary["quick"] == {"label": "Create PR", "action": "pr"}
+    assert summary["mr_url"] is None
+    status, pr = post(client, "git", sid, action="create-pr", confirm=True)
+    assert status == 200 and pr["created"] and pr["url"] == url
+    assert calls == [["gh", "pr", "view", "feature", "--json", "number,url,state,title"],
+                     ["gh", "pr", "create", "--head", "feature", "--base", "main", "--fill"]]
+
+
 def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges_back(client):
     cwd = client.hub.cwd
     repo(cwd)

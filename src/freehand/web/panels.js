@@ -25,6 +25,9 @@
     return b;
   };
   const openUrl = (url) => { if (url) window.open(url, "_blank", "noopener"); };
+  const gitMenuAction = (s, action) => action === "mr" ? () => {
+    if (summaryFor === placeKey() && summary?.mr_url === s.mr_url) openUrl(s.mr_url);
+  } : () => guard(runGit)(action);
 
   // ---- header ---------------------------------------------------------------------------------------------------
   const workspaceButton = button("icon workspace-menu", "Workspace overview", icon("overview"));
@@ -81,7 +84,8 @@
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
   workspaceButton.addEventListener("click", () => {
     const project = view.session ? view.state?.project : view.cwd;
-    const quick = summary?.quick;
+    const s = summaryFor === placeKey() ? summary : null;
+    const quick = s?.quick;
     popMenu(workspaceButton, [
       overviewRow(tr("Files", "文件"), () => openPanel("files"), "file"),
       ...(view.session ? [overviewRow(tr("Changes", "改动"), () => openPanel("changes"), "pencil", "",
@@ -89,9 +93,9 @@
       overviewRow(tr(dock.hidden ? "Terminal" : "Hide terminal", dock.hidden ? "终端" : "隐藏终端"),
         () => terminal.toggle(), "terminal", `${MOD}J`, "overview-terminal"),
       ...(view.session ? ["-", editorRow()] : []),
-      ...(summary?.repo && view.session ? ["-",
+      ...(s?.repo && view.session ? ["-",
         ...(quick?.action ? [overviewRow(tr(quick.label, QUICK_ZH[quick.label]),
-          () => guard(runGit)(quick.action), "git", "", "git-action")] : []),
+          gitMenuAction(s, quick.action), "git", "", "git-action")] : []),
         overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
       ...(project ? ["-", overviewRow(tr("Project scripts…", "项目脚本…"), showScriptsMenu, "terminal")] : []),
     ], "workspace-overview");
@@ -110,7 +114,7 @@
   const ALT = /Mac/.test(navigator.platform) ? "⌥" : "Alt+";
   const QUICK_ZH = { "Commit": "提交", "Commit & push": "提交并推送", "Commit, push & PR": "提交、推送并开 PR",
     "Push": "推送", "Push & create PR": "推送并创建 PR", "Pull": "拉取", "View PR": "查看 PR", "Create PR": "创建 PR",
-    "Sync": "同步", "Up to date": "已是最新" };
+    "Create MR": "创建 MR", "Sync": "同步", "Up to date": "已是最新" };
   function describe(action) {
     const s = summary || {};
     const to = s.upstream || (s.remote ? `${s.remote}/${s.branch}` : "");
@@ -123,6 +127,7 @@
       "push-pr": tr(`Push and open a pull request into ${s.default}`, `推送并向 ${s.default} 发起 PR`),
       pr: tr(`Open a pull request into ${s.default}`, `向 ${s.default} 发起 PR`),
       pull: tr(`Pull ${s.behind} commits from ${to}`, `从 ${to} 拉取 ${s.behind} 个提交`),
+      mr: tr("Open the new merge request form on GitLab", "在 GitLab 打开新建 MR 表单"),
       "view-pr": s.pr?.url || "",
     }[action] || "";
   }
@@ -134,12 +139,12 @@
     try {
       const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
         scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
-      if (id !== summaryReq) return;
+      if (id !== summaryReq || key !== placeKey()) return;
       summary = s; summaryFor = key;
       // A background refresh must not replace scripts just saved through the workspace menu.
       if (revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
     } catch {
-      if (id !== summaryReq) return;
+      if (id !== summaryReq || key !== placeKey()) return;
       summary = null;
     }
     drawAll();
@@ -209,15 +214,17 @@
     return result;
   }
   function showGitMenu() {
-    const s = summary;
+    const s = summaryFor === placeKey() ? summary : null;
     if (!s?.repo) return;
     const can = (cond, row) => (cond ? [row] : []);
     popMenu(workspaceButton, [
       `${s.branch || "HEAD"}${s.upstream ? ` → ${s.upstream}` : ""}`,
       ...can(s.changes, [tr("Commit all changes…", "提交全部改动…"), () => guard(runGit)("commit")]),
-      ...can(s.remote && (s.ahead || !s.upstream), [tr("Push", "推送"), () => guard(runGit)("push")]),
+      ...can(s.remote && (s.ahead || (!s.upstream && !s.gitlab)),
+        [tr("Push", "推送"), () => guard(runGit)("push")]),
       ...can(s.remote && s.behind, [tr("Pull", "拉取"), () => guard(runGit)("pull")]),
-      ...(s.pr?.url ? [[tr("View pull request", "查看 PR"), () => openUrl(s.pr.url)]]
+      ...(s.gitlab ? can(s.mr_url, [tr("Create MR", "创建 MR"), gitMenuAction(s, "mr"), "git-create-mr"])
+        : s.pr?.url ? [[tr("View pull request", "查看 PR"), () => openUrl(s.pr.url)]]
         : s.remote && s.branch && s.branch !== s.default ? [[tr("Create pull request…", "创建 PR…"),
           () => guard(runGit)("pr")]] : []),
       ...can(s.worktree, [tr(`Merge into the main folder…`, "合并回主目录…"), () => guard(runGit)("merge-back")]),
@@ -713,6 +720,7 @@
     const key = placeKey();
     const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
+      summaryReq++;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       if (!view.session || key.startsWith("s:")) view.nextWorktree = view.session ? null : view.nextWorktree;
       drawAll(); soon(0); terminal.sessionChanged();

@@ -4,7 +4,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from freehand import server, session
+import pytest
+
+from browser_ui import click, review_screenshots
+from freehand import gitflow, server, session
+from test_gitflow import repo
 from test_server import Client
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -18,6 +22,70 @@ client = wb.client
 def start(page, client, sid):
     page.navigate(server.address(client.httpd, client.hub) + "#" + sid)
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
+
+
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "without-upstream"])
+def test_gitlab_actions_open_a_prefilled_merge_request_form(client, chrome_page, tmp_path, monkeypatch, tracked):
+    page, cwd = chrome_page, client.hub.cwd
+    which = gitflow.shutil.which
+    monkeypatch.setattr(gitflow.shutil, "which", lambda name: None if name == "gh" else which(name))
+    repo(cwd, tmp_path / "remote.git")
+    git(cwd, "switch", "-c", "fix/#123")
+    git(cwd, "commit", "--allow-empty", "-m", "Fix login")
+    git(cwd, "config", "push.autoSetupRemote", "false")
+    git(cwd, "push", *(["-u"] if tracked else []), "origin", "fix/#123")
+    git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(cwd, "remote", "set-url", "origin", "git@gitlab.com:team/platform/project.git")
+    start(page, client, create(client))
+    page.set_viewport(1120, 670)
+    page.eval("freehandPanels.refresh({pr:false})")
+    page.eval("window.opened = []; window.open = (...args) => window.opened.push(args)")
+    menu = ".workspace-menu"
+    quick = ".workspace-overview .git-action"
+    url = ("https://gitlab.com/team/platform/project/-/merge_requests/new?"
+           "merge_request%5Bsource_branch%5D=fix%2F%23123&merge_request%5Btarget_branch%5D=main")
+    click(page, menu)
+    if tracked:
+        review_screenshots(page, "gitlab-action")
+    assert page.eval(f"document.querySelector({json.dumps(quick)}).textContent") == "Create MR"
+    click(page, quick)
+    assert page.eval("window.opened") == [[url, "_blank", "noopener"]]
+    assert not page.eval("dialog.open")
+
+    click(page, menu)
+    click(page, quick + " + button")  # Git actions…
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+        "Create MR", "Open the Git panel"]
+    click(page, ".pop .git-create-mr")
+    assert page.eval("window.opened") == [[url, "_blank", "noopener"]] * 2
+    if not tracked:
+        git(cwd, "commit", "--allow-empty", "-m", "Not pushed yet")
+        page.eval("freehandPanels.refresh({pr:false})")
+        click(page, menu)
+        assert page.eval(f"document.querySelector({json.dumps(quick)}).textContent") == "Push"
+        click(page, quick + " + button")
+        assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+            "Push", "Open the Git panel"]
+        return
+    # Deliver the old Git response between changing conversations and starting the next refresh.
+    assert page.eval("""(async () => {
+      const previousSession = view.session, previousSummary = freehandPanels.summary();
+      const fetchNow = window.fetch;
+      let respond;
+      window.fetch = (path, ...args) => path.startsWith("/api/workbench/git-summary?")
+        ? new Promise(resolve => { respond = resolve; }) : fetchNow(path, ...args);
+      const pending = freehandPanels.refresh({pr: false});
+      window.fetch = fetchNow;
+      view.session = "other-conversation";
+      dispatchEvent(new Event("freehand-state"));
+      respond({ok: true, json: async () => previousSummary});
+      await pending;
+      const ignored = freehandPanels.summary() === null;
+      view.session = previousSession;
+      dispatchEvent(new Event("freehand-state"));
+      return ignored;
+    })()""")
+    assert not page.exceptions
 
 
 def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):

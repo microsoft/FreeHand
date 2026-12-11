@@ -1,5 +1,5 @@
 """Git actions the person starts from the page's header and composer: the one-click action (commit, push, open a
-pull request), the branch, and a worktree of its own for a new conversation. Nothing here runs for the model."""
+pull or merge request), the branch, and a worktree for a new conversation. Nothing here runs for the model."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode, urlsplit
 
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, git, git_root, require, run
@@ -20,7 +20,7 @@ PR_TTL = 60.0
 
 
 def web_url(remote: str) -> str | None:
-    """The web page of a GitHub (or GitHub-like) remote, for its compare and pull request pages."""
+    """The web page of an HTTPS or SSH remote, without credentials or the .git suffix."""
     remote = remote.strip()
     found = (re.fullmatch(r"[\w.-]+@([\w.-]+):([\w./-]+?)(?:\.git)?/?", remote)
              or re.fullmatch(r"(?:https|ssh)://(?:[^@/]+@)?([\w.-]+)(?::\d+)?/([\w./-]+?)(?:\.git)?/?", remote))
@@ -34,10 +34,13 @@ def _try(root: Path, *args: str) -> str:
         return ""
 
 
-def default_branch(root: Path, remote: str) -> str:
-    head = _try(root, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD") if remote else ""
-    if head:
-        return head.split("/", 1)[-1]
+def default_branch(root: Path, remote: str, *, local_fallback: bool = True) -> str:
+    prefix = f"refs/remotes/{remote}/"
+    head = _try(root, "symbolic-ref", "--quiet", prefix + "HEAD") if remote else ""
+    if head.startswith(prefix):
+        return head[len(prefix):]
+    if not local_fallback:
+        return ""
     branches = set(_try(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines())
     return next((b for b in ("main", "master", "trunk") if b in branches), "")
 
@@ -92,18 +95,43 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
             ahead, behind = int(counts[0]), int(counts[1])
     else:
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
-    remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
-                                                           (remotes[0] if remotes else ""))
-    base = default_branch(root, remote)
+    if upstream:
+        remote = _try(root, "config", "--get", f"branch.{branch}.remote") or upstream.split("/", 1)[0]
+    else:
+        remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+    web = web_url(_try(root, "remote", "get-url", remote)) if remote else None
+    gitlab = bool(web and urlsplit(web).hostname == "gitlab.com")
+    base = default_branch(root, remote, local_fallback=not gitlab)
     main = main_worktree(root)
+    mr_url = None
+    if gitlab and branch:
+        source = ""
+        if upstream and not ahead:
+            ref = _try(root, "for-each-ref", "--format=%(upstream:remoteref)", f"refs/heads/{branch}")
+            if ref.startswith("refs/heads/"):
+                source = ref[len("refs/heads/"):]
+        elif not upstream:
+            # A push without -u can update the remote-tracking ref without setting an upstream.
+            ref = f"refs/remotes/{remote}/{branch}"
+            count = _try(root, "rev-list", "--count", f"{ref}..HEAD", "--")
+            if count:
+                ahead = int(count)
+                if not ahead:
+                    source = branch
+        if source and source != base:
+            params = {"merge_request[source_branch]": source}
+            # With no cached remote HEAD, let GitLab select the target instead of guessing.
+            if base:
+                params["merge_request[target_branch]"] = base
+            mr_url = f"{web}/-/merge_requests/new?{urlencode(params)}"
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
            "changed": [line[3:].split(" -> ")[-1].strip('"') for line in files[:20]],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
-           "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
-           "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
+           "web": web, "gitlab": gitlab, "mr_url": mr_url,
+           "worktree": main != root, "main": str(main), "gh": not gitlab and bool(shutil.which("gh")),
            "branches": _try(root, "for-each-ref", "--sort=-committerdate",
                             "--format=%(refname:short)", "refs/heads").splitlines(),
-           "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
+           "pr": pull_request(root, branch) if pr and not gitlab and remote and branch and branch != base else None}
     out["quick"] = quick_action(out)
     return out
 
@@ -120,10 +148,12 @@ def quick_action(s: dict[str, Any]) -> dict[str, Any]:
         return hint("Commit", "Switch to a branch first (the repository is on a detached HEAD).")
     open_pr = bool(s.get("pr") and str(s["pr"].get("state", "")).upper() == "OPEN")
     on_default = s["branch"] == s.get("default")
+    gitlab = s.get("gitlab")
+    push_only = gitlab or open_pr or on_default
     if s["changes"]:
         if not s["remote"] or s["behind"]:
             return {"label": "Commit", "action": "commit"}
-        if open_pr or on_default:
+        if push_only:
             return {"label": "Commit & push", "action": "commit-push"}
         return {"label": "Commit, push & PR", "action": "commit-push-pr"}
     if not s["remote"]:
@@ -132,13 +162,15 @@ def quick_action(s: dict[str, Any]) -> dict[str, Any]:
         return hint("Sync", "The branch and its upstream have diverged: pull or rebase in the terminal.")
     if s["behind"]:
         return {"label": "Pull", "action": "pull"}
+    if gitlab and s.get("mr_url"):
+        return {"label": "Create MR", "action": "mr"}
     if s["ahead"]:
-        if open_pr or on_default:
+        if push_only:
             return {"label": "Push", "action": "push"}
         return {"label": "Push & create PR", "action": "push-pr"}
     if open_pr:
         return {"label": "View PR", "action": "view-pr"}
-    if not on_default and s.get("upstream"):
+    if not gitlab and not on_default and s.get("upstream"):
         return {"label": "Create PR", "action": "pr"}
     return hint("Up to date", "Nothing to commit or push.")
 
@@ -162,8 +194,11 @@ def push(root: Path) -> str:
 
 def create_pr(root: Path, title: str = "", body: str = "") -> dict[str, Any]:
     """A pull request of the current branch into the default one: with the GitHub CLI when there is one, else the
-    compare page in the browser, where the person writes it."""
+    compare page in the browser, where the person writes it. GitLab only opens a form."""
     s = summary(root, pr=False)
+    if s.get("gitlab"):
+        require(s["mr_url"], "Switch to a pushed feature branch to open a merge request.")
+        return {"url": s["mr_url"], "created": False}
     require(s["branch"] and s["branch"] != s["default"],
             f"Create a branch for this work first: pull requests go into {s['default'] or 'the default branch'}.")
     if not s["upstream"] or s["ahead"]:
