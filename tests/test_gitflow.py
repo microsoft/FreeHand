@@ -79,6 +79,20 @@ def test_the_quick_action_follows_the_branch(state, expected):
     assert expected or found["hint"]
 
 
+def test_git_panel_shows_an_orphan_branch_before_its_first_commit(client):
+    cwd = client.hub.cwd
+    repo(cwd)
+    git(cwd, "switch", "--orphan", "pages")
+    (cwd / "index.html").write_text("new site")
+    sid = create(client)
+    status, panel = get(client, "git", sid)
+    assert status == 200, panel
+    assert panel["branch"] == "pages" and panel["log"] == ""
+    assert [row["path"] for row in panel["files"]] == ["index.html"]
+    git(cwd, "switch", "--detach", "main")
+    assert "initial" in get(client, "git", sid)[1]["log"]
+
+
 def test_web_addresses_of_remotes():
     assert gitflow.web_url("git@github.com:me/proj.git") == "https://github.com/me/proj"
     assert gitflow.web_url("https://github.com/me/proj.git") == "https://github.com/me/proj"
