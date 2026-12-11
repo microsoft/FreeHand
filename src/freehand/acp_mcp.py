@@ -208,15 +208,18 @@ class Slot:
                 proc.stdin.flush()
             raw = self.replies.get(timeout=max(.1, min(float(msg.get("timeout", 120)), 120)))
             result = json.loads(raw)
-            if "error" in result:
+            if "error" in result and not result.get("answered"):
                 raise mcp.McpError("Session MCP request failed.")
-            return result["result"]
         except Exception:
             self.stop()
             raise
         finally:
             self.active = False
             self.lock.release()
+        if "error" in result:
+            # The server refused this call itself; it keeps running, with whatever it holds (pages, connections).
+            raise mcp.McpError("Session MCP request failed.")
+        return result["result"]
 
 
 class Broker:
@@ -319,6 +322,9 @@ def worker() -> None:
                 result = (client.tools() if msg["method"] == "tools"
                           else client.call(msg["tool"], msg["arguments"]))
                 reply = {"result": result}
+            except mcp.McpErrorReply:
+                # the server is still there to ask, so the broker keeps this worker and the server's state
+                reply = {"error": "Session MCP request failed.", "answered": True}
             except Exception:
                 reply = {"error": "Session MCP request failed."}
             sys.stdout.write(json.dumps(reply) + "\n")

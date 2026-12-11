@@ -49,6 +49,10 @@ class McpError(Exception):
     """What went wrong with a server, in words for whoever ran the command."""
 
 
+class McpErrorReply(McpError):
+    """The server answered a request with an error (an unknown tool, bad arguments): it is still there to ask."""
+
+
 def expand(value: Any) -> str:
     """`${NAME}` from the environment; a name that is not set becomes nothing."""
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), str(value))
@@ -251,7 +255,7 @@ class Client:
                 continue
             if message.get("error"):
                 err = message["error"]
-                raise McpError(str(err.get("message") if isinstance(err, dict) else err))
+                raise McpErrorReply(str(err.get("message") if isinstance(err, dict) else err))
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
