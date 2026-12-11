@@ -104,6 +104,38 @@ def test_post_user_agent_does_not_hide_unrelated_forbidden_errors(tmp_path):
 
 
 @pytest.mark.parametrize("effort", ["none", "low"])
+def test_azure_hosted_deepseek_passes_strict_schema_and_tool_round_trip(tmp_path, monkeypatch, effort):
+    def strict_reply(body):
+        if "thinking" in body:
+            return ("error", 400, {"error": {"code": "unrecognized_request_argument",
+                                             "message": "Unrecognized request argument supplied: thinking."}})
+        assert body["reasoning_effort"] == effort
+        return {"tool_calls": [("bash", {"command": "echo freehand-check"})]}
+
+    srv = FakeChat([strict_reply, {"content": "ok"}])
+    post = providers._post
+
+    def local_post(agent, url, *args, **kwargs):
+        assert url == "https://example.services.ai.azure.com/openai/v1/chat/completions"
+        return post(agent, srv.url + "/v1/chat/completions", *args, **kwargs)
+
+    monkeypatch.setattr(providers, "_post", local_post)
+    try:
+        h = make_session(tmp_path, "https://example.services.ai.azure.com/openai/v1", provider="openai-chat",
+                         model="DeepSeek-V4.1-Flash-1017", reasoning_effort=effort)
+        assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "ok"
+    assert len(srv.requests) == 2
+    assert all("thinking" not in request and request["reasoning_effort"] == effort for request in srv.requests)
+    messages = srv.requests[1]["messages"]
+    tool = next(m for m in messages if m["role"] == "tool")
+    call = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0]
+    assert tool["tool_call_id"] == call["id"] and "freehand-check" in tool["content"]
+
+
+@pytest.mark.parametrize("effort", ["none", "low"])
 def test_mistral_hosted_deepseek_passes_strict_schema_and_tool_round_trip(tmp_path, monkeypatch, effort):
     def strict_reply(body):
         if "thinking" in body:
