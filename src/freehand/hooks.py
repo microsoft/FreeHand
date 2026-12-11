@@ -15,6 +15,8 @@ Freehand waits for the hook command itself; processes it starts in the backgroun
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
@@ -71,19 +73,30 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
         return None
     body = (json.dumps({"event": event, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
     for spec in specs:
-        # Files, not pipes: run() waits for EOF on captured pipes, which a background process the hook started
-        # keeps open long after the hook itself exited, so the hook would be waited on until its timeout.
+        # Files, not pipes: a background process can keep captured pipes open after the hook exits.
         try:
             with tempfile.TemporaryFile() as stdin, \
                     tempfile.TemporaryFile() as stdout, \
                     tempfile.TemporaryFile() as stderr:
                 stdin.write(body)
                 stdin.seek(0)
-                done = subprocess.run(
+                with subprocess.Popen(
                     spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
-                    timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
-                )
-                reason = _hook_reason(stderr, stdout) if blocking and done.returncode != 0 else ""
+                    start_new_session=os.name == "posix", cwd=str(cwd) if cwd and cwd.is_dir() else None,
+                ) as done:
+                    try:
+                        done.wait(timeout=spec["timeout_s"])
+                    except subprocess.TimeoutExpired:
+                        try:
+                            if os.name == "posix":
+                                os.killpg(done.pid, signal.SIGKILL)
+                            else:
+                                done.kill()
+                        except ProcessLookupError:
+                            pass
+                        done.wait()
+                        raise
+                    reason = _hook_reason(stderr, stdout) if blocking and done.returncode != 0 else ""
         except subprocess.TimeoutExpired:
             if blocking:
                 return f"hook timed out after {spec['timeout_s']:g}s"
