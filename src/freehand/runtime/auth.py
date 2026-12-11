@@ -136,12 +136,20 @@ class Store:
         self.path = self.root / "auth.json"
 
     def load(self) -> dict[str, Any]:
+        """auth.json as a usable record. A file that cannot be read is treated as signed out (and kept by save()
+        as a backup), never as a crash in every command that checks the sign-in."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
+        except (OSError, ValueError):
             data = {}
+        if not isinstance(data, dict):
+            data = {}                                 # a list or a bare string holds no account either
         data.setdefault("active", None)
         data.setdefault("accounts", {})
+        if not isinstance(data["active"], (str, type(None))):
+            data["active"] = None
+        if not isinstance(data["accounts"], dict):
+            data["accounts"] = {}
         return data
 
     def _write_private(self, path: Path, text: str) -> None:
@@ -156,7 +164,25 @@ class Store:
         os.chmod(path, 0o600)
 
     def save(self, data: dict[str, Any]) -> None:
+        self._keep_unreadable()
         self._write_private(self.path, json.dumps(data, indent=1) + "\n")
+
+    def _keep_unreadable(self) -> None:
+        """A file that cannot be read as an object may still hold keys the person can recover: move it aside
+        instead of writing over it."""
+        try:
+            readable = isinstance(json.loads(self.path.read_text(encoding="utf-8")), dict)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            readable = False
+        if readable:
+            return
+        backup = self.path.with_name(f"{self.path.name}.unreadable-{int(time.time())}")
+        try:
+            os.replace(self.path, backup)
+        except OSError:
+            pass
 
     def host_id(self) -> str:
         """Opaque, stable, per-install ID (urn:uuid form), created once before the first sign-in."""
