@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,12 +87,20 @@ def plan_line() -> str:
     return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
 
 
+# What a terminal or a copied key may bring along: bracketed-paste marks (ESC[200~), colour codes, a stray control
+# character. A header cannot carry them, and the service then answers 400 without saying anything about the key.
+ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]")
+CONTROLS = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def read_secret(prompt: str) -> str:
     """A key typed without echo, or the first line of a pipe; never an argument, which the shell would record."""
     if sys.stdin.isatty():
         import getpass
-        return getpass.getpass(prompt).strip()
-    return sys.stdin.readline().strip()
+        raw = getpass.getpass(prompt)
+    else:
+        raw = sys.stdin.readline()
+    return CONTROLS.sub("", ESCAPES.sub("", raw)).strip()
 
 
 def key_target(args: argparse.Namespace) -> tuple[str, str | None, str] | None:
