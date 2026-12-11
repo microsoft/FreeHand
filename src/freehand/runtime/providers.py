@@ -1102,6 +1102,11 @@ class Chat:
             "output_tokens": int(u.get("completion_tokens") or 0),
             "output_tokens_details": {"reasoning_tokens": int(
                 (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
+            "_reported": {
+                "input_tokens": "prompt_tokens" in u,
+                "output_tokens": "completion_tokens" in u,
+                "cached_tokens": ("cached_tokens" in details or "prompt_cache_hit_tokens" in u),
+            },
         }
         if isinstance(u.get("cost"), (int, float)):
             out["cost_usd"] = float(u["cost"])
@@ -1602,7 +1607,13 @@ class Anthropic:
                 "usage": {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
                           "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
                           "output_tokens": int(u.get("output_tokens") or 0),
-                          "output_tokens_details": {"reasoning_tokens": 0}}}
+                          "output_tokens_details": {"reasoning_tokens": 0},
+                          "_reported": {
+                              "input_tokens": all(k in u for k in ("input_tokens", "cache_read_input_tokens",
+                                                                     "cache_creation_input_tokens")),
+                              "output_tokens": "output_tokens" in u,
+                              "cached_tokens": "cache_read_input_tokens" in u,
+                          }}}
 
     @staticmethod
     def relay(agent: Any, event: Any, kinds: dict[int, str]) -> None:
