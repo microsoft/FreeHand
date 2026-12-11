@@ -1021,6 +1021,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json(preview)
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "context":
             self.json(hub.controller(parts[2]).context())
+        elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3:] == ["context", "edits"]:
+            self.json(hub.controller(parts[2]).context_edits())
+        elif len(parts) == 6 and parts[:2] == ["api", "sessions"] and parts[3:5] == ["context", "edits"]:
+            if not parts[5].isdigit():
+                raise ApiError(404, "That is not a context edit.")
+            self.json(hub.controller(parts[2]).context_edit(int(parts[5]), query.get("full") == "1"))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "export":
             c = hub.controller(parts[2])
             md = query.get("format") == "md"

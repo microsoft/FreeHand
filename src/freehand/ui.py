@@ -40,8 +40,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
-                      usercommands)
+from freehand import (__version__, brand, cli, connections, contextlog, export, hooks, inputs, meter, session, style,
+                      tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -55,7 +55,8 @@ COMMAND_GROUPS = [
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
-        "/context": "open the model's editable transcript in $EDITOR",
+        "/context": "open the model's editable transcript in $EDITOR (/context view: what fills it; "
+                    "/context edits: what the model cut and rewrote)",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
@@ -98,6 +99,12 @@ WAIT_NOTE_S = 5.0                                      # seconds without a byte 
 MCP_TIMEOUT_S = 30.0                                   # for a server to list its tools when /mcp asks
 PERMISSION_KEYS = ("project_instructions",)
 DIFF_LINES = 400                                       # of /diff before it says how to narrow it
+SAID_LINES = 8                                         # of what the model said before an edit, likewise
+LARGEST = 8                                            # items /context view lists by size
+# how the context views name and colour an item's kind (the browser's names), and what an edit did to an item
+CONTEXT_KINDS = {"user": ("You", "code"), "assistant": ("The model", "accent"), "reasoning": ("Thinking", "shell"),
+                 "call": ("Commands", "warn"), "result": ("Output", "ok"), "note": ("Notes", "dim")}
+EDIT_OPS = {"removed": "err", "added": "ok", "changed": "warn"}
 REPLAY_STEPS = 40                                      # of a resumed session drawn at first (ctrl+o: all of them)
 IRREGULAR = {
     "being": "was", "beginning": "began", "breaking": "broke", "bringing": "brought", "building": "built",
@@ -174,6 +181,24 @@ def edit_note(data: dict[str, Any]) -> str:
     if images:
         note += f" · {images:+d} image{'s' if abs(images) != 1 else ''}"
     return note
+
+
+def edit_summary(e: dict[str, Any]) -> str:
+    """edit_note() for an edit read back from the call trace (contextlog.history)."""
+    if e.get("viewed"):
+        return "looked at " + viewed_note(e["viewed"])
+    return edit_note({**e, "tokens_after_est": e.get("tokens_after"), "before": e["items_before"],
+                      "after": e["items_after"]})
+
+
+def edit_who(e: dict[str, Any]) -> str:
+    return {"you": "You", "compaction": "Automatic summary"}.get(e["who"], "The model")
+
+
+def edit_counts(e: dict[str, Any]) -> str:
+    """ "1 changed · 3 removed · 122 unchanged": what an edit did, in items."""
+    said = [f"{e[op]} {op}" for op in ("changed", "removed", "added") if e[op]]
+    return " · ".join(said + [f"{e['kept']} unchanged"])
 
 
 def viewed_note(viewed: list[dict[str, Any]]) -> str:
@@ -2529,6 +2554,8 @@ class Interactive:
             self.fork()
         elif cmd == "/status":
             self.status()
+        elif cmd == "/context" and arg:
+            self.context(arg)
         elif cmd == "/context":
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
             path = self.dir / "transcript.json"
@@ -2849,6 +2876,48 @@ class Interactive:
         for tool in tools:
             grid.add_row(str(tool["name"]), (str(tool.get("description") or "").strip().splitlines() or [""])[0])
         self.renderer.info(Group(head, grid) if tools else head)
+
+    def context(self, arg: str) -> None:
+        """/context view: what the transcript holds now, by kind and by size. /context edits: what each edit of it
+        removed, wrote and rewrote, and what the model said before making it (a number or "last" names an edit;
+        "full" does not cut long items). Both read the session and its call trace, and change nothing."""
+        words = arg.split()
+        if words == ["view"]:
+            tokens = int(self.agent.meta.get("last_context_tokens") or 0)
+            rows = contextlog.items_now(list(self.agent.items), tokens)
+            window = self.agent.cfg.get("context_window")
+            self.renderer.info(Deferred(lambda: context_view(rows, tokens, window, self.c.width - 4)))
+            return
+        full = "full" in words[1:]
+        named = [w for w in words[1:] if w != "full"]
+        if words[0] != "edits" or len(named) > 1 or named and not (named[0] == "last" or named[0].isdigit()):
+            self.say("/context opens the transcript in your editor · /context view shows what fills it · "
+                     "/context edits [N | last] [full] shows what an edit changed", "dim")
+            return
+        found = contextlog.history(self.dir)
+        if not found:
+            self.say("Nobody has edited the context in this session yet: the model cuts it when something is no "
+                     "longer needed.", "dim")
+            return
+        if named:
+            n = len(found) if named[0] == "last" else int(named[0])
+            if not 1 <= n <= len(found):
+                self.say(f"No edit {n}: this session has {len(found)}.", "warn")
+                return
+        elif len(found) == 1:
+            n = 1
+        else:
+            newest = found[::-1]
+            rows = [(f"{e['n']} · turn {e['turn']} · {edit_who(e)}",
+                     f"{edit_summary(e)} · {edit_counts(e)} · {tui.ago(e['ts'])}") for e in newest]
+            pick = self.select("Context edits", rows,
+                               subtitle="What each edit removed, wrote and rewrote, newest first")
+            if pick is None:
+                return
+            n = newest[pick]["n"]
+        detail = contextlog.detail(self.dir, n, full)
+        if detail is not None:
+            self.renderer.info(Deferred(lambda: edit_view(detail, self.c.width - 4, full)))
 
     def diff(self, arg: str = "") -> None:
         """What the files changed since the last message (/diff all: since the first one this session still has a
@@ -3241,6 +3310,156 @@ def diff_view(files: list[tuple[str, str, str, str]], text: str, since: str, wid
             body.append(cut + "\n", style="dim" if line.startswith("\\") or line.startswith("Binary") else "")
     body.right_crop(1)                                           # the last line's break, not its shading
     return Group(head, grid, body)
+
+
+def share_bar(parts: list[tuple[float, str, bool]], cells: int) -> Text:
+    """*parts* (weight, style, marked) drawn in order along *cells* cells, each cell in the style of what fills most
+    of it. A marked part always colours a cell, so a small change in a large context still shows."""
+    out = Text()
+    spans: list[tuple[float, float, str, bool]] = []
+    x = 0.0
+    for weight, style_, marked in parts:
+        spans.append((x, x + max(weight, 1e-9), style_, marked))
+        x += max(weight, 1e-9)
+    per, i = x / max(cells, 1), 0
+    for c in range(max(cells, 0) if spans else 0):
+        lo, hi = c * per, (c + 1) * per
+        while i < len(spans) - 1 and spans[i][1] <= lo:
+            i += 1
+        most, mark, j = (0.0, spans[i][2]), None, i
+        while j < len(spans) and spans[j][0] < hi:
+            a, b, style_, marked = spans[j]
+            over = min(b, hi) - max(a, lo)
+            # where its middle is, and wherever it fills half a cell: one cell for a small part, not two
+            if marked and (lo <= (a + b) / 2 < hi or over >= per / 2) and (mark is None or over > mark[0]):
+                mark = (over, style_)
+            if over > most[0]:
+                most = (over, style_)
+            j += 1
+        out.append("█", style=(mark or most)[1])
+    return out
+
+
+def context_view(rows: list[dict[str, Any]], tokens: int, window: Any, width: int) -> Any:
+    """The answer to /context view: how full the context is, a strip of what fills it in the order the model reads
+    it, the share of each kind, and the largest items (what an edit would cut first)."""
+    used = tokens or sum(r["tokens"] for r in rows)
+    head = Text(f"{len(rows)} item{'s' * (len(rows) != 1)} · about {kfmt(used)} tokens", style="dim")
+    if window:
+        head.append(f" of {kfmt(window)} ({100 * used / window:.0f}%)")
+    strip = share_bar([(r["tokens"], CONTEXT_KINDS[r["kind"]][1], False) for r in rows], max(min(width, 100), 10))
+    legend = Text()
+    for kind, (label, colour) in CONTEXT_KINDS.items():
+        share = sum(r["tokens"] for r in rows if r["kind"] == kind)
+        if share:
+            legend.append("● ", style=colour)
+            legend.append(f"{label} {kfmt(share)}   ")
+    legend.rstrip()
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(justify="right", style="dim", no_wrap=True)
+    grid.add_column(no_wrap=True)
+    grid.add_column(justify="right", no_wrap=True)
+    grid.add_column(style="dim", no_wrap=True, overflow="ellipsis", max_width=max(width - 30, 20))
+    largest = sorted(range(len(rows)), key=lambda i: -rows[i]["tokens"])[:LARGEST]
+    for i in largest:
+        r = rows[i]
+        label, colour = CONTEXT_KINDS[r["kind"]]
+        images = f"  [{r['images']} image{'s' * (r['images'] != 1)}]" if r["images"] else ""
+        grid.add_row(f"#{i + 1}", Text(label, style=colour), kfmt(r["tokens"]), r["preview"] + images)
+    foot = Text("/context edits: what the model cut and rewrote · /context: open the file in your editor", style="dim")
+    return Group(head, strip, legend, Text(""), Text("Largest items", style="title"), grid, Text(""), foot)
+
+
+def edit_view(e: dict[str, Any], width: int, full: bool = False, now: Any = time.time) -> Any:
+    """The answer to /context edits: who edited the context and when, the context before and after on one scale
+    (what went in red, what came in green, what was rewritten in amber), what the model said before it did, and
+    each item the edit touched with its diff."""
+    head = Text()
+    head.append(f"Edit {e['n']} of {e['edits']}", style="title")
+    when = {"mid-turn": ", while working", "between turns": ", between turns"}.get(e["when"], "")
+    head.append(f" · turn {e['turn']} · {edit_who(e)}{when} · {tui.ago(e['ts'], now)}", style="dim")
+    items = e["items"]
+    part = lambda it, size: (size, EDIT_OPS.get(it["op"], "rule"), it["op"] != "kept")         # noqa: E731
+    before = [part(it, it.get("tokens_before", it["tokens"])) for it in items if it["op"] != "added"]
+    after = [part(it, it["tokens"]) for it in items if it["op"] != "removed"]
+    t0, t1 = sum(w for w, _, _ in before), sum(w for w, _, _ in after)
+    room = max(min(width, 100) - 18, 10)
+    bars = Table.grid(padding=(0, 1))
+    bars.add_column(style="dim", no_wrap=True)
+    bars.add_column(no_wrap=True, min_width=room)
+    bars.add_column(no_wrap=True)
+    counted = e["tokens_before"] and e["tokens_after"] is not None       # by the API, as the conversation said it
+    shown = (e["tokens_before"], e["tokens_after"]) if counted else (t0, t1)
+    for label, parts, total, size in (("before", before, t0, kfmt(shown[0])),
+                                      ("after", after, t1, "≈" + kfmt(shown[1]))):
+        bars.add_row(label, share_bar(parts, max(round(room * total / max(t0, t1, 1)), 1) if parts else 0), size)
+    counts = Text(edit_counts(e), style="dim")
+    if shown[0]:
+        counts.append(f" · {100 * (shown[1] - shown[0]) / shown[0]:+.0f}% tokens")
+    out: list[Any] = [head, bars, counts]
+    words = e.get("said") or e.get("thought") or ""
+    if words or e.get("commands"):
+        out += [Text(""), Text("What the model said before it edited" if e.get("said") else
+                               "What the model was thinking before it edited" if words else
+                               "The command that made the edit", style="title")]
+        lines = [line for para in words.splitlines() if para.strip()
+                 for line in tui.wrap(para.strip(), max(width - 2, 20))]
+        quote = Text()
+        for line in lines if full else lines[:SAID_LINES]:
+            quote.append("│ ", style="rule")
+            quote.append(line + "\n", style="italic")
+        if not full and len(lines) > SAID_LINES:
+            quote.append(f"│ … {len(lines) - SAID_LINES} more lines\n", style="dim")
+        for command in e.get("commands") or []:
+            rows = command.splitlines() or [""]
+            for line in rows if full else rows[:3]:
+                quote.append(tui.fit(line.expandtabs(4), max(width, 20)) + "\n", style="dim")
+            if not full and len(rows) > 3:
+                quote.append(f"  … {len(rows) - 3} more lines\n", style="dim")
+        quote.right_crop(1)
+        out.append(quote)
+    body = Text()
+    kept, cut = 0, False
+
+    def unchanged() -> None:
+        nonlocal kept
+        if kept:
+            body.append(f"\n⋮ {kept} unchanged item{'s' * (kept != 1)}\n", style="dim")
+        kept = 0
+
+    for it in items:
+        if it["op"] == "kept":
+            kept += 1
+            continue
+        unchanged()
+        label, colour = CONTEXT_KINDS[it["kind"]]
+        body.append(f"\n{label}", style=colour)
+        body.append(f" · {it['op']}", style=EDIT_OPS[it["op"]])
+        size = (f"{kfmt(it['tokens_before'])} → {kfmt(it['tokens'])}" if it["op"] == "changed" else kfmt(it["tokens"]))
+        images = f" · {it['images']} image{'s' * (it['images'] != 1)}" if it["images"] else ""
+        body.append(f" · {size} tokens{images}\n", style="dim")
+        cut = cut or it["folded"]
+        for sign, text in it["lines"]:
+            if sign in "@…":
+                body.append("⋮\n" if sign == "@" else f"… {text}\n", style="diff.hunk" if sign == "@" else "dim")
+                continue
+            fitted = tui.fit(sign + text, max(width, 20))
+            if sign in "+-":
+                kind = "diff.add" if sign == "+" else "diff.del"
+                row = Text(fitted[0], style=kind + ".sign")
+                row.append(fitted[1:], style=kind)
+                row.pad_right(max(width - row.cell_len, 0))      # the shading runs to the edge, as one block
+                row.stylize(kind, len(fitted))
+                body.append_text(row)
+                body.append("\n")
+            else:
+                body.append(fitted + "\n", style="dim")
+    unchanged()
+    body.right_crop(1)
+    out.append(body)
+    if cut:
+        out += [Text(""), Text(f"/context edits {e['n']} full shows every line", style="dim")]
+    return Group(*out)
 
 
 def code_blocks(text: str) -> list[tuple[str, str]]:

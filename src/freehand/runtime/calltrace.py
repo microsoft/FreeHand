@@ -9,8 +9,10 @@ removed, so the model must not be able to look it up there. Two files:
          "items": 43, "sha": ..., "bytes": ...}
         {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...}}
         {"n": 8, "kind": "response", "ts": ..., "ok": false, "status": 429, "error": "<the whole error body>"}
-                     per context edit, the hashes it removed, added (what the model wrote) and the list after it:
-        {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
+                     per context edit, the hashes it removed, added (what the model wrote) and the lists before and
+                     after it (traces written before "before" was recorded do not have it):
+        {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...],
+         "before": [...], "after": [...]}
                      and notes about a request, such as a streamed reasoning summary:
         {"n": 7, "kind": "summary", "ts": ..., "text": "**Checking the tests** ..."}
     A Claude request line may also carry "cache_points": [i, ...]: the items that were sent with a
@@ -122,7 +124,7 @@ class Trace:
         in_before, in_after = set(before), set(after)
         self._write({"kind": "edit", "ts": round(time.time(), 3), "turn": turn, "when": when,
                      "removed": [h for h in before if h not in in_after], "added": [h for h in after if h not in in_before],
-                     "after": after})
+                     "before": before, "after": after})       # both lists: where in the context each change sits
 
     def _write(self, rec: dict[str, Any]) -> None:
         with open(self.requests, "a", encoding="utf-8") as f:

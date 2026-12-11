@@ -61,6 +61,8 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     (ed,) = r.edits
     assert ed["after"] == r.requests[4]["list"][:1] and len(ed["removed"]) > 3 and not ed["added"]
     assert all(x in r.blobs for x in ed["removed"])                                         # what was cut is kept
+    cut = next(e for e in journal if e["kind"] == "transcript_edit")                        # and where it sat
+    assert ed["before"] == ed["after"] + ed["removed"] and len(ed["before"]) == cut["items_before"]
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
 
 

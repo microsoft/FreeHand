@@ -19,7 +19,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import export, hooks, inputs, session, ui
+from freehand import contextlog, export, hooks, inputs, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -85,7 +85,7 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
         return {"type": "context_edit", "viewed": True, "note": ui.viewed_note(data["viewed"])}
     before, after = data.get("tokens_before"), data.get("tokens_after_est")
     return {"type": "context_edit", "you": you, "note": ui.edit_note(data),
-            "tokens_before": before, "tokens_after": after}
+            "tokens_before": before, "tokens_after": after, "at": data.get("ts") or time.time()}
 
 
 def history(d: Path) -> list[dict[str, Any]]:
@@ -118,7 +118,8 @@ def history(d: Path) -> list[dict[str, Any]]:
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
         elif k == "edit":
-            keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
+            keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after",
+                    "ts")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
         elif k in ("compaction", "compaction_failed"):
             out.append({"type": "compaction", "note": ui.compaction_note(e)})
@@ -147,47 +148,6 @@ def history(d: Path) -> list[dict[str, Any]]:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
     return out
-
-
-def item_summary(item: Any) -> dict[str, Any]:
-    """One item of the transcript for the context view: what it is, how big, and how it starts. The three APIs keep
-    different shapes; this reads all of them."""
-    size = len(json.dumps(item, ensure_ascii=False))
-    kind, texts = "note", []
-    if isinstance(item, dict):
-        role, typ = item.get("role"), item.get("type")
-        content = item.get("content")
-        blocks = content if isinstance(content, list) else []
-        types = {b.get("type") for b in blocks if isinstance(b, dict)}
-        if typ == "reasoning" or types & {"thinking", "redacted_thinking"} and not types & {"text", "tool_use"}:
-            kind = "reasoning"
-        elif typ == "function_call" or role == "assistant" and (item.get("tool_calls") or "tool_use" in types):
-            kind = "call"
-        elif typ == "function_call_output" or role == "tool" or "tool_result" in types:
-            kind = "result"
-        elif role == "user":
-            kind = "user"
-        elif role == "assistant":
-            kind = "assistant"
-        if isinstance(content, str):
-            texts.append(content)
-        for b in blocks:
-            if isinstance(b, dict):
-                texts.append(str(b.get("text") or b.get("content") or (b.get("input") or {}).get("command") or ""))
-        texts.append(str(item.get("output") or ""))
-        texts += [str(part.get("text") or "") for part in item.get("summary") or [] if isinstance(part, dict)]
-        if typ == "function_call":
-            try:
-                texts.append(str(json.loads(item.get("arguments") or "{}").get("command") or item.get("arguments")))
-            except ValueError:
-                texts.append(str(item.get("arguments")))
-        for call in item.get("tool_calls") or []:
-            texts.append(str((call.get("function") or {}).get("arguments") or ""))
-    images = json.dumps(item).count('"input_image"') + json.dumps(item).count('"image"') if size < 5_000_000 else 0
-    preview = " ".join(" ".join(t for t in texts if t).split())[:160]
-    if kind == "user" and preview.startswith("[harness]"):
-        kind = "note"
-    return {"kind": kind, "chars": size, "preview": preview, "images": images}
 
 
 said_item = ui.said_item
@@ -1089,13 +1049,25 @@ class Controller:
 
     def context(self) -> dict[str, Any]:
         """The transcript the model edits, item by item, for looking at: nothing here changes it."""
-        rows = [item_summary(item) for item in self.agent.items]
-        total = sum(r["chars"] for r in rows) or 1
         tokens = self.agent.meta.get("last_context_tokens") or 0
-        for r in rows:                               # the API counts tokens for the whole; an item gets its share
-            r["tokens"] = round(tokens * r["chars"] / total) if tokens else round(r["chars"] / 4)
+        rows = contextlog.items_now(self.agent.items, tokens)
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
+
+    def context_edits(self) -> dict[str, Any]:
+        """Every edit of the transcript so far, oldest first, each with what interfaces say about it."""
+        found = contextlog.history(self.dir)
+        for e in found:
+            e["note"] = ui.edit_summary(e)
+        return {"edits": found}
+
+    def context_edit(self, n: int, full: bool = False) -> dict[str, Any]:
+        """One edit, item by item: what it removed, wrote and changed, and what the model said before making it.
+        Long cuts are folded unless *full*."""
+        found = contextlog.detail(self.dir, n, full)
+        if found is None:
+            raise ControlError("This conversation has no such context edit.")
+        return {**found, "note": ui.edit_summary(found)}
 
     def configure(self, key: str, value: Any) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model

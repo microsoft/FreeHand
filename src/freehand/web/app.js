@@ -1584,12 +1584,18 @@ function answerFoot(node, n, ended) {
   node.append(foot);
 }
 
-function contextLine(what, note, cls = "") {
+// *open*: what a click on the line does (an edit that is over opens the drawer on what it changed).
+function contextLine(what, note, cls = "", open = null) {
   const live = cls === "live";
   const line = el("div", `ctx ${cls}`);
-  const words = el("span", "what");
+  const words = el(open ? "button" : "span", "what");
   words.append(el("span", live ? "shimmer" : "", what));
   if (note) words.append(el("span", "n", note));
+  if (open) {
+    words.type = "button";
+    words.title = "See what this edit changed";
+    words.addEventListener("click", open);
+  }
   line.append(words);
   return line;
 }
@@ -1820,8 +1826,9 @@ function showEvent(ev) {
       if (ev.viewed) {
         add(el("div", "note viewed", `The model looked at ${ev.note}`));
       } else {
-        const line = ev.you ? contextLine("You edited the context", ev.note)
-          : contextLine("The model edited its context", ev.note, "own");
+        const open = () => showContext({ at: ev.at });
+        const line = ev.you ? contextLine("You edited the context", ev.note, "", open)
+          : contextLine("The model edited its context", ev.note, "own", open);
         if (view.editing) {                           // in its place, and in its place in the order of things
           line.dataset.seq = view.editing.dataset.seq;
           view.editing.replaceWith(line);
@@ -5314,12 +5321,27 @@ function pickRewind() {
 const KINDS = { user: ["You", "#3a78ff"], assistant: ["The model", "#7a4dff"], reasoning: ["Thinking", "#d43dd0"],
                 call: ["Commands", "#ff4d8d"], result: ["Output", "#ff8a2a"], note: ["Notes", "#9aa0a8"] };
 
-const showContext = guard(async () => {
-  if (!view.session) { toast("no session yet"); return; }
-  const load = sessionLoad;
-  const request = ++drawerRequest;
-  const data = await api(at("context"));
-  if (load !== sessionLoad || request !== drawerRequest) return;
+// what an edit did to an item, as the drawer names and colours it
+const EDIT_OPS = { removed: ["removed", "var(--red)"], added: ["added", "var(--ok)"],
+                   changed: ["changed", "var(--amber)"] };
+// which side of the context drawer is open and which edit: kept while the session is, so the drawer reopens there
+const contextShown = { edits: false, n: null, at: null, full: false };
+
+function contextTools(path) {
+  const tabs = [["Now", false], ["Edits", true]].map(([label, edits]) => {
+    const tab = el("button", "btn toggle", label);
+    tab.type = "button";
+    tab.setAttribute("aria-pressed", String(contextShown.edits === edits));
+    tab.title = edits ? "What each edit of the context removed, wrote and changed" : "What the context holds now";
+    tab.addEventListener("click", () => { contextShown.edits = edits; void drawContext(); });
+    return tab;
+  });
+  const copyPath = el("button", "btn", "Copy the file's path");
+  copyPath.addEventListener("click", () => copy(path, "path copied"));
+  return [...tabs, el("span", "tools-rule"), copyPath];
+}
+
+function contextNow(data) {
   const used = data.tokens || data.items.reduce((n, i) => n + i.tokens, 0);
   const lede = el("p", "lede", `${plural(data.items.length, "item")}, about ${tokens(used)} tokens`
     + (data.window ? ` of ${tokens(data.window)}. ` : ". ")
@@ -5359,9 +5381,173 @@ const showContext = guard(async () => {
                el("td", "prev", item.preview + (item.images ? `  [${plural(item.images, "image")}]` : "")));
     table.append(row);
   });
-  const path = el("button", "btn", "Copy the file's path");
-  path.addEventListener("click", () => copy(data.path, "path copied"));
-  openDrawer("context", "The model's context", [path], [lede, strip, legend, table]);
+  return [lede, strip, legend, table];
+}
+
+const editWho = (e) => ({ you: "You", compaction: "Automatic summary" })[e.who] || "The model";
+const editCounts = (e) => [...["changed", "removed", "added"].filter((op) => e[op]).map((op) => `${e[op]} ${op}`),
+                           `${e.kept} unchanged`].join(" · ");
+
+// The context before and after an edit on one scale: what went, what came and what was rewritten keep their colour
+// and a width that shows, however small beside the rest.
+function editBars(e) {
+  const sides = [["before", e.items.filter((i) => i.op !== "added"), (i) => i.tokens_before ?? i.tokens],
+                 ["after", e.items.filter((i) => i.op !== "removed"), (i) => i.tokens]];
+  const totals = sides.map(([, items, size]) => items.reduce((n, i) => n + size(i), 0));
+  const counted = e.tokens_before && e.tokens_after != null;       // by the API, as the conversation said it
+  const said = counted ? [tokens(e.tokens_before), `≈${tokens(e.tokens_after)}`] : totals.map((n) => tokens(n));
+  const bars = el("div", "edit-bars");
+  sides.forEach(([label, items, size], at) => {
+    const strip = el("div", "strip");
+    strip.style.width = `${Math.max(100 * totals[at] / Math.max(...totals, 1), 1)}%`;
+    for (const item of items) {
+      const last = strip.lastChild;
+      if (item.op === "kept" && last && last.dataset.op === "kept") {
+        last.style.flexGrow = String(Number(last.style.flexGrow) + size(item));
+        continue;
+      }
+      const block = el("i", item.op === "kept" ? "" : "mark");
+      block.dataset.op = item.op;
+      block.style.flexGrow = String(Math.max(size(item), 1));
+      if (item.op !== "kept") {
+        block.style.background = EDIT_OPS[item.op][1];
+        block.title = `${KINDS[item.kind][0]} · ${EDIT_OPS[item.op][0]} · ${tokens(size(item))}`;
+      }
+      strip.append(block);
+    }
+    const track = el("div", "track");
+    track.append(strip);
+    bars.append(el("span", "side", label), track, el("span", "size", said[at]));
+  });
+  return bars;
+}
+
+function editLines(lines) {
+  const body = el("div", "d-body");
+  for (const [sign, text] of lines) {
+    if (sign === "@") { body.append(el("div", "d-note", "⋮")); continue; }
+    if (sign === "…") { body.append(el("div", "d-note", `… ${text}`)); continue; }
+    const row = el("div", sign === "+" ? "d-add" : sign === "-" ? "d-del" : "");
+    row.append(el("span", "d-sign", sign === " " ? "" : sign === "-" ? "−" : sign), el("span", "", text));
+    body.append(row);
+  }
+  return body;
+}
+
+function contextEdit(e) {
+  const when = { "mid-turn": ", while working", "between turns": ", between turns" }[e.when] || "";
+  const out = [el("p", "lede", `Edit ${e.n} of ${e.edits} · turn ${e.turn} · ${editWho(e)}${when} · `
+    + new Date(e.ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))];
+  const change = counted(e);
+  out.push(editBars(e), el("p", "edit-counts", editCounts(e) + (change ? ` · ${change} tokens` : "")));
+  const words = e.said || e.thought || "";
+  if (words || (e.commands || []).length) {
+    const why = el("section", "edit-why");
+    why.append(el("h3", "", e.said ? "What the model said before it edited"
+      : words ? "What the model was thinking before it edited" : "The command that made the edit"));
+    if (words) why.append(el("blockquote", "", words));
+    for (const command of e.commands || []) {
+      const fold = el("details");
+      fold.append(el("summary", "", command.split("\n")[0]), el("pre", "", command));
+      why.append(fold);
+    }
+    out.push(why);
+  }
+  let kept = 0;
+  const unchanged = () => {
+    if (kept) out.push(el("p", "edit-kept", `⋮ ${plural(kept, "unchanged item")}`));
+    kept = 0;
+  };
+  for (const item of e.items) {
+    if (item.op === "kept") { kept++; continue; }
+    unchanged();
+    const card = el("section", "d-file edit-item");
+    const head = el("h3");
+    const kind = el("span", "", KINDS[item.kind][0]);
+    kind.style.color = KINDS[item.kind][1];
+    const op = el("span", "", EDIT_OPS[item.op][0]);
+    op.style.color = EDIT_OPS[item.op][1];
+    const size = item.op === "changed" ? `${tokens(item.tokens_before)} → ${tokens(item.tokens)}` : tokens(item.tokens);
+    head.append(kind, " · ", op, el("span", "n", ` · ${size} tokens`
+      + (item.images ? ` · ${plural(item.images, "image")}` : "")));
+    card.dataset.op = item.op;
+    card.append(head, editLines(item.lines));
+    out.push(card);
+  }
+  unchanged();
+  if (e.items.some((item) => item.folded)) {
+    const every = el("button", "btn", "Show every line");
+    every.addEventListener("click", () => { contextShown.full = true; void drawContext(); });
+    out.push(every);
+  }
+  return out;
+}
+
+// "-80%": by how much an edit changed the context, where the API counted it
+function counted(e) {
+  if (!e.tokens_before || e.tokens_after == null) return "";
+  const share = Math.round(100 * (e.tokens_after - e.tokens_before) / e.tokens_before);
+  return `${share > 0 ? "+" : share < 0 ? "−" : ""}${Math.abs(share)}%`;
+}
+
+function contextEdits(list, shown) {
+  if (!list.length) {
+    return [panelEmpty("pencil", "No edits yet", "When the model cuts or rewrites something in its context, or you "
+      + "edit the transcript, what changed is shown here.")];
+  }
+  const out = [el("p", "lede", "Every time the context was edited: what was removed, written and changed, and what "
+    + "the model said before it did. This is read from a record the model does not see; nothing here changes it.")];
+  if (list.length > 1) {
+    const picker = el("div", "d-list edit-list");
+    for (const e of [...list].reverse()) {
+      const row = el("button");
+      row.type = "button";
+      row.setAttribute("aria-current", String(e.n === shown.n));
+      row.append(el("span", "st", `Edit ${e.n}`), el("span", "path", `${editWho(e)} · ${e.note}`),
+                 el("span", "n", `turn ${e.turn}`));
+      row.addEventListener("click", () => {
+        Object.assign(contextShown, { n: e.n, at: null, full: false });
+        void drawContext();
+      });
+      picker.append(row);
+    }
+    out.push(picker);
+  }
+  return [...out, ...contextEdit(shown)];
+}
+
+async function drawContext() {
+  const load = sessionLoad;
+  const request = ++drawerRequest;
+  const fresh = () => load === sessionLoad && request === drawerRequest;
+  const data = await api(at("context"));
+  if (!fresh()) return;
+  let body;
+  if (contextShown.edits) {
+    const list = (await api(at("context/edits"))).edits;
+    if (!fresh()) return;
+    let n = contextShown.n;
+    if (contextShown.at != null && list.length) {            // the edit a line of the conversation is about
+      n = list.reduce((a, b) => (Math.abs(b.ts - contextShown.at) < Math.abs(a.ts - contextShown.at) ? b : a)).n;
+    }
+    if (!list.some((e) => e.n === n)) n = list.length ? list[list.length - 1].n : null;
+    Object.assign(contextShown, { n, at: null });
+    const shown = n ? await api(at(`context/edits/${n}${contextShown.full ? "?full=1" : ""}`)) : null;
+    if (!fresh()) return;
+    body = contextEdits(list, shown);
+  } else body = contextNow(data);
+  const scroll = view.drawer === "context" ? $("drawer-body").scrollTop : 0;
+  openDrawer("context", "The model's context", contextTools(data.path), body);
+  if (contextShown.full) $("drawer-body").scrollTop = scroll;        // "Show every line" keeps the place
+}
+
+// The drawer on the model's context: what it holds now, or (from a line of the conversation that says the context
+// was edited, *edit* = { at }) what that edit did.
+const showContext = guard(async (edit) => {
+  if (!view.session) { toast("no session yet"); return; }
+  if (contextShown.session !== view.session) Object.assign(contextShown, { session: view.session, n: null });
+  Object.assign(contextShown, { edits: Boolean(edit), at: edit?.at ?? null, full: false });
+  await drawContext();
 });
 
 // ---- settings -----------------------------------------------------------------------------------------------------

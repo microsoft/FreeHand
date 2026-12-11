@@ -153,6 +153,17 @@
     "Undo those changes": "撤销这些改动",
     "Go back to an earlier message": "回到更早的消息",
     "Look inside the model's context": "查看模型上下文",
+    "Now": "当前", "Edits": "编辑记录", "What the context holds now": "上下文当前的内容",
+    "What each edit of the context removed, wrote and changed": "每次编辑上下文时删除、写入和改动的内容",
+    "See what this edit changed": "查看这次编辑改了什么", "Show every line": "显示所有行",
+    "What the model said before it edited": "模型在编辑前说的话",
+    "What the model was thinking before it edited": "模型在编辑前的思考",
+    "The command that made the edit": "执行这次编辑的命令", "No edits yet": "还没有编辑",
+    ["When the model cuts or rewrites something in its context, or you edit the transcript, what changed is shown "
+      + "here."]: "模型删减或改写上下文中的内容，或你编辑对话记录后，改动会显示在这里。",
+    ["Every time the context was edited: what was removed, written and changed, and what the model said before it "
+      + "did. This is read from a record the model does not see; nothing here changes it."]:
+      "每次编辑上下文的记录：删除、写入和改动了什么，以及模型在编辑前说了什么。内容来自模型看不到的记录，这里的操作不会改动上下文。",
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
