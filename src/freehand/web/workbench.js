@@ -809,12 +809,6 @@
       address.setAttribute("aria-label", tr("Development server URL", "开发服务器地址"));
       const stage = el("div", "preview-stage");
       const problem = el("p", "preview-problem");
-      // a page as wide as the panel, or as a phone is
-      let phone = recall("freehand.previewPhone", false);
-      const fit = () => {
-        stage.classList.toggle("phone", phone);
-        for (const [node, on] of [[wide, !phone], [narrow, phone]]) node.setAttribute("aria-pressed", String(on));
-      };
       const load = () => {
         const typed = address.value.trim() || "localhost:3000";
         const u = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
@@ -827,29 +821,47 @@
         frame.src = u.href;
         saved[sid] = typed; keep("freehand.previewURLs", saved);
         stage.replaceChildren(frame);
+        viewportSize.observe(frame);
         problem.textContent = tr("A blank page? The server may refuse to be framed: open it in your browser.",
           "页面空白？服务器可能禁止嵌入，请在浏览器中打开。");
       };
       const connect = () => { try { load(); } catch (error) { problem.textContent = error.message; } };
       const form = el("form", "preview-bar");
-      const wide = tool("monitor", tr("As wide as the panel", "与面板同宽"), () => { phone = false;
-        keep("freehand.previewPhone", false); fit(); }, "toggle");
-      const narrow = tool("phone", tr("As wide as a phone", "手机宽度"), () => { phone = true;
-        keep("freehand.previewPhone", true); fit(); }, "toggle");
-      const devices = el("span", "preview-devices");
-      devices.append(wide, narrow);
-      form.append(tool("refresh", tr("Load again", "重新加载"), connect), address, devices,
+      const fallback = recall("freehand.previewPhone", false) ? "390" : "panel";
+      const presets = [["panel", tr("Panel", "面板")], ...[360, 390, 768].map((px) => [String(px), `${px} px`])];
+      const fit = (width) => {
+        stage.classList.toggle("fixed-width", width !== "panel");
+        frame.style.width = width === "panel" ? "" : `${width}px`;
+      };
+      const preset = select(presets, recall("freehand.previewWidth", fallback), (width) => {
+        keep("freehand.previewWidth", width);
+        fit(width);
+      });
+      if (!preset.value) preset.value = fallback;
+      preset.className = "preview-width";
+      preset.setAttribute("aria-label", tr("Preview width", "预览宽度"));
+      const actual = el("span", "preview-actual", tr("Actual: —", "实际：—"));
+      const sizing = el("div", "preview-sizing"), locationTools = el("div", "preview-location");
+      sizing.append(preset, actual);
+      locationTools.append(tool("refresh", tr("Load again", "重新加载"), connect), address,
         tool("external", tr("Open in your browser", "在浏览器中打开"), () => {
           connect(); if (frame.src) window.open(frame.src, "_blank", "noopener,noreferrer");
         }));
+      form.append(locationTools, sizing);
       form.addEventListener("submit", (event) => { event.preventDefault(); connect(); });
       const terminal = button(tr("Open a terminal", "打开终端"), () => window.freehandPanels?.terminal.show());
       const go = button(tr("Open", "打开"), connect, "ink");
       stage.append(panelEmpty("globe", tr("Preview a local site", "预览本地网站"), tr("Start your dev server in a "
         + "terminal, then type its address above. Only addresses on this computer open here.", "先在终端里启动开发"
         + "服务器，再在上方输入它的地址。这里只能打开本机地址。"), terminal, go));
-      fit();
+      fit(preset.value);
       body.replaceChildren(form, stage, problem);
+      // Measure the iframe rather than the preset so the readout also works for cross-origin sites.
+      const viewportSize = new ResizeObserver((_, observer) => {
+        if (!frame.isConnected) { observer.disconnect(); return; }
+        const width = frame.clientWidth;
+        if (width) actual.textContent = tr(`Actual: ${width} px`, `实际：${width} px`);
+      });
       if (saved[sid]) connect();
     },
     async tasks(body) {

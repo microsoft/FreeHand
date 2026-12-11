@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from browser_ui import key as press_key
 from freehand import server, session
 from test_server import Client
 import test_web_e2e as e2e
@@ -118,6 +121,64 @@ def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, ch
     assert "49199" in chrome_page.eval("document.querySelector('.dev-preview').src")
     sandbox = chrome_page.eval("document.querySelector('.dev-preview').getAttribute('sandbox')")
     assert "allow-top-navigation" not in sandbox
+
+
+def test_preview_reports_the_site_width_without_reloading(client, chrome_page):
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"""<!doctype html><script>
+              function report() {
+                parent.postMessage({width: innerWidth, tablet: matchMedia('(min-width: 768px)').matches,
+                                    loadedAt: performance.timeOrigin}, '*');
+              }
+              addEventListener('resize', report);
+              report();
+              </script>""")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        try:
+            page = chrome_page
+            page.set_viewport(1300, 780)
+            start(page, client, create(client))
+            page.eval("$('app').style.setProperty('--drawer-width', '531px'); freehandWorkbench.open('preview'); "
+                      "window.addEventListener('message', e => { "
+                      "if (e.source === document.querySelector('.dev-preview')?.contentWindow) "
+                      "window.previewSite = e.data })")
+            assert page.eval("document.querySelector('.preview-width')?.value") == "panel"
+            page.eval(f"document.querySelector('.preview-address').value = 'localhost:{site.server_port}'; "
+                      "document.querySelector('.preview-bar').requestSubmit()")
+            page.wait_for("window.previewSite?.width === 530")
+            loaded_at = page.eval("previewSite.loadedAt")
+
+            def expect_width(width, tablet=False):
+                page.wait_for(f"previewSite.width === {width} && "
+                              f"document.querySelector('.preview-actual').textContent === 'Actual: {width} px'")
+                assert page.eval("previewSite.tablet") is tablet
+                assert page.eval("previewSite.loadedAt") == loaded_at
+
+            def choose_width(preset):
+                page.eval(f"document.querySelector('.preview-width').value = '{preset}'; "
+                          "document.querySelector('.preview-width').dispatchEvent(new Event('change', {bubbles:true}))")
+
+            expect_width(530)
+            for preset, actual in [("360", 360), ("390", 390), ("768", 530)]:
+                choose_width(preset)
+                expect_width(actual)
+            page.eval("document.querySelector('.resize-drawer').focus()")
+            press_key(page, "Home")
+            expect_width(339)
+            press_key(page, "End")
+            expect_width(768, tablet=True)
+            assert page.eval("document.querySelector('.preview-width').value") == "768"
+            choose_width("panel")
+            expect_width(899, tablet=True)
+            assert not page.exceptions
+        finally:
+            site.shutdown()
 
 
 def test_native_and_page_search_use_the_same_switcher():
