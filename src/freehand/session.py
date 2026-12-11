@@ -853,7 +853,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     from freehand import export
     known = export._known_calls(d)
     try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         lines = []
     for raw in lines:
