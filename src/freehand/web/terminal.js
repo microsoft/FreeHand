@@ -80,7 +80,9 @@
       this.version++;
     }
     scrollUp(n = 1, top = this.top, bottom = this.bottom) {
-      for (let i = 0; i < n; i++) {
+      // Scrolling past the region's height would only push newly blank rows into scrollback.
+      const count = Math.min(n, bottom - top + 1);
+      for (let i = 0; i < count; i++) {
         const gone = this.lines.splice(top, 1)[0];
         if (this.lines === this.main && top === 0) {
           this.scrollback.push(gone);
@@ -90,7 +92,8 @@
       }
     }
     scrollDown(n = 1, top = this.top, bottom = this.bottom) {
-      for (let i = 0; i < n; i++) {
+      const count = Math.min(n, bottom - top + 1);
+      for (let i = 0; i < count; i++) {
         this.lines.splice(bottom, 1);
         this.lines.splice(top, 0, this.row().map(() => blank(this.bgOnly())));
       }
@@ -208,8 +211,12 @@
         case "M": if (this.y >= this.top && this.y <= this.bottom) this.scrollUp(n(), this.y, this.bottom); break;
         case "P": line.splice(this.x, Math.min(n(), this.cols - this.x));
           while (line.length < this.cols) line.push(blank(this.bgOnly())); break;
-        case "@": for (let i = 0; i < n() && this.x < this.cols; i++) line.splice(this.x, 0, blank(this.bgOnly()));
-          line.length = this.cols; break;
+        case "@": {
+          const end = Math.min(this.x + n(), this.cols);
+          line.copyWithin(end, this.x);
+          this.clear(line, this.x, end);
+          break;
+        }
         case "X": this.clear(line, this.x, Math.min(this.cols, this.x + n())); break;
         case "S": this.scrollUp(n()); break;
         case "T": this.scrollDown(n()); break;

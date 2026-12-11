@@ -56,6 +56,23 @@ def test_full_screen_programs_get_their_alternate_screen_and_scroll_region_back(
         ["top", "2", "", "bottom"]
 
 
+def test_terminal_repeat_counts_stop_at_the_scroll_region_or_line_end():
+    blanks = run("""(() => {
+      const s = new FreehandTerminal.Screen(4, 8);
+      s.csi("r", "2;3");
+      s.csi("H", "3;6");
+      const attr = s.bgOnly();
+      let count = 0;
+      s.bgOnly = () => { count++; return attr; };
+      return ["S", "T", "L", "M", "@"].map((op) => {
+        count = 0;
+        s.csi(op, "5");
+        return count;
+      });
+    })()""", "terminal.js")
+    assert blanks == [16, 16, 8, 8, 3]
+
+
 def test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_lines():
     data = "\r\n".join(f"line{i}" for i in range(8))
     then = "[s.scrollback.length, (s.resize(2, 20), s.lines.map((l) => l.map((c) => c.ch).join('').trim()))]"
