@@ -182,8 +182,10 @@ def file_preview(path: Path) -> dict[str, Any]:
     except OSError:
         raise ApiError(404, "This file could not be found or read.") from None
     if path.suffix.lower() in (".csv", ".tsv"):
+        delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
         try:
-            reader = csv.reader(io.StringIO(text), delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
+            # Recognize every record ending without translating newlines inside quoted fields.
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
             rows = []
             for row in reader:
                 rows.append(row[:100])
