@@ -457,3 +457,30 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     finally:
         srv.close()
     assert len(srv.requests) == 2
+
+
+def test_terminal_session_end_follows_the_session_being_left(tmp_path, monkeypatch):
+    events = []
+
+    def record(event, payload, cwd, **kw):
+        if event in ("on_session_start", "on_session_end"):
+            events.append((event, payload["session"], payload["cwd"], cwd))
+
+    monkeypatch.setattr(ui.hooks, "run_event", record)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != first, what="the new session")
+        second = drv.app.dir
+        monkeypatch.setattr(drv.app, "select", lambda *a, **kw: 0)  # resume the only other session
+        drv.send("/resume\r")
+        wait_until(lambda: drv.app.dir == first, what="the original session")
+        drv.quit()
+    finally:
+        srv.close()
+    assert events == [(event, d.name, str(tmp_path), tmp_path) for d in (first, second, first)
+                      for event in ("on_session_start", "on_session_end")]
