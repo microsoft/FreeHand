@@ -103,6 +103,28 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
     assert not chrome_page.exceptions
 
 
+def test_terminal_ctrl_shift_v_is_left_to_the_browser_paste_event(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('terminal')")
+    chrome_page.wait_for("Boolean(document.querySelector('.term-tab')) && !document.querySelector('.termdock').hidden")
+    chrome_page.eval("window.termInputs = []; window.realApi = api; api = (path, body) => { "
+                     "if (path.startsWith('/api/workbench/terminal') && body?.action === 'input') { "
+                     "termInputs.push(body.text); return Promise.resolve({}); } return realApi(path, body); }")
+
+    def key(key, **modifiers):
+        flags = ", ".join(f"{name}: {str(value).lower()}" for name, value in modifiers.items())
+        return chrome_page.eval(
+            "(() => { const e = new KeyboardEvent('keydown', {key: " + json.dumps(key) + ", " + flags +
+            ", bubbles: true, cancelable: true}); document.querySelector('.term-input').dispatchEvent(e); "
+            "return e.defaultPrevented; })()")
+
+    assert key("V", ctrlKey=True, shiftKey=True) is False       # Chrome's paste shortcut on Windows/Linux
+    assert chrome_page.eval("termInputs") == []
+    assert key("v", ctrlKey=True) is True                       # Ctrl-V still reaches the shell as ^V
+    chrome_page.wait_for("termInputs.includes('\\x16')")
+
+
 def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
