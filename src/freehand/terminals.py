@@ -23,6 +23,7 @@ class Terminal:
         import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
+        self._fd_lock = threading.Lock()
         self.output, self.offset = "", 0
         self.started = time.time()
         self.fd, slave = os.openpty()
@@ -62,7 +63,9 @@ class Terminal:
             pass
         finally:
             self.process.wait()
-            os.close(self.fd)
+            with self._fd_lock:
+                fd, self.fd = self.fd, None
+                os.close(fd)
 
     def read(self, after: int = 0) -> dict[str, Any]:
         with self.lock:
@@ -77,23 +80,37 @@ class Terminal:
         if len(data) > 65536:
             raise ValueError("Terminal input is limited to 64 KB.")
         deadline = time.monotonic() + 2
-        while data:
-            if time.monotonic() >= deadline:
-                raise ValueError("Terminal input is blocked; only part of the paste may have been accepted.")
-            try:
-                data = data[os.write(self.fd, data):]
-            except BlockingIOError:
-                select.select([], [self.fd], [], 0.1)
-            except OSError:
-                raise ValueError("This terminal has closed.") from None
+        try:
+            while data:
+                with self._fd_lock:
+                    if self.fd is None:
+                        raise ValueError("This terminal has closed.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError("Terminal input is blocked; only part of the paste may have been accepted.")
+                    try:
+                        data = data[os.write(self.fd, data):]
+                    except BlockingIOError:
+                        select.select([], [self.fd], [], min(0.1, remaining))
+        except OSError:
+            raise ValueError("This terminal has closed.") from None
 
     def resize(self, rows: int, cols: int) -> None:
         import fcntl
         import termios
-        if self.process.poll() is None:
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
-                        struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
-            os.killpg(self.process.pid, signal.SIGWINCH)
+        if self.process.poll() is not None:
+            return
+        with self._fd_lock:
+            if self.fd is None:
+                return
+            try:
+                fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
+                os.killpg(self.process.pid, signal.SIGWINCH)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                raise ValueError("Could not resize this terminal.") from None
 
     def close(self) -> None:
         if self.process.poll() is not None:
