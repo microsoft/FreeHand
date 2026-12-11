@@ -12,10 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.layout.processors import TransformationInput
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
@@ -488,6 +489,23 @@ def test_a_copy_joins_what_was_wrapped_to_the_width_and_leaves_out_what_is_drawn
         lit = "".join(t for st, t in shown[n - top] if "reverse" in st)
         assert lit == rows[n][rows[n].index(lit[:3]):].rstrip()[:len(lit)] and lit.strip() == lit
         assert not any("reverse" in st for st, t in shown[n - top] if t in "│├─")
+
+
+def test_mouse_up_at_the_last_cell_is_in_the_selection():
+    log = tui.ScreenLog()
+    log.lines = ["", "hello", ""]
+    log.view(40)
+    control = tui.LogControl(log)
+    copied: list[str] = []
+    log.on_copy = copied.append
+
+    def mouse(kind, x):
+        control.mouse_handler(MouseEvent(Point(x=x, y=1), kind, MouseButton.LEFT, frozenset()))
+
+    mouse(MouseEventType.MOUSE_DOWN, 0)
+    mouse(MouseEventType.MOUSE_MOVE, 3)                             # no move event for the last cell
+    mouse(MouseEventType.MOUSE_UP, 4)                               # the release reports where it really ended
+    assert copied == ["hello"]
 
 
 def test_a_drag_takes_the_cell_it_ends_on_and_a_click_takes_nothing():
