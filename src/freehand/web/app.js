@@ -4202,6 +4202,7 @@ const COMMANDS = [
   ["/new", "start a new session in this folder", () => clearSession()],
   ["/model", "switch the model", () => pickModelAndEffort()],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
+  ["/fast", "the provider's faster processing tier, on or off", () => toggleFast()],
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
   ["/rewind", "go back to before one of your messages", () => pickRewind()],
@@ -4228,7 +4229,7 @@ const COMMANDS = [
 function runCommand(text) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](); return "ran"; }
+  if (found) { found[2](text); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
@@ -4466,6 +4467,25 @@ const chooseConnectionModel = guard(async (connection, model) => {
 const setEffort = guard(async (effort) => {
   if (!view.session) chooseNext("reasoning_effort", effort);
   else setState((await api(at("config"), { key: "reasoning_effort", value: effort })).state);
+  input.focus();
+});
+const FAST_TIERS = new Set(["priority", "fast", "ultrafast"]);
+const toggleFast = guard(async (text = "") => {
+  if (!view.session) { toast("there is no session yet"); return; }
+  const arg = text.trim().split(/\s+/)[1] || "";
+  if (arg && arg !== "on" && arg !== "off") { toast("Use /fast, /fast on or /fast off."); return; }
+  const state = view.state || {};
+  const pending = state.pending || {};
+  const has = (key, fallback) => (Object.prototype.hasOwnProperty.call(pending, key) ? pending[key] : fallback);
+  const tier = has("service_tier", state.service_tier);
+  const speed = has("speed", state.speed);
+  let key = "", on = "", isOn = false;
+  if (state.provider === "openai-responses") { key = "service_tier"; on = "priority"; isOn = FAST_TIERS.has(tier); }
+  else if (state.provider === "anthropic") { key = "speed"; on = "fast"; isOn = speed === "fast"; }
+  else { toast("Fast mode is not available with this provider."); return; }
+  const next = arg === "on" ? true : arg === "off" ? false : !isOn;
+  setState((await api(at("config"), { key, value: next ? on : null })).state);
+  toast(`Fast mode: ${next ? "on" : "off"}`);
   input.focus();
 });
 const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort

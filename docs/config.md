@@ -29,6 +29,7 @@ replaced by defaults and never written over.
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
+| `speed` | `fast` or `null` | none | `anthropic` only: `fast` asks for the faster processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
@@ -43,8 +44,8 @@ replaced by defaults and never written over.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
-`model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
-file; a session started with another `--provider` does not take them.
+`model`, `api_base`, `api_key_env`, `auth`, `request_extra`, `service_tier` and `speed` belong to the `provider` in
+the same file; a session started with another `--provider` does not take them.
 
 ### Models settings (web and desktop)
 
@@ -127,6 +128,10 @@ over the endpoint. No connection discovery or inference is automatically run mer
 
 ### Responses processing tier
 
+`/fast` toggles it for the current session: on sets `service_tier` to `priority`, off removes it. It changes this
+conversation only; new conversations keep the configured value. The command is available with `openai-responses`
+(and for Anthropic, as `speed: fast` below).
+
 **Settings → Models → Processing tier** sets `service_tier` for an OpenAI Responses connection, independently of
 model and reasoning effort. Web and desktop use the same setting; the conversation's model picker is unchanged.
 **Unspecified (server default)** removes the setting and omits the request field. It is not the same as explicitly
@@ -166,6 +171,13 @@ Authentication differences (official documentation checked 2026-12-03; no live i
   it never falls back to an API key to obtain a tier. Leave it unspecified if unsure.
 - **Compatible Responses services:** support and pricing are defined by that service. Saved tier names not in the
   dropdown are preserved; Freehand does not maintain a model-specific tier allowlist.
+
+### Anthropic speed
+
+For `anthropic`, `/fast` sets `speed: "fast"` for the current session and sends the `fast-mode-2026-02-01` beta
+with the request; turning it off removes both. As with the Responses tier, this changes the current conversation
+only, and the service decides whether the model takes it: a rejection is shown and the session stays as it was. Unset
+or `null` omits `speed` and the beta.
 
 ### Retries and recovery
 

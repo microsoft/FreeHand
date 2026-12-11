@@ -1162,3 +1162,25 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_web_e2e_fast_toggles_the_responses_tier_from_the_composer(tmp_path, isolated_home, chrome_page):
+    srv = FakeResponses([[say("ready")]])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        _type(chrome_page, "hello")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("view.state && !view.state.busy && !view.sending", timeout=15)
+        for command, check in (("/fast", "view.state.service_tier === 'priority'"),
+                               ("/fast off", "view.state.service_tier === null"),
+                               ("/fast on", "view.state.service_tier === 'priority'")):
+            _type(chrome_page, command)
+            _press(chrome_page, "Enter", 13)
+            chrome_page.wait_for(check)
+        assert chrome_page.eval("document.body.innerText.includes('Fast mode: on')")
+        assert not chrome_page.exceptions, f"JS exceptions: {chrome_page.exceptions}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+    assert len(srv.requests) == 1
