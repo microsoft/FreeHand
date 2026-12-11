@@ -1641,13 +1641,18 @@ class Interactive:
                              + (f" · {share:.0%} context" if share else "") + (f" · {tail}" if tail else ""))
 
     def refresh_models_later(self) -> None:
+        agent = self.agent
+        api_base = agent.cfg["api_base"]
+
         def work() -> None:
             try:
                 if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
-                        self.set_session_config("context_window", window)
+                    session.refresh_models(auth.Store().access_token(), api_base)
+                    with agent._session_lock():
+                        session.sync_session(agent)
+                        window = session.model_changes(agent.cfg, str(agent.cfg["model"])).get("context_window")
+                        if window and window != agent.cfg.get("context_window"):
+                            self.update_session_config({"context_window": window}, locked=True, agent=agent)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
@@ -2070,12 +2075,19 @@ class Interactive:
         return status in ("replied", "done")
 
     # ---- commands --------------------------------------------------------------------------------------------------- #
-    def set_session_config(self, key: str, value: Any) -> None:
-        self.agent.cfg[key] = value
-        path = self.dir / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-        cfg[key] = value
-        session._atomic_write_json(path, cfg)
+    def update_session_config(self, changes: dict[str, Any], *, locked: bool = False,
+                              agent: Agent | None = None) -> None:
+        target = self.agent if agent is None else agent
+        guard = contextlib.nullcontext() if locked else target._session_lock()
+        with guard:
+            cfg = session.sync_session(target)
+            cfg.update(changes)
+            session._atomic_write_json(target.h / "config.json", cfg)
+            target.cfg.update(changes)
+            target.remember_config()
+
+    def set_session_config(self, key: str, value: Any, *, locked: bool = False) -> None:
+        self.update_session_config({key: value}, locked=locked)
 
     def set_config(self, key: str, value: Any) -> None:
         self.set_session_config(key, value)
@@ -2426,53 +2438,90 @@ class Interactive:
                                        subtitle="Did you mean one of these?" if close else "")
                     arg = (close[pick] if pick is not None and pick < len(close)
                            else arg if pick == len(close) else "")
-            gw = self.agent.cfg.get("gateway")
-            route = session.gateway_route(arg, gw) if arg and gw else None
-            if route and route["provider"] != self.agent.provider.name:
-                had_items = bool(self.agent.items)
-                try:                                     # e.g. GPT -> Claude: the transcript changes format
-                    self.agent.switch_api(arg, **route)
-                except ValueError as exc:
-                    self.say(str(exc), "err")
-                    arg = ""
-                else:
-                    for k, v in route.items():
-                        self.set_session_config(k, v)
-                    if had_items:
-                        self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
-                                 "was converted and earlier reasoning left out.", "dim")
             if arg:
                 effort = self.agent.cfg.get("reasoning_effort")
-                self.set_config("model", arg)
-                for key, value in session.model_changes(self.agent.cfg, arg).items():
-                    self.set_session_config(key, value)
-                self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
-                self.set_session_config("context_window", self.agent.cfg["context_window"])
-                offered = session.model_efforts(self.agent.cfg)
-                if self.agent.cfg.get("reasoning_effort") != effort and offered:
-                    self.say(f"Reasoning effort: {effort_label(effort, offered)} → "
-                             f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
-                             f"({arg} takes {efforts_text(offered)})", "dim")
+                route = None
+                switched_api = False
+                try:
+                    with self.agent._session_lock():
+                        session.sync_session(self.agent)
+                        effort = self.agent.cfg.get("reasoning_effort")
+                        gw = self.agent.cfg.get("gateway")
+                        route = session.gateway_route(arg, gw) if gw else None
+                        changes: dict[str, Any] = {"model": arg}
+                        if route and route["provider"] != self.agent.provider.name:
+                            had_items = bool(self.agent.items)
+                            try:                         # e.g. GPT -> Claude: the transcript changes format
+                                self.agent.switch_api(arg, **route)
+                            except ValueError as exc:
+                                self.say(str(exc), "err")
+                                arg = ""
+                            else:
+                                changes.update(route)
+                                switched_api = had_items
+                        if arg:
+                            changes.update(session.model_changes({**self.agent.cfg, **changes}, arg))
+                            self.update_session_config(changes, locked=True)
+                except SessionBusy as exc:
+                    self.say(str(exc), "err")
+                    arg = ""
+                if arg:
+                    if switched_api and route:
+                        self.say(f"Switched to the {providers.FORMAT_NAMES[route['provider']]} API; the transcript "
+                                 "was converted and earlier reasoning left out.", "dim")
+                    session.save_session_setting(self.agent.cfg, "model", arg)
+                    if "model" in self.overrides:
+                        self.overrides["model"] = arg
+                    self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+                    offered = session.model_efforts(self.agent.cfg)
+                    if self.agent.cfg.get("reasoning_effort") != effort and offered:
+                        self.say(f"Reasoning effort: {effort_label(effort, offered)} → "
+                                 f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
+                                 f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
-            if not offered:
-                self.say(f"The reasoning effort of {model} cannot be set.", "dim")
-                return None
-            if arg == "off" or (arg == "on" and offered == ["none", "high"]):    # the names the picker shows
-                arg = "none" if arg == "off" else "high"
             if not arg:
+                if not offered:
+                    self.say(f"The reasoning effort of {model} cannot be set.", "dim")
+                    return None
                 current = str(self.agent.cfg.get("reasoning_effort"))
                 pick = self.select("Reasoning effort", [(effort_label(e, offered), "current" if e == current else "")
                                                         for e in offered],
                                    initial=offered.index(current) if current in offered else 0, filterable=False)
                 arg = offered[pick] if pick is not None else ""
-            if arg in offered:
-                self.set_config("reasoning_effort", arg)
-            elif arg:
-                self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
-            self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
+            if arg:
+                err_msg: tuple[str, str] | None = None
+                saved = False
+                try:
+                    with self.agent._session_lock():
+                        session.sync_session(self.agent)
+                        offered = session.model_efforts(self.agent.cfg)
+                        model = self.agent.cfg.get("model")
+                        if not offered:
+                            err_msg = (f"The reasoning effort of {model} cannot be set.", "dim")
+                        else:
+                            chosen = ("none" if arg == "off"
+                                      else "high" if arg == "on" and offered == ["none", "high"] else arg)
+                            if chosen in offered:
+                                self.update_session_config({"reasoning_effort": chosen}, locked=True)
+                                saved = True
+                            else:
+                                err_msg = (f"{model} takes the effort {efforts_text(offered)}", "err")
+                except SessionBusy as exc:
+                    err_msg = (str(exc), "err")
+                if saved:
+                    value = self.agent.cfg["reasoning_effort"]
+                    session.save_session_setting(self.agent.cfg, "reasoning_effort", value)
+                    if "reasoning_effort" in self.overrides:
+                        self.overrides["reasoning_effort"] = value
+                elif err_msg:
+                    self.say(*err_msg)
+                    if not offered:
+                        return None
+            if offered:
+                self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:

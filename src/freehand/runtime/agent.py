@@ -913,6 +913,7 @@ class Agent:
             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
             cfg["api_key_env"] = None
         self.cfg = cfg
+        self._config_sha = sha(raw)
 
     def load_prompt(self) -> None:
         p = self.h / "prompt.md"
@@ -1053,19 +1054,43 @@ class Agent:
                      bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1, images_before=i0,
                      images_after=i1, viewed=viewed)
 
+    def remember_config(self) -> None:
+        """Record the hash of config.json after this process writes it, so later writes by others trigger sync."""
+        try:
+            self._config_sha = sha((self.h / "config.json").read_bytes())
+        except FileNotFoundError:
+            self._config_sha = ""
+
+    def sync_config(self) -> bool:
+        """Between turns: reload config.json and provider when another process updated this session's config."""
+        try:
+            raw = (self.h / "config.json").read_bytes()
+        except FileNotFoundError:
+            return False
+        if sha(raw) == getattr(self, "_config_sha", ""):
+            return False
+        self.load_config()
+        if getattr(self, "provider", None) is not None and self.cfg.get("provider") != self.provider.name:
+            if hasattr(self.provider, "close"):
+                self.provider.close()
+            self.provider = _providers.get(self.cfg.get("provider"))
+            self.load_prompt()
+        return True
+
     def sync(self) -> bool:
         """Between turns: take up what another Freehand process did with this session since this one last saved it
         (the terminal and the browser both open on it). That process saved its transcript and, with it, its hash in
         meta.json; a person's edit of transcript.json leaves meta.json as it was, and is taken up as an edit."""
+        cfg_changed = self.sync_config()
         disk = read_json(self.state_dir / "meta.json", None)
         theirs = disk.get("transcript_sha") if isinstance(disk, dict) else None
         if not theirs or theirs == self.transcript_sha:
-            return False
+            return cfg_changed
         try:
             if sha((self.h / "transcript.json").read_bytes()) != theirs:
-                return False
+                return cfg_changed
         except FileNotFoundError:
-            return False
+            return cfg_changed
         self.load_state()
         self.context_est = None
         return True
@@ -1659,6 +1684,7 @@ class Agent:
             self.items.append(self.provider.user([{"type": "input_text", "text": text}]))
             self.journal("user", text=text, context_only=True)
             self.save_transcript()
+            self.save_meta()
 
     def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None) -> tuple[str, str]:

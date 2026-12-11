@@ -219,6 +219,10 @@ class Slot:
             self.lock.release()
 
 
+class SessionBusyError(ValueError):
+    """Another ACP client already owns this session's MCP lock."""
+
+
 class Broker:
     def __init__(self, directory: Path, specs: dict[str, dict[str, Any]]):
         self.directory = directory
@@ -229,7 +233,7 @@ class Broker:
             fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.lease.close()
-            raise ValueError("This session is already connected to another ACP client.") from None
+            raise SessionBusyError("This session is already connected to another ACP client.") from None
         self.closed = threading.Event()
         self.epoch = 0
         self.capacity = threading.BoundedSemaphore(32)
