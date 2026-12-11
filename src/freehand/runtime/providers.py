@@ -1142,9 +1142,10 @@ class Chat:
                             agent._on_stream("response.reasoning_summary_part.added", {})
                         reasoning += piece
                         agent._on_stream("response.reasoning_summary_text.delta", {"delta": piece})
-                if delta.get("content"):
-                    content += delta["content"]
-                    agent._on_stream("response.output_text.delta", {"delta": delta["content"]})
+                piece = _text(delta.get("content"))
+                if piece:
+                    content += piece
+                    agent._on_stream("response.output_text.delta", {"delta": piece})
                 for tc in delta.get("tool_calls") or []:
                     slot = calls.setdefault(int(tc.get("index", len(calls))),
                                             {"id": None, "type": "function", "function": {"name": "", "arguments": ""}})
