@@ -200,6 +200,10 @@ Los demás sistemas de referencia, los estudios de ablación y el análisis est�
 |---|---|
 | OpenAI (predeterminado) | `freehand login`, con un plan ChatGPT Plus o Pro, o `freehand login openai` con una clave de API |
 | Anthropic | `freehand login anthropic` y después `freehand --provider anthropic` |
+| GitHub Copilot (experimental) | [Instala el SDK opcional](docs/copilot.md) y después `freehand login copilot` |
+| Amazon Bedrock | `freehand login bedrock` (Claude) o `freehand login bedrock-openai`, con una clave de API de Bedrock y una región |
+| Azure OpenAI, Claude en Microsoft Foundry | `freehand login azure` o `freehand login azure-claude`, con una clave de API, el recurso y la implementación |
+| Google Vertex AI | `pip install 'freehand-ai[vertex]'` y `gcloud auth application-default login`, y después `freehand login vertex` (Gemini) o `freehand login vertex-claude`, con el proyecto |
 | Cualquier API de Chat Completions compatible con OpenAI | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | Una puerta de enlace como LiteLLM, para usar GPT, Claude y Gemini con una sola clave | [docs/gateway.md](docs/gateway.md) |
 

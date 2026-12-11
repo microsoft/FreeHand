@@ -181,6 +181,10 @@ API エンドポイントを使い、条件をそろえて並べて再実行し�
 |---|---|
 | OpenAI（既定） | ChatGPT Plus または Pro プランなら `freehand login`、API キーなら `freehand login openai` |
 | Anthropic | `freehand login anthropic` の後、`freehand --provider anthropic` |
+| GitHub Copilot（実験的） | [オプションの SDK をインストール](docs/copilot.md)した後、`freehand login copilot` |
+| Amazon Bedrock | `freehand login bedrock`（Claude）または `freehand login bedrock-openai`。Bedrock API キーとリージョンを指定 |
+| Azure OpenAI、Microsoft Foundry の Claude | `freehand login azure` または `freehand login azure-claude`。API キー、リソース、デプロイを指定 |
+| Google Vertex AI | `pip install 'freehand-ai[vertex]'` と `gcloud auth application-default login` の後、`freehand login vertex`（Gemini）または `freehand login vertex-claude`。プロジェクトを指定 |
 | OpenAI 互換の任意の Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | LiteLLM などのゲートウェイ（GPT、Claude、Gemini を一つのキーで利用） | [docs/gateway.md](docs/gateway.md) |
 

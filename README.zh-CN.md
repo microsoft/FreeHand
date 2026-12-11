@@ -183,6 +183,10 @@ Harness 以及同样只用 bash 的 mini-swe-agent。在同一批机器、同一
 |---|---|
 | OpenAI（默认） | `freehand login` 使用 ChatGPT Plus 或 Pro 订阅，或 `freehand login openai` 使用 API key |
 | Anthropic | `freehand login anthropic`，然后 `freehand --provider anthropic` |
+| GitHub Copilot（实验性） | [安装可选 SDK](docs/copilot.md)，然后 `freehand login copilot` |
+| Amazon Bedrock | `freehand login bedrock`（Claude）或 `freehand login bedrock-openai`，提供 Bedrock API key 和区域 |
+| Azure OpenAI、Microsoft Foundry 中的 Claude | `freehand login azure` 或 `freehand login azure-claude`，提供 API key、资源和部署 |
+| Google Vertex AI | `pip install 'freehand-ai[vertex]'` 和 `gcloud auth application-default login`，然后 `freehand login vertex`（Gemini）或 `freehand login vertex-claude`，提供项目 |
 | 任意兼容 OpenAI Chat Completions 的接口 | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | LiteLLM 等网关，用一个 key 访问 GPT、Claude 和 Gemini | [docs/gateway.md](docs/gateway.md) |
 

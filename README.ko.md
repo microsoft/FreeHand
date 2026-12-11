@@ -191,6 +191,10 @@ Claude Sonnet 5.5(Claude Code 41.6% 대 34.9%), DeepSeek V4.1 Flash(DeepSeek Har
 |---|---|
 | OpenAI(기본값) | ChatGPT Plus 또는 Pro 요금제는 `freehand login`, API 키는 `freehand login openai` |
 | Anthropic | `freehand login anthropic` 실행 후 `freehand --provider anthropic` |
+| GitHub Copilot(실험적) | [선택적 SDK 설치](docs/copilot.md) 후 `freehand login copilot` |
+| Amazon Bedrock | `freehand login bedrock`(Claude) 또는 `freehand login bedrock-openai` 실행, Bedrock API 키와 리전 필요 |
+| Azure OpenAI, Microsoft Foundry의 Claude | `freehand login azure` 또는 `freehand login azure-claude` 실행, API 키와 리소스, 배포 필요 |
+| Google Vertex AI | `pip install 'freehand-ai[vertex]'` 및 `gcloud auth application-default login` 실행 후 `freehand login vertex`(Gemini) 또는 `freehand login vertex-claude` 실행, 프로젝트 필요 |
 | 모든 OpenAI 호환 Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | LiteLLM 같은 게이트웨이(키 하나로 GPT, Claude, Gemini 사용) | [docs/gateway.md](docs/gateway.md) |
 
