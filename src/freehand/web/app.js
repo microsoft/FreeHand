@@ -97,6 +97,11 @@ const recall = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
+function selectedEditor() {
+  const installed = Object.keys(view.editors || {});
+  const preferred = recall("freehand.editor", "code");
+  return installed.includes(preferred) ? preferred : installed[0] || "";
+}
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
@@ -1276,8 +1281,9 @@ function userNode(ev) {
 // Keep the session with the click: opening a menu or waiting for the OS must not follow a later session switch.
 async function fileAction(sid, path, action) {
   try {
-    await api(`/api/sessions/${sid}/file-action`, { path, action,
-      ...(action === "editor" ? { editor: recall("freehand.editor", "code") } : {}) });
+    const editor = action === "editor" ? selectedEditor() : "";
+    if (action === "editor" && !editor) return toast("No supported editor installed");
+    await api(`/api/sessions/${sid}/file-action`, { path, action, ...(editor ? { editor } : {}) });
   }
   catch (err) { toast(err.message); }
 }
@@ -5494,6 +5500,7 @@ async function openSettings(tab = null, adding = null) {
       try {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
+        if (data?.editors) view.editors = data.editors;
         draw();
         loadOverview().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
         return true;
@@ -5625,13 +5632,14 @@ async function openSettings(tab = null, adding = null) {
             + "the interface.",
         });
         const editors = el("select");
-        for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
-          ["zed", "Zed"]]) {
+        const installed = Object.entries(view.editors || {});
+        for (const [value, name] of installed.length ? installed : [["", "No supported editor installed"]]) {
           const option = el("option", "", name);
           option.value = value;
           editors.append(option);
         }
-        editors.value = recall("freehand.editor", "code");
+        editors.value = selectedEditor();
+        editors.disabled = !installed.length;
         editors.setAttribute("aria-label", "Open files in");
         editors.addEventListener("change", () => keep("freehand.editor", editors.value));
         pane.append(card("Open files in", "The editor that Open in editor uses", editors));
@@ -5833,6 +5841,7 @@ async function openSettings(tab = null, adding = null) {
         const next = await api(settingsUrl);
         if (!alive()) return;
         data = next;
+        view.editors = next.editors;
         draw();
       } catch (error) {
         if (!alive()) return;
@@ -6358,8 +6367,9 @@ window.addEventListener("hashchange", () => {
       // Navigation may still be loading; startup must not cancel the person's selection.
     } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
-    const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
-    if (view.notify === undefined) view.notify = initialNotify;
+    const settings = await api(withCwd("/api/settings")).catch(() => ({ values: {} }));
+    if (view.notify === undefined) view.notify = settings.values.notify;
+    view.editors ??= settings.editors;
   } catch (err) {
     notice(err.message);
   }

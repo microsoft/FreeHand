@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -320,15 +321,49 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     assert post(client, "git", sid, action="push")[0] == 400  # no network operation without an explicit user action
 
 
-def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
+def test_settings_detect_editors_without_launching_them(client, monkeypatch, tmp_path):
+    cursor = tmp_path / "Cursor.app"
+    cursor.mkdir()
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(workbench.shutil, "which", lambda name: "/bin/code" if name == "code" else None)
+    real_run = subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == "/usr/bin/osascript":
+            found = {"cursor": str(cursor), "zed": str(tmp_path / "Zed.app")}
+            return subprocess.CompletedProcess(args, 0, json.dumps(found))
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(workbench.subprocess, "run", run)
+    assert client.request("/api/settings")[1]["editors"] == {"cursor": "Cursor"}
+    cursor.rmdir()
+    assert client.request("/api/settings")[1]["editors"] == {}
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="linux"))
+    assert client.request("/api/settings")[1]["editors"] == {"code": "VS Code"}
+
+
+def test_editor_argv_and_busy_folder_writes(client, monkeypatch, tmp_path):
     sid = create(client)
     c = client.hub.controller(sid)
     (c.cwd / "a space.py").write_text("pass\n")
     calls = []
     monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20: calls.append(args) or "")
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="linux"))
     assert post(client, "editor", sid, editor="code", path="a space.py", line=7)[0] == 200
     assert calls == [["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
     assert post(client, "editor", sid, editor="arbitrary-executable")[0] == 400
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="darwin"))
+    app = tmp_path / "Cursor.app"
+    monkeypatch.setattr(workbench, "mac_editor_apps", lambda: {"cursor": app})
+    assert post(client, "editor", sid, editor="cursor", path=".")[0] == 200
+    assert calls[-1] == ["/usr/bin/open", "-a", str(app), str(c.cwd)]
+    assert post(client, "editor", sid, editor="cursor", path="a space.py")[0] == 200
+    assert calls[-1] == ["/usr/bin/open", "-a", str(app), str(c.cwd / "a space.py")]
+    cli = app / "Contents" / "Resources" / "app" / "bin" / "cursor"
+    cli.parent.mkdir(parents=True)
+    cli.touch(mode=0o755)
+    assert post(client, "editor", sid, editor="cursor", path="a space.py", line=7)[0] == 200
+    assert calls[-1] == [str(cli), "--goto", str(c.cwd / "a space.py") + ":7"]
     c.busy = True
     try:
         assert post(client, "save-as", sid, path="a space.py", destination=str(c.cwd.parent / "out"))[0] == 409
