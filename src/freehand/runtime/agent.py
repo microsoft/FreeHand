@@ -234,8 +234,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
                 "access token from the Google Cloud sign-in (Vertex AI)",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
-        "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
-                            "every turn of the session to the same prompt cache",
+        "prompt_cache_key": "send the session ID as prompt_cache_key (and as the session_id header on api.openai.com "
+                            "or with a ChatGPT sign-in), so the provider routes every turn to the same prompt cache",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",

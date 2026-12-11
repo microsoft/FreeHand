@@ -344,11 +344,13 @@ class Responses:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        if cfg.get("prompt_cache_key", True):
+        url = str(cfg["api_base"]).rstrip("/") + "/responses"
+        if cfg.get("prompt_cache_key", True) and (
+                kind == "chatgpt" or urllib.parse.urlparse(url).hostname == "api.openai.com"):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
+            # Gateways behind proxies such as Envoy reject header names with underscores, so send it only to OpenAI.
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
-        url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
             ws = _wsclient()
