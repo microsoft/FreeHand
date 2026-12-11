@@ -682,7 +682,8 @@ class Controller:
             parts.append(image_part(data))
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+            text = session.context_block(self.cwd, project=trusted, remote=self.agent.cfg.get("remote"),
+                                         mcp_names=self.mcp_names) + text
             self.fresh = False
         elif self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
@@ -825,8 +826,9 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
+            info = self.agent.cfg.get("remote")
             rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
-                                          started=started)
+                                          started=started, **({"remote": info} if info else {}))
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
@@ -1033,7 +1035,9 @@ class Controller:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
             items = items[:cut]
-        d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
+        d = session.create(self.cwd, interactive=True,
+                           project=session.project_path(session.info(self.dir)) is not None,
+                           remote=self.agent.cfg.get("remote"))
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
@@ -1067,11 +1071,43 @@ class Controller:
     def image_file(self, raw: str) -> tuple[bytes, str]:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
-        cannot put an unrelated file of the machine on the page."""
+        cannot put an unrelated file of the machine on the page. In a remote session the working directory, the
+        session and the temp directories on the remote are checked there, over ssh (Git worktrees count only in
+        a local session), and the model's plots and screenshots show as they do locally."""
         import tempfile
         from freehand import workbench
+        from freehand import remotehost
+        from freehand.runtime import remote
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError
+        info = self.agent.cfg.get("remote")
+        if isinstance(info, dict) and info.get("host"):
+            loc = remote.parse(str(self.agent.cfg.get("workdir") or self.cwd))
+            kind, text = remotehost.unhost(raw, loc.host)
+            if kind == "foreign":
+                raise ApiError(404, "No such image here.")
+            if kind == "local":
+                raw = text
+            raw = raw.removeprefix("file://")     # as the local branch strips it
+            roots = [loc.path, f"{info.get('home')}/.cache/freehand/sessions/{self.dir.name}", "/tmp"]
+            try:
+                status, path = remotehost.resolve_roots(loc.host, loc.path, raw, roots)
+            except remote.RemoteError:
+                raise ApiError(404, "No such image here.") from None
+            if status != "ok":
+                raise ApiError(404, "No such image here.")
+            try:
+                data = remotehost.read_path(loc.host, path, self.IMAGE_FILE_MAX + 1)
+            except remote.RemoteError as exc:
+                if "too large" in str(exc):
+                    raise ApiError(413, "The image is too large to show.") from None
+                raise ApiError(404, "No such image here.") from None
+            if len(data) > self.IMAGE_FILE_MAX:
+                raise ApiError(413, "The image is too large to show.")
+            kind = image_mime(data)
+            if not kind:
+                raise ApiError(404, "That is not an image.")
+            return data, kind
         workdir = Path(self.agent.cfg.get("workdir") or self.cwd).expanduser().resolve()
         path = Path(raw.removeprefix("file://")).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()

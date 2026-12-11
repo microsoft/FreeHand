@@ -18,7 +18,11 @@ from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
 from freehand.runtime import auth
+from freehand import remotehost as _remotehost
+from freehand.runtime import remote as _remote
 from freehand.terminals import Terminal
+
+FILES_CAP = 2000                                    # entries per directory listing, before it says "cut"
 
 
 class WorkbenchError(ValueError):
@@ -43,11 +47,38 @@ def read_json(path: Path) -> dict:
 
 def inside(root: Path, raw: str = ".", exists: bool = True) -> Path:
     require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
+    if _remotehost.is_remote(root):
+        return _remote_inside(root, raw, exists)
     root = root.resolve()
     path = (root / raw).resolve()
     require(path == root or root in path.parents, "That path is outside this working folder.", 403)
     require(not exists or path.exists(), "That path no longer exists.", 404)
     return path
+
+
+def _remote_inside(root: Path, raw: str, exists: bool) -> Path:
+    """inside() for a remote root: one ssh call resolves the physical path (following symlinks) and reports
+    existence; the same 403/404 errors, the remote location back. The page sends back what the server gave it,
+    so HOST:/abs of this host is accepted like a plain absolute path."""
+    loc = _remote.parse(str(root))
+    kind, raw = _remotehost.unhost(raw, loc.host)
+    require(kind != "foreign", "That path is outside this working folder.", 403)
+    try:
+        status, path = _remotehost.resolve_path(loc.host, loc.path, raw)
+    except _remote.RemoteError as exc:
+        raise WorkbenchError(str(exc), 409) from None
+    require(status != "outside", "That path is outside this working folder.", 403)
+    if status == "missing":
+        if exists:
+            raise WorkbenchError("That path no longer exists.", 404)
+        # exists=False callers (git diff of an untracked file) only need the path string, checked the way the
+        # local resolve() checks it: normalised first, so ../../etc/x cannot slip through a lexical prefix
+        import posixpath
+        text = posixpath.normpath(raw) if raw.startswith("/") else posixpath.normpath(f"{loc.path}/{raw}")
+        require(text == loc.path or text.startswith(loc.path + "/"),
+                "That path is outside this working folder.", 403)
+        return Path(f"{loc.host}:{text}")
+    return Path(f"{loc.host}:{path}")
 
 
 def inventory(root: Path) -> tuple[int, int, bool]:
@@ -75,6 +106,24 @@ def all_records(trash: bool = False) -> list[dict]:
 
 
 def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+    """One command in *cwd*, its output capped as today. A remote cwd runs the command over ssh in that remote
+    folder with GIT_LITERAL_PATHSPECS and GIT_TERMINAL_PROMPT exported (the local environment is never
+    forwarded); the errors keep today's words, exit 127 names the host."""
+    if _remotehost.is_remote(cwd):
+        loc = _remote.parse(str(cwd))
+        try:
+            result = _remotehost.run(loc.host, loc.path, args, timeout=timeout,
+                                env={"GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+        except _remote.RemoteError as exc:
+            raise WorkbenchError(str(exc), 409) from None
+        except subprocess.TimeoutExpired:
+            raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
+        out = result.stdout.decode("utf-8", errors="replace")
+        err = result.stderr.decode("utf-8", errors="replace")
+        if result.returncode == 127:
+            raise WorkbenchError(f"Could not start {args[0]} on {loc.host}. Is it installed there?", 409)
+        require(result.returncode == 0, (err or out or "The operation failed.")[-4000:], 409)
+        return out[:1_000_000]
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
@@ -127,6 +176,11 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
 
 
 def git_root(cwd: Path) -> Path:
+    """The repository *cwd* is in: the remote location for a remote cwd, without any local resolve()."""
+    if _remotehost.is_remote(cwd):
+        loc = _remote.parse(str(cwd))
+        root = git(cwd, "rev-parse", "--show-toplevel").strip()
+        return Path(f"{loc.host}:{root}")
     return Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve()
 
 
@@ -156,7 +210,8 @@ def git_status(cwd: Path) -> dict:
         pass
     return {"root": str(root), "branch": branch, "branches": branches, "files": rows, "log": log,
             "upstream": upstream, "ahead": ahead, "behind": behind, "worktrees": worktrees,
-            "remotes": git(root, "remote").splitlines(), "stashes": git(root, "stash", "list").splitlines()}
+            "remotes": git(root, "remote").splitlines(), "stashes": git(root, "stash", "list").splitlines(),
+            **({"ssh": True} if _remotehost.is_remote(root) else {})}
 
 
 def endpoint(value: Any) -> str:
@@ -298,7 +353,10 @@ class Workbench:
         sid = data.get("session")
         require(isinstance(sid, str) and sid, "Open or create a conversation first.", 409)
         c = self.hub.controller(sid)
-        cwd = Path(c.agent.cfg.get("workdir") or c.cwd).resolve()
+        cwd = Path(c.agent.cfg.get("workdir") or c.cwd)
+        if _remotehost.is_remote(cwd):
+            return c, cwd                       # canonical strings for remote folders: no local is_dir()
+        cwd = cwd.resolve()
         require(cwd.is_dir(),
           "The working folder is missing. Restore it or start a conversation in another folder.", 409)
         return c, cwd
@@ -310,21 +368,29 @@ class Workbench:
             return c, cwd, session.project_path(session.info(c.dir))
         raw = data.get("folder")
         require(isinstance(raw, str) and raw, "Choose a project first.", 409)
+        if _remotehost.is_remote(raw):
+            listed = {p["path"] for p in self.hub.projects(self.hub.cwd, limit=10**6)}
+            require(raw in listed, "That folder is not a project of the sidebar.", 404)
+            return None, Path(raw), raw
         folder = Path(raw).expanduser().resolve()
         listed = {str(Path(p["path"]).resolve()) for p in self.hub.projects(self.hub.cwd, limit=10**6)}
         require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
         return None, folder, str(folder)
 
     def idle_folder(self, cwd: Path, terminals: bool = False) -> None:
+        key = str(cwd) if _remotehost.is_remote(cwd) else str(cwd.resolve())   # canonical strings for remote folders
         if terminals:
-            require(not any(Path(t.cwd) == cwd.resolve() and t.process.poll() is None
-                            for t in list(self.terminals.values())),
+            require(not any(t.cwd == key and t.process.poll() is None for t in list(self.terminals.values())),
                     "Close terminals in this working folder before moving or removing it.", 409)
         for c in list(self.hub.controllers.values()):
-            if Path(c.agent.cfg.get("workdir") or c.cwd).resolve() == cwd.resolve():
+            w = Path(c.agent.cfg.get("workdir") or c.cwd)
+            other = str(w) if _remotehost.is_remote(w) else str(w.resolve())
+            if other == key:
                 c.idle()
         for record in all_records():
-            if Path(record.get("cwd") or "/").resolve() == cwd.resolve():
+            w = Path(record.get("cwd") or "/")
+            other = str(w) if _remotehost.is_remote(w) else str(w.resolve())
+            if other == key:
                 require(not locked(record["path"]), "A session is working in this folder.", 409)
 
     def get(self, action: str, data: dict) -> dict:
@@ -420,11 +486,18 @@ class Workbench:
         c, cwd = self.context(data)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
+            if _remotehost.is_remote(base):
+                loc = _remote.parse(str(base))
+                folder = inside(base, data.get("path") or ".")
+                info = (c.agent.cfg.get("remote") or {})
+                listing = _remotehost.list_dir(loc.host, loc.path, _remote.parse(str(folder)).path,
+                                          info.get("os") or "", FILES_CAP)
+                return {"root": str(base), "folder": str(folder), "ssh": True, **listing}
             folder = inside(base, data.get("path") or ".")
             require(folder.is_dir(), "Select a directory.")
             rows = []
             for path in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-                if len(rows) >= 2000:
+                if len(rows) >= FILES_CAP:
                     break
                 if path.name == ".git" or not (path.resolve() == base or base in path.resolve().parents):
                     continue
@@ -434,7 +507,7 @@ class Workbench:
                                  "bytes": stat.st_size, "modified": stat.st_mtime, "symlink": path.is_symlink()})
                 except OSError:
                     pass
-            return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+            return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == FILES_CAP}
         if action == "git":
             return git_status(cwd)
         if action == "git-commit":
@@ -448,12 +521,27 @@ class Workbench:
             staged = data.get("staged") == "1"
             if data.get("untracked") == "1":
                 file = inside(root, path)
-                require(file.is_file() and file.stat().st_size <= 1_000_000,
-                  "This file is too large to show as a diff.")
-                try:
-                    patch = "\n".join("+" + line for line in file.read_text(encoding="utf-8").splitlines())
-                except UnicodeError:
-                    patch = "Binary file. Open the file preview instead."
+                if _remotehost.is_remote(file):
+                    loc = _remote.parse(str(file))
+                    try:
+                        raw = _remotehost.read_path(loc.host, loc.path, 1_000_000)
+                    except _remote.RemoteError as exc:
+                        if "too large" in str(exc):
+                            raise WorkbenchError("This file is too large to show as a diff.") from None
+                        raise WorkbenchError("That path no longer exists.", 404) from None
+                    try:
+                        text = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        patch = "Binary file. Open the file preview instead."
+                    else:
+                        patch = "\n".join("+" + line for line in text.splitlines())
+                else:
+                    require(file.is_file() and file.stat().st_size <= 1_000_000,
+                      "This file is too large to show as a diff.")
+                    try:
+                        patch = "\n".join("+" + line for line in file.read_text(encoding="utf-8").splitlines())
+                    except UnicodeError:
+                        patch = "Binary file. Open the file preview instead."
             else:
                 patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
                             *(["--cached"] if staged else []), "--", path)
@@ -463,12 +551,25 @@ class Workbench:
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
-            require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")
-            try:
-                text = path.read_text(encoding="utf-8-sig")
-            except UnicodeError:
-                raise WorkbenchError("CSV must be UTF-8 encoded.") from None
-            delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+            if _remotehost.is_remote(path):
+                loc = _remote.parse(str(path))
+                try:
+                    raw = _remotehost.read_path(loc.host, loc.path, 2_000_000)
+                except _remote.RemoteError as exc:
+                    if "too large" in str(exc):
+                        raise WorkbenchError("CSV preview is limited to 2 MB.") from None
+                    raise WorkbenchError("That path no longer exists.", 404) from None
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    raise WorkbenchError("CSV must be UTF-8 encoded.") from None
+            else:
+                require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")
+                try:
+                    text = path.read_text(encoding="utf-8-sig")
+                except UnicodeError:
+                    raise WorkbenchError("CSV must be UTF-8 encoded.") from None
+            delimiter = "\t" if Path(str(path)).suffix.lower() == ".tsv" else ","
             rows = []
             for row in csv.reader(io.StringIO(text), delimiter=delimiter):
                 rows.append(row[:100])
@@ -589,6 +690,7 @@ class Workbench:
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
+        remote_cwd = _remotehost.is_remote(cwd)
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":
@@ -597,7 +699,10 @@ class Workbench:
                 command, name = data.get("command"), data.get("name")
                 require(command is None or (isinstance(command, str) and len(command) <= 4000),
                         "A script is one command line of up to 4000 characters.")
-                term = Terminal(cwd, c.dir.name)
+                try:
+                    term = Terminal(cwd, c.dir.name)
+                except ValueError as exc:
+                    raise WorkbenchError(str(exc), 409) from None
                 term.name = str(name)[:60] if isinstance(name, str) else ""
                 self.terminals[term.id] = term
                 if command:
@@ -617,9 +722,13 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
+            if remote_cwd:
+                raise WorkbenchError("Not available in SSH workspaces.", 409)
             run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
+            if remote_cwd:
+                raise WorkbenchError("Not available in SSH workspaces.", 409)
             editor = data.get("editor") or "code"
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
@@ -630,6 +739,8 @@ class Workbench:
             run(cwd, args)
             return {"ok": True}
         if action in ("save-as", "promote"):
+            if remote_cwd:
+                raise WorkbenchError("Not available in SSH workspaces.", 409)
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
@@ -739,6 +850,8 @@ class Workbench:
                 git(root, "check-ref-format", "--branch", ref)
                 require(not ref.startswith("-"), "Invalid branch.")
                 if operation == "worktree-add":
+                    if remote_cwd:              # a worktree lives on the local disk: not for a remote folder
+                        raise WorkbenchError("Not available in SSH workspaces.", 409)
                     parent = auth.home() / "worktrees"
                     parent.mkdir(parents=True, exist_ok=True)
                     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", ref)[:60] + "-" + str(time.time_ns()))
@@ -748,6 +861,8 @@ class Workbench:
                 out = git(root, *({"switch": ["switch", ref], "branch": ["switch", "-c", ref],
                                   "merge": ["merge", "--no-edit", ref]}[operation]), timeout=120)
             elif operation == "worktree-remove":
+                if remote_cwd:
+                    raise WorkbenchError("Not available in SSH workspaces.", 409)
                 raw = data.get("path")
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
