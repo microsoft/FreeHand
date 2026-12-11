@@ -1630,6 +1630,8 @@ dialog.palette input.palette-search:focus { border-color: var(--muted); box-shad
 
 /* Models as a newcomer meets it: what new conversations use on top, the connections as rows that open in
    place, and adding one as a grid of services, then a short form */
+#settings-session-model { margin-bottom: 12px; }
+#settings-session-model .card > b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 dialog.settings .models-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 36px; padding: 20px 22px;
   border: 1px solid var(--set-line); border-radius: 16px; background: var(--set-card); }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: 14px; color: var(--soft); }

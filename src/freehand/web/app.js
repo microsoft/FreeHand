@@ -2609,6 +2609,7 @@ function setState(state) {
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
   drawModel();
+  drawSettingsSessionModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
@@ -2778,6 +2779,20 @@ function drawModel() {
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
   chip.hidden = !from.model;
+}
+
+function drawSettingsSessionModel() {
+  const target = $("settings-session-model");
+  if (!target) return;
+  const state = view.state;
+  const pending = state?.pending?.model;
+  const model = pending || state?.model;
+  target.hidden = !model;
+  if (!model) return;
+  const value = el("b", "raw", modelLabel(model));
+  value.title = model;
+  target.replaceChildren(card(pending ? "Model for the next message" : "Current conversation model",
+    state.service || "", value));
 }
 
 function hint() {
@@ -5531,8 +5546,11 @@ async function openSettings(tab = null, adding = null) {
     let modelConnection = null;
     const panes = {
       account() {
+        const sessionModel = el("div");
+        sessionModel.id = "settings-session-model";
         const modelSettings = el("div", "settings-more model-settings");
-        pane.append(modelSettings);
+        pane.append(sessionModel, modelSettings);
+        drawSettingsSessionModel();
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;

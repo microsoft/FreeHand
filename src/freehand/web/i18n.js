@@ -454,6 +454,7 @@
     "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
     "New conversations": "新会话", "Service": "服务", "Change…": "更改…", "From environment": "来自环境变量",
     "Saved": "已保存", "Signed in": "已登录",
+    "Current conversation model": "当前会话模型", "Model for the next message": "下一条消息使用的模型",
     "New conversations use": "新会话使用", "Default": "默认", "Make default": "设为默认",
     "Save and make default": "保存并设为默认", "Advanced…": "高级…", "Custom endpoint": "自定义地址",
     "Your gateway": "你的网关", "Protocol, endpoint and limits": "协议、地址与限制",
