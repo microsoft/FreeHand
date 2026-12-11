@@ -268,3 +268,55 @@ def test_files_held_over_the_window_ring_the_input_in_the_logos_colours(page, tm
     page.eval(f"{DRAG}('dragleave')")
     assert not page.eval("$('composer').classList.contains('drop')")
     assert page.eval(f"{RING}.content") == "none"
+
+
+def test_the_header_shows_what_the_session_used_and_how_fast_it_answered(page, tmp_path):
+    session(page, tmp_path)
+    page.eval("""setState({...view.state, model_calls: 3, context_tokens: 12000, context_window: 200000,
+                 cost: "$0.17", usage: {input_tokens: 407629, cached_tokens: 375000, cache_write_tokens: 1500,
+                 output_tokens: 25150, reasoning_tokens: 51265, model_calls: 3, cost_usd: 0.167224,
+                 cost_known: true, cache_hit: 0.92, ttft_s: 1.25, last_ttft_s: 0.9, speed_tps: 28.4}}); true""")
+    page.wait_for("!$('stats').hidden")
+    assert page.eval("$('stats').textContent") == "$0.17 · 28 tok/s"
+    ui.click(page, "#stats")
+    page.wait_for("Boolean(document.querySelector('.pop.stats'))")
+    ui.review_screenshots(page, "session-stats")
+    text = page.eval("document.querySelector('.pop.stats').textContent")
+    for expected in ("Session statistics", "Cost", "$0.17", "Input", "408K tokens", "1.5K written to cache",
+                     "Cache hit", "92.0%", "Output", "reasoning", "Speed", "28 tok/s", "First token", "1.3s",
+                     "Context", "12.0K of 200K", "Model calls"):
+        assert expected in text, expected
+    # DeepSeek's peak hours are read in the browser's local time from the UTC windows and the holiday calendar
+    fixed = "new Date(%s)"
+    assert page.eval(f"peakInfo({{windows: [[60, 240], [360, 600]], holidays: []}}, "
+                     f"{fixed % repr('2026-12-07T02:00:00Z')}).active") is True
+    assert page.eval(f"peakInfo({{windows: [[60, 240], [360, 600]], holidays: []}}, "
+                     f"{fixed % repr('2026-12-07T05:00:00Z')}).active") is False
+    assert page.eval(f"peakInfo({{windows: [[60, 240], [360, 600]], holidays: []}}, "
+                     f"{fixed % repr('2026-12-05T02:00:00Z')}).active") is False
+    page.eval("closeMenus()")
+    page.eval("""setState({...view.state, peak: {windows: [[60, 240], [360, 600]], holidays: [],
+                 schedule: "Mon–Fri, UTC; Chinese public holidays are off-peak"}}); true""")
+    page.wait_for("$('stats').textContent.includes('peak')")
+    ui.click(page, "#stats")
+    page.wait_for("Boolean(document.querySelector('.pop.stats'))")
+    ui.review_screenshots(page, "session-stats-peak")
+    text = page.eval("document.querySelector('.pop.stats').textContent")
+    assert "Pricing window" in text and ("Peak" in text or "Off-peak" in text)
+    # the rows that carry numbers are translated by pattern, not only by their labels
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.pop.stats').textContent.includes('会话统计')")
+    text = page.eval("document.querySelector('.pop.stats').textContent")
+    for expected in ("费用", "缓存命中", "92.0%", "已写入缓存", "平均，最近", "占窗口",
+                     "计费时段", "中国法定节假日为低谷价"):
+        assert expected in text, expected
+    assert "高峰" in text or "低谷" in text
+    page.eval("freehandLanguage('en')")
+    page.eval("closeMenus()")
+    # the wider chip still fits the header on a phone, without pushing the page sideways
+    page.set_viewport(390, 760)
+    assert page.eval("$('stats').checkVisibility()")
+    assert page.eval("document.documentElement.scrollWidth <= innerWidth")
+    # a session that has not called a model, and has no peak schedule, has nothing to tell
+    page.eval("setState({...view.state, usage: {model_calls: 0}, peak: null}); true")
+    assert page.eval("$('stats').hidden")

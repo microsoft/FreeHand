@@ -266,32 +266,70 @@
   // day it was last used (by month for all time). A shape of the spending, not an invoice.
   const money = (n) => n > 0 && n < 0.01 ? "<$0.01"
     : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  function usageBuckets(found, period) {
-    const byMonth = period === "year";
-    const key = (t) => { const d = new Date(t * 1000);
-      return byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
-    const buckets = [], now = new Date();
-    const name = (d) => d.toLocaleDateString(undefined, byMonth ? { month: "short" }
-      : { month: "short", day: "numeric" });
-    if (byMonth) {                                  // the whole year, the months still to come drawn empty
-      for (let m = 0; m < 12; m++) { const d = new Date(now.getFullYear(), m, 1);
-        buckets.push({ key: key(d / 1000), label: name(d), cost: 0 }); }
+  const usageDayStart = (value) => {
+    const d = new Date(value);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  };
+  const usageDayEnd = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() / 1000;
+  const usageDateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+    + `-${String(d.getDate()).padStart(2, "0")}`;
+  const usageParseDay = (value) => {
+    const [year, month, day] = String(value || "").split("-").map(Number);
+    return year && month && day ? new Date(year, month - 1, day) : null;
+  };
+  // The bars cover the chosen range: hours of one day, days of a month or a custom stretch, months of a year (or of
+  // a range too long to read day by day). A session counts whole in the bucket of the day it was last used on.
+  function usageBuckets(found, period, from, to) {
+    const start = new Date(from * 1000), end = new Date(Math.max(from, to - 1) * 1000);
+    const monthKey = (d) => `${d.getFullYear()}-${d.getMonth()}`;
+    const dayKey = (d) => d.toDateString();
+    const hourKey = (d) => `${d.toDateString()} ${d.getHours()}`;
+    const buckets = [];
+    const push = (d, key, label) => buckets.push({ key: key(d), label, cost: 0 });
+    let by = "day";
+    if (period === "year") {
+      by = "month";                                 // the whole year, the months still to come drawn empty
+      for (let m = 0; m < 12; m++) {
+        const d = new Date(start.getFullYear(), m, 1);
+        push(d, monthKey, d.toLocaleDateString(undefined, { month: "short" }));
+      }
+    } else if (period === "day") {
+      by = "hour";                                  // the hours of the day, those still to come drawn empty
+      for (let h = 0; h < 24; h++) {
+        const d = new Date(start);
+        d.setHours(h, 0, 0, 0);
+        push(d, hourKey, d.toLocaleTimeString(undefined, { hour: "numeric" }));
+      }
     } else {
-      const days = period === "week" ? 7 : now.getDate();
-      for (let i = days - 1; i >= 0; i--) { const d = new Date(now); d.setDate(now.getDate() - i);
-        buckets.push({ key: key(d / 1000), label: name(d), cost: 0 }); }
+      const days = Math.round((usageDayStart(end) - usageDayStart(start)) / 86400000) + 1;
+      if (days > 62) {                              // a long range reads better as months
+        const first = new Date(start.getFullYear(), start.getMonth(), 1);
+        const last = new Date(end.getFullYear(), end.getMonth(), 1);
+        const withYear = first.getFullYear() !== last.getFullYear();
+        by = "month";
+        for (const d = new Date(first); d <= last; d.setMonth(d.getMonth() + 1)) {
+          push(new Date(d), monthKey, d.toLocaleDateString(undefined,
+            withYear ? { month: "short", year: "2-digit" } : { month: "short" }));
+        }
+      } else {
+        for (const d = usageDayStart(start); d <= usageDayStart(end); d.setDate(d.getDate() + 1)) {
+          push(new Date(d), dayKey, d.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+        }
+      }
     }
+    const key = by === "month" ? monthKey : by === "hour" ? hourKey : dayKey;
     const at = new Map(buckets.map((b) => [b.key, b]));
     for (const s of found) {
-      const b = at.get(key(s.updated));
+      const b = at.get(key(new Date(s.updated * 1000)));
       if (b) b.cost += s.cost || 0;
     }
     let sum = 0;
     for (const b of buckets) { sum += b.cost; b.total = sum; }
     return buckets;
   }
-  // a bar for each day (each month, for the year), each painted as the bars of the README's benchmark chart; the
-  // hovered one says what was spent then and by then
+  // a bar for each bucket, each painted as the bars of the README's benchmark chart; the hovered one says what was
+  // spent then and by then
   // How much of each plan is left, for the services that report it (/api/workbench/limits). Every service is drawn
   // the same way from the same shape; one that needs a program this machine lacks says which.
   function planLimits(items, again) {
@@ -372,8 +410,8 @@
     return box;
   }
 
-  function usageChart(found, period) {
-    const buckets = usageBuckets(found, period), n = buckets.length;
+  function usageChart(found, period, from, to) {
+    const buckets = usageBuckets(found, period, from, to), n = buckets.length;
     const top = Math.max(...buckets.map((b) => b.cost), 0.01);
     const chart = el("div", "usage-chart");
     chart.setAttribute("role", "img");
@@ -461,7 +499,8 @@
       const line = el("div", "usage-model"), what = el("div", "what"), dot = el("span", "dot");
       dot.style.background = spans[i] ? hue((spans[i][0] + spans[i][1]) / 2) : "var(--fill-strong)";
       what.append(el("b", "", shown), el("span", "", [twin ? name : "",
-        tr(`${m.count} conversation${m.count === 1 ? "" : "s"}`, `${m.count} 个会话`)].filter(Boolean).join(" · ")));
+        tr(`${m.count} conversation${m.count === 1 ? "" : "s"}`, `${m.count} 个会话`),
+        m.cached ? `${tokens(m.cached)} ${tr("cached", "来自缓存")}` : ""].filter(Boolean).join(" · ")));
       line.append(dot, what, el("span", "share", share ? `${share}%` : ""),
         el("span", "amount", m.cost > 0 || m.priced ? money(m.cost) : tr("No price", "无价格")));
       line.title = name || "";
@@ -1081,6 +1120,9 @@
       const data = await request("usage");
       if (!active(body)) return;
       let period = "week";
+      const today = usageDayStart(new Date());
+      let customFrom = usageDateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6));
+      let customTo = usageDateKey(today);
       // The page is about one service at a time: what a plan covered is not money spent with a key. It opens on the
       // service of the conversation in view (or the one a new conversation would use).
       // Rows that do not say their service (a server from before they did) are all shown: none can be told apart.
@@ -1090,73 +1132,141 @@
       let service = current, limitItems = [];
       const mine = (s) => !service || s.service === service;
       const onPlan = () => Boolean(service) && data.items.some((s) => s.service === service && s.plan);
-      const PERIODS = [["week", tr("7 days", "7 天")], ["month", tr("This month", "本月")],
-        ["year", tr("This year", "本年")]];
+      const PERIODS = [["day", tr("1 day", "1 天")], ["week", tr("7 days", "7 天")],
+        ["month", tr("This month", "本月")], ["year", tr("This year", "本年")],
+        ["custom", tr("Custom", "自定义")]];
       const periods = seg(PERIODS, period, (v) => { period = v; draw(); });
       periods.setAttribute("role", "group");
       periods.setAttribute("aria-label", tr("Period", "时间范围"));
       const tokens = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
         : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
-      const since = (p, back = 0) => {
-        const d = new Date();
-        if (p === "year") d.setFullYear(d.getFullYear() - back, 0, 1);
-        else if (p === "month") d.setMonth(d.getMonth() - back, 1);
-        else d.setDate(d.getDate() - 7 * (back + 1));
-        d.setHours(0, 0, 0, 0);
-        return d.getTime() / 1000;
+      const range = (p) => {
+        if (p === "day") return { from: today.getTime() / 1000, to: usageDayEnd(today) };
+        if (p === "week") {
+          const d = new Date(today);
+          d.setDate(d.getDate() - 6);
+          return { from: d.getTime() / 1000, to: usageDayEnd(today) };
+        }
+        if (p === "month") return { from: new Date(today.getFullYear(), today.getMonth(), 1).getTime() / 1000,
+                                    to: usageDayEnd(today) };
+        if (p === "year") return { from: new Date(today.getFullYear(), 0, 1).getTime() / 1000,
+                                   to: usageDayEnd(today) };
+        let start = usageParseDay(customFrom) || new Date(today), end = usageParseDay(customTo) || start;
+        if (start > end) [start, end] = [end, start];
+        return { from: usageDayStart(start).getTime() / 1000, to: usageDayEnd(end) };
       };
+      const previousRange = (p, r) => {
+        const span = r.to - r.from;
+        if (p === "month") {
+          const d = new Date(r.from * 1000);
+          d.setMonth(d.getMonth() - 1);
+          return { from: d.getTime() / 1000, to: d.getTime() / 1000 + span };
+        }
+        if (p === "year") {
+          const d = new Date(r.from * 1000);
+          d.setFullYear(d.getFullYear() - 1);
+          return { from: d.getTime() / 1000, to: d.getTime() / 1000 + span };
+        }
+        return { from: r.from - span, to: r.from };
+      };
+      const dates = el("div", "usage-range");
+      const dateField = (label, value, change) => {
+        const box = el("label", "usage-date"), input = el("input");
+        input.type = "date";
+        input.value = value;
+        input.max = usageDateKey(today);
+        input.addEventListener("change", () => { if (input.value) change(input.value); });
+        box.append(el("span", "", label), input);
+        return { box, input };
+      };
+      const fromField = dateField(tr("From", "从"), customFrom, (value) => {
+        customFrom = value;
+        if (customFrom > customTo) { customTo = customFrom; toField.input.value = customTo; }
+        draw();
+      });
+      const toField = dateField(tr("To", "至"), customTo, (value) => {
+        customTo = value;
+        if (customTo < customFrom) { customFrom = customTo; fromField.input.value = customFrom; }
+        draw();
+      });
+      dates.append(fromField.box, el("span", "dash", "–"), toField.box);
       const result = el("div", "usage-result"), draw = () => {
         periods.querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", PERIODS[i][0] === period));
-        const from = since(period);
-        const found = data.items.filter((s) => s.updated >= from && mine(s));
+        dates.hidden = period !== "custom";
+        fromField.input.value = customFrom;
+        toField.input.value = customTo;
+        const { from, to } = range(period);
+        const found = data.items.filter((s) => s.updated >= from && s.updated < to && mine(s));
         const cost = found.reduce((n, s) => n + (s.cost || 0), 0);
         // the same stretch of the period before, so "up 30%" compares like with like
         let change = null;
         {
-          const start = since(period, 1), stop = period === "week" ? from : start + (Date.now() / 1000 - from);
-          const earlier = data.items.filter((s) => s.updated >= start && s.updated < stop && mine(s))
+          const earlier = previousRange(period, { from, to });
+          const before = data.items.filter((s) => s.updated >= earlier.from && s.updated < earlier.to && mine(s))
             .reduce((n, s) => n + (s.cost || 0), 0);
-          if (earlier > 0) change = cost / earlier - 1;
+          if (before > 0) change = cost / before - 1;
         }
 
         const overview = el("div", "usage-overview"), head = el("div", "usage-head"), total = el("div", "usage-total");
         const whole = money(cost), cents = /^\$[\d,]+\.\d\d$/.test(whole) ? whole.slice(-3) : "";
         const figure = el("b", "", cents ? whole.slice(0, -3) : whole);
         if (cents) figure.append(el("small", "", cents));
-        const caption = onPlan() ? { month: tr("Covered by your plan this month, at API prices",
-          "本月由订阅承担（按 API 价格折算）"), week: tr("Covered by your plan in the last 7 days, at API prices",
-          "最近 7 天由订阅承担（按 API 价格折算）"), year: tr("Covered by your plan this year, at API prices",
-          "今年由订阅承担（按 API 价格折算）") }[period]
-          : { month: tr("Spent this month", "本月花费"), week: tr("Spent in the last 7 days",
-            "最近 7 天花费"), year: tr("Spent this year", "今年花费") }[period];
+        const caption = onPlan() ? {
+          day: tr("Covered by your plan today, at API prices", "今天由订阅承担（按 API 价格折算）"),
+          week: tr("Covered by your plan in the last 7 days, at API prices", "最近 7 天由订阅承担（按 API 价格折算）"),
+          month: tr("Covered by your plan this month, at API prices", "本月由订阅承担（按 API 价格折算）"),
+          year: tr("Covered by your plan this year, at API prices", "今年由订阅承担（按 API 价格折算）"),
+          custom: tr("Covered by your plan in the selected range, at API prices",
+            "所选范围内由订阅承担（按 API 价格折算）") }[period]
+          : {
+            day: tr("Spent today", "今天花费"),
+            week: tr("Spent in the last 7 days", "最近 7 天花费"),
+            month: tr("Spent this month", "本月花费"),
+            year: tr("Spent this year", "今年花费"),
+            custom: tr("Spent in the selected range", "所选范围内花费") }[period];
         total.append(el("span", "label", caption), figure);
         if (change !== null) {
-          const was = { month: tr("the same days last month", "上月同期"), week: tr("the 7 days before",
-            "前 7 天"), year: tr("the same days last year", "去年同期") }[period];
+          const was = {
+            day: tr("the day before", "前一天"),
+            week: tr("the 7 days before", "前 7 天"),
+            month: tr("the same days last month", "上月同期"),
+            year: tr("the same days last year", "去年同期"),
+            custom: tr("the same length before", "此前相同时长") }[period];
           const pct = `${Math.abs(Math.round(change * 100))}%`;
           total.append(el("span", "change", change >= 0
             ? tr(`↑ ${pct} on ${was}`, `较${was}上升 ${pct}`) : tr(`↓ ${pct} on ${was}`, `较${was}下降 ${pct}`)));
         }
         head.append(total, periods);
-        overview.append(head);
+        overview.append(head, dates);
         // nothing spent in the period: a sentence that says so, not an empty chart that looks broken
-        overview.append(cost > 0 ? usageChart(found, period)
+        overview.append(cost > 0 ? usageChart(found, period, from, to)
           : el("div", "usage-empty", onPlan() ? tr("Nothing used on this plan in this period.",
             "这段时间没有使用该订阅。") : tr("Nothing spent in this period.", "这段时间没有花费。")));
         const figures = el("div", "usage-figures");
-        const stat = (label, n) => { const box = el("div", "usage-stat");
-          box.append(el("span", "", label), el("b", "", n)); return box; };
+        const stat = (label, n, hint = "") => {
+          const box = el("div", "usage-stat");
+          box.append(el("span", "", label), el("b", "", n));
+          if (hint) box.append(el("small", "hint", hint));
+          return box;
+        };
+        const input = found.reduce((n, s) => n + (s.input || 0), 0);
+        const cached = found.reduce((n, s) => n + (s.cached || 0), 0);
+        const output = found.reduce((n, s) => n + (s.output || 0), 0);
+        const cacheShare = input ? (100 * cached / input).toFixed(1) : "";
+        const cacheHint = cached ? `${tokens(cached)} ${tr("cached", "来自缓存")}`
+          + (cacheShare ? ` · ${cacheShare}%` : "") : "";
         figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
           stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
-          stat(tr("Input tokens", "输入 tokens"), tokens(found.reduce((n, s) => n + (s.input || 0), 0))),
-          stat(tr("Output tokens", "输出 tokens"), tokens(found.reduce((n, s) => n + (s.output || 0), 0))));
+          stat(tr("Input tokens", "输入 tokens"), tokens(input), cacheHint),
+          stat(tr("Output tokens", "输出 tokens"), tokens(output)));
         overview.append(figures);
         result.replaceChildren(overview);
 
         const models = new Map();
         for (const s of found) {
-          const m = models.get(s.model) || { cost: 0, priced: false, count: 0 };
-          m.cost += s.cost || 0; m.count += 1; m.priced = m.priced || s.cost_known !== false;
+          const m = models.get(s.model) || { cost: 0, priced: false, count: 0, cached: 0 };
+          m.cost += s.cost || 0; m.count += 1; m.cached += s.cached || 0;
+          m.priced = m.priced || s.cost_known !== false;
           models.set(s.model, m);
         }
         if (!models.size) return;
@@ -1187,8 +1297,9 @@
       body.replaceChildren(filter, limitsBox, result,
         text(data.note, "lede fine-print"),
         text(tr("A conversation counts in the period it was last used in, whole; this is not an invoice. Not every "
-          + "service reports its quota, and none is made up here.", "会话按最后使用时间整体计入；这不是账单。并非所有服务"
-          + "都会报告额度，这里不会编造。"), "lede fine-print"));
+          + "service reports its quota, and none is made up here. DeepSeek calls are priced at the peak or off-peak "
+          + "rate in force when they started.", "会话按最后使用时间整体计入；这不是账单。并非所有服务都会报告额度，"
+          + "这里不会编造。DeepSeek 调用按其开始时的峰值或低谷价格计费。"), "lede fine-print"));
       draw();
     },
     async trash(body) {

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import errno
 import getpass
 import hashlib
@@ -135,9 +136,18 @@ PRICING: dict[str, dict[str, Any]] = {
                        "long_above": 200_000},
     "gemini-2.5-flash": _per_million(0.30, 0.03, 0.30, 2.50),
     "gemini-2.5-flash-lite": _per_million(0.10, 0.01, 0.10, 0.40),
-    "deepseek-v4-pro": _per_million(0.66, 0.022, 0.66, 1.98),
-    "deepseek-v4.1-flash": _per_million(0.15, 0.003, 0.15, 0.60),
-    "deepseek-v4-flash": _per_million(0.15, 0.003, 0.15, 0.60),
+    # DeepSeek bills peak hours (01:00-04:00 and 06:00-10:00 UTC, Monday-Friday, except Chinese public holidays)
+    # at twice the off-peak rates: developers.deepseek.com/quick_start/pricing, read 2026-12-07.
+    "deepseek-v4-pro": {**_per_million(0.66, 0.022, 0.66, 1.98),
+                        "peak": _per_million(1.32, 0.044, 1.32, 3.96), "peak_schedule": "deepseek"},
+    "deepseek-v4.1-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                            "peak": _per_million(0.30, 0.006, 0.30, 1.20), "peak_schedule": "deepseek"},
+    "deepseek-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),   # the API's alias for DeepSeek-V4.1-Flash
+                       "peak": _per_million(0.30, 0.006, 0.30, 1.20), "peak_schedule": "deepseek"},
+    "deepseek-v4-flash": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                          "peak": _per_million(0.30, 0.006, 0.30, 1.20), "peak_schedule": "deepseek"},
+    "deepseek-v4-flash-vision-exp": {**_per_million(0.15, 0.003, 0.15, 0.60),
+                                     "peak": _per_million(0.30, 0.006, 0.30, 1.20), "peak_schedule": "deepseek"},
     "deepseek-chat": _per_million(0.28, 0.028, 0.28, 0.42),
     "deepseek-reasoner": _per_million(0.28, 0.028, 0.28, 0.42),
     "kimi-k3.1-pro": _per_million(2.00, 0.20, 2.00, 10.00),
@@ -190,6 +200,100 @@ def base_model(model: Any) -> str:
         if i >= 0:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
+
+
+# Peak pricing is a schedule, not a provider: a model opts in from PRICING with "peak_schedule": "<name>" and its
+# "peak" rates. A schedule holds recurring windows in UTC minutes, the weekdays they run on, dates they skip, and a
+# description for people. Add an entry here to bring another provider's peak hours in the same way.
+PEAK_SCHEDULES: dict[str, dict[str, Any]] = {
+    "deepseek": {
+        "windows": ((60, 240), (360, 600)),          # 01:00-04:00 and 06:00-10:00 UTC
+        "weekdays": frozenset({0, 1, 2, 3, 4}),      # Monday through Friday
+        "holidays": frozenset({
+            # 2025-11-12, https://www.gov.cn/zhengce/zhengceku/202411/content_6986383.htm
+            "2025-01-01", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31", "2025-02-01",
+            "2025-02-02", "2025-02-03", "2025-02-04", "2025-04-04", "2025-04-05", "2025-04-06",
+            "2025-05-01", "2025-05-02", "2025-05-03", "2025-05-04", "2025-05-05", "2025-05-31",
+            "2025-06-01", "2025-06-02", "2025-10-01", "2025-10-02", "2025-10-03", "2025-10-04",
+            "2025-10-05", "2025-10-06", "2025-10-07", "2025-10-08",
+            # 2026-11, https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+            "2026-01-01", "2026-01-02", "2026-01-03", "2026-02-15", "2026-02-16", "2026-02-17",
+            "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
+            "2026-04-04", "2026-04-05", "2026-04-06", "2026-05-01", "2026-05-02", "2026-05-03",
+            "2026-05-04", "2026-05-05", "2026-06-19", "2026-06-20", "2026-06-21", "2026-09-25",
+            "2026-09-26", "2026-09-27", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04",
+            "2026-10-05", "2026-10-06", "2026-10-07",
+            # 2026-11, https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm
+            "2027-01-01", "2027-01-02", "2027-01-03", "2027-02-05", "2027-02-06", "2027-02-07",
+            "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13",
+            "2027-04-03", "2027-04-04", "2027-04-05", "2027-05-01", "2027-05-02", "2027-05-03",
+            "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-01", "2027-10-02",
+            "2027-10-03", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
+        }),
+        "description": "Mon–Fri, UTC; Chinese public holidays are off-peak",
+    },
+}
+
+
+def peak_schedule(model: Any) -> str | None:
+    """The name of the peak schedule a model's price table uses, if it has one."""
+    pr = PRICING.get(base_model(model))
+    if not isinstance(pr, dict) or not pr.get("peak"):
+        return None
+    name = str(pr.get("peak_schedule") or "")
+    return name or None
+
+
+def peak_active(schedule: str, at: float | None = None) -> bool:
+    """Whether *at* (epoch seconds, default now) is inside the named schedule's peak window."""
+    plan = PEAK_SCHEDULES.get(schedule)
+    return _peak_transition(plan, now() if at is None else float(at))[0] if plan else False
+
+
+def _peak_transition(plan: dict[str, Any], at: float) -> tuple[bool, float]:
+    """Whether *at* is in a peak window of *plan*, and when the next change is."""
+    moment = datetime.datetime.fromtimestamp(at, datetime.timezone.utc)
+    for offset in range(0, 400):                    # any gap between peak days is weeks, not a year
+        day = moment.date() + datetime.timedelta(days=offset)
+        if day.weekday() not in plan["weekdays"] or day.isoformat() in plan["holidays"]:
+            continue
+        for start_min, end_min in plan["windows"]:
+            start = datetime.datetime.combine(day, datetime.time(start_min // 60, start_min % 60),
+                                              datetime.timezone.utc)
+            end = datetime.datetime.combine(day, datetime.time(end_min // 60, end_min % 60),
+                                            datetime.timezone.utc)
+            if start <= moment < end:
+                return True, end.timestamp()
+            if start > moment:
+                return False, start.timestamp()
+    return False, moment.timestamp()
+
+
+def peak_status(model: Any, at: float | None = None) -> dict[str, Any] | None:
+    """The model's peak window at *at*, with its times in the machine's local time, or None without a schedule."""
+    name = peak_schedule(model)
+    plan = PEAK_SCHEDULES.get(name) if name else None
+    if not plan:
+        return None
+    moment = now() if at is None else float(at)
+    active, change_at = _peak_transition(plan, moment)
+    local = datetime.datetime.fromtimestamp(moment).astimezone()
+    change = datetime.datetime.fromtimestamp(change_at).astimezone()
+    day = "" if change.date() == local.date() else change.strftime("%a ")
+    label = f"{'Peak' if active else 'Off-peak'} until {day}{change:%H:%M} {change.tzname() or ''}".strip()
+    utc_day = datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).date()
+    local_windows = []
+    for start_min, end_min in plan["windows"]:
+        start = datetime.datetime.combine(utc_day, datetime.time(start_min // 60, start_min % 60),
+                                          datetime.timezone.utc).astimezone()
+        end = datetime.datetime.combine(utc_day, datetime.time(end_min // 60, end_min % 60),
+                                        datetime.timezone.utc).astimezone()
+        local_windows.append(f"{start:%H:%M}–{end:%H:%M}")
+    return {"name": name, "active": active, "change_at": change_at, "label": label,
+            "windows": [[start, end] for start, end in plan["windows"]],
+            "local_windows": local_windows, "tz": local.tzname() or "",
+            "holidays": sorted(plan["holidays"]), "schedule": plan["description"]}
+
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
@@ -726,7 +830,10 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
+            "last_context_tokens": 0, "model_latency_s": 0.0, "ttft_s": None, "ttft_total_s": 0.0,
+            "ttft_calls": 0, "generation_s": 0.0, "generation_tokens": 0,
+            "peak_calls": 0, "off_peak_calls": 0,
+            "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
@@ -738,6 +845,8 @@ class Agent:
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
         self._resp: Any = None                         # the open model response, so cancel() can cut it
+        self._call_t0: float | None = None             # when the current model call's request went out
+        self._first_token_s: float | None = None       # and when its first token arrived, for TTFT
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
@@ -873,6 +982,10 @@ class Agent:
 
     def _on_stream(self, kind: str, data: dict[str, Any]) -> None:
         self._check_cancel()
+        if self._first_token_s is None and kind in ("response.output_text.delta",
+                                                    "response.reasoning_summary_text.delta"):
+            if self._call_t0 is not None:
+                self._first_token_s = max(0.0, now() - self._call_t0)
         if self._compacting:
             return
         if kind == "response.reasoning_summary_text.delta":
@@ -1140,6 +1253,7 @@ class Agent:
 
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
+        self._call_t0, self._first_token_s = t1, None
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
@@ -1152,6 +1266,9 @@ class Agent:
                           error=str(getattr(exc, "body", None) or exc))
             raise
         out["_latency_s"] = now() - t1
+        out["_started_at"] = t1
+        out["_ttft_s"] = self._first_token_s
+        out["_gen_s"] = (out["_latency_s"] - self._first_token_s) if self._first_token_s is not None else None
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
@@ -1367,8 +1484,13 @@ class Agent:
         pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
         m = self.meta
         reported_cost = u.get("cost_usd")
+        started_at = float(resp.get("_started_at") or now())
+        schedule = str(pr.get("peak_schedule") or "") if pr else ""
+        at_peak = bool(pr and pr.get("peak") and schedule) and peak_active(schedule, started_at)
         if pr:
             rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+            if at_peak:
+                rate = pr["peak"]
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
                     + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
@@ -1381,6 +1503,9 @@ class Agent:
             has_cost = False
             m["cost_known"] = False
         m["model_calls"] += 1
+        if pr and pr.get("peak") and schedule:
+            counter = "peak_calls" if at_peak else "off_peak_calls"
+            m[counter] = int(m.get(counter) or 0) + 1
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
@@ -1390,12 +1515,22 @@ class Agent:
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        ttft = resp.get("_ttft_s")
+        if isinstance(ttft, (int, float)):
+            gen = resp.get("_gen_s")
+            m["ttft_s"] = round(float(ttft), 3)
+            m["ttft_total_s"] = round(float(m.get("ttft_total_s") or 0) + float(ttft), 3)
+            m["ttft_calls"] = int(m.get("ttft_calls") or 0) + 1
+            if isinstance(gen, (int, float)) and gen > 0:
+                m["generation_s"] = round(float(m.get("generation_s") or 0) + float(gen), 6)
+                m["generation_tokens"] = int(m.get("generation_tokens") or 0) + out
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(float(resp.get("_latency_s") or 0), 1),
+                     started_at=round(started_at, 3), incomplete=resp.get("incomplete_details"))
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)

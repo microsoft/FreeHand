@@ -913,7 +913,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     if m:
         cached = 100 * m.get("cached_tokens", 0) / m["input_tokens"] if m.get("input_tokens") else 0
         out += ["---", "", f"{m.get('model_calls', 0)} model calls · {m.get('tool_calls', 0)} tool calls · input "
-                f"{m.get('input_tokens', 0):,} tokens ({cached:.0f}% cached) · output {m.get('output_tokens', 0):,} · "
+                f"{m.get('input_tokens', 0):,} tokens ({cached:.1f}% cached) · output {m.get('output_tokens', 0):,} · "
                 + (f"${m.get('cost_usd', 0):.2f} at API prices" if m.get("cost_known", True) else "cost unknown"), ""]
     return "\n".join(out)
 

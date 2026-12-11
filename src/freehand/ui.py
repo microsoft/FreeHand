@@ -43,7 +43,7 @@ from rich.text import Text
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, peak_status, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
@@ -183,6 +183,51 @@ def viewed_note(viewed: list[dict[str, Any]]) -> str:
     return f"{len(viewed)} image{'s' if len(viewed) != 1 else ''} · {shown}"
 
 
+def usage_stats(agent: Agent) -> dict[str, Any]:
+    """What this session has spent and how fast its model answered, for every interface that shows it."""
+    m = agent.meta
+    inp = int(m.get("input_tokens") or 0)
+    cached = int(m.get("cached_tokens") or 0)
+    calls = int(m.get("ttft_calls") or 0)
+    gen_s, gen_tokens = float(m.get("generation_s") or 0.0), int(m.get("generation_tokens") or 0)
+    cost, known = float(m.get("cost_usd") or 0.0), bool(m.get("cost_known", True))
+    if not known:                   # a model whose price arrived after these calls: price them from the journal
+        from freehand import stats
+        key = (inp, cached, int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0),
+               agent.cfg.get("model"))
+        if getattr(agent, "_usage_cost_key", None) != key:
+            agent._usage_cost = stats.session_cost(m, agent.cfg.get("model"), getattr(agent, "h", None))
+            agent._usage_cost_key = key
+        cost, known = agent._usage_cost
+    return {
+        "input_tokens": inp, "cached_tokens": cached,
+        "cache_write_tokens": int(m.get("cache_write_tokens") or 0),
+        "output_tokens": int(m.get("output_tokens") or 0),
+        "reasoning_tokens": int(m.get("reasoning_tokens") or 0),
+        "model_calls": int(m.get("model_calls") or 0),
+        "cost_usd": round(float(cost), 6),
+        "cost_known": known,
+        "cache_hit": (cached / inp) if inp else None,
+        "ttft_s": (float(m.get("ttft_total_s") or 0.0) / calls) if calls else None,
+        "last_ttft_s": float(m["ttft_s"]) if isinstance(m.get("ttft_s"), (int, float)) else None,
+        "speed_tps": (gen_tokens / gen_s) if gen_s > 0 else None,
+    }
+
+
+def peak_state(agent: Agent, at: float | None = None) -> dict[str, Any] | None:
+    """The session's DeepSeek peak window, with its times in this machine's local time, or None for other models."""
+    if agent.cfg.get("pricing_per_token"):
+        return None                 # a pinned price does not follow DeepSeek's schedule
+    return peak_status(agent.cfg.get("model"), at)
+
+
+def rate_text(tps: float | None) -> str:
+    """A model's writing speed, in the words the header and the status line use."""
+    if not tps:
+        return ""
+    return f"{tps:.1f} tok/s" if tps < 10 else f"{tps:.0f} tok/s"
+
+
 def cost_text(agent: Agent, long: bool = True) -> str:
     m = agent.meta
     if not m.get("cost_known", True) or not m["input_tokens"]:
@@ -194,13 +239,18 @@ def cost_text(agent: Agent, long: bool = True) -> str:
 
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
-    cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+    cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
+    u = usage_stats(agent)
+    speed = f" · {rate_text(u['speed_tps'])}" if u["speed_tps"] else ""
+    ttft = f" · TTFT {u['ttft_s']:.1f}s" if u["ttft_s"] is not None else ""
+    peak = peak_state(agent)
+    billing = f" · {peak['label']}" if peak else ""
     return (f"{cfg['model']} · {cfg.get('reasoning_effort')} · context {used} · "
-            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
+            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{speed}{ttft}{billing}{cost}")
 
 
 def context_share(agent: Agent) -> float | None:
@@ -210,11 +260,14 @@ def context_share(agent: Agent) -> float | None:
 
 
 def footer_parts(agent: Agent) -> tuple[str, str]:
-    """The footer around its context bar: model and effort before it, cost after."""
+    """The footer around its context bar: model and effort before it, cost and a peak warning after."""
     m, cfg = agent.meta, agent.cfg
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
+    peak = peak_state(agent)
+    if peak and peak["active"]:
+        after.append("peak")
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
 
 
@@ -2373,7 +2426,7 @@ class Interactive:
         grid.add_column()
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
-        cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+        cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
@@ -2382,6 +2435,14 @@ class Interactive:
                                      f"{m['transcript_edits']}")
         grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
                      (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
+        peak = peak_state(self.agent)
+        if peak:
+            grid.add_row("Peak pricing", f"{peak['label']} · {', '.join(peak['local_windows'])} {peak['tz']}")
+        stats = usage_stats(self.agent)
+        speed = rate_text(stats["speed_tps"])
+        first = (f"first token {stats['ttft_s']:.1f}s average" if stats["ttft_s"] is not None else "")
+        if speed or first:
+            grid.add_row("Speed", " · ".join(part for part in (speed, first) if part))
         servers = len(mcp.servers(session.load_settings()))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
@@ -2571,11 +2632,17 @@ class Interactive:
             self.renderer.info(link)
         elif cmd == "/usage":
             m = self.agent.meta
-            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+            stats = usage_stats(self.agent)
+            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.1f}% cached)" if m["input_tokens"] else ""
             cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
+            speed = f" · {rate_text(stats['speed_tps'])}" if stats["speed_tps"] else ""
+            first = f" · first token {stats['ttft_s']:.1f}s average" if stats["ttft_s"] is not None else ""
             calls = m["model_calls"]
             self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
-                     f"out {m['output_tokens']:,}{cost}")
+                     f"out {m['output_tokens']:,}{cost}{speed}{first}")
+            peak = peak_state(self.agent)
+            if peak:
+                self.say(f"Peak pricing: {peak['label']} · {', '.join(peak['local_windows'])} {peak['tz']}", "dim")
             if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
                 self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
         elif cmd == "/login":

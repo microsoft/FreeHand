@@ -1137,6 +1137,7 @@ function tick() {
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
   if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  drawStats();                                      // the peak badge and its "until" follow the clock
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -1733,6 +1734,7 @@ function showEvent(ev) {
       break;
     }
     case "model_call":
+      if (ev.state) setState(ev.state);
       view.callNodes = new Set();
       view.retry = null;
       drawRetry();
@@ -2601,6 +2603,7 @@ function setState(state) {
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
   drawModel();
+  drawStats();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
@@ -2752,6 +2755,133 @@ async function drawService(name, fresh = false) {
     serviceLimits.at = Date.now();
     paintService();
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
+}
+
+// DeepSeek's peak hours: windows in UTC minutes, with Chinese public holidays off-peak in full. The browser's
+// own clock decides what is peak now, so the badge follows midnight and timezone changes without a round trip.
+function peakInfo(peak, at = new Date()) {
+  if (!peak || !Array.isArray(peak.windows) || !peak.windows.length) return null;
+  const key = (d) => d.toISOString().slice(0, 10);
+  const holiday = new Set(peak.holidays || []);
+  const peakDay = (d) => d.getUTCDay() > 0 && d.getUTCDay() < 6 && !holiday.has(key(d));
+  const day = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
+  const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
+  const active = peakDay(day) && peak.windows.some(([start, end]) => minutes >= start && minutes < end);
+  let change = null;
+  for (let i = 0; i < 21 && change === null; i++) {
+    const d = new Date(day.getTime() + i * 86400000);
+    if (!peakDay(d)) continue;
+    for (const [start, end] of peak.windows) {
+      const opens = d.getTime() + start * 60000, closes = d.getTime() + end * 60000;
+      if (at.getTime() < opens) { change = opens; break; }
+      if (at.getTime() < closes) { change = closes; break; }
+    }
+  }
+  const when = change === null ? null : new Date(change);
+  const time = when ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+  const dayName = when && when.toDateString() !== at.toDateString()
+    ? `${when.toLocaleDateString([], { weekday: "short" })} ` : "";
+  const base = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  const clock = (minute) => new Date(base + minute * 60000)
+    .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return {
+    active,
+    until: `${dayName}${time}`,
+    windows: peak.windows.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", "),
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+}
+
+// What this session has spent and how fast its model answers: a small chip that opens the full breakdown.
+function statCost(value) {
+  return !value ? "$0.00" : value >= 0.01 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
+}
+function statRate(value) { return value >= 10 ? String(Math.round(value)) : value.toFixed(1); }
+function statSeconds(value) { return `${value.toFixed(1)}s`; }
+function statPercent(value) { return `${(value * 100).toFixed(1)}%`; }
+
+function drawStats() {
+  const button = $("stats");
+  const u = view.state && view.state.usage;
+  const peak = peakInfo(view.state && view.state.peak);
+  if (!u || (!u.model_calls && !peak)) {
+    button.hidden = true;
+    button.dataset.text = "";
+    button.replaceChildren();
+    return;
+  }
+  button.hidden = false;
+  const parts = [];
+  if (u.cost_known) parts.push(el("span", "cost", statCost(u.cost_usd)));
+  if (u.speed_tps) {
+    if (parts.length) parts.push(el("span", "sep speed-sep", " · "));
+    parts.push(el("span", "speed", `${statRate(u.speed_tps)} tok/s`));
+  }
+  if (peak) {
+    if (parts.length) parts.push(el("span", "sep peak-sep", " · "));
+    parts.push(el("span", peak.active ? "peak" : "offpeak", peak.active ? "peak" : "off-peak"));
+  }
+  if (!parts.length) parts.push(el("span", "", `${u.model_calls} calls`));
+  const text = parts.map((part) => part.textContent).join("");
+  if (button.dataset.text !== text) {
+    button.replaceChildren(...parts);
+    button.dataset.text = text;
+  }
+}
+
+function statsMenu(anchor) {
+  if (toggleMenuClosed(anchor)) return;
+  closeMenus();
+  const u = view.state && view.state.usage;
+  if (!u) return;
+  view.menuFrom = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const pop = el("div", "pop stats");
+  pop.append(el("div", "sub", "Session statistics"));
+  const row = (label, value, hint = "") => {
+    const line = el("div", "stat-row");
+    const words = el("span", "stat-value", value);
+    if (hint) words.append(el("small", "", hint));
+    line.append(el("span", "stat-label", label), words);
+    pop.append(line);
+  };
+  const state = view.state;
+  row("Cost", state.cost || statCost(u.cost_usd),
+      u.cost_known ? "estimated at API prices" : "this model has no price");
+  row("Input", `${tokens(u.input_tokens)} tokens`,
+      u.cache_write_tokens ? `${tokens(u.cache_write_tokens)} written to cache` : "");
+  if (u.cache_hit != null) {
+    row("Cache hit", statPercent(u.cache_hit), `${tokens(u.cached_tokens)} of ${tokens(u.input_tokens)} input tokens`);
+  }
+  row("Output", `${tokens(u.output_tokens)} tokens`,
+      u.reasoning_tokens ? `${tokens(u.reasoning_tokens)} reasoning` : "");
+  if (u.speed_tps) row("Speed", `${statRate(u.speed_tps)} tok/s`, "average while generating");
+  if (u.ttft_s != null) {
+    row("First token", statSeconds(u.ttft_s),
+        u.last_ttft_s != null ? `average, last ${statSeconds(u.last_ttft_s)}` : "average");
+  }
+  const peak = peakInfo(state.peak);
+  if (peak) {
+    row("Pricing window", peak.active ? "Peak" : "Off-peak",
+        [peak.windows, peak.tz].filter(Boolean).join(" · "));
+    if (state.peak.schedule) pop.append(el("div", "stat-note", state.peak.schedule));
+  }
+  if (state.context_window) {
+    row("Context", `${tokens(state.context_tokens)} of ${tokens(state.context_window)}`,
+        `${Math.round(100 * state.context_tokens / state.context_window)}% of the window`);
+  }
+  row("Model calls", String(u.model_calls));
+  pop.tabIndex = -1;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Session statistics");
+  document.body.append(pop);
+  const box = anchor.getBoundingClientRect();
+  const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+  const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+  growFrom(pop, box, left, below);
+  watchMenu(pop, anchor);
 }
 
 function drawModel() {
@@ -6081,6 +6211,7 @@ for (const node of [log, $("drawer-body")]) node.addEventListener("click", (even
     restoreReading(reading);
   }
 });
+$("stats").addEventListener("click", () => statsMenu($("stats")));
 $("more").addEventListener("click", () => {
   if (!view.session || !view.state) return;
   const st = view.state;
@@ -6088,6 +6219,7 @@ $("more").addEventListener("click", () => {
     : "";
   popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
     ...(used || st.cost ? [[used, st.cost].filter(Boolean).join(" · ")] : []),
+    ...(st.usage && st.usage.model_calls ? [["Session statistics", () => statsMenu($("more"))]] : []),
     ["Undo those changes", () => undo()],
     ["Go back to an earlier message", () => pickRewind()],
     ["Look inside the model's context", () => showContext()],
