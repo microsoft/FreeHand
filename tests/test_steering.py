@@ -102,3 +102,29 @@ def test_image_messages_wait_whole_and_later_text_does_not_overtake_them(tmp_pat
     agent.queue_message("withdraw", [image])
     assert agent.unqueue("withdraw")  # an image was never handed to the live transport
     assert agent.take_pending() == []
+
+
+def test_cyber_policy_stops_the_websocket_turn_without_http_fallback(tmp_path, monkeypatch):
+    srv = FakeResponsesWS([[say("Accepted reply.")], []])
+    try:
+        h, agent = steerable_agent(tmp_path, srv.url)
+        assert agent.submit("First request.") == ("replied", "Accepted reply.")
+        before = transcript(h)
+        message = "This content was flagged for possible cybersecurity risk."
+        monkeypatch.setattr("fake_ws.stream_events", lambda response: iter([
+            {"type": "response.created", "response": {"id": "rejected-response"}},
+            {"type": "response.output_item.done", "output_index": 0,
+             "item": call("bash", 1, command="touch refused")},
+            {"type": "error", "sequence_number": 3,
+             "error": {"type": "invalid_request", "code": "cyber_policy", "message": message}},
+        ]))
+        waits = []
+        agent._sleep = waits.append
+        status, summary = agent.submit("Rejected request.")
+    finally:
+        srv.close()
+    assert status == "error"
+    assert summary == f"127.0.0.1 declined the request under its safety policy: {message}"
+    assert len(srv.creates) == 2 and not srv.http and not waits
+    assert transcript(h) == before + [agent.provider.user([{"type": "input_text", "text": "Rejected request."}])]
+    assert not (tmp_path / "work" / "refused").exists()

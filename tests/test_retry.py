@@ -82,6 +82,27 @@ def test_terminal_errors_do_not_retry_even_with_server_advice(runner, code, stat
     assert len(sends) == 1 and waits == []
 
 
+@pytest.mark.parametrize("transport", ["http", "websocket"])
+def test_cyber_policy_stream_error_stops_without_retry_or_fallback(runner, transport):
+    mod, agent, waits, events, sends, script = runner
+    message = "This content was flagged for possible cybersecurity risk."
+    body = json.dumps({"type": "error", "sequence_number": 3,
+                       "error": {"type": "invalid_request", "code": "cyber_policy", "message": message}})
+
+    def rejected(agent):
+        agent._last_transport = transport
+        return mod.StreamFailure("cyber_policy", body)
+
+    script([rejected, {"output": []}])
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert failed.value.code == "cyber_policy"
+    assert len(sends) == 1 and not waits
+    assert not any(kind in ("retry", "transport_fallback") for kind, _ in events)
+    assert agent.failure_text(failed.value) == (
+        f"example.invalid declined the request under its safety policy: {message}")
+
+
 @pytest.mark.parametrize("error", [ConnectionError("offline"), urllib.error.URLError(socket.gaierror("DNS"))])
 def test_remote_network_waits_past_stream_limit_and_eventually_recovers(runner, error):
     mod, agent, waits, events, sends, script = runner
