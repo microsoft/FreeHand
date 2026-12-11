@@ -837,3 +837,59 @@ def test_a_tool_result_that_is_already_a_string_goes_out_unchanged():
     agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
                             prompt="sys", items=items, tools=[])
     assert [m for m in chat.body(agent)["messages"] if m["role"] == "tool"] == items
+
+
+@pytest.mark.parametrize("saved,flags,expected", [
+    ("none", ["check"], "none"),
+    ("medium", ["check"], "high"),
+    ("high", ["--effort", "none", "check"], "none"),
+    ("high", ["--effort", "high", "check", "--effort", "none"], "none"),
+])
+def test_check_uses_configured_or_explicit_effort(saved, flags, expected, monkeypatch, capsys):
+    from freehand import cli
+    monkeypatch.setattr(cli.modelmetadata, "bundled_efforts",
+                        lambda: {"127.0.0.1": {"mistral-medium-3.5": "none high"}})
+    session.save_setting("provider", "openai-chat")
+    session.save_setting("reasoning_effort", saved)
+    monkeypatch.setenv("FREEHAND_TEST_KEY", "test-key")
+    srv = FakeChat([{"tool_calls": [("bash", {"command": "echo freehand-check"})]}, {"content": "ok"}])
+    try:
+        session.save_setting("api_base", srv.url)
+        rc = cli.main(["--provider", "openai-chat", "--api-base", srv.url, "--api-key-env", "FREEHAND_TEST_KEY",
+                       "--model", "mistral-medium-3.5", *flags])
+    finally:
+        srv.close()
+    assert rc == 0
+    assert f"(reasoning effort {expected})" in capsys.readouterr().out
+    assert [request["reasoning_effort"] for request in srv.requests] == [expected, expected]
+
+
+def test_check_rejects_an_unsupported_effort(monkeypatch, capsys):
+    from freehand import cli
+    monkeypatch.setenv("FREEHAND_TEST_KEY", "test-key")
+    monkeypatch.setattr(cli.modelmetadata, "bundled_efforts",
+                        lambda: {"127.0.0.1": {"mistral-medium-3.5": "none high"}})
+    srv = FakeChat([])
+    try:
+        assert cli.main(["check", "--provider", "openai-chat", "--api-base", srv.url, "--api-key-env",
+                         "FREEHAND_TEST_KEY", "--model", "mistral-medium-3.5", "--effort", "low"]) == 2
+    finally:
+        srv.close()
+    assert "takes the reasoning effort none, high" in capsys.readouterr().err
+    assert srv.requests == []
+
+
+def test_chatgpt_check_uses_the_selected_models_effort(monkeypatch):
+    from fakes import FakeResponses, call, say
+    from freehand import cli
+    srv = FakeResponses([[call("bash", 1, command="echo freehand-check")], [say("ok")]])
+    try:
+        monkeypatch.setitem(cli.runtime.DEFAULT_CONFIG, "api_base", srv.url)
+        monkeypatch.setattr(cli.auth.Store, "active", lambda self: {"subject": "tester", "refresh_token": "fake"})
+        monkeypatch.setattr(cli.auth.Store, "access_token", lambda self, *args: "fake")
+        monkeypatch.setattr(cli.auth, "list_models", lambda *args: [{"slug": cli.CHECK_MODEL}])
+        session.save_setting("model_options", {cli.CHECK_MODEL: {"reasoning_effort": "medium"}})
+        assert cli.main(["--api-base", srv.url, "check"]) == 0
+    finally:
+        srv.close()
+    assert [r["reasoning"]["effort"] for r in srv.requests[:2]] == ["medium", "medium"]

@@ -13,7 +13,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__
+from freehand import __version__, modelmetadata
 from freehand.runtime import agent as runtime
 from freehand.runtime import auth, providers
 
@@ -433,6 +433,16 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
     return [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
 
 
+def _effort_allowed(config: dict[str, Any], model: str, effort: str) -> bool:
+    from freehand import session
+    offered = session.model_efforts(config, model)
+    if effort in offered:
+        return True
+    print(f"{model} takes the reasoning effort {', '.join(offered)}." if offered else
+          f"The reasoning effort of {model} cannot be set.", file=sys.stderr)
+    return False
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Live check of a provider or the ChatGPT sign-in: model list, then a tiny agent run that streams, calls bash,
     carries reasoning and harness status messages across requests, and finishes."""
@@ -482,7 +492,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         model = model_arg or (CHECK_MODEL if CHECK_MODEL in slugs else (slugs[0] if slugs else None))
         if not model:
             return 1
-        run_cfg: dict[str, Any] = {"model": model, "reasoning_effort": args.effort, "auth": "chatgpt", "max_turns": 6}
+        run_cfg: dict[str, Any] = {"auth": "chatgpt"}
     else:
         problem = sess.credentials_problem(cfg)
         if problem:
@@ -509,9 +519,19 @@ def cmd_check(args: argparse.Namespace) -> int:
         if not model:
             print("Pass --model MODEL (none configured and model list returned none).", file=sys.stderr)
             return 1
-        run_cfg = {**cfg, "model": model, "reasoning_effort": args.effort, "max_turns": 6}
+        run_cfg = cfg
 
-    print(f"  model for the run: {model} (reasoning effort {args.effort})")
+    effort = args.session_effort
+    if effort is not None:
+        if not _effort_allowed(cfg, model, effort):
+            return 2
+    elif model == cfg.get("model"):
+        effort = cfg["reasoning_effort"]
+    else:
+        effort = sess.model_changes(cfg, model).get("reasoning_effort", cfg["reasoning_effort"])
+    run_cfg.update(model=model, reasoning_effort=effort, max_turns=6)
+
+    print(f"  model for the run: {model} (reasoning effort {effort})")
     events: Counter[str] = Counter()
     with tempfile.TemporaryDirectory(prefix="freehand-check-") as td:
         sdir, work = Path(td) / "session", Path(td) / "work"
@@ -1217,7 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
+    parser.add_argument("--effort", dest="session_effort", choices=modelmetadata.LEVELS,
                         help="reasoning effort for this session, among those the model takes (none: thinking off)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
@@ -1331,7 +1351,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
     p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")
     p.add_argument("--model", help=f"model slug (default: preset model, or {CHECK_MODEL} on ChatGPT)")
-    p.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="reasoning effort (default low)")
+    p.add_argument("--effort", dest="session_effort", default=argparse.SUPPRESS, choices=modelmetadata.LEVELS,
+                   help="reasoning effort for the check")
     p.set_defaults(func=cmd_check)
     commands = set(sub.choices)
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
@@ -1359,10 +1380,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.session_effort and not (args.cont or args.resume is not None):
         probe = session.new_config(cwd, interactive=False,
                                    overrides={k: v for k, v in overrides.items() if k != "reasoning_effort"})
-        offered = session.model_efforts(probe)
-        if args.session_effort not in offered:
-            print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
-                  f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
+        if not _effort_allowed(probe, probe["model"], args.session_effort):
             return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
