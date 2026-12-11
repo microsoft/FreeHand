@@ -1797,7 +1797,10 @@
           if (!taken.has(n)) return n;
           for (let i = 2; ; i++) if (!taken.has(`${n} ${i}`)) return `${n} ${i}`;
         };
+        const saveError = el("span", "wb-error");
+        saveError.setAttribute("role", "alert");
         const create = async () => {
+          saveError.textContent = "";
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
           if (places.length) {
             let address = preset.address;
@@ -1813,8 +1816,10 @@
             if (!deployment.value.trim()) throw new Error(tr("Enter the deployment's name.", "请填写部署名。"));
             config.model = deployment.value.trim();
           }
-          if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
-            "请填写服务地址。"));
+          if (preset.id === "custom" && !fieldsOf.api_base.value.trim()) {
+            saveError.textContent = tr("Enter the service's address.", "请填写服务地址。");
+            return;
+          }
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
@@ -1826,7 +1831,12 @@
             ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
               key: key.value.trim() || null, default: asDefault && !later }
             : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
-              default: asDefault && !later });
+              default: asDefault && !later }).catch((error) => {
+            if (preset.id !== "custom") throw error;
+            saveError.textContent = error.message;
+            return null;
+          });
+          if (result === null) return;
           if (later) modelsView.pendingDefault = result?.id;
           await loadOverview();
           if (!view.session) { view.models = null; drawModel(); }
@@ -1847,7 +1857,11 @@
           nodes.push(actions(tr("Opens ChatGPT in your browser to sign in.", "将在浏览器中打开 ChatGPT 登录。"),
             button(ready ? tr("Add", "添加") : tr("Sign in with ChatGPT", "使用 ChatGPT 登录"),
               () => ready ? create() : signIn(create), "ink")));
-        } else nodes.push(actions("", button(tr("Add connection", "添加连接"), create, "ink")));
+        } else {
+          const submit = actions("", button(tr("Add connection", "添加连接"), create, "ink"));
+          if (preset.id === "custom") submit.prepend(saveError);
+          nodes.push(submit);
+        }
         return nodes;
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.

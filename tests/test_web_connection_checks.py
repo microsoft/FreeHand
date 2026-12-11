@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from browser_ui import click
 from freehand import session, ui
 import test_connections as conn
 import test_web_model_settings as settings
@@ -146,6 +147,33 @@ def test_simple_add_and_key_replacement_share_checks_without_duplicate_discovery
                 "{code:'discovery_unauthorized'}))")
     editor.wait_for(STATUS + ".includes('Authentication failed')")
     assert editor.eval("checks.length") == 2
+
+
+def test_custom_connection_shows_save_errors_in_its_form(editor):
+    editor.eval("void openSettings('account', 'custom')")
+    editor.wait_for("Boolean(document.querySelector('#dialog input[aria-label=Address]'))")
+    alert = "document.querySelector('#dialog [role=alert]')?.textContent"
+    settings.edit(editor, "Name", "Local fixture")
+    settings.edit(editor, "Address", "not-a-url")
+    click(editor, "#dialog .settings-actions button.ink")
+    editor.wait_for(f"{alert}.includes('Invalid endpoint URL.')", timeout=4)
+
+    assert editor.eval("document.querySelector('#dialog').open")
+    assert editor.eval("document.querySelector('#dialog input[aria-label=Address]').value") == "not-a-url"
+    assert editor.eval("document.querySelector('#dialog input[aria-label=Name]').value") == "Local fixture"
+    assert editor.eval("document.getElementById('notice').hidden")
+    assert not any(p["name"] == "Local fixture" for p in session.read_settings().get("connections", {}).values())
+
+    settings.edit(editor, "Address", "")
+    click(editor, "#dialog .settings-actions button.ink")
+    editor.wait_for(f"{alert}.includes('Enter the service')")
+    settings.edit(editor, "Address", "http://127.0.0.1:9001/v1")
+    click(editor, "#dialog .settings-actions button.ink")
+    editor.wait_for("checks.length === 1 && document.querySelector('.model-conn.open')?.textContent"
+                    ".includes('Local fixture')")
+    assert not editor.eval(alert)
+    saved = next(p for p in session.read_settings()["connections"].values() if p["name"] == "Local fixture")
+    assert saved["config"]["api_base"] == "http://127.0.0.1:9001/v1"
 
 
 def test_first_model_does_not_replace_a_custom_model_draft(client, editor):
