@@ -130,6 +130,15 @@ def git_root(cwd: Path) -> Path:
     return Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve()
 
 
+def git_entry(root: Path, raw: str) -> Path:
+    """Git tracks the link at the selected path. Its target may be missing or outside the repository."""
+    require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
+    path = root / raw
+    require(path.is_relative_to(root) and ".." not in path.parts, "That path is outside this working folder.", 403)
+    require(path == root or path.parent.resolve() == path.parent, "Git does not traverse symbolic links.", 403)
+    return path
+
+
 def git_status(cwd: Path) -> dict:
     root = git_root(cwd)
     fields = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal").split("\0")
@@ -444,10 +453,13 @@ class Workbench:
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
-            path = str(inside(root, data.get("path") or ".", exists=False).relative_to(root))
+            file = git_entry(root, data.get("path") or ".")
+            path = str(file.relative_to(root))
             staged = data.get("staged") == "1"
-            if data.get("untracked") == "1":
-                file = inside(root, path)
+            if data.get("untracked") == "1" and file.is_symlink():
+                patch = "+" + os.readlink(file)
+            elif data.get("untracked") == "1":
+                require(file.exists(), "That path no longer exists.", 404)
                 require(file.is_file() and file.stat().st_size <= 1_000_000,
                   "This file is too large to show as a diff.")
                 try:
@@ -671,7 +683,7 @@ class Workbench:
             operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
-            paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
+            paths = [str(git_entry(root, p).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")

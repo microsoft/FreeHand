@@ -187,6 +187,35 @@ def test_git_operations_and_isolated_worktree(client):
     assert not path.exists()
 
 
+def test_git_panel_operates_on_the_selected_symbolic_link(client):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    target = cwd / "target.md"
+    target.write_text("original\n")
+    git(cwd, "add", "target.md")
+    git(cwd, "commit", "-m", "initial")
+    target.write_text("separate edit\n")
+    link = cwd / "link.md"
+    link.symlink_to("target.md")
+
+    status, preview = get(client, "git-diff", sid, path=link.name, untracked="1")
+    assert status == 200 and preview["patch"] == "+target.md"
+    assert post(client, "git", sid, action="stage", paths=[link.name])[0] == 200
+    assert git(cwd, "diff", "--cached", "--name-only").splitlines() == [link.name]
+    assert "target.md" in get(client, "git-diff", sid, path=link.name, staged="1")[1]["patch"]
+    assert post(client, "git", sid, action="unstage", paths=[link.name])[0] == 200
+    assert git(cwd, "diff", "--cached", "--name-only") == ""
+    git(cwd, "add", link.name)
+    link.unlink()
+    link.symlink_to("missing.md")
+    assert post(client, "git", sid, action="discard", paths=[link.name], confirm=True)[0] == 200
+    assert link.readlink() == Path("target.md")
+    assert target.read_text() == "separate edit\n"
+    (cwd / "directory-link").symlink_to(cwd.parent, target_is_directory=True)
+    assert get(client, "git-diff", sid, path="directory-link/file", untracked="1")[0] == 403
+
+
 def test_terminal_interaction_interrupt_and_owner_isolation(client):
     sid, other = create(client), create(client, True)
     status, terminal = post(client, "terminal", sid, action="start")
