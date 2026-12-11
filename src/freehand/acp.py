@@ -21,6 +21,11 @@ from freehand import __version__, acp_mcp, control, mcp, session
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+# The client runs this in a terminal with the program it launched `freehand acp` with. Clients that follow ACP v1
+# append the args (`freehand acp login`); clients that follow the registry's notes replace them (`freehand login`).
+# Both run the same sign-in.
+TERMINAL_LOGIN = {"id": "freehand-login", "name": "Log in from the terminal", "type": "terminal", "args": ["login"],
+                  "description": "Run `freehand login`: continue with ChatGPT in the browser."}
 
 
 class RpcError(Exception):
@@ -81,6 +86,14 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
     if len(images) > control.IMAGES_MAX or not (text.strip() or images):
         raise RpcError(-32602, "The prompt is empty or contains too many images (maximum 8).")
     return text, images
+
+
+def terminal_auth(caps: dict[str, Any]) -> bool:
+    """ACP v1 lets an agent offer a terminal method only to a client that can run one."""
+    auth, meta = caps.get("auth"), caps.get("_meta")
+    # `_meta.terminal-auth` is how clients announced it before `auth.terminal`; the registry's checker still uses it.
+    return (isinstance(auth, dict) and auth.get("terminal") is True
+            or isinstance(meta, dict) and meta.get("terminal-auth") is True)
 
 
 class Conversation:
@@ -288,13 +301,15 @@ class Server:
                 raise RpcError(-32600, "Already initialized.")
             if type(params.get("protocolVersion")) is not int or params["protocolVersion"] < 1:
                 raise RpcError(-32602, "protocolVersion must be a positive integer.")
-            if not isinstance(params.get("clientCapabilities", {}), dict):
+            caps = params.get("clientCapabilities", {})
+            if not isinstance(caps, dict):
                 raise RpcError(-32602, "clientCapabilities must be an object.")
             self.initialized = True
             return {"protocolVersion": 1, "agentInfo": {"name": "freehand", "version": __version__},
                     "agentCapabilities": {"loadSession": True,
                                           "promptCapabilities": {"image": True, "embeddedContext": True},
-                                          "mcpCapabilities": {"http": True, "sse": False}}, "authMethods": []}
+                                          "mcpCapabilities": {"http": True, "sse": False}},
+                    "authMethods": [TERMINAL_LOGIN] if terminal_auth(caps) else []}
         if not self.initialized:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
