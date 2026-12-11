@@ -828,7 +828,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
 
-    from freehand import mcp, session
+    from freehand import mcp, mcp_oauth, session
     settings = session.read_settings()
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
@@ -844,6 +844,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         for name, spec in known.items():
             tag = " (persistent)" if spec.get("persistent") else ""
             label = "ACP session server" if "_acp_socket" in spec else mcp.describe(spec)
+            if spec.get("url") and mcp_oauth.entry(name, str(spec["url"])):
+                tag += " (signed in)"
             print(f"{name}  {label}{tag}")
         if not known:
             print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
@@ -875,7 +877,11 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             print(f"No MCP server is called {args.server!r}.", file=sys.stderr)
             return 1
         session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != args.server})
+        mcp_oauth.forget(args.server)
         print(f"Removed {args.server}.")
+        return 0
+    if action == "logout":
+        print(f"Signed out of {args.server}." if mcp_oauth.forget(args.server) else f"Not signed in to {args.server}.")
         return 0
     spec = known.get(args.server)
     if spec is None:
@@ -884,6 +890,23 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         return 2
     if action == "_daemon":
         return mcp.serve_daemon(args.server, spec)
+    if action == "login":
+        if not spec.get("url") or "_acp_socket" in spec:
+            print(f"{args.server} is not reached over HTTP, so there is nothing to sign in to.", file=sys.stderr)
+            return 2
+        if any(str(k).lower() == "authorization" for k in spec.get("headers") or {}):
+            print(f"{args.server} has an Authorization header in config.json, which is used instead of a sign-in.",
+                  file=sys.stderr)
+            return 2
+        try:
+            done = mcp_oauth.login(args.server, spec, open_browser=not args.no_browser, port=args.port,
+                                   timeout=args.timeout)
+        except (mcp_oauth.OAuthError, mcp.McpError) as exc:
+            print(f"{args.server}: {exc}", file=sys.stderr)
+            return 1
+        left = ("; it is renewed by itself" if done["refreshable"] else "; sign in again when it stops working")
+        print(f"Signed in to {args.server}{left}.\n`freehand mcp tools {args.server}` checks that it answers.")
+        return 0
     try:
         if action == "call":
             text = sys.stdin.read() if args.arguments == "-" else args.arguments
@@ -1288,6 +1311,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="keep a stdio server running in the background across calls (idle timeout 5 min)")
     a.add_argument("argv", nargs="*", metavar="COMMAND", help="after `--`: the command that starts the server")
     m.add_parser("remove", help="remove a server").add_argument("server", metavar="NAME")
+    lg = m.add_parser("login", help="sign in to a server that asks for OAuth; the token is kept and renewed")
+    lg.add_argument("server", metavar="NAME")
+    lg.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
+    lg.add_argument("--port", type=int, default=0, help="local port for the browser to come back to (default: any)")
+    lg.add_argument("--timeout", type=float, default=300.0, help="seconds to wait for the sign-in (default 300)")
+    m.add_parser("logout", help="forget a server's sign-in").add_argument("server", metavar="NAME")
     d_mcp = m.add_parser("_daemon", help=argparse.SUPPRESS)
     d_mcp.add_argument("server", metavar="NAME")
     t = m.add_parser("tools", help="a server's tools; with a tool's name, its description and input schema")
