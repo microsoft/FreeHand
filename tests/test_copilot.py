@@ -553,7 +553,9 @@ def test_tui_copilot_login_is_offered_without_changing_other_choices(monkeypatch
     {"failClosed": False, "managedKeys": ["model"]},
     {"failClosed": False, "managedKeys": [], "bypassPermissionsDisabled": True}])
 def test_organization_controls_fail_closed(snapshot):
-    with pytest.raises(copilot.CopilotError, match="managed settings"):
+    # The guard now names its cause instead of one blanket "managed settings" phrase (#481); the fixed
+    # epilogue still marks every block as a local, fail-closed rejection.
+    with pytest.raises(copilot.CopilotError, match="Local policy guard"):
         copilot_bridge.check_policy(snapshot)
 
 
@@ -572,7 +574,8 @@ def test_policy_change_during_inference_does_not_release_tool_calls(limit_first)
         if not limit_first:
             turn.event({"type": "session.error", "data": {"errorType": "max_tool_turns"}})
         assert turn.done.is_set()
-        with pytest.raises(copilot.CopilotError, match="managed settings"):
+        # Same #481 wording change as test_organization_controls_fail_closed: the guard names its cause.
+        with pytest.raises(copilot.CopilotError, match="Local policy guard"):
             turn.result("test")
     asyncio.run(run())
 

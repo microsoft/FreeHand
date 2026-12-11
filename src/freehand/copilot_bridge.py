@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import sys
 from typing import Any, Callable
 
@@ -54,14 +55,38 @@ def history(items: list[dict]) -> list[dict]:
     return events
 
 
+# Crosses the adapter→runtime pipe with every block; runtime.agent.failure_text() keys on it to report the
+# rejection as Freehand's own rather than the service's. No policy values or credentials ever follow it.
+LOCAL_GUARD = "Local policy guard"
+POLICY_NOTE = ("Freehand's external tool loop cannot enforce those controls; use an approved Copilot client instead.")
+
+
+_TOKENISH = re.compile(r"(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]+|\S:\S")
+
+
+def _key_name(key: Any) -> str:
+    """A managed key's *name* is diagnostic; an entry shaped like a credential value is never repeated."""
+    name = str(key)
+    return "<redacted>" if _TOKENISH.search(name) else name
+
+
 def check_policy(snapshot: Any) -> None:
     data = snapshot if isinstance(snapshot, dict) else snapshot.to_dict() if snapshot is not None else None
-    if (not data or data.get("failClosed", True) or data.get("managedKeys")
-            or data.get("bypassPermissionsDisabled") or data.get("policyHelperFailure")
-            or data.get("sandboxEnabledByUndeterminedPolicy")):
-        raise CopilotError("This Copilot connection has managed settings or unresolved policy. "
-                           "Freehand's external tool loop cannot enforce those controls; use an approved "
-                           "Copilot client instead.", 403)
+    if not data:
+        cause = "no policy snapshot arrived"
+    elif data.get("failClosed", True):
+        cause = "policy could not be resolved and the fail-closed default applies"
+    elif data.get("managedKeys"):
+        cause = "managed keys are set: " + (", ".join(_key_name(k) for k in data["managedKeys"]) or "<unknown>")
+    elif data.get("bypassPermissionsDisabled"):
+        cause = "permission bypass is disabled"
+    elif data.get("policyHelperFailure"):
+        cause = "the policy helper failed"
+    elif data.get("sandboxEnabledByUndeterminedPolicy"):
+        cause = "sandbox policy is undetermined"
+    else:
+        return
+    raise CopilotError(f"{LOCAL_GUARD}: {cause}. {POLICY_NOTE}", 403)
 
 
 class Turn:

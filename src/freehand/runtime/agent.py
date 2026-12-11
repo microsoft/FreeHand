@@ -1237,6 +1237,10 @@ class Agent:
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
         if status == 402 or exc.code == "insufficient_quota":
             return f"{host} says the account has no credit or quota left (HTTP {status}): {detail}"
+        if status == 403 and detail.startswith("Local policy guard"):
+            # A block decided by Freehand's own Copilot guard crossed the pipe with this marker; naming the
+            # service would send the person hunting for an upstream refusal that never happened.
+            return f"{detail} Policy enforcement stays in place — no request reached the service."
         if status == 403:
             return f"{host} refused the request (HTTP 403): {detail}"
         if status == 404:
