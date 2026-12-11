@@ -88,24 +88,26 @@ class Output(DummyOutput):
         self.writes.append(text)
 
 
-@pytest.mark.parametrize("mode,subscribes,owns", [("0", False, False), ("1", True, False), ("2", True, True),
-                                                 ("3", True, False), ("4", False, False), ("9", False, False)])
-def test_negotiation_and_cleanup_restore_the_original_mode(mode, subscribes, owns):
+@pytest.mark.parametrize("mode,owns", [("0", False), ("1", False), ("2", True),
+                                       ("3", False), ("4", False), ("9", False)])
+def test_negotiation_and_cleanup_restore_the_original_mode(mode, owns):
     original = Vt100Parser(lambda key: None)
     inp, output, changes = SimpleNamespace(vt100_parser=original), Output(), []
     monitor = TerminalTheme(inp, output, changes.append)
     monitor.set_auto(True)
     assert output.writes == ["\x1b[?2031$p"]
     inp.vt100_parser.feed(f"\x1b[?2031;{mode}$y")
-    assert ("\x1b[?996n" in output.writes) == subscribes
+    assert "\x1b[?996n" not in output.writes
     assert ("\x1b[?2031h" in output.writes) == owns
     monitor.refresh()
     assert output.writes[-1] == "\x1b]11;?\x1b\\"
     inp.vt100_parser.feed("\x1b]11;rgb:f/f/f\x07")
     assert changes == ["light"]
     monitor.set_auto(False)
+    before = len(output.writes)
     inp.vt100_parser.feed("\x1b[?997;1n\x1b]11;rgb:0/0/0\x07")
     assert changes == ["light"]
+    assert len(output.writes) == before
     assert ("\x1b[?2031l" in output.writes) == owns
     monitor.set_auto(True)
     assert output.writes.count("\x1b[?2031h") == (2 if owns else 0)
@@ -129,6 +131,27 @@ def test_late_capability_reply_does_not_override_explicit_theme():
     monitor.close()
 
 
+def test_scheme_notification_checks_actual_background_before_switching():
+    original = Vt100Parser(lambda key: None)
+    inp, output, changes = SimpleNamespace(vt100_parser=original), Output(), []
+    monitor = TerminalTheme(inp, output, changes.append)
+    monitor.set_auto(True)
+    inp.vt100_parser.feed("\x1b[?2031;2$y")
+    # A static dark terminal (e.g. Ghostty with background = #0d1117) can report light scheme 997;2n.
+    inp.vt100_parser.feed("\x1b[?997;2n")
+    assert changes == []
+    assert "\x1b[?996n" not in output.writes
+    assert output.writes[-1] == "\x1b]11;?\x1b\\"
+    inp.vt100_parser.feed("\x1b]11;rgb:0d0d/1111/1717\x1b\\")
+    assert changes == ["dark"]
+    # When the background actually turns light, the OSC 11 recheck switches the palette to light.
+    inp.vt100_parser.feed("\x1b[?997;2n")
+    assert output.writes[-1] == "\x1b]11;?\x1b\\"
+    inp.vt100_parser.feed("\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+    assert changes == ["dark", "light"]
+    monitor.close()
+
+
 def configure(tmp_path, theme="auto", api_base="http://127.0.0.1:1"):
     session.save_setting("auth", "none")
     session.save_setting("api_base", api_base)
@@ -144,13 +167,13 @@ def test_notifications_preserve_a_draft_and_work_while_a_picker_is_open(tmp_path
         drv.send("draft text\x1b[D")
         wait_until(lambda: drv.app.prompt.buffer.cursor_position == 9)
         before = drv.app.prompt.buffer.document
-        drv.send("\x1b[?997;2n")
+        drv.send("\x1b[?997;2n\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
         wait_until(lambda: drv.app.renderer.theme == "light")
         assert drv.app.prompt.buffer.document == before
         drv.send("\x15\x05\x15/theme\r")
         wait_until(lambda: drv.app.asking == "Theme")
         question = tui._questions[-1]
-        drv.send("\x1b[?997;1n")
+        drv.send("\x1b[?997;1n\x1b]11;rgb:0000/0000/0000\x1b\\")
         wait_until(lambda: drv.app.renderer.theme == "dark")
         assert drv.app.asking == "Theme"
         assert question.style.get_attrs_for_style_str("class:dim").color.lower() == "9c9ca1"
@@ -323,7 +346,7 @@ def test_exit_on_exception_disables_notifications_and_restores_parser(tmp_path, 
 
         def fail(patch_stdout):
             inp.vt100_parser.feed("\x1b[?2031;2$y")
-            assert output.writes[-2:] == ["\x1b[?2031h", "\x1b[?996n"]
+            assert output.writes[-1] == "\x1b[?2031h"
             raise RuntimeError("test failure")
 
         monkeypatch.setattr(app, "loop", fail)
@@ -397,8 +420,9 @@ def test_appearance_changes_while_the_model_works_do_not_interrupt_or_send_a_mes
         assert entered.wait(10)
         drv.send("next draft")
         wait_until(lambda: drv.app.prompt.buffer.text == "next draft")
-        for scheme, theme in [(2, "light"), (1, "dark"), (2, "light")]:
-            drv.send(f"\x1b[?997;{scheme}n")
+        for scheme, rgb, theme in [(2, "ffff/ffff/ffff", "light"), (1, "0000/0000/0000", "dark"),
+                                   (2, "ffff/ffff/ffff", "light")]:
+            drv.send(f"\x1b[?997;{scheme}n\x1b]11;rgb:{rgb}\x1b\\")
             wait_until(lambda: drv.app.renderer.theme == theme)
             assert drv.app.busy and drv.app.prompt.buffer.text == "next draft"
         release.set()
