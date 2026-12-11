@@ -71,7 +71,7 @@ def forget_pull_request(root: Path, branch: str) -> None:
 
 
 def main_worktree(root: Path) -> Path:
-    first = _try(root, "worktree", "list", "--porcelain").split("\n", 1)[0]
+    first = _try(root, "worktree", "list", "--porcelain", "-z").split("\0", 1)[0]
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
