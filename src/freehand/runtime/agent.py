@@ -1011,8 +1011,8 @@ class Agent:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
-        """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
-        results, when the edit happened mid-turn through bash) are kept after the edited items."""
+        """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
+        follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
         try:
             raw = p.read_bytes()
@@ -1032,20 +1032,24 @@ class Agent:
             return
         before = self.saved_len
         old = self.items[:before]
+        viewed = viewed_images(old, items) if when != "between turns" else None
+        # The journal only counts new image payloads, but an appended screenshot may repeat an earlier one.
+        append_view = (
+            when != "between turns" and items[:before] == old
+            and (viewed is not None or viewed_images([], items[before:]) is not None)
+        )
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = items + tail
+        self.items = self.items + items[before:] if append_view else items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
+        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
         # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
         # two edits come before the next request), and an estimate of the edited context until the next request
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
         t1, i0, i1 = estimate_tokens(t0, old, items)
         self.context_est = t1
-        # the model viewing images (adding them, as the prompt says to) rather than editing what it has seen
-        viewed = viewed_images(old, items) if when != "between turns" else None
         self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
                      bytes_before=self.saved_bytes, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
                      images_before=i0, images_after=i1, viewed=viewed)
