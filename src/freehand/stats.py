@@ -27,15 +27,17 @@ class Totals:
     output: int = 0
     cost: float = 0.0
     unpriced: int = 0       # input tokens of models without a price
+    latency: float = 0.0    # model seconds behind the output tokens, where the host reports it
 
     def add(self, sid: str, model: str | None, calls: int, inp: int, cached: int, written: int, out: int,
-            cost: float | None = None) -> None:
+            cost: float | None = None, latency: float = 0.0) -> None:
         self.sessions.add(sid)
         self.calls += calls
         self.input += inp
         self.cached += cached
         self.written += written
         self.output += out
+        self.latency += latency
         if cost is None:
             cost = estimate(model, inp, cached, written, out)
         if cost is None:
@@ -78,7 +80,8 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
         cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
-            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost)
+            int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost,
+            latency=float(m.get("model_latency_s") or 0))
 
 
 def codex(since: float, by: dict[str, Totals], root: Path | None = None) -> None:
@@ -138,13 +141,14 @@ def report(by: dict[str, Totals], by_model: bool) -> list[str]:
         name = f"{tool} · {model}" if by_model else tool
         g = groups.setdefault(name, Totals())
         g.sessions |= t.sessions
-        for f in ("calls", "input", "cached", "written", "output", "cost", "unpriced"):
+        for f in ("calls", "input", "cached", "written", "output", "cost", "unpriced", "latency"):
             setattr(g, f, getattr(g, f) + getattr(t, f))
     width = max([len(n) for n in groups] + [8])
-    rows = [f"{'':{width}}  sessions   calls     input  cached    output  est. cost at API prices"]
+    rows = [f"{'':{width}}  sessions   calls     input  cached    output  avg tok/s  est. cost at API prices"]
     for name, g in sorted(groups.items(), key=lambda kv: -kv[1].input):
         cached = f"{100 * g.cached / g.input:.0f}%" if g.input else "-"
         cost = f"${g.cost:,.2f}" + (" + unpriced" if g.unpriced else "")
+        rate = f"{g.output / g.latency:,.0f}" if g.output and g.latency else "-"
         rows.append(f"{name:{width}}  {len(g.sessions):>8}  {g.calls:>6}  {g.input / 1e6:>7.2f}M  {cached:>6}  "
-                    f"{g.output / 1e6:>7.3f}M  {cost}")
+                    f"{g.output / 1e6:>7.3f}M  {rate:>9}  {cost}")
     return rows

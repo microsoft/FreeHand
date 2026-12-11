@@ -345,7 +345,8 @@ def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
     client.hub.controllers.pop(sid)
     rows = get(client, "tasks")[1]["items"]
     assert rows[0]["id"] == sid and rows[0]["status"] == "error"
-    assert get(client, "usage")[1]["items"][0]["id"] == sid
+    item = get(client, "usage")[1]["items"][0]
+    assert item["id"] == sid and "latency" in item             # the usage panel's speed stat reads it
 
 
 def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):

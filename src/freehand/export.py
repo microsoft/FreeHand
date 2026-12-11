@@ -361,6 +361,10 @@ def export_html(d: Path) -> str:
                  ("Input tokens", f"{inp:,}"), ("Cached", cached), ("Output tokens", f"{int(meta.get('output_tokens') or 0):,}"),
                  ("Cost at API prices" if meta.get("auth") == "chatgpt" else "Cost", cost),
                  ("Context edits", str(meta.get("transcript_edits", 0)))]
+        from freehand import ui                       # local: export stays importable without the UI
+        speed = ui.display_tps(meta)
+        if speed:
+            stats.append(("Generation speed", f"{speed} last reply"))
     started = str(s.get("created") or "").replace("T", " ")[:16]
     head = (f'<header><h1>{html.escape(title)}</h1><div class="meta">{html.escape(str(cfg.get("model") or ""))} · '
             f'{html.escape(str(cfg.get("reasoning_effort") or ""))} · {html.escape(str(s.get("cwd") or ""))} · '

@@ -547,7 +547,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         report(done and meta["model_calls"] >= 2,
                f"multi-turn tool + status round trip accepted ({meta['model_calls']} model calls)")
-    print(f"  tokens: input {meta['input_tokens']:,} (cached {meta['cached_tokens']:,}), output {meta['output_tokens']:,}")
+    from freehand import ui
+    measured = ui.avg_tps_text(meta)
+    print(f"  tokens: input {meta['input_tokens']:,} (cached {meta['cached_tokens']:,}), "
+          f"output {meta['output_tokens']:,}" + (f" · {measured} avg" if measured else ""))
     print("All checks passed." if ok and rc == 0 else "Some checks failed.")
     return 0 if ok and rc == 0 else 1
 
@@ -743,8 +746,10 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         m = r.get("meta") or {}
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
         where = f"  {r.get('cwd')}" if args.all else ""
+        from freehand import ui
+        avg = ui.avg_tps_text(m)
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
-              f"{(r.get('title') or '(untitled)')[:60]}{where}")
+              f"{(r.get('title') or '(untitled)')[:60]}{f'  ·  {avg} avg' if avg else ''}{where}")
     if not rows:
         print("No sessions here yet." if not args.all else "No sessions yet.")
     return 0
@@ -792,6 +797,23 @@ def cmd_trace(args: argparse.Namespace) -> int:
     failed = sum(1 for rs in r.responses.values() for x in rs if not x.get("ok"))
     print(f"{d.name} · {len(r.requests)} requests ({failed} failed) · {sum(map(len, edits.values()))} context edits · "
           f"trace {size:.1f} MB")
+    from freehand import ui
+    journal: dict[int, list[float]] = {}
+    try:
+        with open(d / "log" / "journal.jsonl", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("kind") == "model_call" and isinstance(rec.get("turn"), int):
+                    acc = journal.setdefault(rec["turn"], [0, 0.0])
+                    acc[0] += rec.get("output_tokens") or 0
+                    acc[1] += float(rec.get("latency_s") or 0)
+    except OSError:
+        pass
+    windowed = ui.windowed_tps(d / "log")
+    print(f"windowed: {windowed} over the last 10 min" if windowed else "no finished calls in the last 10 min")
     print(f"{'#':>4}  {'turn':>4}  {'items':>5}  {'new':>4}  outcome")
     for n, rec in r.requests.items():
         for ev in edits.pop(rec["turn"] - 1, []):      # an edit recorded in turn t is first sent with turn t + 1
@@ -800,7 +822,9 @@ def cmd_trace(args: argparse.Namespace) -> int:
         outs = r.responses.get(n) or [{}]
         o = outs[-1]
         u = o.get("usage") or {}
-        what = (f"ok · {u.get('input_tokens', 0):,} in, {u.get('output_tokens', 0):,} out" if o.get("ok")
+        acc = journal.get(rec["turn"], [0, 0.0])
+        rate = f" · {ui.fmt_rate(acc[0], acc[1])}" if acc[0] and acc[1] else ""
+        what = (f"ok · {u.get('input_tokens', 0):,} in, {u.get('output_tokens', 0):,} out{rate}" if o.get("ok")
                 else f"failed: {o.get('status') or o.get('error_type') or 'no answer'}" if o else "no outcome (cut short)")
         print(f"{n:>4}  {rec['turn']:>4}  {rec['items']:>5}  {len(rec['add']):>4}  {what}")
     print("freehand trace ID --request N prints a request exactly as sent; --verify checks them all.")

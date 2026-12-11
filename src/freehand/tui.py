@@ -1378,8 +1378,9 @@ class InputArea:
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
         pieces = [t for t in tail.split(" · ") if t]
-        cost = [t for t in pieces if "$" in t]
-        box = [t for t in pieces if "$" not in t]
+        # Generation speed travels with the cost: narrowing drops them together, never the cost alone.
+        cost = [t for t in pieces if "$" in t or "tok/s" in t]
+        box = [t for t in pieces if "$" not in t and "tok/s" not in t]
         size = lambda frags: sum(get_cwidth(t) for _, t in frags)            # noqa: E731
         nominal = meter.bar_width(width, self.bar_kind) if level is not None else 0
 

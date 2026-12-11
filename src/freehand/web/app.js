@@ -868,8 +868,24 @@ function liveDescription() {
   return toolDescription(view.tool?.args) || view.workDescription;
 }
 
+// What the reply is costing in speed: characters streamed this turn as an estimated rate, computed here,
+// marked as an estimate, and quiet five seconds after the last delta.
+function streamRate() {
+  const r = view.stream;
+  if (!r || !r.chars) return "";
+  if (Date.now() - r.last > 5000) return "";
+  const elapsed = (r.last - r.first) / 1000;
+  if (elapsed < 1) return "";
+  const rate = r.chars / 4 / elapsed;
+  if (!(rate > 0) || !isFinite(rate)) return "";
+  return `~${rate < 10 ? rate.toFixed(1) : Math.round(rate)} tok/s`;
+}
+
 function liveLabel() {
-  return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
+  if (view.state?.stopping) return "Stopping…";
+  const base = liveDescription() || "Working";
+  const rate = streamRate();
+  return rate ? `${base} · ${rate}` : base;
 }
 
 function addTool(name, args) {
@@ -1137,6 +1153,7 @@ function tick() {
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
   if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  drawHintRate();
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -1734,6 +1751,7 @@ function showEvent(ev) {
     }
     case "model_call":
       view.callNodes = new Set();
+      view.stream = null;
       view.retry = null;
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
@@ -1750,6 +1768,12 @@ function showEvent(ev) {
         if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
       }
       feed(view.text, ev.delta);
+      if (!view.replaying && ev.delta) {
+        const at = Date.now();
+        if (!view.stream) view.stream = { first: at, last: at, chars: 0 };
+        view.stream.last = at;
+        view.stream.chars += String(ev.delta).length;
+      }
       working("writing");
       break;
     case "assistant":
@@ -2615,7 +2639,9 @@ function drawTitle() {
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
+  const speed = !busy && st && st.show_tps !== false && st.tps ? ` · ${st.tps}` : "";
+  document.title = (busy ? "● " : unseen ? "✓ " : "")
+    + (st && st.title ? `${st.title}${speed} · Freehand` : "Freehand");
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -2763,9 +2789,18 @@ function drawModel() {
   chip.replaceChildren(modelName(model, modelLabel(model)));
   const offered = effortsFor(model);
   if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
+  // The last reply's generation speed, always with what it means: all output tokens over the call's latency,
+  // reasoning included. The average covers the session; both come from completed calls, never a live estimate.
+  const showSpeed = from.show_tps !== false;
+  const avg = from.avg_tps && from.avg_tps !== from.tps ? ` (avg ${from.avg_tps})` : "";
+  const speed = from.tps ? `${from.tps}${avg}` : "";
+  const speedNote = !speed ? "" : `Generation speed: ${speed}`
+    + (from.visible_tps && from.visible_tps !== from.tps ? ` (${from.visible_tps} visible)` : "")
+    + (from.last_ttft_s ? `, first token ${from.last_ttft_s}s` : "");
+  void speed;
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
+  view.state?.account || "", showSpeed ? speedNote : ""].filter(Boolean).join("\n");
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
@@ -2780,7 +2815,25 @@ function hint() {
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
+  const rate = el("span", "dim");
+  rate.id = "hint-rate";
+  $("hint").replaceChildren(el("span", "", left), rate);
+  drawHintRate();
+}
+
+// The board pulse: while the turn runs, the estimated speed right now; once it lands, the exact last reply.
+// Refreshed by the same second tick as the Working line, so it goes quiet on its own when words stop.
+function drawHintRate() {
+  const node = $("hint-rate");
+  if (!node) return;
+  const st = view.state;
+  let text = "";
+  if (st && st.show_tps !== false) {
+    if (atWork(st)) text = streamRate();
+    else if (st.tps) text = `${st.tps} last reply`;
+  }
+  const next = text ? ` · ${text}` : "";
+  if (node.textContent !== next) node.textContent = next;
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
@@ -2924,7 +2977,13 @@ function sessionRow(s, meta) {
     name.prepend(pin);
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
-  row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
+  const metaEl = el("span", "meta", s.archived ? `archived · ${meta}` : meta);
+  row.append(name, metaEl, more);
+  if (s.tps) {
+    row.title = `${s.title || ""}\nLast reply ${s.tps}`.trim();
+    if (s.id === view.session && view.state && view.state.show_tps !== false && view.state.tps)
+      metaEl.textContent += ` · ${view.state.tps}`;
+  } else row.title = s.title || "";                          // the whole name, where the row cuts it
   const open = () => { $("app").classList.remove("nav"); drawSideButtons(); guard(openSession)(s.id); };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
@@ -2933,7 +2992,6 @@ function sessionRow(s, meta) {
     closeMenus();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  row.title = s.title || "";                          // the whole name, where the row cuts it
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -5350,6 +5408,34 @@ const showContext = guard(async () => {
     entry.append(dot, `${label} ${tokens(sums[kind])}`);
     legend.append(entry);
   }
+  const panes = [lede, strip, legend];
+  const st = view.state;
+  if (st && st.tps && st.show_tps !== false) {
+    const recent = (Array.isArray(st.recent_tps) ? st.recent_tps : []).filter((n) => typeof n === "number" && n > 0);
+    const avg = st.avg_tps && st.avg_tps !== st.tps ? ` (avg ${st.avg_tps})` : "";
+    const vis = st.visible_tps && st.visible_tps !== st.tps ? `, ${st.visible_tps} visible` : "";
+    const ttft = st.last_ttft_s ? `, first token ${st.last_ttft_s}s` : "";
+    const speed = el("p", "lede",
+      `Generation speed: ${st.tps} last reply${avg}${vis}${ttft}. Exact per completed call.`);
+    if (recent.length > 1) {
+      const width = 96, height = 20, max = Math.max(...recent), step = width / (recent.length - 1);
+      const points = recent.map((v, i) =>
+        `${(i * step).toFixed(1)},${(height - 2 - (v / max) * (height - 4)).toFixed(1)}`).join(" ");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("width", width); svg.setAttribute("height", height);
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.setAttribute("aria-hidden", "true");
+      svg.style.verticalAlign = "middle";
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      line.setAttribute("points", points);
+      line.setAttribute("fill", "none");
+      line.setAttribute("stroke", "currentColor");
+      line.setAttribute("stroke-width", "1.5");
+      svg.append(line);
+      speed.append(" ", svg);
+    }
+    panes.push(speed);
+  }
   const table = el("table", "items");
   data.items.forEach((item) => {
     const row = el("tr");
@@ -5361,7 +5447,7 @@ const showContext = guard(async () => {
   });
   const path = el("button", "btn", "Copy the file's path");
   path.addEventListener("click", () => copy(data.path, "path copied"));
-  openDrawer("context", "The model's context", [path], [lede, strip, legend, table]);
+  openDrawer("context", "The model's context", [path], [...panes, table]);
 });
 
 // ---- settings -----------------------------------------------------------------------------------------------------
@@ -6087,7 +6173,7 @@ $("more").addEventListener("click", () => {
   const used = st.context_window ? `${tokens(st.context_tokens)} of ${tokens(st.context_window)} tokens in context`
     : "";
   popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
-    ...(used || st.cost ? [[used, st.cost].filter(Boolean).join(" · ")] : []),
+    ...(used || st.cost || st.tps ? [[used, st.cost, st.tps].filter(Boolean).join(" · ")] : []),
     ["Undo those changes", () => undo()],
     ["Go back to an earlier message", () => pickRewind()],
     ["Look inside the model's context", () => showContext()],

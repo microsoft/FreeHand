@@ -84,8 +84,10 @@ add model tools, change messages, or introduce automatic agent workflows.
   refresh preserves folds and reading position. **Undo these** retains its existing confirmation and checkpoint
   behavior; previewing or rearranging the diff never changes files.
 - While the model works, its Working line stays at the foot of the turn and what it says comes in above it, the
-  words at an even pace; when the turn ends, that folds into the line, which heads the turn as Worked for…, and
-  the answer glides into place under it.
+  words at an even pace; once a second of reply has streamed, the line adds an estimated `~N tok/s`, which goes
+  quiet five seconds after the last word. When the turn ends, that folds into the line, which heads the turn as
+  Worked for…, and the answer glides into place under it. The model chip keeps the last reply's exact speed with
+  its average, visible speed and time to first token in the tooltip.
 - When **Settings → General → Progress updates** is enabled, bash requires a brief description, shown as the
   running status instead of Working and in Activity. It does not depend on reasoning summaries; the command and
   output are still available by expanding the work. The latest description stays through subsequent model calls,

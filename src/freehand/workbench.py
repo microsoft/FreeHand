@@ -374,6 +374,7 @@ class Workbench:
                             # a plan is not billed by the token: its cost is what the same use would cost by key
                             "service": service, "plan": service in ui.PLAN_SERVICES,
                             "input": meta.get("input_tokens", 0), "output": meta.get("output_tokens", 0),
+                            "latency": meta.get("model_latency_s", 0),
                             "status": state, "seen": seen.get(s["id"], 0),
                             "summary": str(ended.get("summary") or "") if outcome == state else ""})
                 c = self.hub.controllers.get(s["id"])

@@ -212,6 +212,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tool_output_max_chars": 40000,
     "image_max_bytes": 4000000,
     "status_line": True,
+    "show_tps": True,
     "max_turns": 1000,
     "max_cost_usd": None,
     "pricing_per_token": None,
@@ -249,6 +250,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
                                  "the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
         "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn",
+        "show_tps": "show the last reply's tokens/s in the footer and the web header (display-only)",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
         "max_cost_usd": "the loop stops when the accumulated cost exceeds this; null = unlimited",
         "pricing_per_token": "USD per token used for the cost shown to you: input, cached_input, output and optionally "
@@ -726,7 +728,10 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
+            "last_context_tokens": 0, "model_latency_s": 0.0, "last_output_tokens": 0, "last_latency_s": 0.0,
+            "last_reasoning_tokens": 0, "last_ttft_s": 0.0, "recent_tps": [],
+            "last_call_at": 0.0,
+            "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
@@ -748,6 +753,10 @@ class Agent:
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
+        self._req_t0 = 0.0                              # when this attempt's request started, for TTFT and live rate
+        self._stream_first: float | None = None         # when its first output-text delta arrived
+        self._stream_last = 0.0                         # when its latest output-text delta arrived
+        self._stream_chars = 0                          # output-text characters streamed so far this attempt
         self._compacting = False
         self._summary_request: Any = None
         self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
@@ -875,6 +884,14 @@ class Agent:
         self._check_cancel()
         if self._compacting:
             return
+        if kind == "response.output_text.delta":
+            piece = str(data.get("delta") or "")
+            if piece:
+                at = now()
+                if self._stream_first is None:
+                    self._stream_first = at
+                self._stream_last = at
+                self._stream_chars += len(piece)
         if kind == "response.reasoning_summary_text.delta":
             self._summary += str(data.get("delta") or "")
         elif kind == "response.reasoning_summary_part.done" and self._summary:
@@ -885,6 +902,20 @@ class Agent:
         if self.stream_listener:
             self.stream_listener(kind, data)
         self.observe("stream", event=kind, data=data)
+
+    def live_tps(self) -> float:
+        """Output tokens per second right now, from streamed characters (~4 per token), or 0 when not streaming.
+
+        A hint while the reply is being written, never an invoice: it needs a second of text and goes quiet five
+        seconds after the last delta. Formatting lives with the other rate text in ui."""
+        if self._stream_first is None or not self._stream_chars:
+            return 0.0
+        if now() - self._stream_last > 5:
+            return 0.0
+        elapsed = self._stream_last - self._stream_first
+        if elapsed < 1:
+            return 0.0
+        return max(0.0, (self._stream_chars / 4) / elapsed)
 
     def journal(self, kind: str, **fields: Any) -> None:
         rec = {"ts": round(now(), 3), "turn": self.meta["turn"], "kind": kind, **fields}
@@ -1141,6 +1172,7 @@ class Agent:
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
+        self._req_t0, self._stream_first, self._stream_last, self._stream_chars = t1, None, 0.0, 0
         self._pending_summaries = []
         self._response_started = False
         self._last_transport = "http"
@@ -1388,14 +1420,25 @@ class Agent:
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
         m["last_context_tokens"] = inp
+        latency = round(float(resp.get("_latency_s") or 0), 3)
+        if not self._compacting:
+            # A compaction summary is invisible work: it must not pass as the reply's speed.
+            m["last_output_tokens"] = out
+            m["last_latency_s"] = latency
+            m["last_call_at"] = round(now(), 3)
+            m["last_reasoning_tokens"] = reasoning
+            m["last_ttft_s"] = round(max(0.0, self._stream_first - self._req_t0), 3) if self._stream_first else 0.0
+            if out and latency:
+                recent = list(m.get("recent_tps") or [])
+                m["recent_tps"] = [*recent, round(out / latency, 1)][-12:]
         self.context_est = None
-        m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        m["model_latency_s"] = round(m["model_latency_s"] + latency, 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(latency, 1), incomplete=resp.get("incomplete_details"))
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)

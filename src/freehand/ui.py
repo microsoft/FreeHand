@@ -192,15 +192,125 @@ def cost_text(agent: Agent, long: bool = True) -> str:
     return f"${m['cost_usd']:.2f}"
 
 
+def fmt_rate(out: float, lat: float) -> str:
+    """A tokens/s rate that keeps a decimal where rounding would hide it (slow models), none where it would not."""
+    try:
+        rate = float(out) / float(lat)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return ""
+    if not math.isfinite(rate) or rate < 0:
+        return ""
+    if rate == 0:
+        return "0 tok/s"
+    return f"{rate:.1f} tok/s" if rate < 10 else f"{rate:.0f} tok/s"
+
+
+def fmt_live(rate: float) -> str:
+    """A streaming rate, always marked an estimate: the characters so far say roughly this many tokens a second."""
+    try:
+        r = float(rate)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(r) or r <= 0:
+        return ""
+    return f"~{r:.1f} tok/s" if r < 10 else f"~{r:.0f} tok/s"
+
+
+def age_str(ts: float, now: float | None = None) -> str:
+    """How long ago *ts* was, for a point-in-time line; "" before a minute has passed or without a timestamp."""
+    if not ts:
+        return ""
+    mins = (time.time() if now is None else now) - ts
+    if mins < 60:
+        return ""
+    if mins < 3600:
+        return f"{int(mins // 60)}m ago"
+    if mins < 86400:
+        return f"{int(mins // 3600)}h ago"
+    return f"{int(mins // 86400)}d ago"
+
+
+def tps_text(meta: dict[str, Any]) -> str:
+    """The last model call's generation speed: all output tokens over its latency, reasoning included."""
+    m = meta
+    out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
+    if out and lat:
+        return fmt_rate(out, lat)
+    return ""
+
+
+def visible_tps_text(meta: dict[str, Any]) -> str:
+    """The last reply's readable speed, without its reasoning tokens; "" when there is nothing to distinguish."""
+    m = meta
+    out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
+    vis = out - (m.get("last_reasoning_tokens") or 0)
+    if out and lat and vis > 0 and vis != out:
+        return fmt_rate(vis, lat)
+    return ""
+
+
+def display_tps(meta: dict[str, Any], now: float | None = None) -> str:
+    """The footer's rate: the last call while fresh, else the labelled session average (older sessions only ever
+    have the average). A stale last call would read as the current speed, which it no longer is."""
+    m = meta
+    at = m.get("last_call_at") or 0
+    last = tps_text(m)
+    if last and at and (time.time() if now is None else now) - at <= 900:
+        return last
+    return (avg_tps_text(m) + " (avg)") if avg_tps_text(m) else ""
+
+
+def avg_tps_text(meta: dict[str, Any]) -> str:
+    """The session's average generation speed; the fallback on sessions from before per-call speed was tracked."""
+    m = meta
+    out, lat = m.get("output_tokens") or 0, m.get("model_latency_s") or 0
+    if out and lat:
+        return fmt_rate(out, lat)
+    return ""
+
+
+def windowed_tps(log_dir: Path, window_s: float = 600, now: float | None = None) -> str:
+    """Output tokens over model latency for calls finished in the last *window_s* seconds, from the journal.
+
+    A middle ground between the last call (jumpy) and the lifetime average (stale on long sessions); "" without
+    recent finished calls. Reads only the journal's tail, so a huge log costs one short scan."""
+    at = time.time() if now is None else now
+    out, lat = 0, 0.0
+    try:
+        with open(Path(log_dir) / "journal.jsonl", encoding="utf-8") as f:
+            lines = f.readlines()[-500:]
+    except OSError:
+        return ""
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("kind") != "model_call" or rec.get("turn") is None:
+            continue
+        if at - float(rec.get("ts") or 0) > window_s:
+            continue
+        out += int(rec.get("output_tokens") or 0)
+        lat += float(rec.get("latency_s") or 0)
+    return fmt_rate(out, lat) if out and lat else ""
+
+
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
     cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
+    last, avg, vis = tps_text(m), avg_tps_text(m), visible_tps_text(m)
+    if last:
+        tps = f" · {last}" + (f" (avg {avg})" if avg and avg != last else "")
+        tps += f" · {vis} visible" if vis and vis != last else ""
+        tps += f" · {age_str(m.get('last_call_at') or 0)}" if age_str(m.get("last_call_at") or 0) else ""
+    else:
+        tps = f" · {avg} (avg)" if avg else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
     return (f"{cfg['model']} · {cfg.get('reasoning_effort')} · context {used} · "
-            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
+            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}{tps}")
 
 
 def context_share(agent: Agent) -> float | None:
@@ -215,6 +325,8 @@ def footer_parts(agent: Agent) -> tuple[str, str]:
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
+    if agent.cfg.get("show_tps", True) and display_tps(m):
+        after.append(display_tps(m))
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
 
 
@@ -1441,6 +1553,9 @@ class Interactive:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
         if not self.stopping:
             parts.append("esc to interrupt")
+        live = fmt_live(self.agent.live_tps())
+        if live:
+            parts.append(live)                             # first to go where the line is narrow
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
             parts.pop()                                   # what is being done comes before the key and the count
@@ -2382,6 +2497,14 @@ class Interactive:
                                      f"{m['transcript_edits']}")
         grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
                      (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
+        last, avg, vis = tps_text(m), avg_tps_text(m), visible_tps_text(m)
+        if last or avg:
+            speed = last or f"{avg} (avg)"
+            speed += f" (avg {avg})" if last and avg and avg != last else ""
+            speed += f" · {vis} visible" if vis and vis != (last or avg) else ""
+            speed += f" · first token {m['last_ttft_s']}s" if m.get("last_ttft_s") else ""
+            speed += f" · {age_str(m.get('last_call_at') or 0)}" if age_str(m.get("last_call_at") or 0) else ""
+            grid.add_row("Generation speed", speed)
         servers = len(mcp.servers(session.load_settings()))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
