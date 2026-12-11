@@ -118,6 +118,12 @@ A word after `/` that is no command is not sent to the model: Freehand says so a
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
 `"off"` in `~/.freehand/config.json`.
 
+Inside a [Herdr](https://herdr.dev/) pane, the interactive terminal reports `working` during a turn, `blocked`
+when a dialog needs your input, and `idle` when ready. Herdr can restore the current Freehand session after a
+server restart with `freehand --resume ID`; switching sessions updates that ID, and quitting releases the pane.
+In herdr-core, Freehand sends status only (OSC 7501). Reports contain no prompts, dialog text, or answers. No
+Herdr installation or configuration is needed to use Freehand elsewhere.
+
 ## What the model is given
 
 The first message of a session carries the environment (cwd, OS, shell, date, git root), your own
