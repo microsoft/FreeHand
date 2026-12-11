@@ -444,6 +444,50 @@ def test_web_e2e_vertex_ai_is_added_with_its_project_and_no_key(tmp_path, isolat
         httpd.server_close()
 
 
+def _channels(color: str) -> list[float]:
+    """The red, green, blue and alpha of a computed `rgb()`/`rgba()` colour."""
+    return [float(v) for v in color[color.index("(") + 1:color.rindex(")")].split(",")]
+
+
+def _contrast(first: str, second: str) -> float:
+    """WCAG contrast of two opaque colours, so a list drawn in them can be read."""
+    def luminance(color):
+        linear = [c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
+                  for c in _channels(color)[:3]]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def test_web_e2e_the_lists_the_settings_selects_drop_down_are_readable(tmp_path, isolated_home, chrome_page):
+    # The browser draws the dropped-down list itself and takes its colour from the options: see-through options are
+    # drawn light, under the light text of the dark theme.
+    httpd = _serve_page(tmp_path, FakeResponses([]), chrome_page)
+    try:
+        chrome_page.eval("document.getElementById('settings').click()")
+        chrome_page.wait_for("document.getElementById('dialog').open")
+        chrome_page.eval("""(() => {
+            [...document.querySelectorAll('#dialog nav button')].find(b => b.dataset.tab === 'appearance').click();
+        })()""")
+        chrome_page.wait_for("Boolean(document.querySelector('#dialog select[aria-label=Language]'))")
+        assert chrome_page.eval("document.documentElement.dataset.theme") == "dark"
+        options = chrome_page.eval("""[...document.querySelectorAll('#dialog select')].flatMap(select =>
+            [...select.options].map(option => {
+                const style = getComputedStyle(option);
+                return {name: select.getAttribute('aria-label'), text: option.textContent,
+                        background: style.backgroundColor, color: style.color};
+            }))""")
+        assert len(options) >= 3                                       # font, font size and language
+        for option in options:
+            where = f"{option['name']}: {option['text']}"
+            # an opaque background is what the list is drawn with; a see-through one leaves it the browser's light
+            assert len(_channels(option["background"])) == 3, f"{where} has no background of its own"
+            assert _contrast(option["color"], option["background"]) >= 4.5, where
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_web_e2e_state_machine_fuzz_invariants(tmp_path, isolated_home, chrome_page):
     """Randomized UI stress across multiple sessions: switch, send, open/close drawers & settings, reload, stop."""
     replies = [[say(f"reply-{i}")] for i in range(60)]
