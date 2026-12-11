@@ -712,13 +712,15 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
-    from freehand import session
-    if args.action in ("rm", "export"):
-        d = session.find(args.id) if args.id else None
+    from freehand import ipc, session
+    action = args.action or "list"
+    if action in ("rm", "export", "read", "send"):
+        finder = ipc.resolve_session if action in ("read", "send") else session.find
+        d = finder(args.id) if args.id else None
         if d is None:
-            print(f"No single session matches {args.id!r} (see `freehand sessions`).", file=sys.stderr)
+            print(f"No single session matches {args.id!r} (see `freehand sessions --all`).", file=sys.stderr)
             return 1
-        if args.action == "export":
+        if action == "export":
             from freehand import export
             html = args.html or bool(args.output and args.output.lower().endswith((".html", ".htm")))
             text = export.export_html(d) if html else session.export_markdown(d)
@@ -728,23 +730,106 @@ def cmd_sessions(args: argparse.Namespace) -> int:
             else:
                 print(text)
             return 0
-        if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
+        if action == "rm":
+            if ipc.ping_session(d.name, cleanup_stale=False) is not None or ipc.is_locked(d):
+                print(f"Session {d.name} is currently open or running; close it first.", file=sys.stderr)
+                return 1
+            if not args.yes and input(
+                f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] "
+            ).lower() != "y":
+                return 1
+            import shutil
+            from freehand.runtime import calltrace
+            if not d.is_dir():
+                return 0
+            (d / ".state").mkdir(exist_ok=True)
+            lock_fd: Any = None
+            try:
+                if ipc.fcntl is not None:
+                    lock_fd = open(d / ".state" / "session.lock", "a+")
+                    try:
+                        ipc.fcntl.flock(lock_fd, ipc.fcntl.LOCK_EX | ipc.fcntl.LOCK_NB)
+                    except OSError:
+                        print(f"Session {d.name} is currently open or running; close it first.", file=sys.stderr)
+                        return 1
+                if ipc.ping_session(d.name, cleanup_stale=False) is not None:
+                    print(f"Session {d.name} is currently open or running; close it first.", file=sys.stderr)
+                    return 1
+                ipc.unlink_sockets(d.name)
+                shutil.rmtree(d)
+                shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+            finally:
+                if lock_fd is not None:
+                    lock_fd.close()
+            print(f"Deleted {d.name}")
+            return 0
+        if action == "read":
+            replies = ipc.read_replies(d, last=args.last)
+            if args.json:
+                print(json.dumps({"session": d.name, "replies": replies}, ensure_ascii=False))
+                return 0
+            if not replies:
+                print(f"No assistant replies in {d.name} yet.", file=sys.stderr)
+                return 1
+            print("\n\n---\n\n".join(r["text"] for r in replies))
+            return 0
+        raw_msg = " ".join(args.message or []).strip()
+        if raw_msg == "-" or (not raw_msg and not sys.stdin.isatty()):
+            raw_msg = sys.stdin.read().strip()
+        if not raw_msg:
+            print("Usage: freehand sessions send <id> <message> (or `-` to read from stdin)", file=sys.stderr)
+            return 2
+        try:
+            result = ipc.deliver(d, raw_msg, sender=args.sender, wait=args.wait, timeout=args.timeout)
+        except ipc.IpcError as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "session": d.name, "error": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"Could not send to {d.name}: {exc}", file=sys.stderr)
             return 1
-        import shutil
-        from freehand.runtime import calltrace
-        shutil.rmtree(d)
-        shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
-        print(f"Deleted {d.name}")
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result.get("ok", True) else 1
+        if not result.get("ok", True):
+            status = result.get("status") or "error"
+            detail = f": {result['error']}" if result.get("error") else ""
+            print(f"Could not complete turn in {d.name} ({status}){detail}", file=sys.stderr)
+            return 1
+        if args.wait or result.get("mode") == "headless":
+            if result.get("reply"):
+                print(result["reply"])
+            return 0
+        how = result.get("delivery") or "sent"
+        print(f"Delivered to {d.name} ({result.get('mode')}, {how})")
         return 0
-    rows = session.all_sessions()
-    if not args.all:
-        rows = [r for r in rows if r.get("cwd") == str(Path.cwd())]
-    for r in rows[: args.limit]:
+    rows = ipc.list_sessions(all_dirs=args.all, cwd=Path.cwd(), limit=args.limit)
+    if args.json:
+        out = []
+        for r in rows:
+            m = r.get("meta") or {}
+            out.append({
+                "id": r["id"],
+                "title": r.get("title") or "",
+                "cwd": r.get("cwd") or "",
+                "updated": r.get("updated"),
+                "turns": r.get("turns", 0),
+                "live": bool(r.get("live")),
+                "busy": bool(r.get("busy")),
+                "surface": r.get("surface"),
+                "model_calls": m.get("model_calls", 0),
+                "input_tokens": m.get("input_tokens", 0),
+                "output_tokens": m.get("output_tokens", 0),
+                "cost_usd": m.get("cost_usd", 0.0),
+            })
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    for r in rows:
         m = r.get("meta") or {}
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
         where = f"  {r.get('cwd')}" if args.all else ""
+        state = " [busy]" if r.get("busy") else (" [live]" if r.get("live") else "")
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
-              f"{(r.get('title') or '(untitled)')[:60]}{where}")
+              f"{(r.get('title') or '(untitled)')[:60]}{state}{where}")
     if not rows:
         print("No sessions here yet." if not args.all else "No sessions yet.")
     return 0
@@ -1257,15 +1342,40 @@ def main(argv: list[str] | None = None) -> int:
                    help="refresh models.json context windows and pricing from the model catalog (models.dev)")
     p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
     p.set_defaults(func=cmd_models)
-    p = sub.add_parser("sessions", help="list, export or delete sessions")
-    p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")
-    p.add_argument("id", nargs="?", help="session ID (a unique prefix is enough)")
+    p = sub.add_parser("sessions", help="list, send to, read, export or delete sessions")
     p.add_argument("--all", action="store_true", help="list sessions from every directory")
     p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
     p.add_argument("-o", "--output", help="export: write to this file instead of stdout (.html for a web page)")
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
-    p.set_defaults(func=cmd_sessions)
+    p.set_defaults(func=cmd_sessions, action=None)
+    s = p.add_subparsers(dest="action")
+    s_list = s.add_parser("list", help="list sessions")
+    s_list.add_argument("--all", action="store_true", default=argparse.SUPPRESS,
+                        help="list sessions from every directory")
+    s_list.add_argument("--limit", type=int, default=argparse.SUPPRESS)
+    s_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print machine-readable JSON")
+    s_send = s.add_parser("send", help="send a message to a live or offline session")
+    s_send.add_argument("id", help="session ID (a unique prefix or 6-char suffix is enough)")
+    s_send.add_argument("message", nargs="*", help="message text (`-` reads from stdin)")
+    s_send.add_argument("--from", dest="sender", metavar="LABEL", help="sender label shown in [from LABEL]")
+    s_send.add_argument("--wait", action="store_true", help="wait for a live session's turn to end and print reply")
+    s_send.add_argument("--timeout", type=float, default=300.0, help="with --wait: max seconds to wait (default 300)")
+    s_send.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print machine-readable JSON")
+    s_read = s.add_parser("read", help="print recent assistant replies from a session")
+    s_read.add_argument("id", help="session ID (a unique prefix or 6-char suffix is enough)")
+    s_read.add_argument("--last", type=int, default=1, help="number of recent assistant replies (default 1)")
+    s_read.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print machine-readable JSON")
+    s_exp = s.add_parser("export", help="export a session as Markdown or HTML")
+    s_exp.add_argument("id", help="session ID (a unique prefix is enough)")
+    s_exp.add_argument("-o", "--output", default=argparse.SUPPRESS,
+                       help="write to this file instead of stdout (.html for a web page)")
+    s_exp.add_argument("--html", action="store_true", default=argparse.SUPPRESS,
+                       help="a self-contained web page instead of Markdown")
+    s_rm = s.add_parser("rm", help="delete a session")
+    s_rm.add_argument("id", help="session ID (a unique prefix is enough)")
+    s_rm.add_argument("-y", "--yes", action="store_true", default=argparse.SUPPRESS, help="do not ask")
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix; default: the latest session here)")
     p.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")
