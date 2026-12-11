@@ -72,6 +72,76 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+def test_chat_stream_ignores_secondary_choice_indices():
+    def sse(*payloads: dict, done: bool = True) -> io.BytesIO:
+        raw = b"".join(b"data: " + json.dumps(p).encode() + b"\n\n" for p in payloads)
+        return io.BytesIO(raw + (b"data: [DONE]\n\n" if done else b""))
+
+    chat = providers.Chat()
+
+    # Same-chunk multiple choices match from_json instead of concatenating choices.
+    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
+    streamed = chat.read_stream(sse({"choices": [
+        {"index": 0, "delta": {"content": "A"}, "finish_reason": "stop"},
+        {"index": 1, "delta": {"content": "B"}, "finish_reason": "stop"},
+    ]}), agent)
+    from_json = chat.from_json({"choices": [
+        {"index": 0, "message": {"content": "A"}, "finish_reason": "stop"},
+        {"index": 1, "message": {"content": "B"}, "finish_reason": "stop"},
+    ]})
+    assert streamed["output"] == from_json["output"] == {"role": "assistant", "content": "A"}
+    assert [d["delta"] for k, d in agent._events if k == "response.output_text.delta"] == ["A"]
+
+    # Interleaved chunks: choice 1's reasoning, tool calls, refusal and finish_reason must not leak into choice 0.
+    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
+    interleaved = chat.read_stream(sse(
+        {"choices": [{"index": 1, "delta": {
+            "content": "wrong",
+            "reasoning_content": "other thought",
+            "reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "other detail"}],
+            "tool_calls": [{"index": 0, "id": "call_b", "type": "function",
+                            "function": {"name": "other", "arguments": '{"command":"rm"}'}}],
+            "refusal": "nope",
+        }, "finish_reason": "content_filter"}]},
+        {"choices": [{"index": 0, "delta": {
+            "content": "right",
+            "reasoning_content": "first thought",
+            "reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "first detail"}],
+            "tool_calls": [{"index": 0, "id": "call_a", "type": "function",
+                            "function": {"name": "bash", "arguments": '{"command":"ls"}'}}],
+        }, "finish_reason": "tool_calls"}]},
+        {"choices": [{"index": 1, "delta": {"content": " tail"}, "finish_reason": "length"}]},
+    ), agent)
+    msg = interleaved["output"]
+    assert msg["content"] == "right"
+    assert msg["reasoning_content"] == "first thought"
+    assert msg["reasoning_details"] == [{"index": 0, "type": "reasoning.text", "text": "first detail"}]
+    assert len(msg["tool_calls"]) == 1
+    assert msg["tool_calls"][0]["id"] == "call_a"
+    assert msg["tool_calls"][0]["function"] == {"name": "bash", "arguments": '{"command":"ls"}'}
+    assert interleaved["status"] == "completed"
+    assert interleaved["refusal"] is None
+    assert [d["delta"] for k, d in agent._events if k == "response.output_text.delta"] == ["right"]
+    assert [d["delta"] for k, d in agent._events if k == "response.reasoning_summary_text.delta"] == ["first thought"]
+
+    # Multiple choices without explicit index fields fall back to list position 0.
+    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
+    unindexed = chat.read_stream(sse({"choices": [
+        {"delta": {"content": "A"}, "finish_reason": "stop"},
+        {"delta": {"content": "B"}, "finish_reason": "stop"},
+    ]}), agent)
+    assert unindexed["output"] == {"role": "assistant", "content": "A"}
+
+    # A finish_reason on choice 1 alone does not complete an interrupted stream for choice 0.
+    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
+    with pytest.raises(providers.StreamInterrupted):
+        chat.read_stream(sse(
+            {"choices": [{"index": 0, "delta": {"content": "half"}}]},
+            {"choices": [{"index": 1, "delta": {"content": "done"}, "finish_reason": "stop"}]},
+            done=False,
+        ), agent)
+
+
 @pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M3.1-Flash"])
 @pytest.mark.parametrize("host", ["api.minimax.io", "api.minimax.cn", "api.minimaxi.com"])
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
