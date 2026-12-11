@@ -392,6 +392,7 @@
     [/^Sessions, projects and actions \((.+)\)$/, "会话、项目与操作（$1）"],
     // by name: a session called "Rotate the API key" keeps its title
     [new RegExp("^((?:OpenAI|Anthropic|OpenRouter|Google Gemini|DeepSeek|Moonshot Kimi|Alibaba Qwen|Z\\.ai GLM"
+      + "|Z\\.ai Coding Plan(?: \\((?:Anthropic|Responses)\\))?"
       + "|Zhipu GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"), "$1 API 密钥"],
     [/^More providers \((\d+)\)…$/, "更多服务商（$1）…"],
     [/^New sessions use the (.+) API at (.+)\.$/, "新会话使用 $1 接口，地址为 $2。"],
