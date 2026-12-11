@@ -174,6 +174,9 @@ def file_preview(path: Path) -> dict[str, Any]:
         if len(data) > limit:
             raise ApiError(413, "This file grew beyond the preview limit. Download it instead.", file=info)
         text = data.decode("utf-8-sig")
+        # A log's colours are text, not binary data: judge and show it without its escape sequences. Anything else
+        # that is a control character (a stray ESC, NUL) still makes it binary.
+        text = ui.SEQUENCES.sub("", text)
         if any(ord(c) < 32 and c not in "\n\r\t\f" for c in text):
             raise ValueError
     except (UnicodeError, ValueError):

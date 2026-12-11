@@ -353,6 +353,18 @@ def test_two_servers_keep_their_tokens_separate(tmp_path):
         second.close()
 
 
+def test_file_preview_shows_coloured_logs_as_text_and_still_refuses_binary(tmp_path):
+    coloured = tmp_path / "color.log"
+    coloured.write_text("build ok \x1b[32mpassed\x1b[0m\n")
+    shown = server.file_preview(coloured)
+    assert shown["kind"] == "text" and shown["text"] == "build ok passed\n"
+    binary = tmp_path / "blob.bin"
+    binary.write_bytes(b"ok\x00\x01")
+    with pytest.raises(server.ApiError) as refused:
+        server.file_preview(binary)
+    assert refused.value.status == 415
+
+
 def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tmp_path):
     import os
     import signal
