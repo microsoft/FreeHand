@@ -375,6 +375,11 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `footer_command` | `{"command": "...", "timeout_s": 5, "refresh_s": 60}` | none | user-only shell command whose stdout lines are shown (with ANSI colors, clipped to terminal width) above the footer; runs in the background at session start, after each turn, and every `refresh_s` seconds |
+
+`footer_command` receives a JSON object on stdin (`session`, `cwd`, `model`, `reasoning_effort`,
+`last_context_tokens`, `context_window`, `cost_usd`). If the command fails or times out, the rows keep their last
+output; the model never sees its output.
 
 ## A session's own `config.json`
 
