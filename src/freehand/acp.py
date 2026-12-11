@@ -109,10 +109,14 @@ class Conversation:
     def start_tool(self, event: dict[str, Any]) -> None:
         self.tool = uuid.uuid4().hex
         self.output = ""
-        args = event.get("args") or {}
+        raw = event.get("args")
+        # The runtime also reports a call whose arguments are not an object (it refuses to run it): the client is
+        # still told of the call, and of what the model sent.
+        args = raw if isinstance(raw, dict) else {}
         name = event.get("name", "tool")
         self.update(sessionUpdate="tool_call", toolCallId=self.tool, title=str(args.get("description") or name),
-                    kind="execute" if name == "bash" else "other", status="in_progress", rawInput=args)
+                    kind="execute" if name == "bash" else "other", status="in_progress",
+                    rawInput=args if raw is None else raw)
 
     def tool_update(self, text: str, status: str) -> None:
         if self.tool:
