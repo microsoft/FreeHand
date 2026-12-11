@@ -97,6 +97,13 @@ const recall = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
+function selectedEditor() {
+  const installed = Object.keys(view.editors || {});
+  const preferred = recall("freehand.editor", "code");
+  if (installed.includes(preferred)) return preferred;
+  if (preferred === "cursor" && installed.includes("grok-build")) return "grok-build";
+  return installed[0] || "";
+}
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
@@ -1276,8 +1283,9 @@ function userNode(ev) {
 // Keep the session with the click: opening a menu or waiting for the OS must not follow a later session switch.
 async function fileAction(sid, path, action) {
   try {
-    await api(`/api/sessions/${sid}/file-action`, { path, action,
-      ...(action === "editor" ? { editor: recall("freehand.editor", "code") } : {}) });
+    const editor = action === "editor" ? selectedEditor() : "";
+    if (action === "editor" && !editor) return toast("No supported editor installed");
+    await api(`/api/sessions/${sid}/file-action`, { path, action, ...(editor ? { editor } : {}) });
   }
   catch (err) { toast(err.message); }
 }
@@ -2601,6 +2609,7 @@ function setState(state) {
   $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
   $("crumb").title = state?.cwd || "";
   drawModel();
+  drawSettingsSessionModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
@@ -2698,7 +2707,7 @@ function modelName(name, text) {
 
 // The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
 // shortest limit and hovering lists them all; a service that reports nothing is a name only.
-const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
+const serviceLimits = { name: null, label: "", item: null, at: 0, asking: false, drawn: "" };
 function limitName(w) {
   return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
     : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
@@ -2709,7 +2718,7 @@ function resetsIn(t) {
   return `Resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
 }
 function paintService() {
-  const name = serviceLimits.name, item = serviceLimits.item, node = $("service"), card = $("service-card");
+  const { name, label, item } = serviceLimits, node = $("service"), card = $("service-card");
   const windows = item && item.state === "ok" ? item.windows : [];
   const left = (w) => Math.round(100 - w.used_percent);
   const ring = (n) => {
@@ -2718,19 +2727,19 @@ function paintService() {
     return mark;
   };
   // the button is rebuilt only when what it shows changed: one rebuilt under the pointer loses the click in progress
-  const drawn = JSON.stringify([name, windows.map(left)]);
+  const drawn = JSON.stringify([name, label, windows.map(left)]);
   if (drawn !== serviceLimits.drawn) {
     serviceLimits.drawn = drawn;
     $("service-wrap").hidden = !name;
-    node.replaceChildren(el("span", "name", name || ""));
-    node.title = windows.length ? "" : "The service this conversation uses";
+    node.replaceChildren(el("span", label === name ? "name" : "name raw", label));
+    node.title = label !== name ? name : windows.length ? "" : "The service this conversation uses";
     // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
     const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
     if (first) node.prepend(ring(left(first)));
   }
   card.hidden = !windows.length;
   if (!windows.length) return;
-  card.replaceChildren(el("b", "", item.plan ? `${name} · ${item.plan}` : name));
+  card.replaceChildren(el("b", "", item.plan ? `${label} · ${item.plan}` : label));
   for (const w of windows) {
     const row = el("span", "row");
     row.append(ring(left(w)), el("span", "what", limitName(w)), el("span", "left", `${left(w)}% left`));
@@ -2738,9 +2747,10 @@ function paintService() {
     if (w.resets_at) card.append(el("span", "when", resetsIn(w.resets_at)));
   }
 }
-async function drawService(name, fresh = false) {
+async function drawService(name, label = name, fresh = false) {
   const changed = name !== serviceLimits.name;
   if (changed) Object.assign(serviceLimits, { name, item: null, at: 0 });
+  serviceLimits.label = label;
   paintService();
   // asked when the service changes and again when looked at, at most once a minute (the server keeps it that long)
   if (!name || serviceLimits.asking || !(changed || (fresh && Date.now() - serviceLimits.at > 60000))) return;
@@ -2768,8 +2778,22 @@ function drawModel() {
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
-  drawService(from.service || "");
+  drawService(from.service || "", from.service_name || from.service || "");
   chip.hidden = !from.model;
+}
+
+function drawSettingsSessionModel() {
+  const target = $("settings-session-model");
+  if (!target) return;
+  const state = view.state;
+  const pending = state?.pending?.model;
+  const model = pending || state?.model;
+  target.hidden = !model;
+  if (!model) return;
+  const value = el("b", "raw", modelLabel(model));
+  value.title = model;
+  target.replaceChildren(card(pending ? "Model for the next message" : "Current conversation model",
+    state.service || "", value));
 }
 
 function hint() {
@@ -5494,6 +5518,7 @@ async function openSettings(tab = null, adding = null) {
       try {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
+        if (data?.editors) view.editors = data.editors;
         draw();
         loadOverview().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
         return true;
@@ -5522,8 +5547,11 @@ async function openSettings(tab = null, adding = null) {
     let modelConnection = null;
     const panes = {
       account() {
+        const sessionModel = el("div");
+        sessionModel.id = "settings-session-model";
         const modelSettings = el("div", "settings-more model-settings");
-        pane.append(modelSettings);
+        pane.append(sessionModel, modelSettings);
+        drawSettingsSessionModel();
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;
@@ -5625,13 +5653,14 @@ async function openSettings(tab = null, adding = null) {
             + "the interface.",
         });
         const editors = el("select");
-        for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
-          ["zed", "Zed"]]) {
+        const installed = Object.entries(view.editors || {});
+        for (const [value, name] of installed.length ? installed : [["", "No supported editor installed"]]) {
           const option = el("option", "", name);
           option.value = value;
           editors.append(option);
         }
-        editors.value = recall("freehand.editor", "code");
+        editors.value = selectedEditor();
+        editors.disabled = !installed.length;
         editors.setAttribute("aria-label", "Open files in");
         editors.addEventListener("change", () => keep("freehand.editor", editors.value));
         pane.append(card("Open files in", "The editor that Open in editor uses", editors));
@@ -5833,6 +5862,7 @@ async function openSettings(tab = null, adding = null) {
         const next = await api(settingsUrl);
         if (!alive()) return;
         data = next;
+        view.editors = next.editors;
         draw();
       } catch (error) {
         if (!alive()) return;
@@ -6016,7 +6046,7 @@ $("scrim").addEventListener("click", () => {
 $("settings").addEventListener("click", () => openSettings());
 $("service").addEventListener("click", () => openSettings("usage"));
 for (const kind of ["mouseenter", "focus"]) {
-  $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
+  $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", serviceLimits.label, true));
 }
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
@@ -6358,8 +6388,9 @@ window.addEventListener("hashchange", () => {
       // Navigation may still be loading; startup must not cancel the person's selection.
     } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
-    const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
-    if (view.notify === undefined) view.notify = initialNotify;
+    const settings = await api(withCwd("/api/settings")).catch(() => ({ values: {} }));
+    if (view.notify === undefined) view.notify = settings.values.notify;
+    view.editors ??= settings.editors;
   } catch (err) {
     notice(err.message);
   }

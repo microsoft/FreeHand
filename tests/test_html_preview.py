@@ -112,17 +112,18 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
     real_run = subprocess.run
 
     def run(args, **kwargs):
-        if args[0] in ('code', 'cursor', 'windsurf', 'zed'):
+        if args[0] in server.workbench.EDITORS:
             seen.append(args)
             return subprocess.CompletedProcess(args, 0)
         return real_run(args, **kwargs)
 
     monkeypatch.setattr(server.subprocess, 'run', run)
-    for editor, app in (('code', 'Visual Studio Code'), ('cursor', 'Cursor'), ('windsurf', 'Windsurf'), ('zed', 'Zed')):
+    for editor, app in (('code', 'Visual Studio Code'), ('cursor', 'Cursor'), ('grok-build', 'Grok Build'),
+                        ('windsurf', 'Windsurf'), ('zed', 'Zed')):
         assert client.request(at, {'path': path, 'action': 'editor', 'editor': editor})[0] == 200
         assert launches[-1][0] == ['/usr/bin/open', '-a', app, str(folder / data['name'])]
     monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='linux'))
-    for editor in ('code', 'cursor', 'windsurf', 'zed'):
+    for editor in ('code', 'cursor', 'grok-build', 'windsurf', 'zed'):
         assert client.request(at, {'path': path, 'action': 'editor', 'editor': editor})[0] == 200
         assert seen[-1] == [editor, str(folder / data['name'])]
     assert client.request(at, {'path': path, 'action': 'editor', 'editor': 'sh'})[0] == 415
@@ -132,7 +133,7 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
         assert client.request(at, body)[0] == 415
         body['action'] = 'editor'
         assert client.request(at, body)[0] == (200 if name in ('file.py', 'run.sh') else 415)
-    assert len(launches) == 6 and len(seen) == 6
+    assert len(launches) == 7 and len(seen) == 7
 
 
 def test_preview_service_starts_lazily_and_closes_with_app(client, document):

@@ -87,6 +87,23 @@ def test_gray_suggestion_is_not_a_draft_and_only_tab_or_right_accept_without_sen
     assert page.eval("suggestionCalls.filter(c => !c.body.cancel).length") == 2
 
 
+def test_appearance_changes_keep_the_placeholder_hidden_until_the_suggestion_is_dismissed(page):
+    setup(page)
+    page.wait_for(GHOST)
+    page.eval("void openSettings('appearance')")
+    language = "document.querySelector('dialog.settings select[aria-label=Language]')"
+    page.wait_for(f"Boolean({language})")
+    page.eval(f"{language}.value = 'zh'; {language}.dispatchEvent(new Event('change'))")
+    page.eval("document.querySelector('.settings-close').click(); input.focus()")
+    placeholder_opacity = "Number(getComputedStyle(input, '::placeholder').opacity)"
+    assert page.eval(GHOST) and page.eval(placeholder_opacity) == 0
+    assert page.eval("input.getAttribute('aria-describedby')") == "next-question-text"
+    ui.key(page, "Escape")
+    assert not page.eval(GHOST) and page.eval(placeholder_opacity) > 0
+    assert page.eval("input.placeholder") == "问个问题，或描述你想完成的任务"
+    assert page.eval("input.getAttribute('aria-describedby')") is None
+
+
 def test_typing_escape_ime_and_autocomplete_dismiss_without_overwriting_input(page):
     setup(page)
     page.wait_for(GHOST)

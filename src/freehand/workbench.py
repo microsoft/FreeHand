@@ -21,6 +21,37 @@ from freehand.runtime import auth
 from freehand.terminals import Terminal
 
 
+EDITORS = {"code": "VS Code", "cursor": "Cursor", "grok-build": "Grok Build", "windsurf": "Windsurf", "zed": "Zed"}
+EDITOR_APPS = {**EDITORS, "code": "Visual Studio Code"}
+
+
+def mac_editor_apps() -> dict[str, Path]:
+    # Launch Services finds GUI apps outside /Applications and ignores unrelated shell aliases.
+    script = f"""
+ObjC.import("AppKit");
+const workspace = $.NSWorkspace.sharedWorkspace, found = {{}};
+for (const [id, name] of Object.entries({json.dumps(EDITOR_APPS)})) {{
+    const path = ObjC.unwrap(workspace.fullPathForApplication(name));
+    if (path) found[id] = path;
+}}
+JSON.stringify(found);
+"""
+    try:
+        result = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", script], check=True,
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=3)
+        found = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return {id: Path(path) for id, path in found.items() if Path(path).is_dir()}
+
+
+def installed_editors() -> dict[str, str]:
+    if sys.platform == "darwin":
+        apps = mac_editor_apps()
+        return {id: name for id, name in EDITORS.items() if id in apps}
+    return {id: name for id, name in EDITORS.items() if shutil.which(id)}
+
+
 class WorkbenchError(ValueError):
     def __init__(self, message: str, status: int = 400, *, code: str = "workbench") -> None:
         super().__init__(message)
@@ -621,12 +652,18 @@ class Workbench:
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
-            require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
+            require(isinstance(editor, str) and editor in EDITORS, "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            args = [editor, str(target)]
-            if target.is_file() and editor != "zed":
-                args = [editor, "--goto", f"{target}:{max(1, line)}"]
+            goto = target.is_file() and editor != "zed"
+            args = [editor, "--goto", f"{target}:{max(1, line)}"] if goto else [editor, str(target)]
+            app = mac_editor_apps().get(editor) if sys.platform == "darwin" else None
+            if app:
+                cli = app / "Contents" / "Resources" / "app" / "bin" / editor
+                if goto and cli.is_file() and os.access(cli, os.X_OK):
+                    args[0] = str(cli)
+                else:
+                    args = ["/usr/bin/open", "-a", str(app), str(target)]
             run(cwd, args)
             return {"ok": True}
         if action in ("save-as", "promote"):

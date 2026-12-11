@@ -116,3 +116,25 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
     chrome_page.eval(choose % "")
     chrome_page.wait_for(f"{total} === '$47.00'")
     assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+
+
+def test_sidebar_shows_the_custom_connection_name_for_the_conversation_or_default(client, chrome_page):
+    config = {"provider": "openai-chat", "api_base": "https://gateway.example/v1", "auth": "none", "model": "chat"}
+    status, first = wb.post(client, "connection", name="Team plan", config=config, default=True)
+    assert status == 200
+    sid = wb.create(client)
+    status, _ = wb.post(client, "connection", name="Personal plan", config=config, default=True)
+    assert status == 200
+
+    start(chrome_page, client, sid)
+    assert chrome_page.eval("view.state.service") == "gateway.example"
+    assert chrome_page.eval("$('service').textContent") == "Team plan"
+    assert chrome_page.eval("$('service').title") == "gateway.example"
+
+    chrome_page.eval("clearSession()")
+    chrome_page.wait_for("$('service').textContent === 'Personal plan'")
+    assert chrome_page.eval("$('service').title") == "gateway.example"
+
+    assert wb.post(client, "connection", id=first["id"], operation="delete", confirm=True)[0] == 200
+    chrome_page.eval(f"openSession('{sid}')")
+    chrome_page.wait_for("$('service').textContent === 'gateway.example'")

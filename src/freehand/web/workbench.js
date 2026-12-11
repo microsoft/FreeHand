@@ -212,7 +212,9 @@
     })();
   }
   async function editor(path = ".", line = 1, sid = view.session) {
-    await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
+    const id = selectedEditor();
+    if (!id) return toast("No supported editor installed");
+    await post("editor", { path, line, editor: id }, sid);
   }
   async function saveAs(path, sid) {
     const name = path.split("/").pop();

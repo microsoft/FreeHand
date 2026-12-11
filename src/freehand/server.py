@@ -205,13 +205,13 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         raise ApiError(415, "Preview is available for PDFs and images on macOS.")
     if action == "browser" and (not info["can_browse"] or not browser_url):
         raise ApiError(415, "Open in browser is available for HTML pages.")
-    if action == "editor" and (not info["can_edit"] or editor not in ("code", "cursor", "windsurf", "zed")):
+    if action == "editor" and (not info["can_edit"] or editor not in workbench.EDITORS):
         raise ApiError(415, "Choose a supported editor and a text or code file.")
     target = browser_url if action == "browser" else str(path)
     if action == "editor":
-        apps = {"code": "Visual Studio Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
         # GUI installations on macOS need not install the optional shell command.
-        args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
+        args = (["/usr/bin/open", "-a", workbench.EDITOR_APPS[editor], str(path)]
+                if sys.platform == "darwin" else [editor, str(path)])
     elif sys.platform == "darwin":
         args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
     elif sys.platform == "win32":
@@ -459,6 +459,7 @@ class Hub:
                 "home": str(Path.home()), "sessions": rows,
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
+                "service_name": connections.custom_name(fresh, settings),
                 "connection": fresh.get("connection_id") or "current",
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
@@ -538,6 +539,7 @@ class Hub:
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
                 "values": {k: s.get(k) for k in SETTINGS},
+                "editors": workbench.installed_editors(),
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),

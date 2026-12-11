@@ -78,6 +78,30 @@ def test_models_edits_defaults_without_changing_existing_session_or_other_settin
     assert c.agent.meta["model_calls"] == 0
 
 
+def test_models_shows_the_open_conversation_even_after_its_connection_is_removed(client, chrome_page):
+    status, connection = wb.post(client, "connection", name="Old", default=True,
+                                 config={"provider": "openai-chat", "api_base": "https://old.example/v1",
+                                         "auth": "none", "model": "qwen4-max"})
+    assert status == 200
+    sid = wb.create(client)
+    assert wb.post(client, "connection", operation="activate", id="current")[0] == 200
+    assert wb.post(client, "connection", operation="delete", id=connection["id"], confirm=True)[0] == 200
+    start(chrome_page, client, sid)
+    chrome_page.eval("void openSettings('account')")
+    chrome_page.wait_for("Boolean(document.querySelector('.models-hero'))")
+    assert chrome_page.eval("document.querySelector('.models-hero b').title") == "gpt-6.1-sol"
+    current = "$('settings-session-model')"
+    assert chrome_page.eval(f"{current}.textContent.includes('Current conversation model')")
+    assert chrome_page.eval(f"{current}.querySelector('.what span').textContent") == "old.example"
+    assert chrome_page.eval(f"{current}.querySelector('.raw').title") == "qwen4-max"
+    chrome_page.eval("setState({...view.state, pending: {model: 'qwen3.6-plus'}})")
+    assert chrome_page.eval(f"{current}.textContent.includes('Model for the next message')")
+    assert chrome_page.eval(f"{current}.querySelector('.raw').title") == "qwen3.6-plus"
+    assert chrome_page.eval("document.querySelector('.models-hero b').title") == "gpt-6.1-sol"
+    chrome_page.eval("setState(null)")
+    assert chrome_page.eval(f"{current}.hidden")
+
+
 def test_load_models_is_explicit_uses_saved_defaults_and_accepts_custom_ids(client, chrome_page, monkeypatch):
     calls = []
     monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.copy()) or ["alpha", "beta"])
