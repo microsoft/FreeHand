@@ -1311,6 +1311,7 @@ class Interactive:
         self.queued: list[str] = []
         self.queue_lock = threading.RLock()
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
+        self.send_now_requested = False
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
         self.pastes: dict[int, str] = {}
@@ -1461,8 +1462,13 @@ class Interactive:
         for n, text in enumerate(self.queued):
             first = text.splitlines()[0] if text else ""
             note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
-                note += " · ↑ takes it back"
+            take = " · ↑ takes it back"
+            send = " · ctrl-x ctrl-s sends now"
+            room = width - tui.get_cwidth(first) - len(note) - 26
+            if n == len(self.queued) - 1 and len(take) + len(send) <= room:                   # only where it fits
+                note += take + send
+            elif n == len(self.queued) - 1 and len(take) <= room:
+                note += take
             out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
                     ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
         return out
@@ -1485,6 +1491,31 @@ class Interactive:
             self.stopping = True
             self.refresh()
             self.agent.cancel()
+
+    def send_now(self, draft: str) -> bool:
+        """Stop the running turn so the waiting messages (and a typed draft) go to the model at once.
+        Returns whether the draft was taken and can leave the input."""
+        if not self.busy:
+            return False
+        draft_returned = False
+        if draft.strip():
+            with self.queue_lock:
+                queued_before = len(self.queued)
+            prefill_before = self.prefill
+            self.handle(draft)
+            with self.queue_lock:
+                queued_draft = len(self.queued) > queued_before
+            if not queued_draft and self.prefill != prefill_before:
+                # Busy Enter gives an image or a mistyped command back; here it never left the input.
+                self.prefill = prefill_before
+                draft_returned = True
+        with self.queue_lock:
+            if not self.queued:
+                self.flash("Nothing to send")
+                return False
+            self.send_now_requested = True
+        self.interrupt()
+        return not draft_returned
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
@@ -1896,18 +1927,43 @@ class Interactive:
                 message: str | None = text
                 attached = images or []
                 while message:
-                    if not self.send(message, attached):
-                        break
+                    sent = self.send(message, attached)
                     attached = []
+                    if sent:
+                        with self.queue_lock:
+                            send_now_finished = self.send_now_requested
+                            self.send_now_requested = False
+                            leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
+                            if leftovers:
+                                self.queued.clear()
+                        if send_now_finished:
+                            self.agent.reset_cancel()             # the turn already ended: the late cancel is spent
+                        message = "\n\n".join(leftovers) if leftovers else None
+                        if message:
+                            self.renderer.user(message)
+                        continue
                     with self.queue_lock:
-                        leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if leftovers:
+                        send_now = self.send_now_requested
+                        if send_now:
+                            pending = self.agent.take_inbox()
+                            queued = list(self.queued)
                             self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
+                            self.send_now_requested = False
+                            typed = []
+                            for expanded in pending:
+                                index = next((i for i, typed_text in enumerate(queued)
+                                              if self.sent_as.get(typed_text, typed_text) == expanded), None)
+                                typed.append(queued.pop(index) if index is not None else expanded)
+                            self.sent_as.clear()
+                            message = "\n\n".join(pending) if pending else None
+                            shown = "\n\n".join(typed)
+                    if not send_now:
+                        break
                     if message:
-                        self.renderer.user(message)
+                        self.renderer.user(shown)
             finally:
                 with self.queue_lock:
+                    self.send_now_requested = False
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
@@ -2023,7 +2079,10 @@ class Interactive:
             self._said = ""
             self.wait_stage(cut=True)
             self.renderer.interrupted()
-            self.return_pending()
+            with self.queue_lock:
+                send_now = self.send_now_requested
+            if not send_now:
+                self.return_pending()
             return False
         except SessionBusy as exc:
             ready.wait()

@@ -220,6 +220,15 @@ def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monk
     assert lines[0] == " ● Running…  1m 15s · esc to interrupt"
     assert lines[1] == " │  $ pytest -q tests · 8s"                                   # which command, for how long
     assert lines[2] == " │  ↳ also look at the docs · at the next step"
+    wide = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                          console=Console(file=io.StringIO(), width=120))
+    wide.queued = ["also look at the docs"]
+    assert "↑ takes it back · ctrl-x ctrl-s sends now" in plain(wide.activity()).split("\n")[-1]
+    medium = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                            console=Console(file=io.StringIO(), width=100))
+    medium.queued = ["also look at the docs"]
+    medium_line = plain(medium.activity()).split("\n")[-1]
+    assert "↑ takes it back" in medium_line and "ctrl-x ctrl-s" not in medium_line
     app.renderer.tool = ("bash", {"command": "python3 " + "x" * 200})
     assert all(get_cwidth(line) <= 60 for line in plain(app.activity()).split("\n"))
     app.renderer.tool, app.renderer.title, app.queued = None, "Clarifying the task", []
@@ -269,7 +278,7 @@ def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows()
         assert "Copied 120 characters" in plain(area._footer()) or columns == 20     # what was just said stays
         assert get_cwidth(plain(area._footer())) <= max(columns, 23)
     busy = plain(input_area(120, parts, busy=True)._footer())
-    assert "enter queues a message" in busy and "? for shortcuts" not in busy
+    assert "enter queues · ctrl-x ctrl-s sends now" in busy and "? for shortcuts" not in busy
 
 
 def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():
@@ -284,7 +293,7 @@ def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():
         assert len({line.index(" ", 4) for line in menu[:-1]}) > 0
         keys = plain(area._help()).split("\n")
         assert all(get_cwidth(line) <= columns for line in keys)
-        assert len(keys) == {60: 9, 80: 9, 120: 6}[columns]                           # two columns, then three
+        assert len(keys) == {60: 19, 80: 10, 120: 7}[columns]                         # one column, then two, then three
         assert sum(line.count(key) for line in keys for key, _ in tui.SHORTCUTS[:3]) >= 3
     selected = [st for st, t in area._menu() if t.startswith("/diff")]
     assert selected == ["class:suggest.selected"]
@@ -589,7 +598,7 @@ def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
         servers = next(i for i, line in enumerate(lines) if "/mcp" in line)
         assert lines.index("  Setup") < servers < lines.index("  Keys")
         keys = lines[lines.index("  Keys") + 1:]
-        assert len(keys) == {60: 10, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
+        assert len(keys) == {60: 21, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
 
 
 def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path, isolated_home, monkeypatch):

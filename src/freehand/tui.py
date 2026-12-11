@@ -49,7 +49,8 @@ from freehand import meter
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
-             ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
+             ("enter", "send"), ("ctrl+x ctrl+s", "send now"), ("alt+enter", "new line"), ("↑ ↓", "history"),
+             ("ctrl+r", "search history"),
              ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
@@ -950,8 +951,7 @@ class InputArea:
         self.menu_closed = not insert.endswith("/")
         return insert
 
-    def _submit(self) -> None:
-        text = self.buffer.text
+    def _remember(self, text: str) -> None:
         if text.strip():
             # what a placeholder stands for: recalled later, "[Pasted text #1 +60 lines]" pointed at nothing
             keep = getattr(self.host, "for_history", None)
@@ -959,6 +959,10 @@ class InputArea:
             strings = self.buffer.history.get_strings()
             if kept.strip() and (not strings or strings[-1] != kept):
                 self.buffer.history.append_string(kept)
+
+    def _submit(self) -> None:
+        text = self.buffer.text
+        self._remember(text)
         self.app.exit(result=text)
 
     def _placeholder(self, before: bool) -> tuple[int, int] | None:
@@ -1039,6 +1043,8 @@ class InputArea:
             if self.buffer.document.text_before_cursor.endswith("\\"):   # a backslash before the cursor: a new line
                 self.buffer.delete_before_cursor(1)
                 self.buffer.insert_text("\n")
+            elif not self.buffer.text and self.host.busy and bool(getattr(self.host, "queued", None)):
+                self.host.send_now("")
             else:
                 self._submit()
 
@@ -1094,6 +1100,13 @@ class InputArea:
             # to the shell, as every terminal program goes (`fg` brings it back); it put a ^Z in the input
             if hasattr(__import__("signal"), "SIGTSTP"):
                 event.app.suspend_to_background()
+
+        @kb.add("c-x", "c-s", filter=~menu & typing)
+        def _(event: Any) -> None:
+            text = self.buffer.text
+            if self.host.send_now(text):
+                self._remember(text)
+                self.buffer.reset()
 
         @kb.add("c-g", filter=~menu & typing)
         @kb.add("c-x", "c-e", filter=~menu & typing)
@@ -1264,7 +1277,7 @@ class InputArea:
 
         def placeholder() -> Fragments:
             if self.host.busy:
-                return [("class:placeholder", "Write to the model; it reads this before its next step")]
+                return [("class:placeholder", "Write to the model · ctrl-x ctrl-s sends now")]
             return [("class:placeholder", "Ask anything · / commands · @ files")]
 
         control = BufferControl(buffer=self.buffer, input_processors=[ConditionalProcessor(
@@ -1364,7 +1377,7 @@ class InputArea:
             return [("class:prompt.shell", "! shell"),
                     ("class:dim", " · the model sees the output · !! keeps it private")]
         if self.host.busy:
-            return [("class:dim", "enter queues a message")]
+            return [("class:dim", "enter queues · ctrl-x ctrl-s sends now")]
         return [("class:dim", "? for shortcuts")]
 
     def _footer(self) -> Fragments:
