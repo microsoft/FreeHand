@@ -256,7 +256,12 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
     name = str(model if model is not None else config.get("model") or "")
-    cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
+    cache = models_cache()
+    gw = config.get("gateway") or {}
+    gateway = (cache.get("gateway_efforts") or {}).get(str(gw.get("api_base") or "").rstrip("/"), {})
+    if name in gateway:
+        return gateway[name]
+    cached = modelmetadata.clean_efforts(cache.get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
 
@@ -424,6 +429,38 @@ def models_cache() -> dict[str, Any]:
         return {}
 
 
+def list_gateway_models(token: str | None, api_base: str) -> list[dict[str, Any]]:
+    models = auth.list_models(token, api_base)
+    base = api_base.rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    try:
+        data = auth.get_json(f"{root}/model/info", token, timeout=5)
+    except (OSError, ValueError):
+        return models  # The ordinary model list must work without access to LiteLLM metadata.
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return models
+    aliases = {m["slug"] for m in models}
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("model_name"), str):
+            continue
+        name, info = row["model_name"], row.get("model_info")
+        levels = info.get("reasoning_effort_levels") if isinstance(info, dict) else None
+        if name not in aliases or not isinstance(levels, list):
+            continue
+        supported = {"none" if e == "off" else e for e in levels if isinstance(e, str)} & set(modelmetadata.LEVELS)
+        if supported or not levels:
+            # A request to an alias can go to any of its deployments.
+            found.setdefault(name, supported).intersection_update(supported)
+    with _settings_lock():
+        cache = models_cache()
+        cache.setdefault("gateway_efforts", {})[base] = {
+            name: [e for e in modelmetadata.LEVELS if e in levels] for name, levels in found.items()}
+        _atomic_write_json(auth.home() / "models.json", cache)
+    return models
+
+
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
                    timeout: float = 60) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
@@ -450,9 +487,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             merged = {**prev, **{k: m.get(k) for k in ("display_name", "context_window", "visibility",
                                                        "input_modalities") if m.get(k) is not None}}
             known[m["slug"]] = merged
-        cache = {"fetched": time.time(), "models": known}
-        if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
-            cache["efforts"] = previous["efforts"]
+        cache = {**previous, "fetched": time.time(), "models": known}
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
 
@@ -499,7 +534,7 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
-        _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
+        _atomic_write_json(auth.home() / "models.json", {**cache, "fetched": time.time(), "catalog_synced": time.time(),
                                                           "models": known,
                                                           "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
