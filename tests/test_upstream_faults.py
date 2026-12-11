@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fake_providers import FakeAnthropic, _Server, text, thinking, tool_use
+from fake_providers import FakeAnthropic, _Server, _sse, text, thinking, tool_use
 from fakes import load_runtime, make_session, meta, send_json, transcript
 
 
@@ -32,6 +32,34 @@ def test_a_claude_stream_cut_before_message_stop_is_retried_not_kept(tmp_path, m
     blocks = [b for i in transcript(h) if isinstance(i.get("content"), list) for b in i["content"]]
     assert not any(b.get("type") == "thinking" for b in blocks)           # the cut reply never reached the transcript
     assert all(m["role"] != "assistant" or m["content"] for m in srv.requests[1]["messages"])
+
+
+def test_a_claude_stream_with_zero_events_is_retried_not_kept(tmp_path, monkeypatch):
+    def respond(handler, k, body):
+        if k == 0:
+            _sse(handler, [])
+            return
+        _sse(handler, [
+            ("message_start", {"type": "message_start", "message": {
+                "id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model"), "content": [],
+                "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 100, "output_tokens": 1}}}),
+            ("content_block_start", {"type": "content_block_start", "index": 0,
+                                     "content_block": {"type": "text", "text": ""}}),
+            ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                     "delta": {"type": "text_delta", "text": "ok"}}),
+            ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                               "usage": {"output_tokens": 5}}),
+            ("message_stop", {"type": "message_stop"}),
+        ])
+
+    srv = _Server(respond)
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        assert fast(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2 and meta(h)["status"] == "done"
 
 
 def test_claude_requests_leave_out_what_the_api_rejects(tmp_path, monkeypatch):

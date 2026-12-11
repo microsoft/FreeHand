@@ -1560,7 +1560,13 @@ class Anthropic:
                                 watch.data()
                                 self.relay(agent, event, kinds)
                             watch.ended()
-                        msg = stream.get_final_message()
+                        try:
+                            msg = stream.get_final_message()
+                        except AssertionError:
+                            # The SDK asserts a non-None snapshot, which is only created on message_start; an empty
+                            # stream (0 events before EOF) is the same cut stream the no-stop_reason check retries.
+                            agent._check_cancel()
+                            raise StreamInterrupted("the stream ended before message_stop (no message)") from None
                     finally:
                         agent._resp = None
         except anthropic.APIStatusError as exc:
