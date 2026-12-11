@@ -720,6 +720,8 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         pass
+    if not isinstance(meta, dict):                  # a malformed file must not stop the branch being made
+        meta = {}
     if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
