@@ -412,7 +412,7 @@ function applyTheme(theme = "dark") {
   else delete document.documentElement.dataset.theme;
 }
 
-// A small menu next to what was clicked: [label, action, cls] rows, "-" for a rule, a bare string for a heading.
+// A small menu next to what was clicked. Rows are [label, action, cls, setup], "-" for a rule, or a heading.
 function closeMenus() {
   document.querySelectorAll(".pop").forEach((p) => { if (p._cleanup) p._cleanup(); p.remove(); });
   document.querySelectorAll("[data-menu].open").forEach((b) => b.classList.remove("open"));
@@ -468,7 +468,7 @@ function growFrom(pop, box, left, below) {
   pop.style.transformOrigin = `${Math.round(x)}px ${below ? "top" : "bottom"}`;
 }
 
-function popMenu(anchor, rows, cls = "") {
+function popMenu(anchor, rows, cls = "", initialItem) {
   if (toggleMenuClosed(anchor)) return;
   closeMenus();
   view.menuFrom = anchor;
@@ -478,11 +478,12 @@ function popMenu(anchor, rows, cls = "") {
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls] = row;
+    const [label, action, cls, setup] = row;
     const button = el("button", cls || "");
     button.append(label);
     button.type = "button";
     button.addEventListener("click", () => { closeMenus(); action(); });
+    setup?.(button);
     pop.append(button);
   }
   pop.tabIndex = -1;
@@ -512,7 +513,6 @@ function popMenu(anchor, rows, cls = "") {
     }
   });
   document.body.append(pop);
-  setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   const box = anchor.getBoundingClientRect();
   const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
   const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
@@ -520,6 +520,9 @@ function popMenu(anchor, rows, cls = "") {
   pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
   growFrom(pop, box, left, below);
   watchMenu(pop, anchor);
+  const item = initialItem?.(pop);
+  if (item) item.focus();
+  else setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   return pop;
 }
 
@@ -4815,8 +4818,11 @@ function openDrawer(kind, title, tools, body) {
   if (view.drawer !== kind) drawerRequest++;
   view.drawer = kind;
   $("drawer-title").textContent = title;
+  const toolMenuOpen = $("drawer-tools").contains(view.menuFrom);
+  if (toolMenuOpen) closeMenus();
   $("drawer-tools").replaceChildren(...tools);
   const container = $("drawer-body");
+  container.onscroll = null;
   if (kind === "files") {
     // Replace the header without moving the still-connected document host (PDF viewers reload on reparenting).
     for (const node of [...container.childNodes]) if (!body.includes(node)) node.remove();
@@ -4826,6 +4832,7 @@ function openDrawer(kind, title, tools, body) {
   $("drawer").classList.toggle("document-preview", kind === "files");
   $("drawer-body").scrollTop = 0;
   $("drawer").hidden = false;
+  if (toolMenuOpen) $("drawer-close").focus({ preventScroll: true });
   $("app").classList.add("drawer");
   window.freehandPanels?.drawTabs(kind);
   restoreReading(reading);
@@ -4849,13 +4856,16 @@ function panelEmpty(glyph, title, detail, ...actions) {
 }
 
 function closeDrawer() {
-  const returnFocus = $("drawer").contains(document.activeElement);
+  const toolMenuOpen = $("drawer-tools").contains(view.menuFrom);
+  const returnFocus = toolMenuOpen || $("drawer").contains(document.activeElement);
+  if (toolMenuOpen) closeMenus();
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
   $("drawer").hidden = true;
+  $("drawer-body").onscroll = null;
   $("app").classList.remove("drawer", "nav");
   window.freehandPanels?.drawTabs(null);
   restoreReading(reading);
@@ -4889,7 +4899,7 @@ let changedTimer = 0;
 const refreshChangedSoon = () => { clearTimeout(changedTimer); changedTimer = setTimeout(refreshChanged, 700); };
 
 const diffPreferences = { split: recall("freehand.diffSplit", false), wrap: recall("freehand.diffWrap", false) };
-let diffKey = "", diffData = null;
+let diffKey = "", diffData = null, diffJump = null;
 const showChanges = guard(async (commit, to, background = false) => {
   if (!view.session) { toast("no session yet"); return; }
   const load = sessionLoad;
@@ -4926,9 +4936,26 @@ async function revertFiles(paths) {
   showChanges(null, null, true);
 }
 
+function changesDiffPath(path) {
+  // In Changes, Git leaves Unicode paths as-is but still quotes backslashes, quotes, and control characters.
+  const quoted = path.match(/^"a\/(?:[^"\\]|\\.)*" "b\/((?:[^"\\]|\\.)*)"$/);
+  if (!quoted) return path;
+  const escapes = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+  return quoted[1].replace(/\\([0-7]{3}|.)/g, (_, code) =>
+    code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : escapes[code] || code);
+}
+
 function drawChanges(preserve = true) {
   const { data, commit, key } = diffData;
   const pane = $("drawer-body"), scroll = preserve ? pane.scrollTop : 0;
+  const previousJump = preserve && diffKey === key && diffJump?.scroll === scroll ? diffJump.path : null;
+  diffJump = null;
+  const previousPicker = $("changes-files");
+  const menuOpen = previousPicker && view.menuFrom === previousPicker;
+  const restorePicker = previousPicker && (document.activeElement === previousPicker || menuOpen);
+  const reopenMenu = menuOpen && preserve && diffKey === key;
+  const focusedPath = reopenMenu && document.activeElement.closest(".diff-files-menu")
+    ? document.activeElement.dataset.path : null;
   const folded = preserve ? new Set([...pane.querySelectorAll(".d-file:not([open])")].map((n) => n.dataset.path))
     : new Set();
   const horizontal = new Map([...pane.querySelectorAll(".d-file")].map((n) =>
@@ -4937,6 +4964,21 @@ function drawChanges(preserve = true) {
   const old = preserve && [...pane.querySelectorAll(".d-file")].find((n) => n.getBoundingClientRect().bottom > top);
   const anchor = old ? { path: old.dataset.path, y: old.getBoundingClientRect().top } : null;
   const body = [];
+  let files = [], byPath = new Map(), picker, openPicker, menu;
+  const mark = () => {
+    if (view.drawer !== "changes") return;
+    if (diffJump && diffJump.scroll !== pane.scrollTop) diffJump = null;
+    let path = diffJump?.path;
+    if (path === undefined) {
+      const edge = pane.getBoundingClientRect().top + 8;
+      const current = files.find((n) => n.getBoundingClientRect().bottom > edge) || files.at(-1);
+      path = current && changesDiffPath(current.dataset.path);
+    }
+    for (const row of [...pane.querySelectorAll(".d-list button"), ...(menu?.isConnected ? menu.children : [])]) {
+      if (row.dataset.path === path) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
+  };
   if (data.off) body.push(panelEmpty("pencil", "Changes are not tracked here", data.off));
   else if (!data.files.length) body.push(panelEmpty("pencil", commit ? "Nothing changed" : "No changes yet",
     "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
@@ -4949,7 +4991,26 @@ function drawChanges(preserve = true) {
     const list = el("div", "d-list");
     const diff = el("div", "diff" + (diffPreferences.wrap ? " wrap" : ""));
     diff.innerHTML = diffHtml(data.patch, diffPreferences.split);
-    diff.querySelectorAll(".d-file").forEach((n) => {
+    files = [...diff.querySelectorAll(".d-file")];
+    for (const file of files) byPath.set(changesDiffPath(file.dataset.path), file);
+    const setFileTarget = (row, path) => {
+      row.dataset.path = path;
+      // A capped patch can list files whose diffs aren't rendered.
+      if (!byPath.has(path)) {
+        row.disabled = true;
+        row.title = "Diff not shown";
+      }
+    };
+    const jump = (path) => {
+      const target = byPath.get(path);
+      if (!target) return;
+      target.open = true;
+      target.scrollIntoView({ block: "start" });
+      // Near the end, scrolling can stop before the chosen header reaches the top.
+      diffJump = { path, scroll: pane.scrollTop };
+      mark();
+    };
+    files.forEach((n) => {
       n.open = !folded.has(n.dataset.path);
       n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
       const tools = el("div", "d-tools");
@@ -4976,15 +5037,45 @@ function drawChanges(preserve = true) {
     for (const f of data.files) {
       const row = el("button");
       row.type = "button";
-      row.dataset.path = f.path;
+      setFileTarget(row, f.path);
       row.append(el("span", `st ${f.status}`, names[f.status] || f.status), el("span", "path", "\u200e" + f.path),
                  el("span", "plus", f.binary ? "" : `+${f.added}`),
                  el("span", "minus", f.binary ? "bin" : `−${f.deleted}`));
-      row.addEventListener("click", () => {
-        const target = [...diff.querySelectorAll(".d-file")].find((n) => n.dataset.path === f.path);
-        if (target) { target.open = true; target.scrollIntoView({ block: "start" }); }
-      });
+      row.addEventListener("click", () => jump(f.path));
       list.append(row);
+    }
+    if (data.files.length > 1) {
+      picker = el("button", "btn");
+      picker.id = "changes-files";
+      picker.type = "button";
+      picker.setAttribute("aria-haspopup", "menu");
+      picker.setAttribute("aria-expanded", "false");
+      picker.append(icon("menu"), `Files (${data.files.length})`);
+      openPicker = (focusItem, pathToFocus) => {
+        const rows = data.files.map(({ path }) => {
+          const type = el("span", "diff-file-type");
+          type.innerHTML = fileIcon(path);
+          const text = el("span", "diff-file-text");
+          text.append(el("bdi", "menu-label", path.split("/").at(-1)), el("bdi", "diff-file-path", path));
+          const label = document.createDocumentFragment();
+          label.append(type, text, icon("check"));
+          return [label, () => {
+            picker.focus({ preventScroll: true });
+            jump(path);
+          }, "", (row) => {
+            setFileTarget(row, path);
+            row.setAttribute("aria-label", path);
+          }];
+        });
+        menu = popMenu(picker, rows, "diff-files-menu", focusItem ? (pop) => {
+          const items = [...pop.querySelectorAll("button:not(:disabled)")];
+          return items.find((item) => item.dataset.path === pathToFocus) || items[0];
+        } : null);
+        if (!menu) return;
+        menu.setAttribute("aria-labelledby", picker.id);
+        mark();
+      };
+      picker.addEventListener("click", (event) => openPicker(event.detail === 0));
     }
     // what changed, in one line, with the way to take all of it back beside it
     const summary = el("div", "d-summary");
@@ -5016,6 +5107,7 @@ function drawChanges(preserve = true) {
     });
     if (data.files.length) tools.push(button);
   }
+  if (picker) tools.push(picker);
   openDrawer("changes", commit ? "What that turn changed" : cap(`changes ${since(data.label)}`), tools, body);
   view.drawerCommit = commit || null;
   diffKey = key;
@@ -5027,16 +5119,15 @@ function drawChanges(preserve = true) {
     const target = [...pane.querySelectorAll(".d-file")].find((n) => n.dataset.path === anchor.path);
     if (target) pane.scrollTop += target.getBoundingClientRect().top - anchor.y;
   }
-  const mark = () => {
-    if (view.drawer !== "changes") return;
-    const edge = pane.getBoundingClientRect().top + 8;
-    const files = [...pane.querySelectorAll(".d-file")];
-    const current = files.find((n) => n.getBoundingClientRect().bottom > edge) || files.at(-1);
-    pane.querySelectorAll(".d-list button").forEach((n) => {
-      if (n.dataset.path === current?.dataset.path) n.setAttribute("aria-current", "true");
-      else n.removeAttribute("aria-current");
-    });
-  };
+  const previousTarget = byPath.get(previousJump);
+  if (previousTarget) {
+    const viewport = pane.getBoundingClientRect(), box = previousTarget.getBoundingClientRect();
+    if (box.bottom > viewport.top && box.top < viewport.bottom) {
+      diffJump = { path: previousJump, scroll: pane.scrollTop };
+    }
+  }
+  if (reopenMenu && openPicker) openPicker(Boolean(focusedPath), focusedPath);
+  else if (restorePicker) (picker || $("drawer-close")).focus({ preventScroll: true });
   pane.onscroll = mark;
   mark();
 }

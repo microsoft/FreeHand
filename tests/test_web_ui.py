@@ -9,6 +9,8 @@ from urllib.parse import quote
 
 import pytest
 
+from browser_ui import click, key
+
 from freehand import server
 import test_web_e2e as e2e
 import test_web_files as files
@@ -237,13 +239,13 @@ def test_model_recent_and_favorites_keep_effort_and_custom_names(page):
     assert page.eval("document.querySelector('.model-list button').textContent") == "Use “custom”"
 
 
-def diff_fixture():
+def diff_fixture(paths=("one.py", "two.py", "三.txt"), lines=40):
     patch = ""
-    for name in ("one.py", "two.py", "三.txt"):
-        patch += f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,40 +1,40 @@\n"
-        patch += "-old text\n+new text\n" + " context line\n" * 40
-    return {"files": [{"path": name, "status": "M", "added": 1, "deleted": 1}
-                      for name in ("one.py", "two.py", "三.txt")],
+    for name in paths:
+        patch += f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,{lines} +1,{lines} @@\n"
+        patch += "-DEFAULT_TIMEOUT = 15\n+DEFAULT_TIMEOUT = 30\n"
+        patch += "".join(f' setting_{i:02} = config.get("setting_{i:02}")\n' for i in range(1, lines))
+    return {"files": [{"path": name, "status": "M", "added": 1, "deleted": 1} for name in paths],
             "patch": patch, "label": "Improve the interface"}
 
 
@@ -267,6 +269,132 @@ def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     assert page.eval("document.querySelector('#drawer-body .d-summary .undo-these').textContent") == "Undo these"
     assert not page.eval("document.querySelector('#drawer-tools').textContent.includes('Undo these')")
     page.eval("api=realApi; view.session=null")
+
+
+def test_changes_file_picker_jumps_from_a_scrolled_diff(page):
+    data = diff_fixture(("src/config.py", "tests/config.py", "docs/settings.md"), lines=120)
+    page.set_viewport(1440, 960)
+    page.eval(f"view.session='fixture'; diffData={{data:{json.dumps(data)},key:'fixture'}}; drawChanges(false)")
+    trigger = '#drawer-tools button[aria-haspopup="menu"]'
+    current = '.diff-files-menu [role="menuitem"][aria-current="true"]'
+    current_path = f"document.querySelector({json.dumps(current)})?.getAttribute('aria-label')"
+    page.eval("document.querySelectorAll('.d-file')[1].open=false; $('drawer-body').scrollTop=1100")
+    assert page.eval("document.querySelector('.d-list').getBoundingClientRect().bottom < "
+                     "$('drawer-body').getBoundingClientRect().top")
+    assert page.eval(f"document.querySelector({json.dumps(trigger)})?.textContent") == "Files (3)"
+    click(page, trigger)
+    assert page.eval("$('drawer-body').scrollTop") == 1100
+    assert page.eval(current_path) == "src/config.py"
+    assert page.eval(f"document.querySelector({json.dumps(current)} + ' > svg').checkVisibility("
+                     "{checkVisibilityCSS: true})")
+    assert page.eval("[...document.querySelectorAll('.diff-files-menu .fi-python')].length") == 2
+    assert page.eval("[...document.querySelectorAll('.diff-files-menu .menu-label')].map(n => n.textContent)") == [
+        "config.py", "config.py", "settings.md"]
+    assert page.eval("[...document.querySelectorAll('.diff-files-menu .diff-file-path')].map(n => n.textContent)") == [
+        "src/config.py", "tests/config.py", "docs/settings.md"]
+    key(page, "Escape")
+    assert not page.eval("document.querySelector('.pop')")
+    assert page.eval(f"document.activeElement.matches({json.dumps(trigger)})")
+
+    key(page, "Enter")
+    page.wait_for("document.activeElement.getAttribute('aria-label') === 'src/config.py'")
+    key(page, "ArrowDown")
+    assert page.eval("document.activeElement.getAttribute('aria-label')") == "tests/config.py"
+    key(page, "Enter")
+    assert not page.eval("document.querySelector('.pop')")
+    assert page.eval(f"document.activeElement.matches({json.dumps(trigger)})")
+    assert page.eval("document.querySelectorAll('.d-file')[1].open")
+    assert abs(page.eval("document.querySelectorAll('.d-file > summary')[1].getBoundingClientRect().top - "
+                         "$('drawer-body').getBoundingClientRect().top")) < 3
+    click(page, trigger)
+    assert page.eval(current_path) == "tests/config.py"
+    click(page, '.diff-files-menu [role="menuitem"]:last-child')
+    page.wait_for("document.querySelector('.d-list button[aria-current]')?.dataset.path === 'docs/settings.md'")
+
+
+def test_changes_file_picker_marks_short_file_near_end(page):
+    data = diff_fixture(("src/large.py",), lines=120)
+    tail = diff_fixture(("docs/short.md", "docs/last.md"), lines=3)
+    data["files"].extend(tail["files"])
+    data["patch"] += tail["patch"]
+    page.eval(f"view.session='fixture'; diffData={{data:{json.dumps(data)},key:'fixture'}}; drawChanges(false)")
+    click(page, "#changes-files")
+    click(page, '.diff-files-menu [aria-label="docs/short.md"]')
+    assert page.eval("$('drawer-body').scrollTop > 0")
+    click(page, "#changes-files")
+    assert page.eval("document.querySelector('.diff-files-menu [aria-current]').dataset.path") == "docs/short.md"
+    page.eval("drawChanges()")
+    assert page.eval("document.querySelector('.diff-files-menu [aria-current]').dataset.path") == "docs/short.md"
+    page.eval("$('drawer-body').scrollTop = 500")
+    page.wait_for("document.querySelector('.diff-files-menu [aria-current]').dataset.path === 'src/large.py'")
+    click(page, '.diff-files-menu [aria-label="docs/short.md"]')
+    click(page, "#changes-files")
+    data["patch"] = diff_fixture(("src/large.py",), lines=180)["patch"] + tail["patch"]
+    page.eval(f"diffData.data={json.dumps(data)}; drawChanges()")
+    assert page.eval("document.querySelector('.diff-files-menu [aria-current]').dataset.path") == "src/large.py"
+
+
+def test_changes_file_picker_keeps_keyboard_selection_on_live_refresh(page):
+    data = diff_fixture()
+    page.set_viewport(390, 844)
+    page.eval(f"window.changeData={json.dumps(data)}; api=async()=>changeData; view.session='fixture'; showChanges()")
+    page.wait_for("Boolean($('changes-files'))")
+    page.eval("$('changes-files').focus()")
+    key(page, "Enter")
+    page.wait_for("document.activeElement.dataset.path === 'one.py'")
+    key(page, "ArrowDown")
+    assert page.eval("document.activeElement.dataset.path") == "two.py"
+    assert page.eval("document.querySelector('.diff-files-menu').getBoundingClientRect().right <= innerWidth")
+    page.eval("changeData.label='Updated'; showChanges(null,null,true)")
+    page.wait_for("diffData.data.label === 'Updated' && document.activeElement.dataset.path === 'two.py'")
+    page.eval("drawChanges(); drawChanges()")
+    assert page.eval("document.activeElement.dataset.path") == "two.py"
+    key(page, "Enter")
+    assert not page.eval("document.querySelector('.diff-files-menu')")
+    assert page.eval("document.activeElement.id") == "changes-files"
+
+    click(page, "#changes-files")
+    data = diff_fixture(("one.py",))
+    page.eval(f"changeData={json.dumps(data)}; showChanges(null,null,true)")
+    page.wait_for("!$('changes-files') && !document.querySelector('.diff-files-menu')")
+    assert page.eval("document.activeElement.id") == "drawer-close"
+
+
+def test_changes_file_picker_skips_files_missing_from_capped_diff(page):
+    data = diff_fixture(("one.py",))
+    data["files"].append({"path": "missing.py", "status": "M", "added": 1, "deleted": 1})
+    data["cut"] = True
+    page.eval(f"view.session='fixture'; diffData={{data:{json.dumps(data)},key:'fixture'}}; drawChanges(false)")
+    assert page.eval("document.querySelector('.d-list button:last-child').disabled")
+    click(page, "#changes-files")
+    assert page.eval("document.querySelector('.diff-files-menu button:last-child').disabled")
+    page.wait_for("document.activeElement.matches('.diff-files-menu')")
+    key(page, "End")
+    assert page.eval("document.activeElement.dataset.path") == "one.py"
+
+
+def test_changes_file_picker_fits_narrow_desktop_drawer(page):
+    page.set_viewport(800, 844)
+    page.eval("app.style.setProperty('--drawer-width','340px')")
+    data = diff_fixture()
+    page.eval(f"view.session='fixture'; diffData={{data:{json.dumps(data)},key:'fixture'}}; drawChanges(false)")
+    assert page.eval("$('changes-files').getBoundingClientRect().right <= $('drawer').getBoundingClientRect().right")
+    assert page.eval("$('drawer-close').getBoundingClientRect().right <= $('drawer').getBoundingClientRect().right")
+    click(page, "#changes-files")
+
+
+def test_changes_file_picker_matches_a_git_quoted_path(page):
+    path = 'src/my "app".py'
+    data = diff_fixture(("one.py", path))
+    quoted = f'diff --git {json.dumps("a/" + path)} {json.dumps("b/" + path)}'
+    data["patch"] = data["patch"].replace(f"diff --git a/{path} b/{path}", quoted)
+    page.eval(f"view.session='fixture'; diffData={{data:{json.dumps(data)},key:'fixture'}}; drawChanges(false)")
+    page.eval("document.querySelector('.d-file:last-child').open = false")
+    click(page, "#changes-files")
+    click(page, '.diff-files-menu button:last-child')
+    assert page.eval("document.querySelector('.d-file:last-child').open")
+    click(page, "#changes-files")
+    assert page.eval("document.querySelector('.diff-files-menu [aria-current]').dataset.path") == path
 
 
 def test_reading_position_resize_latest_and_mobile_layout(page):

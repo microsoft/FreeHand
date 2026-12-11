@@ -1045,6 +1045,18 @@ a, .file-open { color: var(--link); }
 .d-file[open] > summary { border-bottom: 1px solid var(--hair); }
 .d-list button { border-radius: 7px; }
 .d-list button[aria-current] { background: var(--press); }
+#drawer > header:has(#changes-files) { flex-wrap: wrap; }
+#drawer > header:has(#changes-files) #drawer-tools { margin-inline-start: auto; }
+#changes-files[aria-expanded="true"] { background: var(--press); }
+.pop.diff-files-menu { width: min(340px, calc(100vw - 16px)); max-height: min(360px, calc(100dvh - 64px)); }
+.diff-files-menu button { gap: 8px; padding: 6px 8px; }
+.diff-files-menu button[aria-current] .menu-label { font-weight: 600; }
+.diff-files-menu .diff-file-type { display: flex; flex: none; }
+.diff-files-menu .diff-file-text { flex: 1; min-width: 0; line-height: 1.35; }
+.diff-files-menu bdi { display: block; }
+.diff-files-menu .diff-file-path { font: 11.5px/1.4 var(--mono); color: var(--muted); }
+.diff-files-menu button > .i { flex: none; color: var(--ok); visibility: hidden; }
+.diff-files-menu button[aria-current] > .i { visibility: visible; }
 .diff.wrap .d-body > div { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .diff.wrap .d-body > div > span:last-child { min-width: 0; }
 .d-body.split > .d-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
