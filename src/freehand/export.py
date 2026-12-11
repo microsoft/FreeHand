@@ -180,6 +180,18 @@ def stored_images(d: Path) -> list[Path]:
     return sorted(folder.iterdir()) if folder.is_dir() else []
 
 
+def sent_images(d: Path) -> dict[Any, list[Path]]:
+    """The images sent with each message, by when it was sent. A message a rewind took back keeps its images in the
+    folder, so counting the messages a timeline still shows would give the ones after it the wrong pictures."""
+    stored = iter(stored_images(d))
+    out: dict[Any, list[Path]] = {}
+    for ev in journal(d):
+        count = int(ev.get("images") or 0) if ev.get("kind") == "user" else 0
+        if count:
+            out[ev.get("ts")] = [p for p in (next(stored, None) for _ in range(count)) if p]
+    return out
+
+
 def store_image(d: Path, data: bytes) -> Path:
     folder = d / "images"
     folder.mkdir(parents=True, exist_ok=True)
@@ -282,7 +294,7 @@ def export_html(d: Path) -> str:
     except (OSError, ValueError):
         cfg = {}
     title = s.get("title") or d.name
-    images = iter(stored_images(d))
+    pictures = sent_images(d)
     cwd = Path(str(s.get("cwd") or "/"))
 
     def rel(path: str) -> str:
@@ -293,7 +305,7 @@ def export_html(d: Path) -> str:
     for e in timeline(d):
         k = e["kind"]
         if k == "user":
-            pics = "".join(_img(p) for p in [next(images, None) for _ in range(e["images"])] if p)
+            pics = "".join(_img(p) for p in pictures.get(e.get("ts"), []))
             label = "You" + (" · sent while the model worked" if e.get("queued") else "")
             out.append(f'<div class="entry"><div class="label">{label}</div><div class="you">{html.escape(e["text"])}'
                        f'</div>{pics}</div>')
