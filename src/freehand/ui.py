@@ -1670,6 +1670,7 @@ class Interactive:
             with self.pt_input.raw_mode():
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    self.terminal_theme.probe_status()
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()
@@ -1887,11 +1888,14 @@ class Interactive:
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
+        if self.terminal_theme is not None:
+            self.terminal_theme.set_program_status("working")
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
 
         def work() -> None:
+            state = "error"
             try:
                 message: str | None = text
                 attached = images or []
@@ -1906,12 +1910,18 @@ class Interactive:
                     message = "\n\n".join(leftovers) if leftovers else None
                     if message:
                         self.renderer.user(message)
+                else:
+                    state = "done"
             finally:
                 with self.queue_lock:
+                    if self.stopping:                    # stopped by the person, not failed: nothing to look at
+                        state = "done"
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
+                    if self.terminal_theme is not None:
+                        self.terminal_theme.set_program_status(state)
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
