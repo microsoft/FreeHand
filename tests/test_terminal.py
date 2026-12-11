@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import stat
 import sys
 import threading
@@ -12,11 +13,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.application import Application
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import Layout
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.plain_text import PlainTextOutput
+from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
@@ -711,5 +715,82 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     c = Console(file=log, force_terminal=True, width=80)
     c.print(ui.Md("See [the docs](https://example.com/docs) now."))
     c.print("[link=https://x.example]linked[/link] words")                 # a hyperlink from anywhere else
-    shown = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
+    shown = [log.plain(n).rstrip() for n, line in enumerate(log.lines) if line.strip()]
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
+
+
+@pytest.mark.parametrize("kind", ["bare", "label", "table"])
+def test_wrapped_web_links_keep_the_full_target_after_resize(kind):
+    url = "https://example.test/docs/" + "long-section/" * 5 + "reference?mode=all#details"
+    label = url if kind == "bare" else "Documentation " * 5 + "reference"
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, width=35)
+    renderer = ui.Renderer(c)
+    renderer.logc = tui.LogConsole(c, log)
+    markdown = url if kind == "bare" else f"[{label}]({url})"
+    if kind == "table":
+        markdown = f"| Link | Note |\n|---|---|\n| {markdown} | unlinked |"
+    else:
+        markdown += " unlinked"
+    renderer.reply(markdown)
+
+    stream = io.StringIO()
+    width = 35
+    output = Vt100_Output(stream, lambda: Size(rows=20, columns=width), term="xterm-256color")
+    with create_pipe_input() as inp:
+        app = Application(layout=Layout(log.window()), full_screen=True, output=output, input=inp)
+        tui.hold_screen(app)
+        for width in (35, 48):
+            stream.seek(0)
+            stream.truncate()
+            app.renderer.render(app, app.layout)
+            data = stream.getvalue()
+            # Open and close around the actual visible content of each row, not the following text or gutter.
+            runs = re.findall(re.escape(tui.LINK_OSC) + r";([^\x1b]+)\x1b\\(.*?)" + re.escape(tui.LINK_END), data)
+            assert len(runs) >= 2
+            assert all(target == url and "unlinked" not in text and "│" not in text for target, text in runs)
+            linked = "".join(re.sub(r"\x1b\[[0-9;]*m", "", text) for _, text in runs)
+            expected = url if kind == "bare" else f"{label} ({url})"
+            if kind != "table":
+                assert linked.replace(" ", "") == expected.replace(" ", "")
+            else:
+                assert "Documentation" in "".join(log.plain(n) for n in range(log._count()))
+            assert all("\x1b" not in log.plain(n) for n in range(log._count()))
+            if kind == "bare":
+                last = log._count() - 1
+                log.sel = ((0, 0), (last, get_cwidth(log.plain(last)) - 1))
+                assert log.selected() == f"{url} unlinked"
+                log.sel = None
+
+
+def test_only_validated_web_links_survive_in_the_screen_log():
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, width=80)
+    c.print(ui.Md("[local](file:///example) and [web](https://example.test/a)", hyperlinks=True))
+    c.print("[link=ftp://example.test]ftp[/link]")
+    assert log.plain(0).strip() == "[local](file:///example) and web (https://example.test/a)"
+    assert log.plain(1).strip() == "ftp"
+    assert [text for st, text in log._parse(log.lines[1]) if st == tui.LINK_FRAGMENT] == [tui.LINK_END]
+    assert tui.LINK_OSC + ";file:" not in log.lines[0]
+    assert not tui.web_link("https://example.test/a\x9c")
+
+
+def test_log_repaints_when_a_link_target_changes_without_changing_its_text():
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, width=42)
+    stream = io.StringIO()
+    output = Vt100_Output(stream, lambda: Size(rows=10, columns=42), term="xterm-256color")
+    with create_pipe_input() as inp:
+        app = Application(layout=Layout(log.window()), full_screen=True, output=output, input=inp)
+        tui.hold_screen(app)
+        for host in ("old", "new"):
+            log.splice(0, "")
+            c.print(Text("same label", style=f"link https://{host}.example.test"))
+            stream.seek(0)
+            stream.truncate()
+            app.renderer.render(app, app.layout)
+            data = stream.getvalue()
+            assert f"{tui.LINK_OSC};https://{host}.example.test\x1b\\" in data
+            assert tui.LINK_END in data
+        log.sel = ((0, 0), (0, 9))
+        assert log.selected() == "same label"

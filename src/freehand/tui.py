@@ -9,12 +9,14 @@ moves back.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import textwrap
 import threading
 import time
 from typing import Any, Callable, Protocol
+from urllib.parse import urlsplit
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.buffer import Buffer
@@ -32,7 +34,6 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.layout.processors import (
     AfterInput,
     ConditionalProcessor,
@@ -42,6 +43,7 @@ from prompt_toolkit.layout.processors import (
     TransformationInput,
 )
 from prompt_toolkit.layout.utils import explode_text_fragments
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
@@ -78,6 +80,35 @@ LEAD = re.compile(r"\s*[^\w\s]*\s*")              # a wrapped line drawn again b
 WORD = re.compile(r"[\w./~:@%+=-]+")                  # what a double click selects
 mouse_capture = [True]                                # off (/mouse): the terminal's own selection works
 _questions: list[Application[Any]] = []                # the questions (pickers, waits) on screen, newest last
+
+
+LINK_OSC = "\x1b]8;"
+LINK_END = LINK_OSC + ";\x1b\\"
+LINK_FRAGMENT = "[ZeroWidthEscape]"
+
+
+def web_link(url: str) -> bool:
+    if not url or any(c.isspace() or ord(c) < 32 or 127 <= ord(c) < 160 for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+def _link_escape(osc: str) -> str:
+    osc = osc.removesuffix("\x1b\\").removesuffix("\x07")
+    if not osc.startswith(LINK_OSC):
+        return ""
+    _, sep, url = osc[len(LINK_OSC):].partition(";")
+    if not sep or (url and not web_link(url)):
+        return ""
+    return f"{LINK_OSC};{url}\x1b\\"
+
+
+def _plain(frags: Fragments) -> str:
+    return "".join(text for style, text in frags if style != LINK_FRAGMENT)
 
 
 def pad(text: str, width: int) -> str:
@@ -140,7 +171,41 @@ def hold_screen(app: Application[Any]) -> None:
             renderer.output.cursor_goto(0, 0)
             renderer.output.flush()
             return
-        render(app, layout, is_done)
+        out = renderer.output
+        write, raw, flush = out.write, out.write_raw, out.flush
+        active = pending = ""
+
+        def raw_with_links(text: str) -> None:
+            nonlocal pending
+            if text.startswith(LINK_OSC):
+                pending = text
+            else:
+                raw(text)
+
+        def write_with_links(text: str) -> None:
+            nonlocal active, pending
+            if active != pending:
+                raw(pending or LINK_END)
+                active = pending
+            pending = ""
+            write(text)
+
+        def flush_with_links() -> None:
+            nonlocal active
+            if active:
+                raw(LINK_END)
+                active = ""
+            flush()
+
+        # The diff can skip unchanged cells, including the last cell of a link. Close on the next unlinked
+        # write or flush, rather than depending on the renderer visiting a particular closing cell.
+        out.write, out.write_raw, out.flush = write_with_links, raw_with_links, flush_with_links  # type: ignore
+        try:
+            render(app, layout, is_done)
+        finally:
+            out.write, out.write_raw, out.flush = write, raw, flush  # type: ignore[method-assign]
+            if active:
+                flush_with_links()
 
     def erase(leave_alternate_screen: bool = True) -> None:
         out = renderer.output
@@ -238,7 +303,7 @@ class ScreenLog:
         for n, line in enumerate(shown, self.top):
             frags = self._parse(line)
             if query:
-                text = "".join(t for _, t in frags).lower()
+                text = _plain(frags).lower()
                 at = text.find(query)
                 while at >= 0:
                     start = get_cwidth(text[:at])
@@ -256,7 +321,7 @@ class ScreenLog:
         return out
 
     def plain(self, n: int) -> str:
-        return "".join(t for _, t in self._parse(self.lines[n]))
+        return _plain(self._parse(self.lines[n]))
 
     def show_line(self, line: int, row: int = 0) -> None:
         """Scroll so that log line *line* is on the pane's row *row* (as far as the log goes)."""
@@ -331,9 +396,14 @@ class ScreenLog:
         if line not in self._parsed:
             if len(self._parsed) > 5000:
                 self._parsed.clear()
-            text = OSC.sub("", line.rsplit("\r", 1)[-1])     # prompt_toolkit's ANSI reads no OSC: its words stay
-            frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
-            plain = "".join(t for _, t in frags)
+            def mark_link(match: re.Match[str]) -> str:
+                escape = _link_escape(match[0])
+                # ANSI consumes the character after a zero-width escape, so give it a disposable NUL.
+                return f"\x01{escape}\x02\x00" if escape else ""
+
+            text = line.rsplit("\r", 1)[-1].translate({0: None, 1: None, 2: None})
+            frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(OSC.sub(mark_link, text))) if t != "\x00"]
+            plain = _plain(frags)
             end = plain.rstrip()
             join = " " if end.endswith(WRAP_SPACE) else "" if end.endswith(WRAP_JOIN) else None
             if TEXT_START in plain:
@@ -341,14 +411,14 @@ class ScreenLog:
             else:                                      # printed without a mark: the thread is told by its look
                 mark = GUTTER.match(plain)
                 start = mark.end() if mark else 0
-            frags = [(st, MARKS.sub("", t)) for st, t in frags if MARKS.sub("", t)]
+            frags = [(st, t) for st, t in frags if st == LINK_FRAGMENT or not MARKS.fullmatch(t)]
             self._parsed[line] = (frags, start, join)
         return self._parsed[line]
 
     def _bounds(self, n: int) -> tuple[int, int]:
         """The cells of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
         frags, start, _ = self._read(self.lines[n])
-        return start, get_cwidth("".join(t for _, t in frags).rstrip())
+        return start, get_cwidth(_plain(frags).rstrip())
 
     # ---- selection -------------------------------------------------------------------------------------------- #
     def _ordered(self) -> tuple[Pos, Pos] | None:
@@ -406,7 +476,7 @@ class ScreenLog:
         for n, line in enumerate(lines, sel[0][0]):
             frags, start, wrapped = self._read(line)
             start = max(sel[0][1] if n == sel[0][0] else 0, start)
-            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
+            text = cells(_plain(frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
             if join is not None and out:               # the line before was wrapped here: the text goes on
                 if lead.strip() and text.startswith(lead):
                     text = text[len(lead):]
@@ -436,6 +506,9 @@ def highlight(frags: Fragments, start: int, end: int, mark: str = " reverse") ->
     out: Fragments = []
     col = 0
     for st, text in frags:
+        if st == LINK_FRAGMENT:
+            out.append((st, text))
+            continue
         for ch in text:
             out.append((st + mark if start <= col < end else st, ch))
             col += get_cwidth(ch)
@@ -528,6 +601,25 @@ class LogConsole:
             self.log.splice(self.starts[n], "".join(texts), whole=n == 0 and not preserve_view)
 
 
+def _link_cells(frags: Fragments) -> Fragments:
+    out: Fragments = []
+    link = tag = ""
+    for style, text in frags:
+        if style == LINK_FRAGMENT:
+            link = text if text != LINK_END else ""
+            # The screen diff compares text and style, not escapes. A changed destination must repaint the cell.
+            tag = " class:link-" + hashlib.sha256(link.encode()).hexdigest() if link else ""
+        elif link:
+            # Any cell may repaint in isolation; attach the target to every cell, not just the start of a span.
+            for char in text:
+                if get_cwidth(char):
+                    out.append((LINK_FRAGMENT, link))
+                out.append((style + tag, char))
+        else:
+            out.append((style, text))
+    return out
+
+
 class LogControl(UIControl):
     def __init__(self, log: ScreenLog) -> None:
         self.log = log
@@ -537,7 +629,7 @@ class LogControl(UIControl):
             self.log.width = width
             self.log.on_width(width)
         lines = self.log.view(height)
-        return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
+        return UIContent(get_line=lambda i: _link_cells(lines[i]), line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
