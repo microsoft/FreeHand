@@ -273,15 +273,15 @@ def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chr
 
 
 def test_open_files_setting_lists_installed_editors(client, chrome_page, monkeypatch):
-    installed = {"cursor": "Cursor", "zed": "Zed"}
+    installed = {"code": "VS Code", "grok-build": "Grok Build", "zed": "Zed"}
     monkeypatch.setattr(workbench, "installed_editors", lambda: dict(installed))
     sid = wb.create(client)
     start(chrome_page, client, sid)
     select = "document.querySelector('dialog.settings select[aria-label=\"Open files in\"]')"
-    chrome_page.eval("keep('freehand.editor', 'code'); void openSettings('defaults')")
+    chrome_page.eval("keep('freehand.editor', 'cursor'); void openSettings('defaults')")
     chrome_page.wait_for(f"Boolean({select})")
-    assert chrome_page.eval(f"[...{select}.options].map(o => o.value)") == ["cursor", "zed"]
-    assert chrome_page.eval(f"{select}.value") == "cursor"
+    assert chrome_page.eval(f"[...{select}.options].map(o => o.value)") == ["code", "grok-build", "zed"]
+    assert chrome_page.eval(f"{select}.value") == "grok-build"
     chrome_page.eval(f"{select}.value = 'zed'; {select}.dispatchEvent(new Event('change'))")
     assert chrome_page.eval("selectedEditor()") == "zed"
     e2e._press(chrome_page, "Escape", 27)

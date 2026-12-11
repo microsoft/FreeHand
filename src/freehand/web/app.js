@@ -100,7 +100,9 @@ const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(va
 function selectedEditor() {
   const installed = Object.keys(view.editors || {});
   const preferred = recall("freehand.editor", "code");
-  return installed.includes(preferred) ? preferred : installed[0] || "";
+  if (installed.includes(preferred)) return preferred;
+  if (preferred === "cursor" && installed.includes("grok-build")) return "grok-build";
+  return installed[0] || "";
 }
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded

@@ -21,7 +21,7 @@ from freehand.runtime import auth
 from freehand.terminals import Terminal
 
 
-EDITORS = {"code": "VS Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
+EDITORS = {"code": "VS Code", "cursor": "Cursor", "grok-build": "Grok Build", "windsurf": "Windsurf", "zed": "Zed"}
 EDITOR_APPS = {**EDITORS, "code": "Visual Studio Code"}
 
 
