@@ -237,10 +237,14 @@ class Client:
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self.n += 1
         wanted = self.n
+        deadline = time.monotonic() + self.timeout
         self.transport.send({"jsonrpc": "2.0", "id": wanted, "method": method,
                              **({"params": params} if params else {})})
         while True:
-            message = self.transport.receive(self.timeout)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise McpError(f"no answer from the server in {self.timeout:g} seconds")
+            message = self.transport.receive(remaining)
             if "method" in message:                  # the server's own request or notification, not our answer
                 if "id" in message:
                     reply = ({"result": {}} if message["method"] == "ping" else
