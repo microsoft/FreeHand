@@ -77,6 +77,8 @@
       adjust(this.main, true); if (this.alt) adjust(this.alt, false);
       this.rows = rows; this.top = 0; this.bottom = rows - 1;
       this.x = Math.min(this.x, cols - 1); this.y = Math.min(this.y, rows - 1); this.pendingWrap = false;
+      // a cursor saved before the resize (ESC 7, CSI s, the alternate screen) is restored onto this screen
+      this.saved = { ...this.saved, x: Math.min(this.saved.x, cols - 1), y: Math.min(this.saved.y, rows - 1) };
       this.version++;
     }
     scrollUp(n = 1, top = this.top, bottom = this.bottom) {
