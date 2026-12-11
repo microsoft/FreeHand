@@ -728,12 +728,22 @@ def cmd_sessions(args: argparse.Namespace) -> int:
             else:
                 print(text)
             return 0
-        if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
+        try:
+            if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] "
+                                     ).lower() != "y":
+                return 1
+        except EOFError:
+            print("No answer; nothing was deleted (use -y).", file=sys.stderr)
             return 1
         import shutil
         from freehand.runtime import calltrace
-        shutil.rmtree(d)
-        shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+        try:
+            with session.locked(d):        # a turn running here elsewhere finishes first, instead of losing its files
+                shutil.rmtree(d)
+                shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Deleted {d.name}")
         return 0
     rows = session.all_sessions()

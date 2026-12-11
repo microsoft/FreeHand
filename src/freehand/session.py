@@ -744,12 +744,17 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
-def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
-    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Hold the session's own lock: a turn running in it elsewhere is refused, not written into.
+
+    Taken even when no turn has made the lock file yet (a branch that never ran), and held until the caller
+    finishes with the folder. Where there is no flock (Windows) nothing is held, and no file is left open."""
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
     (d / ".state").mkdir(exist_ok=True)
     with open(d / ".state" / "session.lock", "a+") as f:
         try:
@@ -757,6 +762,13 @@ def trash(d: Path) -> Path:
         except BlockingIOError:
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        yield
+
+
+def trash(d: Path) -> Path:
+    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
+    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
+    with locked(d):
         return _move_to_trash(d)
 
 
