@@ -39,7 +39,8 @@
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;
     panelToggle.title = `${panelOpen ? tr("Hide the side panel", "隐藏侧边面板")
-      : tr("Show the side panel: changes, files, Git, preview", "显示侧边面板：改动、文件、Git、预览")} (${MOD}${ALT}B)`;
+      : tr("Show the side panel: changes, files, Git, jobs, preview",
+        "显示侧边面板：改动、文件、Git、任务、预览")} (${MOD}${ALT}B)`;
     panelToggle.setAttribute("aria-label", panelToggle.title);
     panelToggle.setAttribute("aria-pressed", String(panelOpen));
     const terminalLabel = document.querySelector(".workspace-overview .overview-terminal .menu-label");
@@ -436,7 +437,7 @@
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"]];
+    ["jobs", "Jobs", "任务"], ["preview", "Preview", "预览"]];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -477,7 +478,7 @@
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
     const shows = { changes: Boolean(sid), files: true, git: Boolean(summary?.repo),
-      preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
+      jobs: Boolean(sid), preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");
   }
   panelToggle.addEventListener("click", togglePanel);

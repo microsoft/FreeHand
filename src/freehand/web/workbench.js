@@ -2,7 +2,8 @@
 "use strict";
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
-    ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
+    ["preview", "Web preview", "网页预览"], ["jobs", "Jobs", "任务"], ["tasks", "Activity", "活动"],
+    ["workspaces", "Workspaces", "工作空间"],
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
@@ -11,7 +12,8 @@
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
-    files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
+    files: "Alt+1", git: "Alt+2", jobs: "Alt+3", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5",
+    panel: "Mod+Alt+B" };
   let recordingKey = false;
   const syncKeys = () => {
     const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
@@ -20,6 +22,13 @@
     if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
   };
   let selected = "files";
+  let jobsLive = null;   // the open Jobs panel, if any: one shared listener refreshes it, never one per open
+  addEventListener("freehand-changes", () => {
+    const live = jobsLive;
+    if (!live) return;
+    if (!active(live.body)) { if (jobsLive === live) jobsLive = null; return; }
+    live.load(true).then(live.sync).catch(() => {});
+  });
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
   const commitDrafts = new Map();
@@ -253,7 +262,7 @@
     body.dataset.section = key;
     openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), () => open(key), "refresh")],
       [body]);
-    if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
+    if (["files", "git", "jobs", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
       await panels[key](body, sid);
@@ -851,6 +860,103 @@
       fit();
       body.replaceChildren(form, stage, problem);
       if (saved[sid]) connect();
+    },
+    async jobs(body, sid) {
+      // What the model's commands did, as the conversation shows them, plus which logs outlived their call.
+      // Display only: nothing here reaches the model, and the panel never stops or reruns a command. The header's
+      // Refresh is the drawer's own; the list also refreshes itself while a turn is running, and only then.
+      const list = el("div", "job-list");
+      let timer = 0, v = null;
+      const stop = () => { if (timer) { clearInterval(timer); timer = 0; } };
+      const when = (at) => at ? new Date(at * 1000).toLocaleString() : "";
+      const elapsed = (since) => {
+        if (!since) return "";
+        const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
+        if (s < 60) return `${s}s`;
+        if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+        return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+      };
+      const runningText = (running) => {
+        const forMs = running.since ? ` · ${elapsed(running.since)}` : "";
+        return `${tr("Running", "运行中")}${forMs}: ${running.text || running.kind}`;
+      };
+      const render = (data) => {
+        list.replaceChildren();
+        if (data.running) list.append(el("p", "lede job-running", runningText(data.running)));
+        if (!data.items.length) {
+          list.append(panelEmpty("terminal",
+            tr("No commands yet", "还没有命令"),
+            tr("Commands the model runs in this conversation will show here.",
+              "模型在此会话中运行的命令将显示在这里。")));
+          return;
+        }
+        for (const item of data.items) {
+          const row = el("div", "job");
+          const head = el("div", "file-row");
+          const name = el("span", "file-name job-command", item.command || tr("(empty command)", "(空命令)"));
+          name.title = item.full || item.command;
+          head.append(name, el("span", "sub", item.status || ""),
+            iconButton("copy", tr("Copy command", "复制命令"), () => copy(item.full || item.command || "")));
+          row.append(head);
+          const bits = [];
+          if (item.at) bits.push(when(item.at));
+          if (item.detached) bits.push(tr("detached", "后台任务"));
+          if (item.detached && !(item.logs && item.logs.length)) {
+            bits.push(tr("no log captured", "未捕获日志"));
+          }
+          for (const log of item.logs || []) {
+            if (!log.exists) bits.push(`${tr("log missing", "日志缺失")}: ${log.target}`);
+          }
+          if (bits.length) row.append(el("p", "lede job-meta", bits.join(" · ")));
+          for (const log of item.logs || []) {
+            if (!log.exists) continue;
+            const line = el("div", "job-log");
+            line.append(el("span", "sub", `${tr("Log", "日志")}: ${log.target} · ${size(log.bytes)}`));
+            if (log.path) line.append(button(tr("Open", "打开"), () => previewFile(sid, log.path), "quiet-btn"));
+            if (log.tail) {
+              const tail = el("details", "job-tail");
+              tail.append(el("summary", "", tr("Show tail", "查看末尾")),
+                el("pre", "tool-output", log.tail));
+              line.append(tail);
+            }
+            row.append(line);
+          }
+          if (item.tail) {
+            const out = el("details", "job-tail");
+            out.append(el("summary", "", tr("Output", "输出")), el("pre", "tool-output", item.tail));
+            row.append(out);
+          }
+          list.append(row);
+        }
+      };
+      const load = async (full) => {
+        const data = await request("jobs", full || !v ? {} : { v }, sid);
+        if (!active(body)) { stop(); return null; }
+        if (data.unchanged) {
+          const live = list.querySelector(".job-running");
+          if (live && data.running) live.textContent = runningText(data.running);
+          return data;
+        }
+        v = data.v || null;
+        render(data);
+        return data;
+      };
+      body.append(list);
+      const poll = async () => {
+        if (!timer || !active(body)) return stop();
+        let data = null;
+        try {
+          data = await load(false);
+        } catch {
+          return stop();      // a failed refresh keeps the last good list instead of blanking it
+        }
+        if (!data || !data.running) stop();
+      };
+      const sync = (data) => { stop(); if (data && data.running && active(body)) timer = setInterval(poll, 5000); };
+      const data = await load(true);
+      if (jobsLive && jobsLive.body !== body) jobsLive.stop();   // a replaced panel stops its own refresh
+      jobsLive = { body, load, sync, stop };
+      sync(data);
     },
     async tasks(body) {
       // Cards are kept by conversation and changed in place as the list is fetched again, so a clock keeps

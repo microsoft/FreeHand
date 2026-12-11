@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -286,6 +287,219 @@ def locked(path: Path) -> bool:
     return False
 
 
+JOB_LIMIT = 50                # how many recent bash runs the jobs panel lists, newest first
+JOB_TAIL_CHARS = 4000         # output tail per run: enough to recognize it, not the whole log
+LOG_TAIL_CHARS = 2000
+REDIRECT_RE = re.compile(r'(?:^|\s)\d*>>?\s*("[^"]+"|\'[^\']+\'|[^\s;|&>]+)')
+BACKGROUND_RE = re.compile(r"(?<![&])&(?![&])")   # a lone &, not the && chain separator
+
+
+def _tail_text(path: Path, limit: int) -> str | None:
+    """The end of a file as text, or None when it cannot be read. Only the last bytes are ever read."""
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            keep = min(size, max(8192, limit * 4))     # bytes bound the read; characters bound the reply
+            if size > keep:
+                f.seek(-keep, os.SEEK_END)
+            raw = f.read()
+    except OSError:
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    return text[-limit:] if len(text) > limit else text
+
+
+def _backgrounded(command: str) -> bool:
+    """Whether a command asks to outlive its call (`&`, `nohup`, `setsid`, detached `tmux`). A hint, not a
+    guarantee: the `&` could be quoted and `tmux` flags vary, so the panel labels these; it never acts on them."""
+    stripped = command.strip()
+    return (stripped.startswith("nohup ") or stripped.startswith("setsid ")
+            or bool(BACKGROUND_RE.search(command))
+            or bool(re.search(r"tmux\s+new(-session)?(\s|$|;)", command)))
+
+
+def _detached_targets(command: str) -> list[str]:
+    """Redirect targets (`> LOG`, `2> ERR`) of a command: where its output may outlive its call. Quoted names
+    are unquoted; `2>&1`-style duplications are not files. Best effort: exotic redirections may be missed."""
+    found = []
+    for target in REDIRECT_RE.findall(command):
+        if len(target) >= 2 and target[0] == target[-1] and target[0] in ("'", '"'):
+            target = target[1:-1]
+        if target and target not in found:
+            found.append(target)
+    return found
+
+
+def _log_info(target: str, cwd: Path, allowed: list[Path]) -> dict[str, Any]:
+    """What a detached command's log target looks like. Files outside the allowed roots are never read."""
+    info: dict[str, Any] = {"target": target, "exists": False}
+    raw = Path(target)
+    path = raw if raw.is_absolute() else cwd / raw
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return info
+    if not any(resolved == root or root in resolved.parents for root in allowed):
+        return info
+    try:
+        stat = resolved.stat()
+    except OSError:
+        return info
+    if not resolved.is_file():
+        return info
+    info.update(exists=True, bytes=stat.st_size, mtime=stat.st_mtime, path=str(resolved),
+                tail=_tail_text(resolved, LOG_TAIL_CHARS))
+    return info
+
+
+def _journal_tail_lines(session_dir: Path, limit: int) -> tuple[list[str], int, bool]:
+    """The journal's last lines, newest first, holding at least `limit` bash runs when they exist.
+
+    Reads from the end in growing windows so long sessions pay for recent history, not the whole file.
+    Returns (lines, journal_bytes, reached_start)."""
+    path = session_dir / "log" / "journal.jsonl"
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return [], 0, True
+    chunk, data, reached = 65536, b"", False
+    while True:
+        take = min(chunk, size)
+        try:
+            with path.open("rb") as f:
+                f.seek(size - take)
+                data = f.read()
+        except OSError:
+            return [], size, False
+        if take >= size:
+            reached = True
+            break
+        head, sep, _ = data.partition(b"\n")
+        if not sep:
+            chunk *= 2
+            continue
+        data = data[len(head) + 1:]       # drop the partial first line
+        calls = sum(1 for ln in data.split(b"\n") if b'"tool_call"' in ln and b'"bash"' in ln)
+        if calls >= limit + 1:
+            break
+        chunk *= 2
+    raw_lines = data.decode("utf-8", errors="replace").splitlines()
+    while raw_lines:                      # a result at the cut edge lost its call below the cut: drop it
+        try:
+            oldest = json.loads(raw_lines[0])
+        except ValueError:
+            break
+        if not (isinstance(oldest, dict) and oldest.get("kind") == "tool_result"
+                and oldest.get("tool") == "bash"):
+            break
+        del raw_lines[0]
+    return list(reversed(raw_lines)), size, reached
+
+
+def _recent_bash_runs(session_dir: Path, limit: int) -> tuple[list[tuple[dict, dict | None, bool]], int]:
+    """Newest-first (args, result-or-None, stopped) bash pairs from the journal's tail.
+
+    A reverse scan without building the whole timeline: the timeline reads the transcript to expand old
+    truncated calls, but the panel only needs recent calls, whose args are complete. A trailing call with no
+    result yet belongs to the live turn and is reported through `running`, not here."""
+    lines, size, _ = _journal_tail_lines(session_dir, limit)
+    runs: list[tuple[dict, dict | None, bool]] = []
+    results: list[dict] = []          # newest-first results still waiting for their call
+    breaker: str | None = None        # the newest event that would flush a pending call in the timeline
+    trailing = True                   # the journal's last line: a call there is still running
+    for line in lines:
+        if len(runs) >= limit and not results:
+            break
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        kind = ev.get("kind")
+        if kind == "tool_result" and ev.get("tool") == "bash" and len(runs) + len(results) < limit:
+            results.append(ev)
+        elif kind in ("user", "interrupt", "assistant", "rewind"):
+            breaker = kind if breaker is None else breaker
+        elif kind == "tool_call" and ev.get("tool") == "bash":
+            if trailing and not results:
+                trailing = False      # the live turn's call: liveness comes from `running`
+                continue
+            trailing = False
+            if len(runs) >= limit:
+                breaker = None
+                continue
+            args = ev.get("args")
+            try:
+                args = json.loads(args) if isinstance(args, str) else {}
+            except ValueError:
+                args = {}
+            if not isinstance(args, dict):
+                args = {}
+            if "_truncated" in args:  # an old journal kept only the call's start: read it as far as it goes
+                args = {"command": args.get("_truncated")}
+            if results:
+                runs.append((args, results.pop(), False))
+            else:                     # superseded by a later event, as the timeline shows it
+                runs.append((args, None, breaker == "interrupt"))
+            breaker = None
+    return runs, size
+
+
+def jobs_summary(c: Any, cwd: Path, version: str = "") -> dict[str, Any]:
+    """A session's bash runs for the Background-jobs panel: the live command plus recent finished ones.
+
+    Derived from the journal, the same source the conversation renders, so the panel can never disagree with
+    it. Nothing here is sent to the model; the model learns of no new tool and its context is untouched."""
+    try:
+        allowed = [cwd.resolve(), c.dir.resolve(), Path(tempfile.gettempdir()).resolve()]
+    except OSError:
+        allowed = [cwd, Path(tempfile.gettempdir())]
+    busy = bool(c.busy)
+    doing = c.doing if busy and isinstance(c.doing, dict) else None
+    running = None
+    if doing:                         # what the turn is at now, as Activity shows it
+        running = {"kind": doing.get("kind"), "text": str(doing.get("text") or "")[:300],
+                   "since": (c.asked_at if busy else c.elsewhere_since) or None}
+    runs, size = _recent_bash_runs(c.dir, JOB_LIMIT)
+    current = f"{size}:{int(busy)}:{(doing or {}).get('kind')}:{((doing or {}).get('text') or '')[:80]}"
+    if version and version == current:
+        return {"unchanged": True, "running": running, "v": current}
+    items: list[dict[str, Any]] = []
+    for args, r, stopped in runs:
+        command = str(args.get("command") or "")
+        r = r or {}
+        if r:
+            took = float(r.get("duration_s") or 0)
+            ok = r.get("exit_code") == 0 and not r.get("killed")
+            status = (f"killed after {took:.1f}s" if r.get("killed") else f"{took:.1f}s" if ok
+                      else f"exit {r.get('exit_code')} · {took:.1f}s")
+        else:
+            ok, status = False, "stopped" if stopped else "no result"
+        first = next((line.strip() for line in command.splitlines() if line.strip()), "")
+        item: dict[str, Any] = {
+            "command": first[:300], "full": command[:4000], "chars": len(command), "at": r.get("ts"),
+            "done": bool(r), "ok": ok, "status": status,
+            "duration_s": r.get("duration_s"), "exit_code": r.get("exit_code"),
+            "killed": bool(r.get("killed")), "reported_chars": r.get("chars"),
+        }
+        if r.get("output"):
+            try:
+                item["output_bytes"] = Path(str(r["output"])).stat().st_size
+            except OSError:
+                item["output_bytes"] = None
+            # the output file's first line is the "$ command" echo, not command output
+            tail = _tail_text(Path(str(r["output"])), JOB_TAIL_CHARS)
+            item["tail"] = tail.split("\n", 1)[1] if tail and tail.startswith("$ ") else tail
+        item["detached"] = _backgrounded(command)
+        targets = _detached_targets(command) if item["detached"] else []
+        if targets:
+            item["logs"] = [_log_info(target, cwd, allowed) for target in targets]
+            item["log"] = item["logs"][0]
+        items.append(item)
+    return {"running": running, "items": items, "v": current}
+
+
 class Workbench:
     def __init__(self, hub: Any) -> None:
         self.hub = hub
@@ -461,6 +675,8 @@ class Workbench:
         if action == "terminals":
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
                               if t.owner == c.dir.name and (not data.get("id") or data["id"] == t.id)]}
+        if action == "jobs":
+            return jobs_summary(c, cwd, str(data.get("v") or ""))
         if action == "csv":
             path = inside(cwd, data.get("path", ""))
             require(path.is_file() and path.stat().st_size <= 2_000_000, "CSV preview is limited to 2 MB.")

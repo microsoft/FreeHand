@@ -186,3 +186,13 @@ dialog.settings .card.conn-sub .model-checklist-row input[type="checkbox"] { wid
 dialog.settings .card.conn-sub .model-checklist-row .model-checklist-name { overflow-wrap: anywhere; }
 dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { color: var(--muted);
   font-size: 11.5px; flex: none; }
+
+.job { padding: 8px 4px; border-bottom: 1px solid var(--hair); }
+.job:last-child { border-bottom: 0; }
+.job .job-command { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-meta { margin: 2px 0 0; }
+.job-tail summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.job-tail pre { max-height: 240px; overflow: auto; }
+.job-log { margin: 4px 0 0 4px; }
+.job-log .quiet-btn { margin-left: 8px; }

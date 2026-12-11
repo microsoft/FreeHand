@@ -385,3 +385,160 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     finally:
         controller.busy = False
     assert controller.agent.meta["model_calls"] == 0
+
+
+def test_jobs_lists_commands_newest_first_with_detached_hints(client):
+    import tempfile
+    sid = create(client, True)
+    c = client.hub.controller(sid)
+    outdir = c.dir / "log" / "outputs"
+    outdir.mkdir(parents=True, exist_ok=True)
+    seq = 0
+
+    def run(command, exit_code=0, duration=1.2, output=""):
+        nonlocal seq
+        seq += 1
+        out = outdir / str(seq)
+        out.write_text("$ " + command.splitlines()[0] + "\n" + output, encoding="utf-8")
+        with open(c.dir / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"kind": "tool_call", "tool": "bash",
+                                "args": json.dumps({"command": command, "description": "t"}),
+                                "ts": 1000 + seq}) + "\n")
+            f.write(json.dumps({"kind": "tool_result", "tool": "bash", "exit_code": exit_code,
+                                "duration_s": duration, "chars": len(output),
+                                "output": str(out), "ts": 1000 + seq}) + "\n")
+
+    run("pytest -q", 0, 2.5, "3 passed\n")
+    (c.cwd / "server.log").write_text("listening on :8000\n", encoding="utf-8")
+    run("nohup python -m http.server > server.log 2>&1 &", 0, 0.1, "")
+    run("false", 1, 0.3, "boom\n")
+    run("nohup x > /no-such-dir-xyz/q.log 2>&1 &", 0, 0.1, "")
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".log")
+    tmp.write(b"tmp hello\n")
+    tmp.close()
+    run(f"nohup x > {tmp.name} 2>&1 &", 0, 0.1, "")
+    try:
+        status, data = get(client, "jobs", sid)
+        assert status == 200, data
+        assert data["running"] is None
+        assert [i["command"] for i in data["items"]] == [
+            f"nohup x > {tmp.name} 2>&1 &", "nohup x > /no-such-dir-xyz/q.log 2>&1 &",
+            "false", "nohup python -m http.server > server.log 2>&1 &", "pytest -q"]
+        by_command = {i["command"]: i for i in data["items"]}
+        passed = by_command["pytest -q"]
+        assert passed["ok"] and passed["status"] == "2.5s" and "3 passed" in (passed["tail"] or "")
+        assert passed["detached"] is False and "log" not in passed
+        assert by_command["false"]["status"] == "exit 1 · 0.3s"
+        http = by_command["nohup python -m http.server > server.log 2>&1 &"]
+        assert http["detached"] is True and http["log"]["exists"] is True
+        assert "listening" in (http["log"]["tail"] or "")
+        outside = by_command["nohup x > /no-such-dir-xyz/q.log 2>&1 &"]
+        assert outside["detached"] is True and outside["log"] == {"target": "/no-such-dir-xyz/q.log",
+                                                                  "exists": False}
+        assert "tmp hello" in (by_command[f"nohup x > {tmp.name} 2>&1 &"]["log"]["tail"] or "")
+        c.busy = True
+        c.doing = {"kind": "command", "text": "sleep 60"}
+        try:
+            assert get(client, "jobs", sid)[1]["running"] == {"kind": "command", "text": "sleep 60",
+                                                                 "since": None}
+        finally:
+            c.busy = False
+            c.doing = None
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def test_jobs_parser_edges_truncation_cap_and_version(client):
+    sid = create(client, True)
+    c = client.hub.controller(sid)
+    outdir = c.dir / "log" / "outputs"
+    outdir.mkdir(parents=True, exist_ok=True)
+    seq = 0
+
+    def run(command, exit_code=0, output="", raw_args=None):
+        nonlocal seq
+        seq += 1
+        out = outdir / f"e{seq}"
+        out.write_text("$ x\n" + output, encoding="utf-8")
+        args = raw_args if raw_args is not None else json.dumps({"command": command, "description": "t"})
+        with open(c.dir / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"kind": "tool_call", "tool": "bash", "args": args, "ts": 2000 + seq}) + "\n")
+            if exit_code != "pending":
+                f.write(json.dumps({"kind": "tool_result", "tool": "bash", "exit_code": exit_code,
+                                    "duration_s": 0.1, "chars": len(output),
+                                    "output": str(out), "ts": 2000 + seq}) + "\n")
+
+    (c.cwd / "err.log").write_text("bad\n", encoding="utf-8")
+    (c.cwd / "my log.txt").write_text("quoted\n", encoding="utf-8")
+    (c.cwd / "a.log").write_text("aaa\n", encoding="utf-8")
+    (c.cwd / "b.log").write_text("bbb\n", encoding="utf-8")
+    (c.cwd / "t.log").write_text("tmux\n", encoding="utf-8")
+    run("cmd 2> err.log &", 0, "")
+    run('nohup x > "my log.txt" 2>&1 &', 0, "")
+    run("cmd > a.log 2> b.log &", 0, "")
+    run("tmux new-session -d -s x 'cmd > t.log 2>&1'", 0, "")
+    run("sleep 60 & echo done", 0, "")
+    run("a && b", 0, "")
+    run("superseded", "pending")
+    run("after superseded", 0, "")
+    run("live call", "pending")
+    run("ignored", 0, "", raw_args=json.dumps({"_truncated": "trunc cmd"}))
+    long_command = "first line\n" + "x" * 5000
+    run(long_command, 0, "")
+    status, data = get(client, "jobs", sid)
+    assert status == 200, data
+    by_command = {i["command"]: i for i in data["items"]}
+    assert by_command["cmd 2> err.log &"]["logs"][0]["target"] == "err.log"
+    assert by_command["cmd 2> err.log &"]["logs"][0]["tail"] == "bad\n"
+    quoted = by_command['nohup x > "my log.txt" 2>&1 &']
+    assert quoted["logs"][0]["target"] == "my log.txt" and quoted["logs"][0]["exists"] is True
+    assert quoted["logs"][0]["path"] == str(c.cwd / "my log.txt")
+    multi = by_command["cmd > a.log 2> b.log &"]
+    assert [log["target"] for log in multi["logs"]] == ["a.log", "b.log"]
+    assert multi["log"] == multi["logs"][0]
+    assert by_command["tmux new-session -d -s x 'cmd > t.log 2>&1'"]["logs"][0]["tail"] == "tmux\n"
+    mid = by_command["sleep 60 & echo done"]
+    assert mid["detached"] is True and "logs" not in mid
+    assert by_command["a && b"]["detached"] is False
+    assert by_command["superseded"]["done"] is False
+    assert by_command["superseded"]["status"] == "no result"
+    assert by_command["a && b"]["detached"] is False
+    run("tmux new-window -t x", 0, "")
+    assert get(client, "jobs", sid)[1]["items"][0]["detached"] is False
+    seq += 1
+    with open(c.dir / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"kind": "tool_call", "tool": "bash",
+                            "args": json.dumps({"command": "preempted", "description": "t"}),
+                            "ts": 4000}) + "\n")
+        f.write(json.dumps({"kind": "interrupt", "ts": 4001}) + "\n")
+    run("next", 0, "")
+    assert get(client, "jobs", sid)[1]["items"][1]["status"] == "stopped"
+    assert by_command["live call"]["done"] is False  # superseded by a later call: yielded without a result
+    trailing = create(client, True)                  # the journal's last line is a call: still running, not listed
+    tc = client.hub.controller(trailing)
+    with open(tc.dir / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"kind": "tool_call", "tool": "bash",
+                            "args": json.dumps({"command": "sleep 300", "description": "t"}),
+                            "ts": 9999}) + "\n")
+    assert get(client, "jobs", trailing)[1]["items"] == []
+    assert by_command["trunc cmd"]["done"] is True
+    long_item = by_command["first line"]
+    assert long_item["chars"] == len(long_command) and len(long_item["full"]) == 4000
+    assert long_item["full"].startswith("first line\nx")
+    data = get(client, "jobs", sid)[1]
+    assert data["v"]
+    assert get(client, "jobs", sid, v=data["v"])[1] == {"unchanged": True, "running": None, "v": data["v"]}
+    run("one more", 0, "")
+    assert get(client, "jobs", sid, v=data["v"])[1]["items"][0]["command"] == "one more"
+    c.busy = True
+    c.doing = {"kind": "command", "text": "sleep 60"}
+    c.asked_at = 12345.0
+    try:
+        running = get(client, "jobs", sid)[1]["running"]
+        assert running == {"kind": "command", "text": "sleep 60", "since": 12345.0}
+    finally:
+        c.busy = False
+        c.doing = None
+    for n in range(60):
+        run(f"filler-{n}", 0, "")
+    assert len(get(client, "jobs", sid)[1]["items"]) == 50
