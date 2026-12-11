@@ -1850,10 +1850,10 @@ class Agent:
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 m["tool_calls"] += 1
-                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
-                # output: where a bash command's output is being written, for a display to show it as it comes
-                self.observe("tool_start", name=name, args=args,
-                             output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                output_path = str(self.out_path(k)) if name == "bash" and result is None else None
+                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False),
+                             **({"output": output_path} if output_path else {}))
+                self.observe("tool_start", name=name, args=args, output=output_path)
                 if result is None:
                     try:
                         if name == "bash":
