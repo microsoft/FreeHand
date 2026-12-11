@@ -459,6 +459,7 @@ class Hub:
                 "home": str(Path.home()), "sessions": rows,
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
+                "service_name": connections.custom_name(fresh, settings),
                 "connection": fresh.get("connection_id") or "current",
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,

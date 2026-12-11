@@ -239,7 +239,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .all.projects:hover:not(:disabled) { color: var(--ink); }
 .side-foot { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-size: 11px;
              padding-top: 12px; }
-.side-foot #settings { display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px;
+.side-foot #settings { flex: none; display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px;
                        color: var(--soft); }
 .side-foot #settings .i { color: var(--muted); }
 .side-foot #settings:hover { color: var(--ink); }
