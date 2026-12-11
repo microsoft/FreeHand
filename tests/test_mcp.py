@@ -103,6 +103,38 @@ def test_a_server_that_does_not_start_or_dies_says_why(tmp_path, capsys):
     assert "dies: the server stopped" in err and "missing API key" in err
 
 
+def test_check_says_which_servers_answer_and_fails_if_one_does_not(stdio_server, tmp_path, capsys):
+    assert cli.main(["mcp", "check"]) == 0
+    assert capsys.readouterr().out.startswith("  ✓ files  2 tools  ")            # both pages are counted
+    assert cli.main(["mcp", "add", "gone", "--", str(tmp_path / "no-such-command")]) == 0
+    capsys.readouterr()
+    assert cli.main(["mcp", "check"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("  ✓ files  2 tools  ") and lines[0].endswith(" s")
+    assert lines[1].startswith("  ✗ gone   could not start")
+    assert cli.main(["mcp", "check", "files"]) == 0 and "gone" not in capsys.readouterr().out
+    assert cli.main(["mcp", "check", "nope"]) == 2
+    assert "No MCP server is called 'nope'; there are: files, gone." in capsys.readouterr().err
+
+
+def test_check_reports_a_socket_timeout_on_its_line_instead_of_a_traceback(stdio_server, monkeypatch, capsys):
+    def times_out(*args, **kwargs):
+        raise TimeoutError("timed out")                 # what a persistent server's proxy socket raises
+    monkeypatch.setattr(mcp, "open_client", times_out)
+    assert cli.main(["mcp", "check", "--timeout", "1"]) == 1
+    assert capsys.readouterr().out == "  ✗ files  timed out\n"
+
+
+def test_check_without_servers_says_how_to_add_one(capsys):
+    assert cli.main(["mcp", "check"]) == 0 and "No MCP servers. Add one" in capsys.readouterr().out
+
+
+def test_doctor_counts_servers_without_reaching_them(stdio_server, monkeypatch, capsys):
+    monkeypatch.setattr(mcp, "open_client", lambda *a, **k: pytest.fail("doctor reached an MCP server"))
+    cli.main(["doctor"])
+    assert "mcp              1 server configured (`freehand mcp check` reaches them)" in capsys.readouterr().out
+
+
 def test_tools_are_listed_and_called_over_http_with_json_and_event_stream_answers(capsys, monkeypatch):
     seen: list[dict] = []
 

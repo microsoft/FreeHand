@@ -824,6 +824,35 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp_check(known: dict[str, dict[str, Any]], names: list[str], timeout: float) -> int:
+    """Reach each server as `freehand mcp tools` does and print one line for it; 1 if any did not answer."""
+    from freehand import mcp
+    missing = [n for n in names if n not in known]
+    if missing:
+        print(f"No MCP server is called {missing[0]!r}" + (f"; there are: {', '.join(known)}." if known else
+              "; none is set up (`freehand mcp add`)."), file=sys.stderr)
+        return 2
+    names = names or list(known)
+    if not names:
+        print("No MCP servers. Add one with `freehand mcp add NAME -- COMMAND [ARGS...]` or "
+              "`freehand mcp add NAME --url URL`.")
+        return 0
+    width = max(len(n) for n in names)
+    failed = False
+    for name in names:
+        start = time.monotonic()
+        try:
+            with mcp.open_client(name, known[name], timeout=timeout) as client:
+                count = len(client.tools())
+        # OSError too: a socket timeout from a persistent server's proxy should be its line, not a traceback.
+        except (mcp.McpError, OSError) as exc:
+            failed = True
+            print(f"  ✗ {name:<{width}}  {str(exc) or type(exc).__name__}")
+            continue
+        print(f"  ✓ {name:<{width}}  {count} tool{'' if count == 1 else 's'}  {time.monotonic() - start:.1f} s")
+    return 1 if failed else 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
@@ -833,7 +862,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action in ("list", "check", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -877,6 +906,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != args.server})
         print(f"Removed {args.server}.")
         return 0
+    if action == "check":
+        return _mcp_check(known, args.servers, args.timeout)
     spec = known.get(args.server)
     if spec is None:
         print(f"No MCP server is called {args.server!r}" + (f"; there are: {', '.join(known)}." if known else
@@ -1053,7 +1084,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     editor = _os.environ.get("VISUAL") or _os.environ.get("EDITOR") or "unset"
     clip = ("osascript" if sys.platform == "darwin" else shutil.which("wl-paste") or shutil.which("xclip") or "none")
     row(True, "tools", f"editor={editor}, clipboard={clip}, node={'yes' if shutil.which('node') else 'no'}")
-    # 5. Disk usage under ~/.freehand
+    # 5. MCP servers, counted only: reaching one starts a command or makes a request, so it has its own command
+    from freehand import mcp
+    count = len(mcp.servers(session.read_settings()))
+    row(True, "mcp", f"{count} server{'' if count == 1 else 's'} configured (`freehand mcp check` reaches them)"
+        if count else "none configured")
+    # 6. Disk usage under ~/.freehand
     sizes = {name: _dir_bytes(home / name) for name in ("sessions", "trace", "snapshots", "trash", "web.log")}
     total = sum(sizes.values())
     parts = ", ".join(f"{k} {_fmt_bytes(v)}" for k, v in sizes.items() if v)
@@ -1273,7 +1309,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
-    p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
+    p = sub.add_parser("mcp", help="MCP servers: list, add, remove, check; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
     m.add_parser("list", help="the servers in config.json")
@@ -1288,6 +1324,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="keep a stdio server running in the background across calls (idle timeout 5 min)")
     a.add_argument("argv", nargs="*", metavar="COMMAND", help="after `--`: the command that starts the server")
     m.add_parser("remove", help="remove a server").add_argument("server", metavar="NAME")
+    k = m.add_parser("check", help="reach every server (or the ones named) and say which answer")
+    k.add_argument("servers", nargs="*", metavar="NAME")
+    k.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for each server (default 30)")
     d_mcp = m.add_parser("_daemon", help=argparse.SUPPRESS)
     d_mcp.add_argument("server", metavar="NAME")
     t = m.add_parser("tools", help="a server's tools; with a tool's name, its description and input schema")
