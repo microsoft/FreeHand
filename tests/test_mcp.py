@@ -307,3 +307,29 @@ def test_sock_call_wraps_socket_and_decode_errors_as_mcp_error():
                         mcp._sock_call(bad_sock, {"op": "ping"}, timeout=1.0)
                 finally:
                     t.join(2)
+
+
+def test_an_http_answer_cut_short_is_reported_as_an_mcp_error():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = b'{"jsonrpc": "2.0", "id": 1, "result": {}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) + 10))      # the answer is cut short
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        client = mcp.Client("short", {"url": f"http://127.0.0.1:{httpd.server_address[1]}/mcp"}, timeout=5)
+        with pytest.raises(mcp.McpError, match="could not read the answer"):
+            client.request("initialize")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -20,6 +20,7 @@ elicitation) are answered "not supported".
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import queue
@@ -194,6 +195,8 @@ class Http:
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"could not reach {self.url} ({getattr(exc, 'reason', exc)})") from None
+        except http.client.HTTPException as exc:
+            raise McpError(f"could not read the answer from {self.url} ({exc or exc.__class__.__name__})") from None
 
     def _take(self, text: str) -> None:
         try:
