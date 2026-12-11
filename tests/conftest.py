@@ -78,15 +78,22 @@ def pytest_runtest_makereport(item, call):
                 warnings.warn(f"Could not capture UI failure artifacts: {type(error).__name__}")
 
 
+def service_api_key_envs():
+    from freehand import session
+    return tuple(dict.fromkeys(
+        preset["api_key_env"] for preset in session.SERVICES.values() if preset.get("api_key_env")
+    ))
+
+
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     """Never read or write the real ~/.freehand (a real sign-in must not reach the fake servers)."""
     home = tmp_path / "freehand-home"
     monkeypatch.setenv("FREEHAND_HOME", str(home))
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
-    for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
+    for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON",
+                *service_api_key_envs()):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)      # tests talk to fake servers only
     # naming a session takes a model call of its own, which scripted fake servers do not expect; tests of it turn it on
     monkeypatch.setattr("freehand.session.auto_titles", lambda: False)
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
