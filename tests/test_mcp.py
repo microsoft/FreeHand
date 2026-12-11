@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -176,6 +180,34 @@ def test_a_session_is_told_the_servers_names_and_how_bash_reaches_them(tmp_path)
     assert "<mcp_servers>" in block and "\n- files\n- docs\n</mcp_servers>" in block and "broken" not in block
     assert f"`{session.own_command()} mcp call <server> <tool> '<JSON arguments>'`" in block
     assert "<mcp_servers>" in session.context_block(tmp_path, project=False)  # the person's own, whatever the folder
+
+
+def test_the_command_reaches_this_install_when_the_login_shell_keeps_its_path(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "freehand").write_text("#!/bin/sh\n")
+    (bin_dir / "freehand").chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".profile").write_text(f'PATH={shlex.quote(str(bin_dir))}:/usr/bin:/bin\nexport PATH\n')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(sys, "executable", str(bin_dir / "python"))
+    assert session.own_command() == "freehand"
+
+
+def test_the_command_is_this_interpreter_when_the_login_shell_drops_this_venv(tmp_path, monkeypatch):
+    # Debian's /etc/profile sets PATH from scratch, so a name on this process's PATH is not on the model's.
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".profile").write_text("PATH=/usr/bin:/bin\nexport PATH\n")
+    monkeypatch.setenv("HOME", str(home))
+    found = shutil.which("freehand")
+    assert found and Path(found).resolve().parent == Path(sys.executable).parent
+    command = session.own_command()
+    assert command == f"{shlex.quote(sys.executable)} -m freehand"
+    done = subprocess.run(["bash", "-lc", command + " --version"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and done.stdout.startswith("freehand "), done.stderr
 
 
 def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):

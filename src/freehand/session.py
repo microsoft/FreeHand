@@ -1085,8 +1085,34 @@ def own_command() -> str:
     import shutil
     import sys
     found = shutil.which("freehand")
-    if found and Path(found).resolve().parent == Path(sys.executable).parent:
+    if found and Path(found).resolve().parent == Path(sys.executable).parent and _login_shell_finds(found):
         return "freehand"
     if getattr(sys, "frozen", False):
         return shlex.quote(sys.executable)
     return f"{shlex.quote(sys.executable)} -m freehand"
+
+
+def _login_shell_finds(found: str) -> bool:
+    """Whether a login shell reaches the file at *found*. The model's commands run through `bash -lc`, which reads
+    the person's profile, and a profile can replace PATH (Debian's /etc/profile does): a bare `freehand` on this
+    process's PATH would then be a different installation or none."""
+    import shutil
+    shell = shutil.which("bash") or shutil.which("sh")
+    if not shell:
+        return False
+    try:
+        done = subprocess.run([shell, "-lc", 'printf "@@%s@@\\n" "$(command -v freehand)"'],
+                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    for line in done.stdout.splitlines():
+        if line.startswith("@@") and line.endswith("@@"):
+            other = line[2:-2].strip()
+            if not other:
+                return False
+            try:
+                return Path(other).resolve() == Path(found).resolve()
+            except (OSError, RuntimeError):
+                return False
+    return False
