@@ -549,7 +549,11 @@
         }
       };
       const load = async () => {
-        const data = await request("files", { root, path: folder }, sid);
+        const data = await request("files", { root, path: folder }, sid).catch((error) => {
+          // A folder can move while the list is open. Recover within the same root, keeping its view options.
+          if (error.httpStatus !== 404 || folder === "." || !active(body)) throw error;
+          return request("files", { root, path: "." }, sid);
+        });
         if (!active(body)) return;
         folder = data.folder;
         filesAt.set(sid, { folder, root, order, mode });
