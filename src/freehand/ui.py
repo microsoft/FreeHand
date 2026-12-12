@@ -1645,8 +1645,9 @@ class Interactive:
             try:
                 if session.models_stale() and auth.Store().has_login():
                     session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
+                    cfg = self.agent.cfg
+                    window = session.model_changes(cfg, str(cfg["model"]))["context_window"]
+                    if window and window != cfg.get("context_window"):
                         self.set_session_config("context_window", window)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass

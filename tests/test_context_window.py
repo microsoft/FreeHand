@@ -50,6 +50,26 @@ def test_new_sessions_take_the_window_from_the_cache_then_the_table(tmp_path, mo
     assert session.context_window("unknown-model") is None
 
 
+@pytest.mark.parametrize("settings, expected", [
+    ({}, 272000),
+    ({"context_window": 400000}, 400000),
+    ({"context_window": 400000, "model_options": {"example": {"context_window": 128000}}}, 128000),
+])
+def test_model_refresh_respects_configured_windows(tmp_path, monkeypatch, settings, expected):
+    session.write_settings({"model": "example", **settings})
+    d = session.create(tmp_path, interactive=True)
+    app = ui.Interactive(d, tmp_path)
+    monkeypatch.setattr(ui.auth.Store, "has_login", lambda self: True)
+    monkeypatch.setattr(ui.auth.Store, "access_token", lambda self: "test")
+    models = [{"slug": "example", "context_window": 272000}]
+    monkeypatch.setattr(ui.auth, "get_json", lambda *a, **kw: {"models": models})
+    monkeypatch.setattr(ui.threading.Thread, "start", ui.threading.Thread.run)  # finish the refresh before checking
+    app.refresh_models_later()
+    assert session.context_window("example") == 272000
+    assert app.agent.cfg["context_window"] == expected
+    assert json.loads((d / "config.json").read_text())["context_window"] == expected
+
+
 def test_an_overflow_ends_the_turn_as_context_full(tmp_path):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
