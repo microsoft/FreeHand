@@ -155,7 +155,7 @@ def hold_screen(app: Application[Any]) -> None:
     renderer.erase = erase  # type: ignore[method-assign]
 
 
-Pos = tuple[int, int]                          # (line in the log, cell in the line)
+Pos = tuple[int, int]                          # (line in the log, character index in its plain text)
 
 
 class ScreenLog:
@@ -168,14 +168,15 @@ class ScreenLog:
         self.offset = 0                        # lines scrolled back from the newest
         self.page = 10
         self.top = 0                           # the log line at the pane's first row, as last drawn
+        self._visible_end = 0                  # exclusive, omits the scroll indicator
         self.height = 0
         self.width = 0                         # of the pane, as last drawn
         self.on_change = on_change
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
-        self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
-        self.word = False                      # a double click's word: one cell is a selection too
+        self.sel: tuple[Pos, Pos] | None = None   # ordered, end exclusive, just like a string slice
+        self._click_range: tuple[Pos, Pos] | None = None   # selection if released on the press position
         self._parsed: dict[str, tuple[Fragments, int, str | None]] = {}
         self.query = ""                        # Ctrl-F: what is searched for, marked wherever it is shown
         self.found: Pos | None = None          # the match moved to last
@@ -211,7 +212,7 @@ class ScreenLog:
             before = len(self.lines)
             self.lines = self.lines[:start] + text.split("\n")
             if whole:
-                self.offset, self.sel = 0, None
+                self.offset, self.sel, self._click_range = 0, None, None
             elif self.offset:
                 self.offset = max(0, self.offset + len(self.lines) - before)
         self.on_change()
@@ -232,27 +233,26 @@ class ScreenLog:
             self.offset = min(self.offset, max(len(lines) - height, 0))
             end = len(lines) - self.offset
             self.top = max(end - height, 0)
-            shown = lines[self.top:end]
-            sel, query, found = self._ordered(), self.query.lower(), self.found
+            top, offset = self.top, self.offset
+            shown = lines[top:end]
+            self._visible_end = end - int(bool(offset and shown))
+            sel, query, found = self.sel, self.query, self.found
         out = []
-        for n, line in enumerate(shown, self.top):
+        for n, line in enumerate(shown, top):
             frags = self._parse(line)
             if query:
-                text = "".join(t for _, t in frags).lower()
-                at = text.find(query)
-                while at >= 0:
-                    start = get_cwidth(text[:at])
-                    current = found == (n, start)
-                    frags = highlight(frags, start, start + get_cwidth(query),
+                text = "".join(t for _, t in frags)
+                for match in re.finditer(re.escape(query), text, re.IGNORECASE):
+                    current = found == (n, match.start())
+                    frags = highlight(frags, match.start(), match.end(),
                                       " class:search.current" if current else " class:search")
-                    at = text.find(query, at + len(query))
             if sel and sel[0][0] <= n <= sel[1][0]:
                 lo, hi = self._bounds(n)
                 frags = highlight(frags, max(sel[0][1] if n == sel[0][0] else 0, lo),
-                                  min(sel[1][1] if n == sel[1][0] else 10**6, hi))
+                                  min(sel[1][1] if n == sel[1][0] else hi, hi))
             out.append(frags)
-        if self.offset and out:
-            out[-1] = [("class:dim", f"  ↓ {self.offset} newer lines · scroll down, PgDn or End")]
+        if offset and out:
+            out[-1] = [("class:dim", f"  ↓ {offset} newer lines · scroll down, PgDn or End")]
         return out
 
     def plain(self, n: int) -> str:
@@ -277,15 +277,11 @@ class ScreenLog:
         (+1). From the newest output at first; at either end it goes round. Returns (which match, how many)."""
         with self.lock:
             self.query = query
-            q = query.lower()
             hits: list[Pos] = []
-            if q:
+            if query:
+                pattern = re.compile(re.escape(query), re.IGNORECASE)
                 for n in range(self._count()):
-                    text = self.plain(n).lower()
-                    at = text.find(q)
-                    while at >= 0:
-                        hits.append((n, get_cwidth(text[:at])))
-                        at = text.find(q, at + len(q))
+                    hits.extend((n, m.start()) for m in pattern.finditer(self.plain(n)))
             if not hits:
                 self.found = None
                 self.on_change()
@@ -326,7 +322,7 @@ class ScreenLog:
         return self._read(line)[0]
 
     def _read(self, line: str) -> tuple[Fragments, int, str | None]:
-        """*line* as drawn, the cell its text starts on, and what joins it to the next line when it was wrapped
+        """*line* as drawn, the character its text starts on, and what joins it to the next line when it was wrapped
         there (a space, or nothing inside a word; None at the end of a line of the text)."""
         if line not in self._parsed:
             if len(self._parsed) > 5000:
@@ -337,7 +333,7 @@ class ScreenLog:
             end = plain.rstrip()
             join = " " if end.endswith(WRAP_SPACE) else "" if end.endswith(WRAP_JOIN) else None
             if TEXT_START in plain:
-                start = get_cwidth(MARKS.sub("", plain[:plain.rindex(TEXT_START)]))
+                start = len(MARKS.sub("", plain[:plain.rindex(TEXT_START)]))
             else:                                      # printed without a mark: the thread is told by its look
                 mark = GUTTER.match(plain)
                 start = mark.end() if mark else 0
@@ -346,57 +342,73 @@ class ScreenLog:
         return self._parsed[line]
 
     def _bounds(self, n: int) -> tuple[int, int]:
-        """The cells of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
+        """The characters of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
         frags, start, _ = self._read(self.lines[n])
-        return start, get_cwidth("".join(t for _, t in frags).rstrip())
+        return start, len("".join(t for _, t in frags).rstrip())
 
     # ---- selection -------------------------------------------------------------------------------------------- #
-    def _ordered(self) -> tuple[Pos, Pos] | None:
-        """The selection from its first cell up to the cell after its last (a press and release on one cell, a
-        click, selects nothing)."""
-        if not self.sel or (self.sel[0] == self.sel[1] and not self.word):
-            return None
-        first, last = min(self.sel), max(self.sel)
-        return first, (last[0], last[1] + 1)
-
     def press(self, row: int, col: int) -> None:
         with self.lock:
             at = (self.top + row, col)
-            last, self._pressed = self._pressed, (time.time(), at)
-            self.sel, self.word = (at, at), False
+            if at[0] >= self._visible_end:
+                self._click_range = None
+                return
+            last, self._pressed = self._pressed, (time.monotonic(), at)
+            self._click_range = (at, at)
             if self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
-                text = self.plain(at[0])               # a double click: the word under it
-                for m in WORD.finditer(text):
-                    start = get_cwidth(text[:m.start()])
-                    end = start + get_cwidth(m.group(0))
-                    if start <= col < end:
-                        self.sel, self.word = ((at[0], start), (at[0], end - 1)), True
+                for m in WORD.finditer(self.plain(at[0])):
+                    if m.start() <= col < m.end():
+                        self._click_range = ((at[0], m.start()), (at[0], m.end()))
                         break
+            self.sel = self._click_range
         self.on_change()
+
+    def _extend_selection(self, row: int, col: int) -> None:
+        anchor = self._pressed[1]
+        at = (self.top + row, col)
+        end_line = min(self._visible_end, self._count())
+        if self.top >= end_line or anchor[0] >= self._count():
+            self.sel = None
+            return
+        if at[0] >= end_line:                  # the scroll indicator covers the next log line
+            at = (end_line - 1, len(self.plain(end_line - 1)))
+        if at == anchor:
+            self.sel = self._click_range
+            return
+        start, (line, last) = sorted((anchor, at))
+        text = self.plain(line)
+        end = min(last + 1, len(text))
+        while end < len(text) and get_cwidth(text[end]) == 0:
+            end += 1                           # keep combining marks with the last selected character
+        self.sel = (start, (line, end))
 
     def drag(self, row: int, col: int) -> None:
         with self.lock:
-            if self.sel is None:
+            if self._click_range is None:
                 return
+            self._extend_selection(row, col)
             if row <= 0 and self.top > 0:                       # at an edge, the log scrolls under the drag
                 self.offset += 1
             elif row >= self.height - 1 and self.offset:
                 self.offset -= 1
-            self.sel = (self.sel[0], (self.top + max(0, min(row, self.height - 1)), col))
         self.on_change()
 
-    def release(self) -> None:
-        text = self.selected()
+    def release(self, row: int, col: int) -> None:
+        with self.lock:
+            if self._click_range is None:
+                return
+            self._extend_selection(row, col)
+            self._click_range = None
+            text = self.selected()
+            if not text:
+                self.sel = None
         if text:
             self.on_copy(text)
-        else:
-            with self.lock:
-                self.sel = None
         self.on_change()
 
     def selected(self) -> str:
         with self.lock:
-            sel = self._ordered()
+            sel = self.sel
             if not sel:
                 return ""
             lines = self.lines[sel[0][0]:sel[1][0] + 1]
@@ -406,7 +418,8 @@ class ScreenLog:
         for n, line in enumerate(lines, sel[0][0]):
             frags, start, wrapped = self._read(line)
             start = max(sel[0][1] if n == sel[0][0] else 0, start)
-            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
+            end = sel[1][1] if n == sel[1][0] else None
+            text = "".join(t for _, t in frags)[start:end].rstrip()
             if join is not None and out:               # the line before was wrapped here: the text goes on
                 if lead.strip() and text.startswith(lead):
                     text = text[len(lead):]
@@ -431,15 +444,11 @@ def cells(text: str, start: int, end: int) -> str:
     return "".join(out)
 
 
-def highlight(frags: Fragments, start: int, end: int, mark: str = " reverse") -> Fragments:
-    """*frags* with cells start..end shown reversed (a selection), or in the style *mark* (a match)."""
-    out: Fragments = []
-    col = 0
-    for st, text in frags:
-        for ch in text:
-            out.append((st + mark if start <= col < end else st, ch))
-            col += get_cwidth(ch)
-    return out
+def highlight(frags: Fragments, start: int, end: int | None, mark: str = " reverse") -> Fragments:
+    """Apply a style to a character slice of the rendered text."""
+    chars = list(explode_text_fragments(frags))
+    chars[start:end] = [(st + mark, ch) for st, ch in chars[start:end]]
+    return chars
 
 
 class LogConsole:
@@ -537,7 +546,8 @@ class LogControl(UIControl):
             self.log.width = width
             self.log.on_width(width)
         lines = self.log.view(height)
-        return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
+        # Give empty rows and the space beyond each line a hit position in the Window mouse map.
+        return UIContent(get_line=lambda i: [*lines[i], ("", " ")], line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
@@ -550,7 +560,7 @@ class LogControl(UIControl):
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
             self.log.drag(at.y, at.x)
         elif kind == MouseEventType.MOUSE_UP:
-            self.log.release()
+            self.log.release(at.y, at.x)
         else:
             return NotImplemented
         return None
