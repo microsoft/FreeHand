@@ -1589,6 +1589,10 @@ class Interactive:
         """The logo's f with the name and the slogan beside it, then what this session is: the model and the
         sign-in, and the folder. Where the row is too short the sign-in goes first, then the provider: the model is
         what a glance is for. A long folder keeps its end, which is what tells it apart."""
+        c.print(Deferred(lambda: self.banner_content(c)), overflow="ellipsis", no_wrap=True)
+
+    def banner_content(self, c: Console) -> Group:
+        # A retained banner can be drawn again after /model, /effort or a resize.
         cfg, plan = self.agent.cfg, plan_text(self.agent).split(" · Manage")[0].removeprefix("Using ")
         provider = str(cfg.get("provider") or "openai-responses")
         drawn = not c.options.ascii_only and c.width >= brand.WIDTH + 24      # the f needs braille, and some room
@@ -1602,8 +1606,11 @@ class Interactive:
         if tui.get_cwidth(where) > room:
             where = "…" + tui.cells(where, tui.get_cwidth(where) - room + 1, tui.get_cwidth(where))
         lines = [about, Text(where, style="dim")]
-        c.print(Deferred(lambda: Group(*brand.banner(self.renderer.p, __version__, lines, drawn=drawn))),
-                overflow="ellipsis", no_wrap=True)
+        return Group(*brand.banner(self.renderer.p, __version__, lines, drawn=drawn))
+
+    def refresh_banner(self) -> None:
+        if self.logc is not None:
+            self.logc.redraw_from(0, preserve_view=True)
 
     def replay(self, resumed: bool = True, every: bool = False) -> None:
         """The conversation so far, drawn as it looked live: each turn closed by its receipt ("Worked for …", as
@@ -2453,6 +2460,7 @@ class Interactive:
                     self.say(f"Reasoning effort: {effort_label(effort, offered)} → "
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
+                self.refresh_banner()
             self.say(f"Model: {self.agent.cfg['model']}")
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
@@ -2470,6 +2478,7 @@ class Interactive:
                 arg = offered[pick] if pick is not None else ""
             if arg in offered:
                 self.set_config("reasoning_effort", arg)
+                self.refresh_banner()
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
