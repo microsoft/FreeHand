@@ -23,7 +23,7 @@ Set defaults through Freehand's normal configuration, or put per-process overrid
 freehand --provider openai-chat --api-base http://localhost:8000/v1 --model local-model acp
 ```
 
-Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP model/mode
+Overrides apply to new sessions, not to global defaults or to loaded or forked sessions. ACP model/mode
 selectors are not exposed in this version. Clients launched outside a terminal may have a different `PATH` and
 environment; use an absolute executable path and arrange for any required API-key environment variable to be
 inherited. Do not put keys in command-line arguments.
@@ -74,7 +74,7 @@ has actually been tested.
 ### Browser and other hosts
 
 A host such as Chrome ACP or OpenBot can launch the same command and supply its tools through `mcpServers` in
-`session/new` or `session/load`. A browser extension generally needs its own local bridge to start a stdio process;
+`session/new`, `session/load` or `session/fork`. A browser extension generally needs a local bridge for stdio;
 `freehand acp` is not a WebSocket endpoint and does not itself provide browser-control tools. This is distinct from
 `freehand web`, which displays Freehand's own browser interface.
 
@@ -89,6 +89,12 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
   prompt resolves as `cancelled` after turn cleanup. A later prompt can continue the session.
 - `session/load`: uses an exact Freehand session ID, replays saved messages and tools, and binds the client's current
   MCP servers. The supplied `cwd` must match the saved working directory. History is replayed, not re-executed.
+- `session/fork` ([ACP v1 draft](https://agentclientprotocol.com/protocol/v1/draft/session-fork)): check for
+  `agentCapabilities.sessionCapabilities.fork: {}` at initialization. Send the exact `sessionId` of an idle session,
+  its absolute `cwd` and the `mcpServers` for the new session. The source need not be open on this connection.
+  As with `/fork`, the copy starts at the end of the saved conversation, with the same settings and working files
+  but independent history. Omit `cursorId`: forking at an earlier turn is not supported. Prompt the returned
+  `sessionId` immediately, or use `session/load` to replay its history. The fork itself does not replay it.
 
 Text, resource links, embedded UTF-8 resources and supported images are accepted. Resource links are passed to the
 model as references; the adapter does not fetch arbitrary URLs. Binary resources other than supported images and
@@ -99,7 +105,7 @@ Different sessions can run concurrently in one process. A second prompt in an al
 silently turned into a steering message. One ACP process owns each session's client MCP binding at a time. Closing
 the connection cancels active turns and releases its MCP resources; saved history remains on disk.
 
-There is no session-list/fork API, remote transport, v2 preview, client filesystem/terminal delegation, or ACP
+There is no `session/list` API, remote transport, v2 preview, client filesystem/terminal delegation, or ACP
 permission-request mechanism. Commands run locally via Freehand's existing bash tool. A client must retain the
 returned ID to load a session; `freehand sessions --all` also lists the locally saved IDs.
 
@@ -114,7 +120,7 @@ URLs are allowed, so a host can expose local tools without publishing a server o
   with global server names are rejected. Names use letters, digits, underscore, dot or hyphen, begin with a letter or
   digit and are at most 128 characters.
 - The model sees the server names and uses the existing `freehand mcp tools/call` commands through bash. No MCP schemas
-  become model tools. On load, the next prompt refreshes the model-visible list without altering the system prompt.
+  become model tools. On load or fork, the next prompt refreshes the list without altering the system prompt.
 - Client-provided environment values and HTTP headers are literal, not expanded from `${VARIABLE}` on the agent host.
 - Live MCP connections and stdio processes are reused within the session, never shared across sessions. Calls to the
   same server are serialized by rejecting overlapping calls as busy, rather than queueing work after cancellation.
@@ -147,9 +153,9 @@ Native Windows execution is not added by this adapter.
 ## Verification
 
 Offline subprocess tests run the actual `freehand acp` entry point against fake model and MCP servers: streaming,
-file writes, cancellation during model wait/stream/commands, restart/load, session MCP isolation, HTTP authentication
-and SSE responses, endpoint replacement, malformed input, slow clients and resource cleanup. No real model API or
-personal Freehand home is used.
+file writes, cancellation during model wait/stream/commands, restart/load, independent fork histories, session MCP
+isolation, HTTP authentication and SSE responses, endpoint replacement, malformed input, slow clients and resource
+cleanup. No real model API or personal Freehand home is used.
 
 For an independent check with the official Python SDK (optional, pinned, not a production dependency):
 
@@ -157,8 +163,8 @@ For an independent check with the official Python SDK (optional, pinned, not a p
 uv run --no-sync --with agent-client-protocol==0.8.1 python tests/acp_sdk_smoke.py
 ```
 
-This exercises initialization, a prompt, tool updates, actual long-command cancellation, process restart, history
-load and another prompt. It does not skip cancellation and is not ACP certification.
+This exercises initialization, a prompt, a fork and its first prompt, tool updates, actual long-command cancellation,
+process restart, history load and another prompt. It does not skip cancellation and is not ACP certification.
 
 The initial implementation was verified locally on macOS with these tests and the SDK check. **Interactive Zed,
 JetBrains, Chrome ACP/OpenBot and WSL acceptance remain unverified.** Before claiming a particular client works, use
