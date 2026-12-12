@@ -1853,10 +1853,11 @@
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
         let signin;
+        body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
         try {
           ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
         } catch (error) {
-          const notice = el("div", "card", "");
+          const notice = el("div", "card signin-notice", "");
           notice.append(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
           if (active(body)) body.prepend(notice);
@@ -1878,7 +1879,7 @@
           return;
         }
         let opened = false;
-        const notice = el("div", "card", tr("Starting sign-in…", "正在启动登录…"));
+        const notice = el("div", "card signin-notice", tr("Starting sign-in…", "正在启动登录…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
         try {

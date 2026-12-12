@@ -24,6 +24,10 @@ def test_copilot_signin_missing_sdk_is_visible(client, chrome_page, monkeypatch)
     page.wait_for("Boolean(document.querySelector('.models-simple [role=alert]'))")
     alert = page.eval("document.querySelector('.models-simple [role=alert]')?.textContent")
     assert "Install Copilot support" in alert
+    page.wait_for(f"!{sign_in}.disabled")
+    page.eval(sign_in + ".click()")
+    page.wait_for(f"!{sign_in}.disabled")
+    assert page.eval("document.querySelectorAll('.models-simple [role=alert]').length") == 1
     assert not page.exceptions
 
 
