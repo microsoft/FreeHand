@@ -43,8 +43,18 @@ Reasoning effort is sent only to models whose Copilot capabilities support it; A
 
 In the terminal, `/login` also offers GitHub Copilot. In the browser or desktop interface, open **Models → Add
 connection → GitHub Copilot**. Both ask the same storage question before a device code is shown, and the device code
-stays visible until sign-in finishes. The backend running that
-interface must have the optional SDK installed; installing it into a different Python environment is not enough.
+stays visible until sign-in finishes. `freehand web` needs the
+optional SDK in its own Python environment.
+
+The desktop app does not include the SDK. Install it yourself, with the same Freehand version as the app:
+
+```bash
+uv tool install --python 3.12 "freehand-ai[copilot]"
+```
+
+The app looks for the `freehand` command on `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`,
+and runs the Copilot adapter with that installation's Python. On Windows, or for an installation elsewhere, use
+`FREEHAND_COPILOT_PYTHON`.
 
 For a separate adapter environment, `FREEHAND_COPILOT_PYTHON` can name its Python executable. That environment must
 contain both this version of Freehand and the pinned Copilot SDK.

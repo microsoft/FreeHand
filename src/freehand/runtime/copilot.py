@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import queue
+import shlex
 import signal
 import subprocess
 import sys
@@ -19,7 +20,8 @@ except ImportError:
     import auth
 
 IDLE_SECONDS = 60
-INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
+INSTALL = ('Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]". '
+           "The desktop app uses that installation when both are the same version.")
 
 
 class CopilotError(Exception):
@@ -28,9 +30,79 @@ class CopilotError(Exception):
         self.status = status
 
 
+# A packaged app cannot hold a package the person installs, and one started from the Finder has a short PATH.
+INSTALL_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
+RECHECK_SECONDS = 30             # the SDK may be installed while the app's server keeps running
+_checked: dict[str, tuple[float, bool]] = {}
+
+
+def child_env() -> dict[str, str]:
+    """The environment for another Python, without the library path a packaged app sets for itself on Linux."""
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False) and "LD_LIBRARY_PATH" in env:
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if original is None:
+            env.pop("LD_LIBRARY_PATH")
+        else:
+            env["LD_LIBRARY_PATH"] = original
+    return env
+
+
+def launcher_python(launcher: str) -> str | None:
+    """The interpreter a `freehand` script installed by uv, pipx or pip runs on."""
+    try:
+        with open(launcher, "rb") as f:
+            if f.read(2) != b"#!":
+                return None
+            first = f.readline(4096).decode().strip()
+            if os.path.basename(first) == "sh":  # uv and pip write this for a long path or one with spaces
+                words = shlex.split(f.readline(4096).decode())
+                first = words[1] if len(words) > 1 and words[0] == "exec" else ""
+    except (OSError, ValueError):
+        return None
+    return first if os.path.basename(first).startswith("python") and os.path.isfile(first) else None
+
+
+def has_sdk(python: str) -> bool:
+    """Whether that interpreter has the SDK and this same version of Freehand, which the adapter's protocol needs."""
+    checked = _checked.get(python)
+    if checked and (checked[1] or time.monotonic() - checked[0] < RECHECK_SECONDS):
+        return checked[1]
+    from freehand import __version__
+    try:
+        run = subprocess.run([python, "-I", "-c", "import copilot, freehand; print(freehand.__version__)"],
+                             capture_output=True, text=True, timeout=20, env=child_env())
+        found = run.returncode == 0 and run.stdout.strip() == __version__
+    except (OSError, subprocess.TimeoutExpired):
+        found = False
+    _checked[python] = (time.monotonic(), found)
+    return found
+
+
+def installed_python() -> str | None:
+    dirs = os.environ.get("PATH", "").split(os.pathsep) + [os.path.expanduser(d) for d in INSTALL_DIRS]
+    for directory in dict.fromkeys(dirs):
+        if os.path.isabs(directory):     # never a launcher from whichever project folder the app is working in
+            python = launcher_python(os.path.join(directory, "freehand"))
+            if python and has_sdk(python):
+                return python
+    return None
+
+
+def interpreter() -> str | None:
+    """The Python that can run the SDK adapter. A packaged app is not one: it looks for the person's installation."""
+    python = os.environ.get("FREEHAND_COPILOT_PYTHON")
+    if python:
+        return python
+    if getattr(sys, "frozen", False):
+        return installed_python()
+    if sys.version_info >= (3, 11) and importlib.util.find_spec("copilot") is not None:
+        return sys.executable
+    return None
+
+
 def available() -> bool:
-    return bool(os.environ.get("FREEHAND_COPILOT_PYTHON")) or (
-        sys.version_info >= (3, 11) and importlib.util.find_spec("copilot") is not None)
+    return interpreter() is not None
 
 
 def cached_status() -> dict[str, Any]:
@@ -92,14 +164,16 @@ class Bridge:
         self.identity = identity
         if not available():
             raise CopilotError(INSTALL)
-        env = dict(os.environ)
+        env = child_env()
         # A Copilot connection must not silently become BYOK or a private HTTP proxy through ambient settings.
         for key in list(env):
             if key.startswith("COPILOT_PROVIDER") or key in ("GITHUB_COPILOT_API_TOKEN", "COPILOT_API_URL"):
                 env.pop(key)
-        python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
+        python = interpreter() or sys.executable
+        # -I: a found installation must import its own Freehand, not whatever the project folder or PYTHONPATH holds.
+        found = getattr(sys, "frozen", False) and not env.get("FREEHAND_COPILOT_PYTHON")
         try:
-            proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
+            proc = subprocess.Popen([python, *(["-I"] if found else []), "-u", "-m", "freehand.copilot_bridge"],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
         except OSError:
