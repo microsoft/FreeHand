@@ -4126,7 +4126,8 @@ async function send(mode = "steer") {
   if (!view.session && view.overview && view.overview.ready === false) {
     notice(NEEDS_MODEL);
     $("notice").firstChild.dataset.needsModel = "";  // the language of the page may change its words
-    connect("chatgpt");
+    if (view.overview.device_auth) openSettings("account");
+    else connect("chatgpt");
     return;
   }
   // Development windows can load new UI files against an older service that silently ignores mode.
@@ -4172,7 +4173,10 @@ async function send(mode = "steer") {
     view.sentPics = null;
     giveBack();
     notice(err.message);
-    if (/freehand login/.test(err.message)) connect("chatgpt");
+    if (/freehand login --device-auth/.test(err.message)) {
+      // A resumed session may not use the current default; keep its terminal instructions visible in that case.
+      if (view.overview?.device_auth) openSettings("account");
+    } else if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;
   }

@@ -399,6 +399,8 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
         return None
+    if providers.codex_signs(cfg):
+        return None if auth.Store().has_login(device_auth=True) else f"Not signed in. Run `{auth.CODEX_LOGIN}`."
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
         return None
     if name == providers.RESPONSES and mode in ("auto", "chatgpt") and auth.Store().has_login():
@@ -433,7 +435,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                        "visibility": "list"} for m in client.models.list(limit=1000).data]
     else:
-        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
+        data = auth.model_catalog(token, api_base, timeout)
         models = data.get("models") or [
             {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
              "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")

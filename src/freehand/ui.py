@@ -239,6 +239,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = ""
     if provider == providers.COPILOT:
         return "GitHub Copilot"
+    if providers.codex_signs(cfg):
+        return "ChatGPT plan"
     if base and own and base != own:
         # a server of the person's own is one service whichever API it is spoken to in: a gateway that serves GPT
         # and Claude is not three
@@ -277,6 +279,10 @@ def plan_text(agent: Agent) -> str:
     if provider == "openai-chat":
         return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
     kind = agent.meta.get("auth") or ""
+    if providers.codex_signs(agent.cfg):
+        if not auth.Store().has_login(device_auth=True):
+            return f"Not signed in: {auth.CODEX_LOGIN}"
+        return f"ChatGPT device sign-in (Codex backend) · Manage usage: {auth.USAGE_URL}"
     if kind == "chatgpt" or (not kind and plan_signs(agent.cfg)):
         return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
     if key_text(env):
@@ -1643,8 +1649,14 @@ class Interactive:
     def refresh_models_later(self) -> None:
         def work() -> None:
             try:
-                if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
+                cfg = self.agent.cfg
+                base = cfg["api_base"].rstrip("/")
+                device_auth = providers.codex_signs(cfg)
+                browser_auth = base == auth.RESOURCE and plan_signs(cfg)
+                if session.models_stale() and (device_auth or browser_auth):
+                    store = auth.Store()
+                    token = store.access_token(device_auth=True) if device_auth else store.access_token()
+                    session.refresh_models(token, base)
                     window = session.context_window(str(self.agent.cfg["model"]))
                     if window and window != self.agent.cfg.get("context_window"):
                         self.set_session_config("context_window", window)
@@ -2349,10 +2361,16 @@ class Interactive:
         acct = store.active()
         found = []
         chatgpt = self.agent.meta.get("auth") == "chatgpt" or plan_signs(self.agent.cfg)
+        device = providers.codex_signs(self.agent.cfg)
         env = str(self.agent.cfg.get("api_key_env") or "")
         if acct and acct.get("refresh_token"):
             found.append(f"ChatGPT sign-in ({acct.get('email') or acct.get('subject')})"
-                         + ("" if acct.get("plan_usage") else ", plan usage not enabled") + (" (in use)" * chatgpt))
+                         + ("" if acct.get("plan_usage") else ", plan usage not enabled")
+                         + (" (in use)" if chatgpt and not device else ""))
+        acct = store.active(device_auth=True)
+        if acct and acct.get("refresh_token"):
+            found.append(f"ChatGPT device sign-in ({acct.get('email') or acct.get('subject')})"
+                         + (" (in use)" if device else ""))
         from freehand.runtime import copilot
         if copilot.ready():
             found.append("GitHub Copilot (official runtime)")
@@ -2778,7 +2796,11 @@ class Interactive:
         acct = store.active()
         found: list[tuple[str, str, str]] = []            # (what to remove, label, detail)
         if acct and acct.get("refresh_token"):
-            found.append(("chatgpt", "ChatGPT sign-in", str(acct.get("email") or "")))
+            found.append(("chatgpt", "ChatGPT sign-in", str(acct.get("email") or acct.get("subject") or "")))
+        device = store.active(device_auth=True)
+        if device and device.get("refresh_token"):
+            found.append(("chatgpt-device", "ChatGPT device sign-in",
+                          str(device.get("email") or device.get("subject") or "")))
         for name in sorted(store.api_keys()):
             service = next((v[0] for v in cli.KEY_SERVICES.values() if v[2] == name), None)
             found.append((name, f"{service} API key" if service else f"API key {name}", f"saved as {name}"))
@@ -2789,24 +2811,26 @@ class Interactive:
         chosen = found
         if len(found) > 1:
             rows = [(label, detail) for _, label, detail in found]
-            rows.append(("All of them", "the sign-in and every saved key"))
+            rows.append(("All of them", "all sign-ins and saved keys shown above"))
             pick = self.select("Remove which credential?", rows, filterable=False,
                                subtitle="It is removed from auth.json; a key in the environment is not touched.")
             if pick is None:
                 return
             chosen = found if pick == len(found) else [found[pick]]
         for what, label, _ in chosen:
-            if what == "chatgpt":
-                done, revoked = self.wait("Revoking the ChatGPT sign-in", lambda: auth.logout(store))
-                self.say("Signed out of ChatGPT." if done and revoked else
-                         "Signed out of ChatGPT here; revocation was not confirmed." if done else
-                         "Still revoking the ChatGPT sign-in in the background.")
+            if what in ("chatgpt", "chatgpt-device"):
+                revoke = auth.logout_device if what == "chatgpt-device" else auth.logout
+                done, revoked = self.wait(f"Revoking the {label}", lambda revoke=revoke: revoke(store))
+                self.say(f"Still revoking the {label} in the background." if not done else
+                         f"Removed the {label} locally; revocation was not confirmed." if revoked is False else
+                         f"Removed the {label}.")
             else:
                 store.set_api_key(what, None)
                 self.say(f"Removed the saved {label}." + (f" {what} is still set in the environment and stays in use."
                                                            if os.environ.get(what) else ""))
         if session.credentials_problem(self.agent.cfg):
-            self.say("This session has nothing to sign requests with now: /login.", "warn")
+            login = auth.CODEX_LOGIN if providers.codex_signs(self.agent.cfg) else "/login"
+            self.say(f"This session has nothing to sign requests with now: {login}.", "warn")
 
     # ---- /mcp, /diff, /copy ---------------------------------------------------------------------------------------- #
     def mcp(self, arg: str = "") -> None:
@@ -3160,10 +3184,12 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
-    if provider == "openai-responses" and official and plan_signs(cfg):
+    device_auth = providers.codex_signs(cfg)
+    if device_auth or (provider == providers.RESPONSES and official and plan_signs(cfg)):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a
         # retired token behind and the next refresh signs the person out.
-        token = auth.Store().access_token()
+        store = auth.Store()
+        token = store.access_token(device_auth=True) if device_auth else store.access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
     key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
