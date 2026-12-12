@@ -30,7 +30,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 HOLE = "<items>"                                       # where the item list sits in a stored frame
 
@@ -71,22 +71,47 @@ class Trace:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.blobs, self.requests = self.dir / "blobs.jsonl", self.dir / "requests.jsonl"
         self.seen: set[str] = set()
-        self.n, self.last = 0, []                       # the last request's number and item hashes
-        if self.blobs.exists():
-            with open(self.blobs, encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith('{"h":"'):
-                        self.seen.add(line[6:70])
-        for rec in _lines(self.requests):
+        self.n, self.last = 0, []                       # the highest request number and latest item hashes
+        self._offsets = {self.blobs: 0, self.requests: 0}
+        self.sync()
+
+    def sync(self) -> None:
+        """Take up trace records appended by another writer before recording under the session lock."""
+        for line in self._tail(self.blobs):
+            if line.startswith(b'{"h":"'):
+                self.seen.add(line[6:70].decode("utf-8"))
+        for rec in _records(self._tail(self.requests)):
             if rec.get("kind") == "request":
-                self.n, self.last = rec["n"], self.last[:rec["keep"]] + rec["add"]
+                self.n = max(self.n, rec["n"])
+                self.last[rec["keep"]:] = rec["add"]
+
+    def _tail(self, path: Path) -> Iterator[bytes]:
+        try:
+            f = path.open("rb")
+        except FileNotFoundError:
+            return
+        with f:
+            f.seek(self._offsets[path])
+            for line in f:
+                if not line.endswith(b"\n"):          # an active writer may finish this line after we open the trace
+                    self._offsets[path] = f.tell() - len(line)
+                    return
+                yield line
+            self._offsets[path] = f.tell()
+
+    def _append(self, path: Path, line: str) -> None:
+        with path.open("ab") as f:
+            written = f.write(line.encode("utf-8"))
+            f.flush()                                # tell() must see where the append actually landed
+            end = f.tell()
+            if end - written == self._offsets[path]:  # do not skip unread records from another writer
+                self._offsets[path] = end
 
     def put(self, value: Any) -> str:
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
-            with open(self.blobs, "a", encoding="utf-8") as f:
-                f.write(f'{{"h":"{h}","v":{text}}}\n')
+            self._append(self.blobs, f'{{"h":"{h}","v":{text}}}\n')
             self.seen.add(h)
         return h
 
@@ -125,8 +150,7 @@ class Trace:
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
-        with open(self.requests, "a", encoding="utf-8") as f:
-            f.write(_json(rec) + "\n")
+        self._append(self.requests, _json(rec) + "\n")
 
 
 # ---- reading ---------------------------------------------------------------------------------------------------- #
@@ -136,11 +160,15 @@ def _lines(path: Path) -> Iterator[dict[str, Any]]:
     except FileNotFoundError:
         return
     with f:
-        for line in f:
-            try:
-                yield json.loads(line)
-            except ValueError:                        # a line cut by a crash mid-write
-                continue
+        yield from _records(f)
+
+
+def _records(lines: Iterable[str | bytes]) -> Iterator[dict[str, Any]]:
+    for line in lines:
+        try:
+            yield json.loads(line)
+        except ValueError:                            # a line cut by a crash mid-write
+            continue
 
 
 class Reader:
