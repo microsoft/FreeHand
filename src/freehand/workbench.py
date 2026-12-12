@@ -730,10 +730,12 @@ class Workbench:
                 extra = ["--ff-only"] if operation == "pull" else []
                 if operation == "push" and data.get("upstream"):
                     remote = str(data["upstream"])
-                    require(remote in git(root, "remote").splitlines(), "Choose a configured remote.")
+                    require(remote in git(root, "remote").splitlines() and not remote.startswith("-"),
+                            "Choose a configured remote.")
                     branch = git(root, "branch", "--show-current").strip()
                     require(branch, "Switch to a branch before setting its upstream.")
-                    extra = ["--set-upstream", remote, branch]
+                    require(not branch.startswith("-"), "Invalid branch name.")
+                    extra = ["--set-upstream", "--", remote, branch]
                 out = git(root, operation, *extra, timeout=120)
             elif operation in ("switch", "branch", "merge", "worktree-add"):
                 git(root, "check-ref-format", "--branch", ref)
