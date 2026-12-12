@@ -11,6 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+import freehand
 from freehand import cli, connections, copilot_bridge, session, ui
 from freehand.runtime import auth, copilot, providers
 from freehand.runtime.agent import Agent
@@ -309,6 +310,67 @@ def fake_process(monkeypatch, script):
         return real([sys.executable, "-u", "-c", script], **kwargs)
     monkeypatch.setattr(copilot.subprocess, "Popen", start)
     return seen
+
+
+real_available = copilot.available
+
+
+def packaged_app(monkeypatch, tmp_path, launcher, answer):
+    """A packaged app whose PATH holds one `freehand` script; *answer* is what its interpreter reports."""
+    python = tmp_path / "tool env" / "python"
+    python.parent.mkdir()
+    python.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "freehand").write_text(launcher.format(python=python))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(copilot, "INSTALL_DIRS", ())
+    monkeypatch.setattr(copilot, "_checked", {})
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(copilot, "available", real_available)       # the autouse fixture says yes
+    checks = []
+
+    def run(command, **kwargs):
+        checks.append(command)
+        return subprocess.CompletedProcess(command, 0 if answer else 1, stdout=f"{answer}\n")
+
+    monkeypatch.setattr(copilot.subprocess, "run", run)
+    return str(python), checks
+
+
+@pytest.mark.parametrize("launcher", ["#!{python}\n", "#!/bin/sh\n'''exec' \"{python}\" \"$0\" \"$@\"\n"])
+def test_packaged_app_runs_the_adapter_on_the_installed_sdk(monkeypatch, tmp_path, launcher):
+    python, checks = packaged_app(monkeypatch, tmp_path, launcher, freehand.__version__)
+    assert copilot.available() and copilot.interpreter() == python
+    assert len(checks) == 1                             # a found installation is not asked again
+    started = []
+
+    def start(command, **kwargs):
+        started.append(command)
+        raise OSError
+
+    monkeypatch.setattr(copilot.subprocess, "Popen", start)
+    with pytest.raises(copilot.CopilotError, match="Could not start"):
+        copilot.Bridge().start()
+    assert started == [[python, "-I", "-u", "-m", "freehand.copilot_bridge"]]
+
+
+@pytest.mark.parametrize("answer", ["", "0.0.1"])
+def test_packaged_app_without_a_matching_sdk_says_how_to_install_it(monkeypatch, tmp_path, answer):
+    packaged_app(monkeypatch, tmp_path, "#!{python}\n", answer)
+    assert not copilot.available()
+    with pytest.raises(copilot.CopilotError, match="Install Copilot support"):
+        copilot.Bridge().start()
+
+
+@pytest.mark.parametrize("original", [None, "/usr/lib/mine"])
+def test_packaged_app_does_not_pass_its_library_path_to_the_adapter(monkeypatch, original):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    assert copilot.child_env().get("LD_LIBRARY_PATH") == original
 
 
 def test_adapter_protocol_reuses_process_and_scrubs_byok_environment(monkeypatch):
