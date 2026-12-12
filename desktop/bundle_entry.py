@@ -27,7 +27,10 @@ def system_ca_file():
     return next((path for path in candidates if os.path.isfile(path)), None)
 
 
-if sys.argv[1:2] == ["__terminal__"]:
+if sys.argv[1:2] == ["__copilot__"]:
+    from freehand.copilot_bridge import main
+    main()
+elif sys.argv[1:2] == ["__terminal__"]:
     from freehand.terminal_child import main
     main()
 elif sys.argv[1:2] == ["__acp_mcp__"]:              # a session MCP worker of `freehand acp` (acp_mcp.Slot)

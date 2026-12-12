@@ -29,7 +29,7 @@ class CopilotError(Exception):
 
 
 def available() -> bool:
-    return bool(os.environ.get("FREEHAND_COPILOT_PYTHON")) or (
+    return bool(os.environ.get("FREEHAND_COPILOT_PYTHON")) or getattr(sys, "frozen", False) or (
         sys.version_info >= (3, 11) and importlib.util.find_spec("copilot") is not None)
 
 
@@ -97,9 +97,15 @@ class Bridge:
         for key in list(env):
             if key.startswith("COPILOT_PROVIDER") or key in ("GITHUB_COPILOT_API_TOKEN", "COPILOT_API_URL"):
                 env.pop(key)
-        python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
+        python = env.get("FREEHAND_COPILOT_PYTHON")
+        if python:
+            command = [python, "-u", "-m", "freehand.copilot_bridge"]
+        elif getattr(sys, "frozen", False):
+            command = [sys.executable, "__copilot__"]
+        else:
+            command = [sys.executable, "-u", "-m", "freehand.copilot_bridge"]
         try:
-            proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
+            proc = subprocess.Popen(command,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
         except OSError:

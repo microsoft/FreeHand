@@ -311,6 +311,33 @@ def fake_process(monkeypatch, script):
     return seen
 
 
+def test_frozen_adapter_uses_bundled_bridge(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "/bundle/freehand", raising=False)
+    seen = []
+
+    import io
+
+    class Process:
+        pid = 123
+        stdin = io.StringIO()
+        stdout = io.StringIO("")
+        def poll(self):
+            return None
+        def wait(self, timeout=None):
+            return 0
+
+    def start(args, **kwargs):
+        seen.append(args)
+        return Process()
+
+    monkeypatch.setattr(copilot.subprocess, "Popen", start)
+    bridge = copilot.Bridge()
+    bridge.start()
+    assert seen[0] == ["/bundle/freehand", "__copilot__"]
+    bridge.close()
+
+
 def test_adapter_protocol_reuses_process_and_scrubs_byok_environment(monkeypatch):
     monkeypatch.setenv("COPILOT_PROVIDER_API_KEY", "not-for-copilot")
     seen = fake_process(monkeypatch, 'import sys,json\nfor line in sys.stdin:\n'
