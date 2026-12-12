@@ -386,6 +386,12 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
     """Why a tool call cannot run as given, or None. Streamed tool inputs can arrive truncated or mistyped."""
     if not isinstance(args, dict):
         return f"{name}: arguments must be a JSON object; nothing was run"
+    if name == "clock.sleep":
+        ms = args.get("duration_ms")
+        if set(args) != {"duration_ms"} or type(ms) is not int or not 1 <= ms <= _providers.MAX_SLEEP_MS:
+            return f"clock.sleep: supply only duration_ms, an integer from 1 to {_providers.MAX_SLEEP_MS}"
+    if name == "clock.curr_time" and args:
+        return "clock.curr_time takes no arguments"
     missing = [k for k in REQUIRED_ARGS.get(str(name), ()) if not isinstance(args.get(k), str)]
     if missing:
         return f"{name}: missing or invalid argument(s) {', '.join(missing)}; nothing was run. Received: {json.dumps(args)[:500]}"
@@ -686,11 +692,8 @@ def network_error(exc: BaseException) -> bool:
 
 
 DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
-
-
-class DeadlineExceeded(ModelError):
-    def __init__(self) -> None:
-        super().__init__(0, DEADLINE_EXPIRED)
+LOCAL_BUDGET_S = 24 * 60 * 60
+LOCAL_REFRESH_S = 12 * 60 * 60
 
 
 class Cancelled(Exception):
@@ -763,7 +766,8 @@ class Agent:
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
-        self._inbox_lock = threading.Lock()
+        self._inbox_lock = threading.Condition()
+        self.clock_time = int(now())
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
@@ -821,6 +825,8 @@ class Agent:
         with self._cancel_lock:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
+        with self._inbox_lock:
+            self._inbox_lock.notify_all()
         if proc is not None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -848,10 +854,21 @@ class Agent:
         if self._cancel.wait(seconds):
             raise Cancelled()
 
+    def clock_sleep(self, duration_ms: int) -> str:
+        """Wait without polling. The next step consumes the input, including any attached images."""
+        start = time.monotonic()
+        with self._inbox_lock:
+            interrupted = self._inbox_lock.wait_for(
+                lambda: bool(self._inbox) or self._cancel.is_set(), timeout=duration_ms / 1000)
+        self._check_cancel()
+        message = "Sleep interrupted by new input." if interrupted else "Sleep completed."
+        return f"Wall time: {time.monotonic() - start:.4f} seconds\n{message}"
+
     def queue_message(self, text: str, images: list[dict[str, Any]] | None = None) -> None:
         """Keep a whole message for the next call. Only text-only messages use the live steering transport."""
         with self._inbox_lock:
             self._inbox.append((text, list(images or [])))
+            self._inbox_lock.notify_all()
             # Do not let a later text steer overtake an image waiting for the next call.
             steer = self._steer if not any(parts for _, parts in self._inbox) else None
         if steer is not None:
@@ -1134,14 +1151,8 @@ class Agent:
         default = DEFAULT_CONFIG[key]
         return min(100, max(0, int(default if value is None else value)))
 
-    def _deadline_reached(self, wait: float = 0) -> bool:
-        cutoff = self.meta.get("local_deadline")
-        return cutoff is not None and now() + wait >= cutoff
-
     def _backoff(self, wait: float, reason: str, attempt: int, status: int | None = None, detail: str = "",
                  *, layer: str = "stream", max_retries: int | None = None) -> bool:
-        if self._deadline_reached(wait):
-            raise DeadlineExceeded()
         # An explicitly configured legacy budget remains an additional cap on waits, not a request deadline.
         budget = self.cfg.get("retry_budget_s")
         if budget is not None and self._retry_waited + wait > float(budget):
@@ -1164,9 +1175,14 @@ class Agent:
         self.observe("transport_fallback", message=message, detail=detail[:2000])
 
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
-        if self._deadline_reached():
-            raise DeadlineExceeded()
         t1 = now()
+        if not self._compacting and "local_deadline" in self.meta:
+            # Like Codex, renew once from the current step even after missing several intervals.
+            # Only the model-visible budget moves. Cost, turn and retry accounting keep running.
+            self.clock_time = int(t1)
+            if self.clock_time >= self.meta["local_deadline"] - LOCAL_BUDGET_S + LOCAL_REFRESH_S:
+                self.meta["local_deadline"] = self.clock_time + LOCAL_BUDGET_S
+                self.save_meta()
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
@@ -1555,9 +1571,6 @@ class Agent:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
-        # The snapshot gate or a hook can outlast the remaining budget.
-        if self._deadline_reached():
-            return DEADLINE_EXPIRED
         t1 = now()
         shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
@@ -1755,7 +1768,7 @@ class Agent:
         if local:
             # submit() starts a new user turn. A restart or a steer keeps the original cutoff.
             if interactive or "local_deadline" not in self.meta:
-                self.meta["local_deadline"] = int(now()) + 24 * 60 * 60
+                self.meta["local_deadline"] = int(now()) + LOCAL_BUDGET_S
                 self.save_meta()
         else:
             self.meta.pop("local_deadline", None)
@@ -1774,8 +1787,6 @@ class Agent:
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             self._check_cancel()
-            if self._deadline_reached():
-                return "error", DEADLINE_EXPIRED
             self.load_transcript_if_edited()
             self.flush_notes()
             for text, images in self.take_pending():
@@ -1800,7 +1811,7 @@ class Agent:
             try:
                 resp = self.call_model()
             except ModelError as exc:
-                if isinstance(exc, DeadlineExceeded) or (persistent and exc.code == "reasoning_deadline_exceeded"):
+                if persistent and exc.code == "reasoning_deadline_exceeded":
                     return "error", DEADLINE_EXPIRED
                 if (persistent and exc.status in (200, 400, 422)
                         and re.search(r"persistent|clock|reasoning_deadline", exc.body, re.I)):
@@ -1917,10 +1928,6 @@ class Agent:
                 self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
-                if self._deadline_reached():
-                    self.provider.pair_calls(self.items, DEADLINE_EXPIRED)
-                    self.save_transcript()
-                    return "error", DEADLINE_EXPIRED
                 name = call.get("name")
                 try:
                     args = json.loads(call.get("arguments") or "{}")
@@ -1933,12 +1940,15 @@ class Agent:
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                clock_call = local and name in ("clock.sleep", "clock.curr_time")
                 if result is None:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
-                        elif local and name == _providers.LOCAL_CLOCK["name"]:
-                            result = _providers.utc_time(now())
+                        elif local and name == "clock.curr_time":
+                            result = _providers.time_reminder(now())
+                        elif local and name == "clock.sleep":
+                            result = self.clock_sleep(args["duration_ms"])
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
@@ -1946,6 +1956,8 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
+                if clock_call:
+                    self.journal("tool_result", tool=name, output=result, ok=not result.startswith(f"{name}:"))
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit

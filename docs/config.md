@@ -199,18 +199,23 @@ have a numeric or named effort control. For Chat Completions, `request_extra` re
 ### Persistent mode
 
 For GPT-6.3 Astra on the Responses API, choose `/effort persistent` or start a session with
-`freehand --model gpt-6.3-astra --effort persistent`. A user turn can take up to 24 hours and may use
-substantially more tokens. Time spent running commands counts toward the deadline. Freehand's cost, turn and
-command limits still apply. Switch back with `/effort high`.
+`freehand --model gpt-6.3-astra --effort persistent`. A turn can run for hours and use substantially more
+tokens. Freehand's cost, turn and command limits still apply. Switch back with `/effort high`.
 
 With `persistent_clock` set to `auto` (the default), Freehand chooses the clock by how it signs the request.
 
 - **API key** uses [hosted persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning).
-  The service supplies the clock and deadline. Freehand replays the timing items on tool continuations.
-- **ChatGPT sign-in** uses a local clock. Freehand supplies the model with a deadline, instructions to keep
-  working and verifying the result, and a function that reads UTC time. It uses the Codex request settings
-  `effort: disabled` and `context: all_turns`. Freehand enforces the cutoff between steps. An in-flight step
-  can finish, but no new command or model call starts after the cutoff.
+  The service supplies the clock and 24-hour deadline. Freehand replays timing items on tool continuations
+  and reports expiration without starting over.
+- **ChatGPT sign-in** uses a local clock and Codex's `effort: disabled` and `context: all_turns` settings.
+  Freehand gives the model a rolling 24-hour budget. After 12 hours the next model request renews it
+  from the current time. This changes the deadline shown to the model without resetting elapsed time or
+  usage limits. A local turn can continue beyond 24 hours.
+
+In local mode the model can check UTC with `clock.curr_time` and use `clock.sleep` to wait up to 12 hours
+at a time. A wait keeps the process open without making model calls. Steering the current turn wakes it
+early. A message queued for a separate turn waits its turn. Stop cancels the wait. Keep Freehand running
+and tell it what to check and when to stop.
 
 A gateway key does not tell Freehand how the gateway authenticates upstream. For a gateway that forwards to
 a ChatGPT subscription and supports the Codex settings, select **Local** under **Settings → Models →
@@ -221,7 +226,7 @@ freehand --model gpt-6.3-astra --effort persistent --persistent-clock local
 ```
 
 Use `--persistent-clock hosted` to explicitly request the hosted clock. Neither clock switches to the other
-on error. Steering, tool calls and context summaries keep the deadline. A new user turn gets a fresh budget.
+on error. Steering, tool calls and context summaries do not restart the budget. A new user turn gets a fresh one.
 
 ### Progress updates
 

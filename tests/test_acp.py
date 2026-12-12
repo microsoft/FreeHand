@@ -153,6 +153,28 @@ def test_prompt_bash_stream_and_reload(peers, tmp_path):
         srv.close()
 
 
+def test_cancel_persistent_sleep_and_continue(peers, tmp_path):
+    sleep = {**call("sleep", 1, duration_ms=43200000), "namespace": "clock"}
+    srv = FakeResponses([[sleep], [say("Awake")]])
+    configure(srv)
+    session.write_settings({**session.read_settings(), "model": "gpt-6.3-astra",
+                            "reasoning_effort": "persistent", "persistent_clock": "local"})
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: m.get("params", {}).get("update", {}).get("title") == "clock.sleep")
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"]["stopReason"] == "cancelled"
+        assert len(srv.requests) == 1
+        assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
+        assert any(i.get("call_id") == "call_sleep_1" and i["type"] == "function_call_output"
+                   for i in srv.requests[1]["input"])
+    finally:
+        srv.close()
+
+
 def test_cancel_running_command_and_continue(peers, tmp_path):
     command = "echo $$ > command.pid; printf started; sleep 20; touch should-not-exist"
     srv = FakeResponses([[call("bash", 1, command=command)], [say("Again")]])

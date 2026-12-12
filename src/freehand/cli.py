@@ -1221,8 +1221,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort",
                         choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
-                        help="reasoning effort for this session (none turns thinking off, persistent gives GPT-6.3 "
-                             "Astra up to 24 hours per turn and may cost more)")
+                        help="reasoning effort for this session (none turns thinking off, persistent lets GPT-6.3 "
+                             "Astra work on long tasks and may cost more)")
     parser.add_argument("--persistent-clock", choices=["auto", "hosted", "local"],
                         help="clock for Persistent mode (auto uses the local clock for ChatGPT sign-in and the "
                              "hosted clock otherwise). Use local for a gateway backed by a ChatGPT plan.")

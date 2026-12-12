@@ -55,6 +55,14 @@ def hover(page, selector):
     page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
 
 
+def test_clock_sleep_shows_resting_only_until_the_tool_finishes(page):
+    page.eval("drawHistory([{type:'user', n:0, text:'Watch the build'}], true); "
+              "show({type:'tool_start', name:'clock.sleep', args:{duration_ms:5000}}); foldLive(); tick()")
+    assert page.eval("liveLabel()") == "Resting"
+    page.eval("show({type:'tool_end', name:'clock.sleep', ok:true, output:'Sleep completed.'}); tick()")
+    assert page.eval("liveLabel()") != "Resting"
+
+
 def test_turn_previews_jump_follow_scroll_and_clear(page):
     draw(page, history(4))
     page.wait_for("document.querySelectorAll('.timeline-mark').length === 4")

@@ -217,14 +217,44 @@ def _text(parts: Any) -> str:
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
+MAX_SLEEP_MS = 12 * 60 * 60 * 1000
 LOCAL_CLOCK = {
-    "type": "function", "name": "clock_current_time", "description": "Read the current UTC time.",
-    "parameters": {"type": "object", "properties": {}, "additionalProperties": False}, "strict": True,
+    "type": "namespace", "name": "clock", "description": "Read the time or wait for an external event.",
+    "tools": [
+        {"type": "function", "name": "curr_time", "description": "Read the current UTC time.",
+         "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"type": "function", "name": "sleep",
+         "description": "Wait for up to 12 hours. New input wakes you early. Returns elapsed wall time.",
+         "parameters": {"type": "object", "additionalProperties": False, "required": ["duration_ms"],
+                        "properties": {"duration_ms": {"type": "integer", "minimum": 1, "maximum": MAX_SLEEP_MS}}}},
+    ],
 }
+
+PERSISTENT_INSTRUCTIONS = """
+## Persistent mode
+Keep working toward the user's requested outcome. Identify the checks that will show the work is complete.
+Follow each step through to its result, test assumptions, fix failures and verify the final state. If an
+approach stalls, use what you learned to try another within scope. Before finishing, consider what you
+would do if asked to keep going. Do that work now if it would materially improve or verify the result.
+
+Track outstanding requests as the user adds information. Answer questions and report meaningful progress
+while you work, then resume unfinished steps unless the user redirects or stops you. Respect the user's
+scope, time limits and permissions. Finish when the work is verified, or explain a blocker that needs input.
+
+The task has a rolling 24-hour budget that refreshes every 12 hours. Use clock.curr_time when you need
+the current UTC time. Use clock.sleep only while waiting for an external event with no useful work left
+in the meantime. Before sleeping, briefly tell the user what you will check next. Keep the turn open,
+check the result when you wake, and continue until the requested stopping condition is met. Do not create
+a scheduled task to replace that wait. Never wait just to use the available time.
+"""
 
 
 def utc_time(timestamp: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(timestamp))
+
+
+def time_reminder(timestamp: float) -> str:
+    return f"<current_time_reminder>It is {utc_time(timestamp)}.</current_time_reminder>"
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -283,11 +313,18 @@ class Responses:
                     kept[-1]["phase"] = it["phase"]
                 text += _text(it.get("content"))
             elif t == "function_call":
-                kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
+                fields = ("type", "id", "call_id", "namespace", "name", "arguments")
+                kept.append({k: it[k] for k in fields if k in it})
             else:
                 kept.append(it)
-        calls = [{"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
-                 for it in resp.get("output") or [] if it.get("type") == "function_call"]
+        calls = []
+        for it in kept:
+            if it.get("type") == "function_call":
+                # Keep namespaces intact on replay and separate them from unqualified tools such as bash.
+                name = it.get("name")
+                if it.get("namespace") and it["namespace"] != "functions":
+                    name = f"{it['namespace']}.{name}"
+                calls.append({"call_id": it.get("call_id"), "name": name, "arguments": it.get("arguments") or "{}"})
         return kept, calls, text
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -346,13 +383,9 @@ class Responses:
             # transcript so it survives compaction without leaking into later turns.
             reasoning = {"effort": "disabled", "context": "all_turns"}
             tools = [*tools, LOCAL_CLOCK]
-            instructions += (
-                "\n\nPersistent mode is active for this task. Keep working toward the user's goal, check results, "
-                "and correct problems within scope. Finish when the task is complete or you need the user's input. "
-                "Use clock_current_time to check the time during long steps. Finish early when you can."
-            )
-            items.append(self.note(f"The task deadline is {utc_time(local_deadline)}. "
-                                   f"The current time is {utc_time(time.time())}."))
+            instructions += "\n" + PERSISTENT_INSTRUCTIONS
+            items.append(self.note(f"The task deadline is {utc_time(local_deadline)}.\n"
+                                   + time_reminder(agent.clock_time)))
         elif hosted:
             # Repeat the same settings with the replayed deadline on every tool continuation.
             reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}

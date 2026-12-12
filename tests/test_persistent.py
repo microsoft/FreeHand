@@ -1,6 +1,8 @@
 """Persistent reasoning on the Responses API, with a scripted clock and real local tool calls."""
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from fake_providers import _Server
@@ -15,6 +17,10 @@ DEADLINE = {"type": "reasoning_deadline", "id": "rd_1", "deadline": "2030-01-02T
 TIMING = [DEADLINE, {"type": "current_time_reminder", "id": "ctr_1", "current_time": "2030-01-01T14:00:00Z"},
           {"type": "clock_call", "id": "cc_1", "call_id": "clock_1"},
           {"type": "clock_call_output", "id": "cco_1", "call_id": "clock_1", "output": "2030-01-01T14:20:00Z"}]
+
+
+def clock_call(name, k, **args):
+    return {**call(name, k, **args), "namespace": "clock"}
 
 
 def test_persistent_is_opt_in_for_astra_responses_only(tmp_path, monkeypatch, capsys):
@@ -149,14 +155,14 @@ def test_compaction_keeps_the_cutoff_out_of_the_summary_request_and_in_the_task(
         else:
             assert DEADLINE not in task["input"]
             assert providers.utc_time(agent.meta["local_deadline"]) in str(task["input"][-1])
-            assert task["tools"][-1]["name"] == "clock_current_time"
+            assert task["tools"][-1]["name"] == "clock"
     finally:
         srv.close()
 
 
 @pytest.mark.parametrize("auth,clock", [("chatgpt", "auto"), ("api_key", "local")])
 def test_plan_and_gateway_run_the_clock_locally_across_restart(tmp_path, monkeypatch, auth, clock):
-    srv = FakeResponses([[call("clock_current_time", 1)], [call("bash", 2, command="echo checked")],
+    srv = FakeResponses([[clock_call("curr_time", 1)], [call("bash", 2, command="echo checked")],
                          [say("Done")], [say("Next")], [say("Ordinary")]])
     try:
         h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", auth=auth,
@@ -172,12 +178,13 @@ def test_plan_and_gateway_run_the_clock_locally_across_restart(tmp_path, monkeyp
         for req in srv.requests:
             assert req["reasoning"] == {"effort": "disabled", "context": "all_turns"}
             assert req["stream"] and "max_output_tokens" not in req
-            assert [t["name"] for t in req["tools"]] == ["bash", "clock_current_time"]
+            assert [t["name"] for t in req["tools"]] == ["bash", "clock"]
             assert req["input"][-1]["role"] == "developer"
             assert providers.utc_time(start + 86400) in str(req["input"][-1])
             assert "Persistent mode" in req["instructions"]
         result, = [i for i in srv.requests[1]["input"] if i["type"] == "function_call_output"]
-        assert result["call_id"] == "call_clock_current_time_1" and result["output"] == providers.utc_time(start)
+        assert result["call_id"] == "call_curr_time_1" and result["output"] == providers.time_reminder(start)
+        assert any(i.get("namespace") == "clock" and i["name"] == "curr_time" for i in srv.requests[1]["input"])
         assert "checked" in str(srv.requests[2]["input"])
         assert providers.utc_time(start + 86400) not in str(transcript(h))
 
@@ -195,46 +202,143 @@ def test_plan_and_gateway_run_the_clock_locally_across_restart(tmp_path, monkeyp
         srv.close()
 
 
-@pytest.mark.parametrize("expire", ["response", "hook"])
-def test_local_clock_stops_before_late_tools_and_expired_restarts(tmp_path, monkeypatch, expire):
-    def late(body):
-        if expire == "response":
-            monkeypatch.setattr(mod, "now", lambda: 86401)
-        return [call("bash", 1, command="echo late")]
-
-    srv = FakeResponses([late])
+def test_local_budget_rolls_forward_from_the_next_request_and_preserves_limits(tmp_path, monkeypatch):
+    start = 1893506400
+    offsets = [0, 43199, 43200, 43201, 200000, 200001]
+    srv = FakeResponses([[clock_call("curr_time", i)] for i in range(len(offsets))])
     try:
-        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock="local")
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock="local",
+                         max_turns=len(offsets))
         mod = load_runtime(h)
-        monkeypatch.setattr(mod, "now", lambda: 1)
+        times = iter(offsets)
+        current = start
+        monkeypatch.setattr(mod, "now", lambda: current)
         agent = mod.Agent(h)
-        if expire == "hook":
-            agent.pre_bash_hook = lambda cmd: monkeypatch.setattr(mod, "now", lambda: 86401)
-        assert agent.run() == 1
-        assert meta(h)["bash_calls"] == 0 and "expired" in meta(h)["finish_summary"]
-        assert not providers.Responses().open_calls(transcript(h))
-        assert mod.Agent(h).run() == 1 and len(srv.requests) == 1
+
+        def step(kind, data):
+            nonlocal current
+            if kind == "model_call":
+                current = start + next(times)
+
+        agent.observer = step
+        assert agent.run() == 0
+        assert meta(h)["status"] == "stopped_max_turns"
+        assert meta(h)["model_calls"] == len(srv.requests) == len(offsets)
+        for req, offset, anchor in zip(srv.requests, offsets, [0, 0, 43200, 43200, 200000, 200000]):
+            reminder = req["input"][-1]["content"][0]["text"]
+            assert providers.utc_time(start + anchor + 86400) in reminder
+            assert providers.time_reminder(start + offset) in reminder
+        assert meta(h)["local_deadline"] == start + 200000 + 86400
+        assert meta(h)["elapsed_s"] == 200001
     finally:
         srv.close()
 
 
-def test_local_clock_does_not_retry_past_the_deadline(tmp_path):
+def test_clock_namespace_is_preserved_without_dispatching_foreign_tools_as_bash():
+    items = [clock_call("curr_time", 1), {**call("bash", 2), "namespace": "other"}, call("bash", 3)]
+    kept, calls, _ = providers.Responses().digest({"output": items})
+    assert kept == items
+    assert [c["name"] for c in calls] == ["clock.curr_time", "other.bash", "bash"]
+
+
+def test_local_clock_renews_on_retry_without_resetting_the_retry_limit(tmp_path, monkeypatch):
     def respond(handler, k, body):
-        send_json(handler, 429, {"error": {"code": "rate_limit_exceeded"}}, {"Retry-After": "90000"})
+        send_json(handler, 429, {"error": {"code": "rate_limit_exceeded"}}, {"Retry-After": "43200"})
+
+    current = 1000
+
+    def advance(wait):
+        nonlocal current
+        current += wait
 
     srv = _Server(respond)
     try:
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent",
+                         persistent_clock="local", stream_max_retries=1)
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod, "now", lambda: current)
+        agent = mod.Agent(h)
+        agent._sleep = advance
+        assert agent.run() == 1
+        first, second = srv.requests
+        assert providers.utc_time(1000 + 86400) in str(first["input"][-1])
+        assert providers.utc_time(1000 + 43200 + 86400) in str(second["input"][-1])
+        assert meta(h)["throttle_wait_s"] == 43200
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("args", [{}, {"duration_ms": True}, {"duration_ms": 0}, {"duration_ms": 0.5},
+                                  {"duration_ms": "2"}, {"duration_ms": 43200001}, {"duration_ms": 1, "x": 2}])
+def test_sleep_rejects_invalid_durations(tmp_path, args):
+    mod = load_runtime(tmp_path / "s")
+    assert "duration_ms" in mod.invalid_arguments("clock.sleep", args)
+    assert mod.invalid_arguments("clock.sleep", {"duration_ms": 1}) is None
+    assert mod.invalid_arguments("clock.sleep", {"duration_ms": 43200000}) is None
+
+
+@pytest.mark.parametrize("wake", ["timer", "pending", "steer", "cancel"])
+def test_local_sleep_wakes_without_polling_or_losing_input(tmp_path, monkeypatch, wake):
+    ms = 1 if wake == "timer" else 43200000
+    srv = FakeResponses([[clock_call("sleep", 1, duration_ms=ms)], [say("Done")]])
+    try:
         h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock="local")
-        agent = load_runtime(h).Agent(h)
-        agent._sleep = lambda seconds: pytest.fail("retry beyond deadline")
-        assert agent.run() == 1 and len(srv.requests) == 1
-        assert "expired" in meta(h)["finish_summary"]
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        waiting = threading.Event()
+        original = agent._inbox_lock.wait
+
+        def wait(timeout):
+            waiting.set()
+            return original(timeout)
+
+        monkeypatch.setattr(agent._inbox_lock, "wait", wait)
+        if wake == "pending":
+            agent.observer = lambda kind, data: agent.queue_message("Wake up") if kind == "tool_start" else None
+        outcomes = []
+
+        def submit():
+            try:
+                outcomes.append(agent.submit("Monitor"))
+            except mod.Cancelled:
+                outcomes.append("cancelled")
+
+        worker = threading.Thread(target=submit, daemon=True)
+        worker.start()
+        try:
+            if wake in ("steer", "cancel"):
+                assert waiting.wait(5) and len(srv.requests) == 1
+                if wake == "cancel":
+                    agent.cancel()
+                else:
+                    agent.queue_message("Wake up")
+            worker.join(5)
+            assert not worker.is_alive()
+        finally:
+            if worker.is_alive():
+                agent.cancel()
+                worker.join(5)
+        if wake == "cancel":
+            assert outcomes == ["cancelled"] and len(srv.requests) == 1
+            assert not agent.provider.open_calls(transcript(h))
+            return
+        assert outcomes == [("replied", "Done")] and len(srv.requests) == 2
+        replay = srv.requests[1]["input"]
+        result, = [it for it in replay if it.get("type") == "function_call_output"]
+        assert "Wall time:" in result["output"] and result["call_id"] == "call_sleep_1"
+        if wake == "timer":
+            assert "Sleep completed" in result["output"]
+        else:
+            assert "interrupted by new input" in result["output"]
+            assert str(replay).count("Wake up") == 1 and agent.take_inbox() == []
+            assert waiting.is_set() == (wake == "steer")
     finally:
         srv.close()
 
 
 def test_local_clock_survives_live_steering_and_websocket_reconnect(tmp_path):
-    srv = FakeResponsesWS([{"output": [say("Starting")], "hold": True, "continue": [call("clock_current_time", 1)]},
+    srv = FakeResponsesWS([{"output": [say("Starting")], "hold": True, "continue": [clock_call("curr_time", 1)]},
                            [say("Finished")]])
     try:
         _, agent = steerable_agent(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent",
@@ -243,7 +347,7 @@ def test_local_clock_survives_live_steering_and_websocket_reconnect(tmp_path):
         first, second = srv.creates
         for request in (first, second):
             assert providers.utc_time(agent.meta["local_deadline"]) in str(request["input"][-1])
-            assert request["tools"][-1]["name"] == "clock_current_time"
+            assert request["tools"][-1]["name"] == "clock"
         assert "Add this" in str(second["input"]) and not srv.http
     finally:
         srv.close()

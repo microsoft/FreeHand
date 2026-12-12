@@ -655,6 +655,8 @@ class Renderer:
         why; a call nothing has come back for yet says it waits for the server (no model thinks without a byte)."""
         if self.tool and self.tool[0] == "bash":
             return "Running"
+        if self.tool and self.tool[0] == "clock.sleep":
+            return "Resting"
         if self.retrying:
             left = math.ceil(self.retry_until - time.time())
             return f"Retrying in {left}s · {self.retrying}" if left > 0 else f"Retrying now · {self.retrying}"
@@ -1067,7 +1069,8 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, False, result.splitlines()[:3])
+            ok = name in ("clock.curr_time", "clock.sleep") and not result.startswith(f"{name}:")
+            self.result(name, args, ok, result.splitlines()[:3])
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""
@@ -1246,6 +1249,9 @@ class Renderer:
                     else f"[exit {r.get('exit_code')}, {float(r.get('duration_s') or 0):.1f}s]")
             self.tool_start("bash", entry["args"])
             self.tool_end("bash", entry["args"], export.bash_output(entry).rstrip("\n") + "\n" + tail)
+        elif k in ("clock.sleep", "clock.curr_time"):
+            r = entry.get("result") or {}
+            self.result(k, entry["args"], bool(r.get("ok")), str(r.get("output", "Stopped")).splitlines())
         elif k in ("bash", "apply_patch", "view_image"):
             r = entry.get("result") or {}
             ok = (r.get("exit_code") == 0 and not r.get("killed")) if k == "bash" else r.get("ok", True) is not False
