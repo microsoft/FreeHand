@@ -531,9 +531,8 @@ ENTRA_REFUSED = ("Azure refused the sign-in. Check that the identity belongs to 
                  "Cognitive Services User role on the resource (Owner or Contributor is not enough; a new assignment "
                  "can take 5 minutes).")
 ENTRA_SCOPE = "https://ai.azure.com/.default"
-ENTRA_SECRET_ENV = "AZURE_CLIENT_SECRET"                     # the name Azure's own libraries read
 # Who signs: the library's own chain, or one identity of the person's choosing
-ENTRA_IDENTITIES = ("default", "cli", "managed", "service-principal")
+ENTRA_IDENTITIES = ("default", "cli", "managed")
 ENTRA_MAC_PATHS = ("/opt/homebrew/bin", "/usr/local/bin")
 ENTRA_IDS = ("client_id", "object_id", "resource_id")        # any one of them names a user-assigned identity
 AZURE_ADDRESS = ("The Microsoft Entra ID sign-in is only sent to https://<resource>.openai.azure.com or "
@@ -563,21 +562,18 @@ def entra_installed() -> bool:
 
 
 def entra_options_problem(options: Any) -> str | None:
-    """What is wrong with the "entra" setting (which identity signs); None when nothing is. It never holds a secret."""
+    """What is wrong with the "entra" setting (which identity signs); None when nothing is. """
     if options is None:
         return None
     if not isinstance(options, dict) or not set(options) <= {"identity", "tenant_id", *ENTRA_IDS}:
-        return f'"entra" takes identity, tenant_id, {", ".join(ENTRA_IDS)}. A client secret never goes in settings.'
+        return f'"entra" takes identity, tenant_id, {", ".join(ENTRA_IDS)}.'
     if not all(isinstance(v, str) and 0 < len(v) <= 2000 for v in options.values()):
         return 'Every "entra" value is a nonempty string.'
     identity = options.get("identity", "default")
     named = [k for k in ENTRA_IDS if k in options]
     if identity not in ENTRA_IDENTITIES:
         return f"The identity is one of {', '.join(ENTRA_IDENTITIES)}."
-    if identity == "service-principal":
-        if not options.get("tenant_id") or named != ["client_id"]:
-            return "A service principal needs its tenant ID and its client ID."
-    elif identity == "managed":
+    if identity == "managed":
         if len(named) > 1:
             return "Name a user-assigned identity by one of its client, object or resource ID, not several."
         if "tenant_id" in options:
@@ -589,17 +585,14 @@ def entra_options_problem(options: Any) -> str | None:
     return None
 
 
-def entra_problem(api_base: str, options: Any = None, secret: str | None = None) -> str | None:
+def entra_problem(api_base: str, options: Any = None) -> str | None:
     """Why there is no Entra ID sign-in to use; None when there seems to be one. Asks for nothing: whether the
     identity can sign in is learned when a token is asked for."""
     if not azure_address(api_base):
         return AZURE_ADDRESS
     if not entra_installed():
         return ENTRA_INSTALL
-    problem = entra_options_problem(options)
-    if not problem and (options or {}).get("identity") == "service-principal" and not secret:
-        return f"No client secret: set {ENTRA_SECRET_ENV}, or save it with `freehand login entra`."
-    return problem
+    return entra_options_problem(options)
 
 
 def _local_tool() -> str | None:
@@ -632,11 +625,9 @@ def _homebrew_on_path():
             os.environ["PATH"] = before
 
 
-def _entra_credential(options: dict[str, str], secret: str | None) -> Any:
+def _entra_credential(options: dict[str, str]) -> Any:
     import azure.identity as identities
     identity = options.get("identity", "default")
-    if identity == "service-principal":
-        return identities.ClientSecretCredential(options["tenant_id"], options["client_id"], secret or "")
     if identity == "managed":
         if "client_id" in options:
             return identities.ManagedIdentityCredential(client_id=options["client_id"])
@@ -649,26 +640,23 @@ def _entra_credential(options: dict[str, str], secret: str | None) -> Any:
     if identity == "cli":
         tenant = options.get("tenant_id")
         return identities.AzureCliCredential(tenant_id=tenant) if tenant else identities.AzureCliCredential()
-    return identities.DefaultAzureCredential()
+    # the environment credential signs with an app's secret or certificate, a long-lived secret like an API key
+    return identities.DefaultAzureCredential(exclude_environment_credential=True)
 
 
-def entra_token(options: dict[str, str] | None = None, secret: str | None = None,
-                force_refresh: bool = False) -> str:
-    """An access token for the identity *options* name (*secret*: a service principal's), kept in memory until
+def entra_token(options: dict[str, str] | None = None, force_refresh: bool = False) -> str:
+    """An access token for the identity *options* name, kept in memory until
     shortly before it expires, or asked for again when *force_refresh* (the service refused the last one). NeedLogin
     when the identity cannot sign in; AuthError when Azure could not be reached, which is worth retrying."""
     options = dict(options or {})
     problem = entra_options_problem(options)
     if problem:
         raise NeedLogin(problem)
-    if options.get("identity") == "service-principal" and not secret:
-        raise NeedLogin(f"No client secret: set {ENTRA_SECRET_ENV}, or save it with `freehand login entra`.")
     try:
         from azure.core.exceptions import AzureError, ClientAuthenticationError
     except ImportError:
         raise NeedLogin(ENTRA_INSTALL) from None
-    # one token per identity, and a changed secret is another one
-    key = (tuple(sorted(options.items())), hashlib.sha256((secret or "").encode()).hexdigest())
+    key = tuple(sorted(options.items()))                    # one token per identity
     with _entra_lock:
         credential, token, expires = _entra.get(key, (None, "", 0.0))
         if not force_refresh and expires - time.time() > 300:
@@ -676,7 +664,7 @@ def entra_token(options: dict[str, str] | None = None, secret: str | None = None
         _entra.pop(key, None)
         try:
             if credential is None or force_refresh:          # a new one holds no token of its own
-                credential = _entra_credential(options, secret)
+                credential = _entra_credential(options)
             with _homebrew_on_path():
                 got = credential.get_token(ENTRA_SCOPE)
         except ClientAuthenticationError as exc:             # includes "this kind of sign-in is not available here"

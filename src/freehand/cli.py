@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -184,19 +183,14 @@ def entra_options(identity: str, ids: dict[str, str | None]) -> dict[str, str]:
     return {} if identity == "default" and not given else {"identity": identity, **given}
 
 
-def use_entra(service: str, places: dict[str, str], model: str | None, options: dict[str, str],
-              secret: str | None = None) -> list[str]:
-    """Point new sessions at an Azure service signed with Microsoft Entra ID. A service principal's *secret*, when one
-    is given, goes to auth.json like an API key; nothing else secret is saved. Returns what to tell the person."""
+def use_entra(service: str, places: dict[str, str], model: str | None, options: dict[str, str]) -> list[str]:
+    """Point new sessions at an Azure service signed with Microsoft Entra ID; nothing secret is saved. Returns what to
+    tell the person."""
     from freehand import session
     label, provider = ENTRA_SERVICES[service]
     settings = session.service_settings(service, places, model)
     if options:
         settings["entra"] = options
-    if secret:
-        address = hashlib.sha256(f"{settings['api_base']} {options['client_id']}".encode()).hexdigest()[:12]
-        settings["api_key_env"] = f"FREEHAND_ENTRA_{address.upper()}_SECRET"
-        auth.Store().set_api_key(settings["api_key_env"], secret)
     dropped = session.set_default_provider(provider, settings)
     said = [f"New sessions use {label}" + (
         f" (removed the previous provider's {', '.join(dropped)} from {session.settings_path()})." if dropped else "."),
@@ -218,22 +212,16 @@ def login_entra(args: argparse.Namespace) -> int:
     if problem:
         print(f"{problem} (--identity, --tenant, --client-id, --object-id, --identity-resource-id)", file=sys.stderr)
         return 1
-    secret = None
     try:
         places = ask_places(args, label)
         if places is None:
             return 1
         model = (args.deployment or read_line(f"{label} deployment name",
                                               str(session.SERVICES[args.service]["model"]))).strip()
-        if options.get("identity") == "service-principal" and not os.environ.get(auth.ENTRA_SECRET_ENV):
-            secret = read_secret("Client secret (not shown): ")
-            if not secret:
-                print("No client secret given; nothing was saved.", file=sys.stderr)
-                return 1
     except (EOFError, KeyboardInterrupt):
         print()
         return 1
-    print("\n".join(use_entra(args.service, places, model, options, secret)))
+    print("\n".join(use_entra(args.service, places, model, options)))
     return 0
 
 
@@ -1319,8 +1307,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
     p.add_argument("--identity", choices=auth.ENTRA_IDENTITIES, default="default",
                    help="entra: who signs; default tries the environment, a managed identity, then `az login`")
-    p.add_argument("--tenant", help="entra: the tenant ID (service-principal, or cli for another tenant)")
-    p.add_argument("--client-id", help="entra: a service principal's or a user-assigned identity's client ID")
+    p.add_argument("--tenant", help="entra: with --identity cli, the ID of another tenant")
+    p.add_argument("--client-id", help="entra: a user-assigned identity's client ID")
     p.add_argument("--object-id", help="entra: a user-assigned identity's object ID")
     p.add_argument("--identity-resource-id", help="entra: a user-assigned identity's Azure resource ID")
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")

@@ -2723,7 +2723,7 @@ class Interactive:
 
     def login_entra(self, service: str) -> None:
         """Point new sessions at an Azure service signed with Microsoft Entra ID: the resource, the deployment and
-        which identity signs. Only a service principal has a secret, typed into the masked field."""
+        which identity signs. None of them has a key or a secret to type."""
         label = cli.ENTRA_SERVICES[service][0]
         if not auth.entra_installed():
             self.say(auth.ENTRA_INSTALL, "dim")
@@ -2739,12 +2739,10 @@ class Interactive:
             ("Default", "environment variables, a managed identity, then `az login`"),
             ("Azure CLI user", "your `az login` user"),
             ("System-assigned managed identity", "on an Azure machine"),
-            ("User-assigned managed identity", "named by its client, object or resource ID"),
-            ("Service principal", "tenant ID, client ID and client secret")], filterable=False)
+            ("User-assigned managed identity", "named by its client, object or resource ID")], filterable=False)
         if got is None:
             return
-        identity, fields = (("default", ()), ("cli", ()), ("managed", ()), ("managed", ("client_id",)),
-                            ("service-principal", ("tenant_id", "client_id")))[got]
+        identity, fields = (("default", ()), ("cli", ()), ("managed", ()), ("managed", ("client_id",)))[got]
         if got == 3:
             kind = self.select("Which ID names the identity?", [
                 ("Client ID", ""), ("Object ID", ""), ("Resource ID", "")], filterable=False)
@@ -2757,15 +2755,7 @@ class Interactive:
             if not answer:
                 return
             ids[field] = answer
-        secret = None
-        if identity == "service-principal" and not os.environ.get(auth.ENTRA_SECRET_ENV):
-            secret = self.secret("Client secret", f"Paste it; it is not shown. It is saved in "
-                                                  f"{short_path(auth.Store().path)}, which only your account can read.")
-            if not secret:
-                self.say("No client secret given; nothing was saved.", "dim")
-                return
-        said = cli.use_entra(service, places, model, cli.entra_options(identity, ids), secret)
-        del secret
+        said = cli.use_entra(service, places, model, cli.entra_options(identity, ids))
         for line in said:
             self.say(line, "ok" if line == said[0] else "dim")
 

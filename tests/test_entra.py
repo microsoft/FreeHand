@@ -17,22 +17,20 @@ from freehand import cli, connections, server, session
 from freehand.runtime import auth, providers
 from freehand.workbench import WorkbenchError, validate_advanced
 
-SECRET = "sp-secret-never-shown"
 TOKEN = "entra-token-never-shown"
 OPENAI = "https://contoso-ai.openai.azure.com/openai/v1"
-PRINCIPAL = {"identity": "service-principal", "tenant_id": "tenant-1", "client_id": "client-1"}
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for name in ("AZURE_CLIENT_SECRET", "AZURE_OPENAI_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY"):
+    for name in ("AZURE_OPENAI_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(auth, "entra_installed", lambda: True)
     monkeypatch.setattr(auth, "_entra", {})
 
 
 def fake_azure(monkeypatch, *tokens, error=None):
-    """Azure's libraries as far as Freehand uses them: the four credentials, get_token and the errors. Returns what
+    """Azure's libraries as far as Freehand uses them: the three credentials, get_token and the errors. Returns what
     was built, as (class name, arguments)."""
     class AzureError(Exception):
         pass
@@ -58,7 +56,7 @@ def fake_azure(monkeypatch, *tokens, error=None):
         return make
 
     identity = types.SimpleNamespace(**{n: credential(n) for n in (
-        "DefaultAzureCredential", "AzureCliCredential", "ManagedIdentityCredential", "ClientSecretCredential")})
+        "DefaultAzureCredential", "AzureCliCredential", "ManagedIdentityCredential")})
     exceptions = types.SimpleNamespace(AzureError=AzureError, ClientAuthenticationError=ClientAuthenticationError)
     modules = {"azure": types.ModuleType("azure"), "azure.identity": identity,
                "azure.core": types.ModuleType("azure.core"), "azure.core.exceptions": exceptions}
@@ -74,7 +72,7 @@ def new_config(tmp_path):
 
 
 @pytest.mark.parametrize("options,expected", [
-    (None, ("DefaultAzureCredential", (), {})),
+    (None, ("DefaultAzureCredential", (), {"exclude_environment_credential": True})),
     ({"identity": "cli"}, ("AzureCliCredential", (), {})),
     ({"identity": "cli", "tenant_id": "t"}, ("AzureCliCredential", (), {"tenant_id": "t"})),
     ({"identity": "managed"}, ("ManagedIdentityCredential", (), {})),
@@ -83,19 +81,18 @@ def new_config(tmp_path):
                                                  {"identity_config": {"object_id": "o"}})),
     ({"identity": "managed", "resource_id": "/r"}, ("ManagedIdentityCredential", (),
                                                     {"identity_config": {"resource_id": "/r"}})),
-    (PRINCIPAL, ("ClientSecretCredential", ("tenant-1", "client-1", SECRET), {})),
 ])
 def test_each_identity_is_signed_in_with_its_own_credential(monkeypatch, options, expected):
     built = fake_azure(monkeypatch)
-    assert auth.entra_token(options, SECRET) == TOKEN
+    assert auth.entra_token(options) == TOKEN
     assert built == [expected]
 
 
 @pytest.mark.parametrize("options", [
     {"identity": "nobody"}, {"identity": "cli", "client_id": "c"}, {"identity": "default", "client_id": "c"},
     {"client_id": "c"}, {"identity": "managed", "client_id": "c", "object_id": "o"},
-    {"identity": "managed", "tenant_id": "t"}, {"identity": "service-principal", "client_id": "c"},
-    {"identity": "service-principal", "tenant_id": "t"}, {**PRINCIPAL, "client_secret": "x"},
+    {"identity": "managed", "tenant_id": "t"},
+    {"identity": "service-principal", "tenant_id": "t", "client_id": "c"}, {"client_secret": "x"},
     {"identity": "managed", "client_id": ""}, "cli"])
 def test_an_identity_that_does_not_add_up_is_refused(monkeypatch, options):
     built = fake_azure(monkeypatch)
@@ -104,7 +101,7 @@ def test_an_identity_that_does_not_add_up_is_refused(monkeypatch, options):
         validate_advanced({"entra": options})
     if isinstance(options, dict):
         with pytest.raises(auth.NeedLogin):
-            auth.entra_token(options, SECRET)
+            auth.entra_token(options)
     assert not built
 
 
@@ -113,8 +110,6 @@ def test_each_identity_has_a_token_of_its_own_and_a_refused_one_is_asked_again(m
     assert auth.entra_token() == "first" and auth.entra_token() == "first" and len(built) == 1
     assert auth.entra_token({"identity": "cli"}) == "second"
     assert auth.entra_token(force_refresh=True) == "third" and len(built) == 3      # a new credential, not its cache
-    assert auth.entra_token(PRINCIPAL, "one") == "fourth"
-    assert auth.entra_token(PRINCIPAL, "changed") == "fourth" and len(built) == 5  # a changed secret is another
 
 
 def test_errors_say_what_to_do(monkeypatch):
@@ -125,8 +120,6 @@ def test_errors_say_what_to_do(monkeypatch):
     with pytest.raises(auth.AuthError, match="could not be reached") as raised:
         auth.entra_token({"identity": "cli"})
     assert not isinstance(raised.value, auth.NeedLogin)                              # worth retrying
-    with pytest.raises(auth.NeedLogin, match="No client secret"):
-        auth.entra_token(PRINCIPAL)
     for name in ("azure", "azure.identity", "azure.core", "azure.core.exceptions"):
         monkeypatch.setitem(sys.modules, name, None)
     with pytest.raises(auth.NeedLogin, match=r"freehand-ai\[entra\]"):
@@ -137,7 +130,7 @@ def test_errors_say_what_to_do(monkeypatch):
 def test_az_from_homebrew_is_found_by_an_app_opened_from_finder(monkeypatch, platform, added):
     seen = []
 
-    def credential(options, secret):
+    def credential(options):
         def get_token(scope):
             seen.append(os.environ["PATH"].split(os.pathsep))
             return types.SimpleNamespace(token=TOKEN, expires_on=time.time() + 3600)
@@ -189,23 +182,19 @@ def test_login_takes_a_user_assigned_identity_by_id_without_asking_anything(tmp_
     assert cfg.get("auth") != "entra" and not cfg.get("entra")
 
 
-def test_a_service_principals_secret_is_kept_only_where_keys_are(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(sys, "stdin", io.StringIO(SECRET + "\n"))
-    assert cli.main(["login", "entra", "--resource", "contoso-ai", "--deployment", "prod", "--identity",
-                     "service-principal", "--tenant", "tenant-1", "--client-id", "client-1"]) == 0
-    cfg = new_config(tmp_path)
-    assert cfg["entra"] == PRINCIPAL and auth.Store().api_keys()[cfg["api_key_env"]] == SECRET
-    out = capsys.readouterr()
-    assert SECRET not in out.out + out.err + session.settings_path().read_text() + json.dumps(cfg)
-    assert connections.label(session.load_settings()) == "Azure OpenAI (Entra ID)"
-    assert session.credentials_problem(cfg) is None
+def test_there_is_no_service_principal_and_an_apps_secret_is_not_picked_up(monkeypatch, capsys):
+    built = fake_azure(monkeypatch)
+    monkeypatch.setenv("AZURE_CLIENT_SECRET", "an-apps-secret")
+    with pytest.raises(SystemExit):
+        cli.main(["login", "entra", "--identity", "service-principal"])
+    capsys.readouterr()
+    assert auth.entra_token() == TOKEN
+    assert built == [("DefaultAzureCredential", (), {"exclude_environment_credential": True})]
 
 
 def test_identity_options_are_only_for_the_entra_services(capsys):
     assert cli.main(["login", "azure", "--identity", "cli"]) == 2
     assert "are for `freehand login entra`" in capsys.readouterr().err
-    assert cli.main(["login", "entra", "--identity", "service-principal"]) == 1
-    assert "needs its tenant ID" in capsys.readouterr().err
 
 
 def test_without_the_extra_login_says_how_to_install_it(monkeypatch, capsys):
@@ -219,17 +208,13 @@ def test_the_page_saves_each_kind_of_identity(monkeypatch):
     assert presets["entra"]["signin"] == "" and presets["entra"]["config"]["auth"] == "entra"
     config = {**presets["entra"]["config"], "model": "prod", "api_base": OPENAI}
     managed = {**config, "entra": {"identity": "managed"}}
-    with pytest.raises(WorkbenchError, match="Only a service principal"):
-        connections.mutate({"name": "Foundry", "key": SECRET, "default": True, "config": managed})
+    with pytest.raises(WorkbenchError, match="takes no key"):
+        connections.mutate({"name": "Foundry", "key": "some-key", "default": True, "config": managed})
     assert connections.mutate({"name": "Foundry", "default": True, "config": managed})["ok"]
     saved = session.load_settings()
     assert saved["auth"] == "entra" and saved["entra"] == {"identity": "managed"} and not saved.get("api_key_env")
-    assert connections.mutate({"name": "Principal", "key": SECRET, "default": True,
-                               "config": {**config, "entra": PRINCIPAL}})["ok"]
-    saved = session.load_settings()
-    assert auth.Store().api_keys()[saved["api_key_env"]] == SECRET
-    assert SECRET not in session.settings_path().read_text()
-    assert connections.credential(saved) == {"source": "sign-in", "variable": "", "ready": True, "saved": True}
+    assert connections.credential(saved) == {"source": "sign-in", "variable": "", "ready": True, "saved": False}
+    assert connections.label(saved) == "Azure OpenAI (Entra ID)"
 
 
 @pytest.mark.parametrize("address", [
@@ -271,16 +256,14 @@ def written(h):
 
 def test_azure_openai_gets_the_identitys_token_as_a_bearer(tmp_path, monkeypatch, capsys):
     built = fake_azure(monkeypatch)
-    monkeypatch.setenv("AZURE_CLIENT_SECRET", SECRET)
     srv = FakeResponses([[say("signed")]])
     h, code = run_signed(tmp_path, monkeypatch, srv, "/openai/v1", provider=providers.RESPONSES, model="prod-gpt",
-                         entra=PRINCIPAL)
+                         entra={"identity": "managed"})
     assert code == 0 and meta(h)["finish_summary"] == "signed"
     assert srv.headers[0]["Authorization"] == f"Bearer {TOKEN}"
-    assert built == [("ClientSecretCredential", ("tenant-1", "client-1", SECRET), {})]
+    assert built == [("ManagedIdentityCredential", (), {})]
     captured = capsys.readouterr()
-    for hidden in (TOKEN, SECRET):
-        assert hidden not in written(h) + captured.out + captured.err
+    assert TOKEN not in written(h) + captured.out + captured.err
 
 
 def test_claude_in_foundry_gets_a_bearer_no_x_api_key_and_a_new_token_after_a_401(tmp_path, monkeypatch):

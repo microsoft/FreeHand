@@ -234,8 +234,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "when there is one, otherwise the API key from api_key_env, otherwise no Authorization header; "
                 "google sends an access token from the Google Cloud sign-in (Vertex AI); entra sends a Microsoft Entra "
                 "ID token to an Azure resource",
-        "entra": "who signs with auth entra: {identity: default | cli | managed | service-principal, tenant_id, "
-                 "client_id | object_id | resource_id}; a service principal's secret is read from api_key_env",
+        "entra": "who signs with auth entra: {identity: default | cli | managed, tenant_id, "
+                 "client_id | object_id | resource_id}",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
@@ -1109,8 +1109,7 @@ class Agent:
             # checked here too: --api-base and a hand-edited config.json never pass the connection's validation
             if self.cfg.get("gateway") or not _auth.azure_address(str(self.cfg.get("api_base") or "")):
                 raise _auth.NeedLogin(_auth.AZURE_ADDRESS)
-            secret = _providers.api_key(str(self.cfg.get("api_key_env") or _auth.ENTRA_SECRET_ENV))
-            return _auth.entra_token(self.cfg.get("entra"), secret, force_refresh), "entra"
+            return _auth.entra_token(self.cfg.get("entra"), force_refresh), "entra"
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):

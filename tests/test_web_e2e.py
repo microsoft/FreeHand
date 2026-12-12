@@ -405,8 +405,7 @@ def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path
         httpd.server_close()
 
 
-def test_web_e2e_entra_is_added_with_a_service_principal(tmp_path, isolated_home, chrome_page, monkeypatch):
-    monkeypatch.delenv("AZURE_CLIENT_SECRET", raising=False)
+def test_web_e2e_entra_is_added_with_a_user_assigned_identity(tmp_path, isolated_home, chrome_page, monkeypatch):
     monkeypatch.setattr("freehand.runtime.auth.entra_installed", lambda: True)
     monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
     httpd, hub = server.make_server(tmp_path, 0)
@@ -419,20 +418,20 @@ def test_web_e2e_entra_is_added_with_a_service_principal(tmp_path, isolated_home
         chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
         chrome_page.eval(f"document.querySelector('{tile}').click()")
         chrome_page.wait_for("Boolean(document.querySelector('#dialog select[aria-label=Identity]'))")
-        secret = "#dialog input[aria-label=\"Client secret\"]"
-        assert chrome_page.eval(f"document.querySelector('{secret}').offsetParent === null")
+        identity_id = "#dialog input[aria-label=\"Identity ID\"]"
+        assert chrome_page.eval(f"document.querySelector('{identity_id}').offsetParent === null")
+        assert chrome_page.eval("![...document.querySelector('#dialog select[aria-label=Identity]').options]"
+                                ".some(o => o.value === 'service-principal')")
         chrome_page.eval("""(() => {
             const who = document.querySelector('#dialog select[aria-label=Identity]');
-            who.value = 'service-principal';
+            who.value = 'user';
             who.dispatchEvent(new Event('change'));
             const type = (label, value) => {
               document.querySelector(`#dialog input[aria-label="${label}"]`).value = value;
             };
             type('Resource', 'contoso-ai');
             type('Deployment', 'prod-gpt');
-            type('Tenant ID', 'tenant-1');
-            type('Client ID', 'client-1');
-            type('Client secret', 'sp-secret-value');
+            type('Identity ID', 'client-1');
             [...document.querySelectorAll('#dialog button.ink')]
               .find(b => b.textContent === 'Add connection').click();
         })()""")
@@ -440,9 +439,8 @@ def test_web_e2e_entra_is_added_with_a_service_principal(tmp_path, isolated_home
                              ".some(c => c.textContent.includes('Entra ID') && c.textContent.includes('Ready'))")
         settings = session.load_settings()
         assert settings["auth"] == "entra"
-        assert settings["entra"] == {"identity": "service-principal", "tenant_id": "tenant-1", "client_id": "client-1"}
-        assert auth.Store().api_keys()[settings["api_key_env"]] == "sp-secret-value"
-        assert "sp-secret-value" not in session.settings_path().read_text()
+        assert settings["entra"] == {"identity": "managed", "client_id": "client-1"}
+        assert not settings.get("api_key_env") and not auth.Store().api_keys()
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -26,7 +26,7 @@ def label(config: dict) -> str:
         return "Gateway"
     name, base, env = identity(config)[:3]
     found = session.service_of(name, base, config.get("auth"))
-    # Entra ID has no key variable to tell by: a service principal's names where its secret is kept
+    # Entra ID has no key variable to tell by
     if found and (config.get("auth") == "entra" or env == identity(session.SERVICES[found])[2]):
         return session.SERVICES[found]["label"]
     return "Current connection"
@@ -100,12 +100,9 @@ def credential(config: dict) -> dict:
     if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
         ready = auth.google_problem() is None
         return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
-    if mode == "entra":                                     # an identity; only a service principal has a secret
-        env = str(config.get("api_key_env") or auth.ENTRA_SECRET_ENV)
-        secret = providers.api_key(env)
-        ready = auth.entra_problem(str(config.get("api_base") or ""), config.get("entra"), secret) is None
-        saved = bool(config.get("api_key_env") and auth.Store().api_keys().get(env))
-        return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": saved}
+    if mode == "entra":                                     # an identity, never a saved key
+        ready = auth.entra_problem(str(config.get("api_base") or ""), config.get("entra")) is None
+        return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
     env = (config.get("gateway") or {}).get("api_key_env") or providers.key_env(config, prov) or ""
     source = ""
     if mode == "none":
@@ -186,8 +183,7 @@ def validate(config: Any) -> dict:
                 and auth.azure_address(str(config.get("api_base") or "")), auth.AZURE_ADDRESS)
         problem = auth.entra_options_problem(config.get("entra"))
         require(not problem, problem or "")
-        if (config.get("entra") or {}).get("identity") != "service-principal":
-            config.pop("api_key_env", None)                 # nothing else has a secret to name
+        config.pop("api_key_env", None)                     # there is no key to name
     else:
         config.pop("entra", None)
     if config.get("auth") == "chatgpt":
@@ -259,9 +255,7 @@ def mutate(request: dict) -> dict:
         require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
                 "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
-        require(not (key and config.get("auth") == "entra"
-                     and (config.get("entra") or {}).get("identity") != "service-principal"),
-                "Only a service principal takes a client secret.")
+        require(not (key and config.get("auth") == "entra"), "Microsoft Entra ID takes no key.")
     models = clean_models(request.get("models")) if operation == "models" else None
     if operation == "models":
         require(cid is not None, "Choose a connection.")
@@ -280,8 +274,7 @@ def mutate(request: dict) -> dict:
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
-                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"
-                    and (config.get("auth") != "entra" or key)):    # a secret typed in gets a variable of its own
+                    and config["provider"] != providers.COPILOT and config.get("auth") not in ("google", "entra")):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)

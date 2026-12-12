@@ -64,16 +64,14 @@ includes the library, so there is nothing to install there.
 
 | `--identity` | Signs with | Also give |
 |---|---|---|
-| `default` (when left out) | the first that works of: environment variables, workload identity, managed identity, a signed-in developer tool such as `az login` | |
+| `default` (when left out) | the first that works of: workload identity, managed identity, a signed-in developer tool such as `az login` | |
 | `cli` | your `az login` user | `--tenant` for another tenant |
 | `managed` | the machine's system-assigned identity | |
 | `managed` | a user-assigned identity | one of `--client-id`, `--object-id`, `--identity-resource-id` |
-| `service-principal` | an app registration and its secret | `--tenant` and `--client-id` |
 
-With `default`, environment variables or a managed identity come before `az login`; choose `cli` to be sure it is your
-user. The client secret is read from `AZURE_CLIENT_SECRET`, or asked for and saved in `~/.freehand/auth.json`; it is
-never written to settings. A certificate works through `default` with `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-`AZURE_CLIENT_CERTIFICATE_PATH`.
+With `default`, a workload or managed identity comes before `az login`; choose `cli` to be sure it is your user.
+There is no service principal sign-in: its client secret would be one more long-lived secret, like an API key. The
+`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` and `AZURE_CLIENT_CERTIFICATE_PATH` variables are not used to sign in.
 
 The identity needs the **Cognitive Services User** role on the resource (for OpenAI models, Cognitive Services OpenAI
 User also works); Owner or Contributor is not enough, and a new assignment can take about 5 minutes. Tokens are kept in

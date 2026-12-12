@@ -1443,8 +1443,8 @@
           // Microsoft Entra ID: the identity the connection names signs; there is no API key here
           if (p.config.auth === "entra") return sub(tr("Microsoft Entra ID sign-in", "Microsoft Entra ID 登录"),
             p.credential?.ready ? tr("Requests are signed with your Entra ID identity.", "请求用你的 Entra ID 身份签名。")
-              : tr("Install freehand-ai[entra], then check the identity (`az login`, or its client secret).",
-                "请安装 freehand-ai[entra]，并检查身份配置（`az login` 或客户端密钥）。"));
+              : tr("Install freehand-ai[entra], then check the identity (`az login` or a managed identity).",
+                "请安装 freehand-ai[entra]，并检查身份配置（`az login` 或托管标识）。"));
           const box = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
           box.autocomplete = "new-password";
           box.setAttribute("aria-label", "API key");
@@ -1798,42 +1798,26 @@
         if (config.auth === "entra") {
           const who = select([["default", tr("Default", "默认")], ["cli", tr("Azure CLI user", "Azure CLI 用户")],
             ["system", tr("System-assigned managed identity", "系统分配的托管标识")],
-            ["user", tr("User-assigned managed identity", "用户分配的托管标识")],
-            ["service-principal", tr("Service principal", "服务主体")]], "default");
+            ["user", tr("User-assigned managed identity", "用户分配的托管标识")]], "default");
           who.setAttribute("aria-label", "Identity");
           const by = select([["client_id", tr("Client ID", "客户端 ID")], ["object_id", tr("Object ID", "对象 ID")],
             ["resource_id", tr("Resource ID", "资源 ID")]], "client_id");
           by.setAttribute("aria-label", "Identity ID type");
-          const box = (title, type = "text") => {
-            const node = textBox("", type);
-            node.setAttribute("aria-label", title);
-            return node;
-          };
-          const userId = box("Identity ID"), tenant = box("Tenant ID"), client = box("Client ID");
-          key.placeholder = tr("Client secret", "客户端密钥");
-          key.setAttribute("aria-label", "Client secret");
-          const cards = {
-            user: [card(tr("Identity ID type", "标识 ID 类型"), "", by), card(tr("Identity ID", "标识 ID"), "", userId)],
-            "service-principal": [card(tr("Tenant ID", "租户 ID"), "", tenant),
-              card(tr("Client ID", "客户端 ID"), "", client), card(tr("Client secret", "客户端密钥"),
-                tr("Leave empty to use AZURE_CLIENT_SECRET.", "留空则使用 AZURE_CLIENT_SECRET。"), key)] };
-          const show = () => {
-            for (const [name, list] of Object.entries(cards)) for (const node of list) node.hidden = who.value !== name;
-          };
+          const userId = textBox("", "text");
+          userId.setAttribute("aria-label", "Identity ID");
+          const cards = [card(tr("Identity ID type", "标识 ID 类型"), "", by), card(tr("Identity ID", "标识 ID"), "", userId)];
+          const show = () => { for (const node of cards) node.hidden = who.value !== "user"; };
           who.addEventListener("change", show);
           rows.push(card(tr("Microsoft Entra ID sign-in", "Microsoft Entra ID 登录"), preset.signin || tr(
             "The identity needs the Cognitive Services User role on the resource.",
-            "该身份需要在资源上拥有 Cognitive Services User 角色。"), who), ...cards.user, ...cards["service-principal"]);
+            "该身份需要在资源上拥有 Cognitive Services User 角色。"), who), ...cards);
           show();
           entraOptions = () => {
             if (who.value === "default") return null;
             if (who.value === "cli") return { identity: "cli" };
             if (who.value === "system") return { identity: "managed" };
-            if (who.value === "user") {
-              if (!userId.value.trim()) throw new Error(tr("Enter the identity's ID.", "请填写标识 ID。"));
-              return { identity: "managed", [by.value]: userId.value.trim() };
-            }
-            return { identity: "service-principal", tenant_id: tenant.value.trim(), client_id: client.value.trim() };
+            if (!userId.value.trim()) throw new Error(tr("Enter the identity's ID.", "请填写标识 ID。"));
+            return { identity: "managed", [by.value]: userId.value.trim() };
           };
         }
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
@@ -1869,7 +1853,6 @@
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
           if (config.auth === "entra") {
             config.entra = entraOptions();                           // null: the library's own chain
-            if (config.entra?.identity !== "service-principal") key.value = "";
           }
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id

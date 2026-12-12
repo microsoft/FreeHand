@@ -32,7 +32,7 @@ replaced by defaults and never written over.
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `google`, `entra`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key; `google` uses the Google Cloud sign-in (Vertex AI); `entra` sends a Microsoft Entra ID token, only to an Azure resource |
-| `entra` | object | unset | who signs with `auth: entra`: `identity` (`default`, `cli`, `managed`, `service-principal`), `tenant_id`, and `client_id`, `object_id` or `resource_id`; never a secret |
+| `entra` | object | unset | who signs with `auth: entra`: `identity` (`default`, `cli`, `managed`), `tenant_id`, and `client_id`, `object_id` or `resource_id` |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |

@@ -407,8 +407,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     if mode == "google":
         return auth.google_problem()
     if mode == "entra":
-        return auth.entra_problem(str(cfg.get("api_base") or ""), cfg.get("entra"),
-                                  providers.api_key(str(cfg.get("api_key_env") or auth.ENTRA_SECRET_ENV)))
+        return auth.entra_problem(str(cfg.get("api_base") or ""), cfg.get("entra"))
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
