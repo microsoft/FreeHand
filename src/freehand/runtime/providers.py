@@ -1103,8 +1103,15 @@ class Chat:
             "output_tokens_details": {"reasoning_tokens": int(
                 (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
         }
-        if isinstance(u.get("cost"), (int, float)):
-            out["cost_usd"] = float(u["cost"])
+        cost = u.get("cost")
+        if isinstance(cost, (int, float)):
+            out["cost_usd"] = float(cost)
+        if u.get("is_byok") is True:
+            breakdown = u.get("cost_details")
+            upstream = breakdown.get("upstream_inference_cost") if isinstance(breakdown, dict) else None
+            # The router fee alone is not the total on a bring-your-own-key call.
+            out["byok_cost_usd"] = out.get("cost_usd", 0.0) + upstream if (
+                type(upstream) in (int, float) and 0 <= upstream < float("inf")) else None
         return out
 
     def read_stream(self, lines: Any, agent: Any) -> dict[str, Any]:
