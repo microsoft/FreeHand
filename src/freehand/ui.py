@@ -268,6 +268,8 @@ def plan_text(agent: Agent) -> str:
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
     # The provider's own key is not sent to another address, so "set OPENAI_API_KEY" would not help there.
     unnamed = f"no API key{via}: {NAME_A_KEY}" if via and not env else ""
+    if agent.cfg.get("auth") == "entra":
+        return f"Using the Microsoft Entra ID sign-in{via}"
     if provider == "anthropic":
         key = key_text(env)
         return (f"Anthropic API{via} · {key}" if key else f"Anthropic API · {unnamed}" if unnamed
@@ -2608,8 +2610,9 @@ class Interactive:
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
         if pick == 3:
-            other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES) if k not in ("openai", "anthropic")]
-            rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
+            signed = {**cli.GOOGLE_SERVICES, **cli.ENTRA_SERVICES}       # a sign-in instead of a key
+            other = [k for k in (*cli.KEY_SERVICES, *signed) if k not in ("openai", "anthropic")]
+            rows = [((cli.KEY_SERVICES.get(k) or signed[k])[0],
                      str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
             rows.append(("A gateway or a local server", "LiteLLM, Ollama, vLLM: how to set one up"))
             got = self.select("Which service?", rows, subtitle="Its API key (for Vertex AI, the project) is asked for "
@@ -2619,6 +2622,8 @@ class Interactive:
             if got < len(other):
                 if other[got] in cli.GOOGLE_SERVICES:
                     self.login_google(other[got])
+                elif other[got] in cli.ENTRA_SERVICES:
+                    self.login_entra(other[got])
                 else:
                     self.login_key(other[got], default=True)
                 return self.adopt_credentials()
@@ -2715,6 +2720,44 @@ class Interactive:
         self.say(f"New sessions use {label} in the project {places['project']}{gone}.", "ok")
         if problem:
             self.say(problem, "dim")
+
+    def login_entra(self, service: str) -> None:
+        """Point new sessions at an Azure service signed with Microsoft Entra ID: the resource, the deployment and
+        which identity signs. None of them has a key or a secret to type."""
+        label = cli.ENTRA_SERVICES[service][0]
+        if not auth.entra_installed():
+            self.say(auth.ENTRA_INSTALL, "dim")
+            return
+        places = self.ask_places(service, label)
+        if places is None:
+            return
+        model = (self.ask(f"{label} deployment name", "The name the model was given when it was deployed.",
+                          default=str(session.SERVICES[service]["model"])) or "").strip()
+        if not model:
+            return
+        got = self.select("Sign in as which identity?", [
+            ("Default", "environment variables, a managed identity, then `az login`"),
+            ("Azure CLI user", "your `az login` user"),
+            ("System-assigned managed identity", "on an Azure machine"),
+            ("User-assigned managed identity", "named by its client, object or resource ID")], filterable=False)
+        if got is None:
+            return
+        identity, fields = (("default", ()), ("cli", ()), ("managed", ()), ("managed", ("client_id",)))[got]
+        if got == 3:
+            kind = self.select("Which ID names the identity?", [
+                ("Client ID", ""), ("Object ID", ""), ("Resource ID", "")], filterable=False)
+            if kind is None:
+                return
+            fields = (cli.auth.ENTRA_IDS[kind],)
+        ids = {}
+        for field in fields:
+            answer = (self.ask(field.replace("_", " ").replace("id", "ID"), "") or "").strip()
+            if not answer:
+                return
+            ids[field] = answer
+        said = cli.use_entra(service, places, model, cli.entra_options(identity, ids))
+        for line in said:
+            self.say(line, "ok" if line == said[0] else "dim")
 
     def login_key(self, service: str, default: bool = False) -> None:
         """Ask for an API key without showing it and save it in auth.json: it goes from the masked field to the
@@ -3159,6 +3202,9 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
+    if cfg.get("auth") == "entra":                   # a model is called by its deployment's name, which is not listed
+        raise connections.DiscoveryGuidance(auth.ENTRA_INSTALL if not auth.entra_installed()
+                                            else "Enter the name of your deployment.")
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a

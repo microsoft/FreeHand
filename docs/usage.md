@@ -48,6 +48,35 @@ Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon
 model; with lower-tier models (GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the paper found each model's
 first-party harness scoring higher.
 
+### Microsoft Entra ID
+
+Azure OpenAI and Claude in Microsoft Foundry also work without an API key, signed by an Entra ID identity:
+
+```bash
+pip install 'freehand-ai[entra]'
+freehand login entra --resource my-resource --deployment my-deployment          # Azure OpenAI
+freehand login entra-claude --resource my-resource --deployment my-deployment   # Claude in Foundry
+```
+
+From a checkout of this repository, use `uv sync --extra dev --extra entra` and `uv run --extra entra freehand …`.
+The app and `/login` list the same two services and ask which identity signs. The desktop app's bundled program
+includes the library, so there is nothing to install there.
+
+| `--identity` | Signs with | Also give |
+|---|---|---|
+| `default` (when left out) | the first that works of: workload identity, managed identity, a signed-in developer tool such as `az login` | |
+| `cli` | your `az login` user | `--tenant` for another tenant |
+| `managed` | the machine's system-assigned identity | |
+| `managed` | a user-assigned identity | one of `--client-id`, `--object-id`, `--identity-resource-id` |
+
+With `default`, a workload or managed identity comes before `az login`; choose `cli` to be sure it is your user.
+There is no service principal sign-in: its client secret would be one more long-lived secret, like an API key. The
+`AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` and `AZURE_CLIENT_CERTIFICATE_PATH` variables are not used to sign in.
+
+The identity needs the **Cognitive Services User** role on the resource (for OpenAI models, Cognitive Services OpenAI
+User also works); Owner or Contributor is not enough, and a new assignment can take about 5 minutes. Tokens are kept in
+memory only and sent only to `https://<resource>.openai.azure.com` or `https://<resource>.services.ai.azure.com`.
+
 `"provider": "anthropic"` in `~/.freehand/config.json` makes a provider the default, and so does
 `freehand login anthropic --default`. The first credential you add decides it by itself. A saved key is kept in
 `~/.freehand/auth.json`, which only your account can read; a key in the environment is passed on to commands.

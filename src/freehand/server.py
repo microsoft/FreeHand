@@ -471,7 +471,7 @@ class Hub:
 
     def ready(self, settings: dict[str, Any]) -> bool:
         """Whether a new session would have something to sign its requests with."""
-        cfg = {k: settings.get(k) for k in ("provider", "api_base", "api_key_env", "auth")}
+        cfg = {k: settings.get(k) for k in ("provider", "api_base", "api_key_env", "auth", "entra")}
         if settings.get("gateway"):
             return True
         if settings.get("active_connection"):
@@ -505,6 +505,14 @@ class Hub:
                 rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": google,
                              "source": "sign-in" if google else "", "detail": "Google Cloud sign-in",
                              "provider": spec["provider"], "primary": False})
+        current = session.load_settings()
+        for name, spec in session.SERVICES.items():             # Entra ID: known to work only once it is in use
+            if spec.get("auth") == "entra":
+                used = (current.get("auth") == "entra" and self.current_service(current) == name
+                        and session.credentials_problem(current) is None)
+                rows.append({"id": name, "label": spec["label"], "name": spec["label"], "present": used,
+                             "source": "sign-in" if used else "", "detail": "Microsoft Entra ID sign-in",
+                             "provider": spec["provider"], "primary": False})
         return rows
 
     @staticmethod
@@ -522,7 +530,7 @@ class Hub:
             return "copilot"
         if name == providers.RESPONSES and base == own:
             return "chatgpt" if plan_signs(s) else "openai"
-        return session.service_of(name, base)
+        return session.service_of(name, base, s.get("auth"))
 
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""

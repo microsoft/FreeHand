@@ -47,6 +47,9 @@ KEY_SERVICES = {
 # services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
 GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),
                    "vertex-claude": ("Vertex AI Claude", providers.ANTHROPIC)}
+# Azure's two services signed with Microsoft Entra ID: `login` names the resource, the deployment and the identity
+ENTRA_SERVICES = {"entra": ("Azure OpenAI (Entra ID)", providers.RESPONSES),
+                  "entra-claude": ("Azure Foundry Claude (Entra ID)", providers.ANTHROPIC)}
 UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the bash tool with command "
@@ -174,6 +177,54 @@ def login_google(args: argparse.Namespace) -> int:
     return 0
 
 
+def entra_options(identity: str, ids: dict[str, str | None]) -> dict[str, str]:
+    """The "entra" setting for a chosen *identity* and the IDs given with it; empty for the library's own chain."""
+    given = {k: v.strip() for k, v in ids.items() if v and v.strip()}
+    return {} if identity == "default" and not given else {"identity": identity, **given}
+
+
+def use_entra(service: str, places: dict[str, str], model: str | None, options: dict[str, str]) -> list[str]:
+    """Point new sessions at an Azure service signed with Microsoft Entra ID; nothing secret is saved. Returns what to
+    tell the person."""
+    from freehand import session
+    label, provider = ENTRA_SERVICES[service]
+    settings = session.service_settings(service, places, model)
+    if options:
+        settings["entra"] = options
+    dropped = session.set_default_provider(provider, settings)
+    said = [f"New sessions use {label}" + (
+        f" (removed the previous provider's {', '.join(dropped)} from {session.settings_path()})." if dropped else "."),
+        "The identity needs the Cognitive Services User role on the resource."]
+    problem = session.credentials_problem(settings)
+    return said + ([problem] if problem else [])
+
+
+def login_entra(args: argparse.Namespace) -> int:
+    """`freehand login entra` / `entra-claude`: the resource, the deployment and which identity signs."""
+    from freehand import session
+    label = ENTRA_SERVICES[args.service][0]
+    if not auth.entra_installed():
+        print(auth.ENTRA_INSTALL, file=sys.stderr)
+        return 1
+    options = entra_options(args.identity, {"tenant_id": args.tenant, "client_id": args.client_id,
+                                            "object_id": args.object_id, "resource_id": args.identity_resource_id})
+    problem = auth.entra_options_problem(options)
+    if problem:
+        print(f"{problem} (--identity, --tenant, --client-id, --object-id, --identity-resource-id)", file=sys.stderr)
+        return 1
+    try:
+        places = ask_places(args, label)
+        if places is None:
+            return 1
+        model = (args.deployment or read_line(f"{label} deployment name",
+                                              str(session.SERVICES[args.service]["model"]))).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 1
+    print("\n".join(use_entra(args.service, places, model, options)))
+    return 0
+
+
 def login_key(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
     from freehand import session
     preset = {} if args.key_env else session.SERVICES.get(args.service) or {}
@@ -263,6 +314,14 @@ def login_copilot(args: argparse.Namespace) -> int:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
+    chosen = (args.identity != "default" or args.tenant or args.client_id or args.object_id
+              or args.identity_resource_id)
+    if chosen and (args.key_env or args.service not in ENTRA_SERVICES):
+        print("--identity and its IDs are for `freehand login entra` and `freehand login entra-claude`.",
+              file=sys.stderr)
+        return 2
+    if args.service in ENTRA_SERVICES and not args.key_env:
+        return login_entra(args)
     if args.service == "copilot" and not args.key_env:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
@@ -397,6 +456,10 @@ def cmd_models(args: argparse.Namespace) -> int:
     if not base:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
+    if mine and not gw and settings.get("auth") == "entra":
+        print("An Azure model is called by its deployment's name; see your resource in the Azure portal.",
+              file=sys.stderr)
+        return 1
     try:
         if name == providers.RESPONSES and not gw and auth.Store().has_login():
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
@@ -494,7 +557,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"Freehand {__version__} check: {prov_name} at {base}")
         slugs = []
         try:
-            if prov_name == providers.COPILOT:
+            if cfg.get("auth") == "entra":      # a deployment is called by its name: there is nothing to list
+                listed = []
+            elif prov_name == providers.COPILOT:
                 from freehand.runtime import copilot
                 result = copilot.invoke("models")
                 copilot.remember(result["status"])
@@ -502,7 +567,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             else:
                 listed = sess.refresh_models(key or "", base, prov_name)
             slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
-            report(bool(slugs), f"{len(slugs)} models listed (sample: {', '.join(slugs[:6]) or 'none'})")
+            if cfg.get("auth") != "entra":
+                report(bool(slugs), f"{len(slugs)} models listed (sample: {', '.join(slugs[:6]) or 'none'})")
         except Exception as exc:  # noqa: BLE001
             print(f"  · model list skipped ({exc})")
         model = str(cfg.get("model") or (slugs[0] if slugs else ""))
@@ -1229,15 +1295,22 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
-                                                                     *GOOGLE_SERVICES],
+                                                                     *GOOGLE_SERVICES, *ENTRA_SERVICES],
                    help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
-                        "vertex and vertex-claude use the Google Cloud sign-in")
+                        "vertex and vertex-claude use the Google Cloud sign-in; "
+                        "entra and entra-claude use Microsoft Entra ID")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
     p.add_argument("--region", help="the region of a regional service (bedrock: default AWS_REGION or us-east-1)")
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
+    p.add_argument("--identity", choices=auth.ENTRA_IDENTITIES, default="default",
+                   help="entra: who signs; default tries the environment, a managed identity, then `az login`")
+    p.add_argument("--tenant", help="entra: with --identity cli, the ID of another tenant")
+    p.add_argument("--client-id", help="entra: a user-assigned identity's client ID")
+    p.add_argument("--object-id", help="entra: a user-assigned identity's object ID")
+    p.add_argument("--identity-resource-id", help="entra: a user-assigned identity's Azure resource ID")
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
