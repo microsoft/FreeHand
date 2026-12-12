@@ -23,7 +23,7 @@ except ImportError:
 
 from freehand import modelmetadata
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -47,10 +47,10 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "context_window", "max_output_tokens", "model_options", "service_tier", "persistent_clock")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options", "service_tier")
+                     "max_output_tokens", "model_options", "service_tier", "persistent_clock")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -258,14 +258,21 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     name = str(model if model is not None else config.get("model") or "")
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
-    return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    efforts = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    if efforts and supports_persistent(config.get("provider"), name):
+        efforts.append("persistent")
+    return efforts
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
     """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place."""
-    if not efforts or effort in efforts:
+    if effort in efforts:
         return effort
     levels = modelmetadata.LEVELS
+    # Persistent is opt-in. It has no position on the scale of fixed efforts.
+    efforts = [e for e in efforts if e in levels]
+    if not efforts:
+        return DEFAULT_CONFIG["reasoning_effort"] if effort == "persistent" else effort
     at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
     choices = [e for e in efforts if e != "none"] or efforts
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))

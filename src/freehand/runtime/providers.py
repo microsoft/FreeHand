@@ -217,6 +217,46 @@ def _text(parts: Any) -> str:
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
+MAX_SLEEP_MS = 12 * 60 * 60 * 1000
+LOCAL_CLOCK = {
+    "type": "namespace", "name": "clock", "description": "Read the time or wait for an external event.",
+    "tools": [
+        {"type": "function", "name": "curr_time", "description": "Read the current UTC time.",
+         "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"type": "function", "name": "sleep",
+         "description": "Wait for up to 12 hours. New input wakes you early. Returns elapsed wall time.",
+         "parameters": {"type": "object", "additionalProperties": False, "required": ["duration_ms"],
+                        "properties": {"duration_ms": {"type": "integer", "minimum": 1, "maximum": MAX_SLEEP_MS}}}},
+    ],
+}
+
+PERSISTENT_INSTRUCTIONS = """
+## Persistent mode
+Keep working toward the user's requested outcome. Identify the checks that will show the work is complete.
+Follow each step through to its result, test assumptions, fix failures and verify the final state. If an
+approach stalls, use what you learned to try another within scope. Before finishing, consider what you
+would do if asked to keep going. Do that work now if it would materially improve or verify the result.
+
+Track outstanding requests as the user adds information. Answer questions and report meaningful progress
+while you work, then resume unfinished steps unless the user redirects or stops you. Respect the user's
+scope, time limits and permissions. Finish when the work is verified, or explain a blocker that needs input.
+
+The task has a rolling 24-hour budget that refreshes every 12 hours. Use clock.curr_time when you need
+the current UTC time. Use clock.sleep only while waiting for an external event with no useful work left
+in the meantime. Before sleeping, briefly tell the user what you will check next. Keep the turn open,
+check the result when you wake, and continue until the requested stopping condition is met. Do not create
+a scheduled task to replace that wait. Never wait just to use the available time.
+"""
+
+
+def utc_time(timestamp: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(timestamp))
+
+
+def time_reminder(timestamp: float) -> str:
+    return f"<current_time_reminder>It is {utc_time(timestamp)}.</current_time_reminder>"
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
@@ -269,13 +309,22 @@ class Responses:
             elif t == "message":
                 kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
                              "content": it.get("content", [])})
+                if it.get("phase"):
+                    kept[-1]["phase"] = it["phase"]
                 text += _text(it.get("content"))
             elif t == "function_call":
-                kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
+                fields = ("type", "id", "call_id", "namespace", "name", "arguments")
+                kept.append({k: it[k] for k in fields if k in it})
             else:
                 kept.append(it)
-        calls = [{"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
-                 for it in resp.get("output") or [] if it.get("type") == "function_call"]
+        calls = []
+        for it in kept:
+            if it.get("type") == "function_call":
+                # Keep namespaces intact on replay and separate them from unqualified tools such as bash.
+                name = it.get("name")
+                if it.get("namespace") and it["namespace"] != "functions":
+                    name = f"{it['namespace']}.{name}"
+                calls.append({"call_id": it.get("call_id"), "name": name, "arguments": it.get("arguments") or "{}"})
         return kept, calls, text
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -308,6 +357,7 @@ class Responses:
     # upstream that pools connections rejects an ID minted on another connection
     # ("input item ID does not belong to this connection", 2 of 6 replays of one request, 0 of 6 without IDs).
     UNSENT_ID = ("message", "reasoning", "function_call")
+    TIMING = ("reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output")
 
     @staticmethod
     def sendable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -318,15 +368,37 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items)]
         effort = cfg.get("reasoning_effort") or "medium"
+        # A gateway can use ChatGPT plan credentials behind its own API key. Its summary requests
+        # share the plan's transport restrictions, but never the task's clock.
+        plan = plan or "local_deadline" in agent.meta
+        local_deadline = agent.meta.get("local_deadline") if effort == "persistent" else None
+        hosted = effort == "persistent" and local_deadline is None
+        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
+                 for it in self.sendable(agent.items) if hosted or it.get("type") not in self.TIMING]
+        tools = agent.tools
+        instructions = agent.prompt
+        if local_deadline is not None:
+            # ChatGPT plan requests use a client-managed budget. Keep the reminder out of the editable
+            # transcript so it survives compaction without leaking into later turns.
+            reasoning = {"effort": "disabled", "context": "all_turns"}
+            tools = [*tools, LOCAL_CLOCK]
+            instructions += "\n" + PERSISTENT_INSTRUCTIONS
+            items.append(self.note(f"The task deadline is {utc_time(local_deadline)}.\n"
+                                   + time_reminder(agent.clock_time)))
+        elif hosted:
+            # Repeat the same settings with the replayed deadline on every tool continuation.
+            reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}
+            tools = [*tools, {"type": "clock"}]
+        else:
+            reasoning = {"effort": effort}
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
+            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": instructions,
+            "input": items, "tools": tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
-            "reasoning": {"effort": effort},
+            "reasoning": reasoning,
             "store": False, "include": ["reasoning.encrypted_content"],
-            "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
+            "stream": bool(cfg.get("stream", True)) or plan,
         }
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]

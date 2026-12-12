@@ -84,7 +84,7 @@ NON_RETRYABLE_CODES = {
     "chatpass_v2_invalid_authorization_context", "insufficient_quota",
     "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached", "invalid_api_key",
     "authentication_error", "permission_error", "invalid_request_error", "context_length_exceeded",
-    "model_not_found", "content_policy_violation",
+    "model_not_found", "content_policy_violation", "reasoning_deadline_exceeded",
 }
 USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
@@ -191,6 +191,15 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
+
+def supports_persistent(provider: Any, model: Any) -> bool:
+    return (provider or _providers.RESPONSES) == _providers.RESPONSES and base_model(model) == "gpt-6.3-astra"
+
+
+def latest_deadline(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next((it for it in reversed(items) if it.get("type") == "reasoning_deadline" and it.get("deadline")), None)
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
     "api_base": "https://api.openai.com/v1",
@@ -200,6 +209,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream": True,
     "prompt_cache_key": True,
     "reasoning_effort": "high",
+    "persistent_clock": "auto",
     "reasoning_summary": None,
     "service_tier": None,
     "progress_updates": False,
@@ -236,7 +246,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
-        "reasoning_effort": "low | medium | high: reasoning effort of every model call",
+        "reasoning_effort": "a fixed reasoning level, or persistent for GPT-6.3 Astra on the Responses API",
+        "persistent_clock": "auto uses local time with ChatGPT sign-in and the hosted clock otherwise",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -375,6 +386,12 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
     """Why a tool call cannot run as given, or None. Streamed tool inputs can arrive truncated or mistyped."""
     if not isinstance(args, dict):
         return f"{name}: arguments must be a JSON object; nothing was run"
+    if name == "clock.sleep":
+        ms = args.get("duration_ms")
+        if set(args) != {"duration_ms"} or type(ms) is not int or not 1 <= ms <= _providers.MAX_SLEEP_MS:
+            return f"clock.sleep: supply only duration_ms, an integer from 1 to {_providers.MAX_SLEEP_MS}"
+    if name == "clock.curr_time" and args:
+        return "clock.curr_time takes no arguments"
     missing = [k for k in REQUIRED_ARGS.get(str(name), ()) if not isinstance(args.get(k), str)]
     if missing:
         return f"{name}: missing or invalid argument(s) {', '.join(missing)}; nothing was run. Received: {json.dumps(args)[:500]}"
@@ -674,6 +691,11 @@ def network_error(exc: BaseException) -> bool:
         urllib.error.URLError, TimeoutError, http.client.HTTPException, ssl.SSLError))
 
 
+DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
+LOCAL_BUDGET_S = 24 * 60 * 60
+LOCAL_REFRESH_S = 12 * 60 * 60
+
+
 class Cancelled(Exception):
     """The person stopped the turn (Agent.cancel from another thread)."""
 
@@ -744,7 +766,8 @@ class Agent:
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
-        self._inbox_lock = threading.Lock()
+        self._inbox_lock = threading.Condition()
+        self.clock_time = int(now())
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
@@ -802,6 +825,8 @@ class Agent:
         with self._cancel_lock:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
+        with self._inbox_lock:
+            self._inbox_lock.notify_all()
         if proc is not None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -829,10 +854,21 @@ class Agent:
         if self._cancel.wait(seconds):
             raise Cancelled()
 
+    def clock_sleep(self, duration_ms: int) -> str:
+        """Wait without polling. The next step consumes the input, including any attached images."""
+        start = time.monotonic()
+        with self._inbox_lock:
+            interrupted = self._inbox_lock.wait_for(
+                lambda: bool(self._inbox) or self._cancel.is_set(), timeout=duration_ms / 1000)
+        self._check_cancel()
+        message = "Sleep interrupted by new input." if interrupted else "Sleep completed."
+        return f"Wall time: {time.monotonic() - start:.4f} seconds\n{message}"
+
     def queue_message(self, text: str, images: list[dict[str, Any]] | None = None) -> None:
         """Keep a whole message for the next call. Only text-only messages use the live steering transport."""
         with self._inbox_lock:
             self._inbox.append((text, list(images or [])))
+            self._inbox_lock.notify_all()
             # Do not let a later text steer overtake an image waiting for the next call.
             steer = self._steer if not any(parts for _, parts in self._inbox) else None
         if steer is not None:
@@ -1140,6 +1176,13 @@ class Agent:
 
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
+        if not self._compacting and "local_deadline" in self.meta:
+            # Like Codex, renew once from the current step even after missing several intervals.
+            # Only the model-visible budget moves. Cost, turn and retry accounting keep running.
+            self.clock_time = int(t1)
+            if self.clock_time >= self.meta["local_deadline"] - LOCAL_BUDGET_S + LOCAL_REFRESH_S:
+                self.meta["local_deadline"] = self.clock_time + LOCAL_BUDGET_S
+                self.save_meta()
         self._req, self._summary = None, ""
         self._pending_summaries = []
         self._response_started = False
@@ -1445,6 +1488,9 @@ class Agent:
                     extra.pop(key, None)
                 request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
                                "parallel_tool_calls": True, "request_extra": extra}
+                if original_cfg.get("reasoning_effort") == "persistent":
+                    # Summaries are separate, tool-free requests. Only the task owns the clock.
+                    request.cfg["reasoning_effort"] = "low"
                 resp = self.call_model()
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est
@@ -1472,6 +1518,10 @@ class Agent:
         self._check_cancel()
         replacement = [self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *prepared["kept"]]
+        if original_cfg.get("reasoning_effort") == "persistent" and "local_deadline" not in self.meta:
+            deadline = latest_deadline(original)
+            if deadline and deadline not in prepared["kept"]:
+                replacement.insert(1, deadline)
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False
@@ -1706,6 +1756,25 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        persistent = self.cfg.get("reasoning_effort") == "persistent"
+        if persistent and not supports_persistent(self.provider.name, self.cfg.get("model")):
+            return "error", "Persistent reasoning requires GPT-6.3 Astra on the Responses API."
+        if persistent and not self.cfg.get("keep_reasoning_items", True):
+            return "error", "Persistent reasoning requires keep_reasoning_items for tool continuations."
+        clock = self.cfg.get("persistent_clock", "auto")
+        if persistent and clock not in ("auto", "local", "hosted"):
+            return "error", "persistent_clock must be auto, local or hosted."
+        local = persistent and (clock == "local" or (clock == "auto" and plan_signs(self.cfg)))
+        if local:
+            # submit() starts a new user turn. A restart or a steer keeps the original cutoff.
+            if interactive or "local_deadline" not in self.meta:
+                self.meta["local_deadline"] = int(now()) + LOCAL_BUDGET_S
+                self.save_meta()
+        else:
+            self.meta.pop("local_deadline", None)
+        hosted = persistent and not local
+        # A resumed headless run can start with an outstanding tool result from a previous process.
+        deadline = latest_deadline(self.items) if hosted and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
         empty_replies = 0
@@ -1735,11 +1804,19 @@ class Agent:
                     self.append_note(note)
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
+            if deadline and latest_deadline(self.items) != deadline:
+                return "error", "The transcript edit changed the Persistent reasoning deadline. Restore it to continue."
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
                 resp = self.call_model()
             except ModelError as exc:
+                if persistent and exc.code == "reasoning_deadline_exceeded":
+                    return "error", DEADLINE_EXPIRED
+                if (persistent and exc.status in (200, 400, 422)
+                        and re.search(r"persistent|clock|reasoning_deadline", exc.body, re.I)):
+                    hint = " For a ChatGPT plan gateway, use --persistent-clock local." if hosted else ""
+                    return "error", f"This connection rejected Persistent reasoning. {self.failure_text(exc)}{hint}"
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
                     return "error", self.failure_text(exc)
@@ -1814,11 +1891,20 @@ class Agent:
                 self.save_meta()
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
+            if persistent and (resp.get("incomplete_details") or {}).get("reason") == "reasoning_deadline_exceeded":
+                self.items.extend(it for it in new_items if it.get("type") != "function_call")
+                self.save_transcript()
+                return "error", DEADLINE_EXPIRED
+            if hosted:
+                deadline = latest_deadline(new_items) or deadline
+                if not deadline:
+                    return "error", ("This connection did not return a deadline for Persistent reasoning. "
+                                     "For a ChatGPT plan gateway, use --persistent-clock local.")
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
-                self.items.extend(item for item in new_items if item.get("role") == "user")
+                self.items.extend(item for item in new_items if persistent or item.get("role") == "user")
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -1854,10 +1940,15 @@ class Agent:
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                clock_call = local and name in ("clock.sleep", "clock.curr_time")
                 if result is None:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif local and name == "clock.curr_time":
+                            result = _providers.time_reminder(now())
+                        elif local and name == "clock.sleep":
+                            result = self.clock_sleep(args["duration_ms"])
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
@@ -1865,6 +1956,8 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
+                if clock_call:
+                    self.journal("tool_result", tool=name, output=result, ok=not result.startswith(f"{name}:"))
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit

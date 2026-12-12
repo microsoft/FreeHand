@@ -2149,12 +2149,21 @@
           + "Priority/Fast can cost more. ChatGPT plan support is not confirmed. Applies to new conversations only.",
         "未指定时不发送档位，不改变模型和推理强度。支持情况和计费由服务决定，优先处理可能费用更高；"
           + "ChatGPT 订阅支持情况尚未确认。保存后仅影响新会话。"), tier);
-      const tierRows = [tierCard];
-      const showTiers = () => {
-        for (const row of tierRows) row.hidden = provider.value !== "openai-responses";
+      const clock = select([["", tr("Automatic", "自动")], ["hosted", tr("Hosted", "服务端")],
+        ["local", tr("Local", "本地")]], values.persistent_clock === "auto" ? "" : values.persistent_clock || "");
+      clock.setAttribute("aria-label", tr("Persistent clock", "持续模式时钟"));
+      fields.persistent_clock = clock;
+      const clockCard = card(tr("Persistent clock", "持续模式时钟"), tr(
+        "For Persistent mode, Automatic uses local time with ChatGPT sign-in and the hosted clock otherwise. "
+          + "Choose Local for a gateway using a ChatGPT plan.",
+        "仅用于持续模式。自动模式下，ChatGPT 登录使用本地时钟，其他连接使用服务端时钟。"
+          + "通过网关使用 ChatGPT 订阅时，请选本地。"), clock);
+      const responseRows = [tierCard, clockCard];
+      const showResponsesFields = () => {
+        for (const row of responseRows) row.hidden = provider.value !== "openai-responses";
       };
-      provider.addEventListener("change", showTiers);
-      showTiers();
+      provider.addEventListener("change", showResponsesFields);
+      showResponsesFields();
       const connection = [
         card(tr("Protocol", "协议"), tr("How Freehand talks to the service", "Freehand 与服务通信的方式"), provider),
         entry("api_base", tr("Endpoint", "接口地址"), tr("Empty: the service's own. OpenAI APIs usually include /v1.",
@@ -2166,6 +2175,7 @@
           + "Use a separate variable for a custom service to avoid reusing another service's key.",
         "优先读取环境变量，其次读取已保存的凭据。自定义服务请使用独立变量名，避免误用其他服务的密钥。"),
         "CUSTOM_API_KEY"),
+        clockCard,
       ];
       const keyState = { environment: tr("From the environment variable", "来自环境变量"),
         saved: tr("Saved on this computer. Paste a new one to replace it.", "已保存在本机。粘贴新密钥即可替换。") };
@@ -2293,9 +2303,9 @@
         inputs.service_tier = modelTier;
         const tierRow = field(tr("Processing tier", "处理档位"), "");
         tierRow.input.replaceWith(modelTier);
-        tierRows.push(tierRow.wrap);
+        responseRows.push(tierRow.wrap);
         box.append(tierRow.wrap);
-        showTiers();
+        showResponsesFields();
         // Request bodies remain opt-in raw JSON; they are never implied to work for every protocol.
         const extra = field(tr("Extra parameters (Chat only, JSON)", "额外参数（仅 Chat，JSON）"),
           values.request_extra ? JSON.stringify(values.request_extra, null, 2) : "", "textarea");
@@ -2390,7 +2400,8 @@
           }
         }
         for (const [name, node] of Object.entries(fields)) {
-          const typed = name === "service_tier" && provider.value !== "openai-responses" ? "" : node.value.trim();
+          const responsesOnly = name === "service_tier" || name === "persistent_clock";
+          const typed = responsesOnly && provider.value !== "openai-responses" ? "" : node.value.trim();
           const automatic = automaticLimits.has(name) && typed === automaticLimits.get(name);
           if (automatic || scopedLimits.has(name) && selectedModel) {
             // Edits to a suggested limit must change that model's value, not a lower-priority connection default.

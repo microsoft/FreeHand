@@ -27,7 +27,8 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | [Reasoning options](#reasoning-effort) | `high` | `/effort` saves it, `--effort` overrides it |
+| `persistent_clock` | `auto`, `hosted`, `local` | `auto` | [Clock for Persistent mode](#persistent-mode) |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
@@ -188,10 +189,44 @@ details. The **Try again** button resends the last user message after rewinding 
 
 ### Reasoning effort
 
+The usual levels are `low`, `medium`, `high`, `xhigh` and `max`. The choices depend on the model and provider.
+
 For providers with an effort field, Freehand sends the selected `reasoning_effort` unchanged. It does not
 upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
+
+### Persistent mode
+
+For GPT-6.3 Astra on the Responses API, choose `/effort persistent` or start a session with
+`freehand --model gpt-6.3-astra --effort persistent`. A turn can run for hours and use substantially more
+tokens. Freehand's cost, turn and command limits still apply. Switch back with `/effort high`.
+
+With `persistent_clock` set to `auto` (the default), Freehand chooses the clock by how it signs the request.
+
+- **API key** uses [hosted persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning).
+  The service supplies the clock and 24-hour deadline. Freehand replays timing items on tool continuations
+  and reports expiration without starting over.
+- **ChatGPT sign-in** uses a local clock and Codex's `effort: disabled` and `context: all_turns` settings.
+  Freehand gives the model a rolling 24-hour budget. After 12 hours the next model request renews it
+  from the current time. This changes the deadline shown to the model without resetting elapsed time or
+  usage limits. A local turn can continue beyond 24 hours.
+
+In local mode the model can check UTC with `clock.curr_time` and use `clock.sleep` to wait up to 12 hours
+at a time. A wait keeps the process open without making model calls. Steering the current turn wakes it
+early. A message queued for a separate turn waits its turn. Stop cancels the wait. Keep Freehand running
+and tell it what to check and when to stop.
+
+A gateway key does not tell Freehand how the gateway authenticates upstream. For a gateway that forwards to
+a ChatGPT subscription and supports the Codex settings, select **Local** under **Settings → Models →
+Endpoint and authentication → Persistent clock** or use this command with your configured gateway.
+
+```sh
+freehand --model gpt-6.3-astra --effort persistent --persistent-clock local
+```
+
+Use `--persistent-clock hosted` to explicitly request the hosted clock. Neither clock switches to the other
+on error. Steering, tool calls and context summaries do not restart the budget. A new user turn gets a fresh one.
 
 ### Progress updates
 

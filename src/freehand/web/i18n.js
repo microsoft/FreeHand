@@ -190,6 +190,7 @@
     "Working in another Freehand window or terminal: followed here as it goes": "正在另一个 Freehand 窗口或终端中工作：这里同步显示",
     "Stopping…": "正在停止…",
     "Working": "工作中",
+    "Resting": "等待中",
     "Worked": "已完成",
     "Back to latest ↓": "回到最新 ↓",
     "What should the model do?": "希望模型做些什么？",

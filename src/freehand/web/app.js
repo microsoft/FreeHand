@@ -399,7 +399,9 @@ const effortName = (effort, offered) => (effort === "none" ? "Off"
 // and thinking is never turned off in place of a level.
 const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 function fitEffort(effort, offered) {
-  if (!offered?.length || offered.includes(effort)) return effort;
+  if (offered?.includes(effort)) return effort;
+  offered = offered?.filter((e) => LEVELS.includes(e));
+  if (!offered?.length) return effort === "persistent" ? "high" : effort;
   const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
   const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
   const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
@@ -865,6 +867,7 @@ function toolDescription(args) {
 }
 
 function liveDescription() {
+  if (view.tool?.name === "clock.sleep") return "Resting";
   return toolDescription(view.tool?.args) || view.workDescription;
 }
 
@@ -902,7 +905,7 @@ function addTool(name, args) {
   output.setAttribute("aria-label", "Command output");
   box.append(output);
   box.open = !description;
-  return { box, output, status, args, command: String(args.command ?? name), started: Date.now(), live: "" };
+  return { box, output, status, args, name, command: String(args.command ?? name), started: Date.now(), live: "" };
 }
 
 function endTool(tool, data) {
@@ -1775,7 +1778,7 @@ function showEvent(ev) {
       view.tool = addTool(ev.name, ev.args);
       // Fast commands finish before the next status tick; keep their purpose through the following model call.
       view.workDescription = toolDescription(ev.args) || view.workDescription;
-      working(toolDescription(ev.args) || "working");
+      working(ev.name === "clock.sleep" ? "Resting" : toolDescription(ev.args) || "working");
       // The model edits its context with a command like any other, and the edit is only known once the command
       // has ended. A command that names the transcript is the best sign of one under way; if it was only a look,
       // the line goes away again.

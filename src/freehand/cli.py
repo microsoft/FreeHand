@@ -629,7 +629,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--persistent-clock", "--provider", "--api-base",
+                 "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -926,6 +927,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 def cmd_acp(args: argparse.Namespace) -> int:
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
+                                  ("persistent_clock", args.persistent_clock),
                                   ("provider", args.provider), ("api_base", args.api_base),
                                   ("api_key_env", args.api_key_env)) if v}
     return acp.run(overrides)
@@ -1217,8 +1219,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
-                        help="reasoning effort for this session, among those the model takes (none: thinking off)")
+    parser.add_argument("--effort", dest="session_effort",
+                        choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
+                        help="reasoning effort for this session (none turns thinking off, persistent lets GPT-6.3 "
+                             "Astra work on long tasks and may cost more)")
+    parser.add_argument("--persistent-clock", choices=["auto", "hosted", "local"],
+                        help="clock for Persistent mode (auto uses the local clock for ChatGPT sign-in and the "
+                             "hosted clock otherwise). Use local for a gateway backed by a ChatGPT plan.")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "
@@ -1350,6 +1357,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args))
     cwd = Path.cwd()
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
+                                    ("persistent_clock", args.persistent_clock),
                                     ("provider", args.provider), ("api_base", args.api_base),
                                     ("api_key_env", args.api_key_env)) if v}
     if args.provider == "openai-chat" and not (args.api_base and args.session_model):
