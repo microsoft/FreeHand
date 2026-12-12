@@ -7,6 +7,7 @@ under `⎿`, edits as coloured diffs, and the model's context edits. Interactive
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import difflib
 import hashlib
@@ -284,6 +285,11 @@ def plan_text(agent: Agent) -> str:
     if kind == "api_key":
         return f"Using an API key{via}"
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
+
+
+def queued_images(parts: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
+    """The terminal put these inline image parts in the inbox; never reopen a pasted file on delivery."""
+    return [("image", base64.b64decode(p["image_url"].split(",", 1)[1])) for p in parts]
 
 
 def user_item_text(item: Any) -> str:
@@ -898,7 +904,7 @@ class Renderer:
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
-            self.user(str(data.get("text", "")))
+            self.user(str(data.get("text", "")), data.get("attachments"))
 
     def find_title(self, final: bool) -> None:
         """Reasoning summaries arrive as "**Title**" followed by a paragraph. While the step is under way its title is
@@ -1349,6 +1355,11 @@ class Interactive:
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
+            images = queued_images(data.get("images") or [])
+            for _, raw in images:
+                export.store_image(self.dir, raw)
+            if images:
+                data = {**data, "attachments": [f"image · {size_text(len(raw))}" for _, raw in images]}
             with self.queue_lock:
                 if self.queued:
                     self.queued.pop(0)
@@ -1814,14 +1825,10 @@ class Interactive:
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
-                if images:
-                    self.renderer.notice("Images go with a new message once the model is done (esc stops it); your "
-                                         "message is back in the input.", "warn")
-                    self.prefill = text
-                    return None
+                parts = [image_part(raw) for _, raw in images]
                 self.queued.append(text)
                 self.sent_as[text] = model_text
-                self.agent.queue_message(model_text)
+                self.agent.queue_message(model_text, [p for p in parts if p])
                 return None
         self.renderer.user(stripped, labels)
         for note in problems:
@@ -1898,14 +1905,16 @@ class Interactive:
                 while message:
                     if not self.send(message, attached):
                         break
-                    attached = []
                     with self.queue_lock:
-                        leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if leftovers:
-                            self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
-                    if message:
-                        self.renderer.user(message)
+                        # A follow-up received during the final reply starts a turn with its own attachments.
+                        pending = self.agent.take_pending(limit=1)
+                        if not pending:
+                            break
+                        message, parts = pending[0]
+                        if self.queued:
+                            self.queued.pop(0)
+                    attached = queued_images(parts)
+                    self.renderer.user(message, [f"image · {size_text(len(raw))}" for _, raw in attached])
             finally:
                 with self.queue_lock:
                     self.return_pending()
