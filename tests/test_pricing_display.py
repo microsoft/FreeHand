@@ -8,6 +8,7 @@ from rich.console import Console
 
 from fakes import load_runtime
 from freehand import ui
+from freehand.runtime import providers
 
 
 def charge(tmp_path, model, usage, pricing=None):
@@ -40,6 +41,41 @@ def test_a_flat_price_without_cache_write_bills_writes_as_plain_input(tmp_path):
     flat = {"input": 1e-5, "cached_input": 1e-6, "output": 5e-5}
     m = charge(tmp_path, "gpt-6-astra", usage(10_000, cached=6_000, written=3_000, out=100), pricing=flat)
     assert m["cost_usd"] == pytest.approx(4_000 * 1e-5 + 6_000 * 1e-6 + 100 * 5e-5)
+
+
+@pytest.mark.parametrize("cost_details", [None, {"upstream_inference_cost": "unavailable"}])
+def test_dotted_claude_slug_uses_list_price_without_reported_upstream_cost(tmp_path, cost_details):
+    u = providers.Chat.usage({"prompt_tokens": 10, "completion_tokens": 2, "cost": 0, "is_byok": True,
+                              "cost_details": cost_details})
+    m = charge(tmp_path, "anthropic/claude-sonnet-5.5", u)
+    assert m["cost_usd"] == pytest.approx(10 * 2e-6 + 2 * 10e-6)
+
+
+def test_byok_router_fee_alone_is_not_a_known_total(tmp_path):
+    u = providers.Chat.usage({"cost": 0.00001, "is_byok": True})
+    assert charge(tmp_path, "unpriced-model", u)["cost_known"] is False
+
+
+def test_byok_reported_zero_is_not_an_estimate(tmp_path):
+    u = providers.Chat.usage({"prompt_tokens": 10, "cost": 0, "is_byok": True,
+                              "cost_details": {"upstream_inference_cost": 0}})
+    m = charge(tmp_path, "anthropic/claude-sonnet-5.5", u)
+    assert m["cost_known"] is True and m["cost_usd"] == 0
+
+
+@pytest.mark.parametrize("cost", [0, 0.00005])
+def test_non_byok_dotted_claude_keeps_reported_cost(tmp_path, cost):
+    u = providers.Chat.usage({"prompt_tokens": 10, "completion_tokens": 2, "cost": cost, "is_byok": False,
+                              "cost_details": {"upstream_inference_cost": 0.00007}})
+    m = charge(tmp_path, "anthropic/claude-sonnet-5.5", u)
+    assert m["cost_usd"] == cost
+
+
+def test_explicit_prices_override_openrouter_byok_cost(tmp_path):
+    u = providers.Chat.usage({"prompt_tokens": 10, "completion_tokens": 2, "cost": 0, "is_byok": True,
+                              "cost_details": {"upstream_inference_cost": 0.00007}})
+    m = charge(tmp_path, "anthropic/claude-sonnet-5.5", u, pricing={"output": 0.0001})
+    assert m["cost_usd"] == pytest.approx(0.0002)
 
 
 def summary_events(text):
