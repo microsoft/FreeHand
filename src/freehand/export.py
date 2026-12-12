@@ -18,6 +18,8 @@ from freehand import __version__, session
 from freehand.runtime.agent import image_mime
 
 MAX_OUTPUT_LINES = 400
+OUTPUT_READ_MAX = 200_000    # bytes read from each end of a command's output file; the whole stays in the session
+IMAGE_MAX_BYTES = 8_000_000  # an image bigger than this is left out of the HTML export
 
 
 def journal(d: Path) -> Iterator[dict[str, Any]]:
@@ -163,11 +165,24 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
         yield pending
 
 
+def read_output_text(path: Path, limit: int = OUTPUT_READ_MAX) -> str:
+    """The first and last `limit` bytes of an output file. A command killed at its timeout can leave gigabytes
+    behind, and the callers clip what they show anyway, so the whole file is never read into memory."""
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        if size <= 2 * limit:
+            return stream.read().decode("utf-8", errors="replace")
+        head = stream.read(limit).decode("utf-8", errors="replace")
+        stream.seek(size - limit)
+        tail = stream.read(limit).decode("utf-8", errors="replace")
+    return head + f"\n… {size - 2 * limit:,} bytes not read …\n" + tail
+
+
 def bash_output(entry: dict[str, Any]) -> str:
-    """The command's full output from its output file, without the "$ command" line the file starts with."""
+    """The command's output from its output file, without the "$ command" line the file starts with."""
     result = entry.get("result") or {}
     try:
-        text = Path(str(result.get("output"))).read_text(encoding="utf-8", errors="replace")
+        text = read_output_text(Path(str(result.get("output"))))
     except (OSError, ValueError):
         return ""
     command = entry["args"].get("command")
@@ -248,11 +263,13 @@ def _md(text: str) -> str:
 
 def _img(path: Path) -> str:
     try:
+        if path.stat().st_size > IMAGE_MAX_BYTES:
+            return ""
         data = path.read_bytes()
     except OSError:
         return ""
     mime = image_mime(data)
-    if not mime or len(data) > 8_000_000:
+    if not mime or len(data) > IMAGE_MAX_BYTES:
         return ""
     return f'<img class="att" alt="{html.escape(path.name)}" src="data:{mime};base64,{base64.b64encode(data).decode()}">'
 
