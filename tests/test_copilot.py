@@ -597,3 +597,40 @@ def test_idle_adapter_releases_native_runtime_memory(monkeypatch):
         assert bridge.process is None
     finally:
         bridge.close()
+
+
+@pytest.mark.parametrize("configured, reported, expected", [
+    (1048576, 200000, 200000),
+    (80000, 200000, 80000),
+    ("80000", 200000, 80000),
+    (None, 200000, 200000),
+    (1048576, None, 1048576),
+    (1048576, True, 1048576),
+])
+def test_agent_uses_active_copilot_context_limit(tmp_path, monkeypatch, configured, reported, expected):
+    seen = []
+
+    class Bridge:
+        def request(self, operation, data, **kwargs):
+            assert operation == "call"
+            seen.append(copy.deepcopy(data))
+            turn = copilot_bridge.Turn(lambda event: None)
+            if reported is not None:
+                turn.event({"type": "session.usage_info", "data": {
+                    "tokenLimit": reported, "currentTokens": 171329, "messagesLength": 727}})
+            turn.event({"type": "assistant.turn_start"})
+            turn.event({"type": "session.usage_info", "agentId": "another-agent", "data": {
+                "tokenLimit": 999, "currentTokens": 10, "messagesLength": 1}})
+            turn.event({"type": "assistant.usage", "data": {"inputTokens": 6230, "outputTokens": 5}})
+            turn.event({"type": "assistant.message", "data": {"content": "done"}})
+            return turn.result(data["model"])
+
+    monkeypatch.setattr(copilot, "Bridge", Bridge)
+    h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot",
+                     model="gemini-4-carbon", context_window=configured)
+    agent = Agent(h)
+    assert agent.run() == 0
+    assert len(seen) == 1
+    assert agent.cfg.get("context_window") == expected
+    assert f"context 6,230 / {expected:,} tokens" in agent.status_line()
+    assert json.loads((h / "config.json").read_text())["context_window"] == configured

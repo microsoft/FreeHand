@@ -1668,8 +1668,19 @@ class Copilot(Chat):
                 agent._response_started = True
                 agent._on_stream(message["event"], message.get("data") or {})
         try:
-            return self.bridge.request("call", body, timeout=response_timeout(agent), notify=notify,
-                                       check=agent._check_cancel)
+            result = self.bridge.request("call", body, timeout=response_timeout(agent), notify=notify,
+                                         check=agent._check_cancel)
+            limit = result.get("_provider_context_window")
+            if (type(limit) is int and limit > 0 and cfg.get("provider") == COPILOT
+                    and cfg.get("model") == body["model"]):
+                # Cap only this session and keep smaller configured limits.
+                configured = cfg.get("context_window")
+                try:
+                    ceiling = int(configured) if not isinstance(configured, bool) else 0
+                except (TypeError, ValueError, OverflowError):
+                    ceiling = 0
+                cfg["context_window"] = min(ceiling, limit) if ceiling > 0 else limit
+            return result
         except copilot.CopilotError as exc:
             agent._check_cancel()
             raise HTTPStatusError(exc.status, str(exc)) from None

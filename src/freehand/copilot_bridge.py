@@ -70,6 +70,7 @@ class Turn:
         self.done = asyncio.Event()
         self.messages: list[dict] = []
         self.usage: dict | None = None
+        self.context_window: int | None = None
         self.error: CopilotError | None = None
         self.finish = ""
         self.refusal = False
@@ -82,6 +83,11 @@ class Turn:
         kind, data = event.get("type"), event.get("data") or {}
         if event.get("agentId") or data.get("agentId"):
             return
+        if kind == "session.usage_info":
+            # The active tier is reported by the session, not the model's advertised capacity.
+            limit = data.get("tokenLimit")
+            if type(limit) is int and limit > 0:
+                self.context_window = limit
         if kind == "assistant.turn_start":
             self.active = True
         if kind == "session.managed_settings_resolved":
@@ -129,9 +135,10 @@ class Turn:
     def result(self, model: str) -> dict:
         if self.error:
             raise self.error
+        context = {"_provider_context_window": self.context_window} if self.context_window is not None else {}
         if self.refusal:
             return {"output": {}, "usage": self.usage or {}, "status": "completed", "model": model,
-                    "refusal": {"type": "content_filter"}}
+                    "refusal": {"type": "content_filter"}, **context}
         if not self.messages:
             raise CopilotError("Copilot ended the request without an assistant response.")
         calls, seen = [], set()
@@ -151,7 +158,7 @@ class Turn:
         return {"output": output, "usage": self.usage or {}, "model": model,
                 "status": "incomplete" if self.finish in ("length", "max_tokens") else "completed",
                 "incomplete_details": {"reason": "max_output_tokens"} if self.finish in ("length", "max_tokens")
-                else None}
+                else None, **context}
 
 
 def options() -> dict:
