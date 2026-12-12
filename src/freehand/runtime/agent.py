@@ -689,6 +689,8 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
     the person's ChatGPT token. auth "chatgpt" asks for it outright."""
     if str(cfg.get("provider") or _providers.RESPONSES) != _providers.RESPONSES:
         return False
+    if str(cfg.get("api_base") or "").rstrip("/") == _auth.CODEX_API_BASE:
+        return _providers.codex_signs(cfg)
     mode = str(cfg.get("auth") or "auto")
     if mode != "auto":
         return mode == "chatgpt"
@@ -1102,6 +1104,8 @@ class Agent:
         mode = str(self.cfg.get("auth") or "auto")
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
+        if _providers.codex_signs(self.cfg):
+            return _auth.Store().access_token(force_refresh, device_auth=True), "chatgpt"
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
@@ -1232,7 +1236,8 @@ class Agent:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
                 return (f"{host} asked for an API key and none was sent (HTTP 401): {detail} Name the variable that "
                         'holds the key for this address with --api-key-env (or "api_key_env" in config.json).')
-            fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
+            login = f"`{_auth.CODEX_LOGIN}`" if _providers.codex_signs(self.cfg) else self.login_hint
+            fix = (f"Run {login} to sign in again." if chatgpt else
                    f"Check the key in ${env}, or save a new one with {self.login_hint}.")
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
         if status == 402 or exc.code == "insufficient_quota":

@@ -110,7 +110,8 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     from freehand import session
     store = auth.Store()
     from freehand.runtime import copilot
-    others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEY_SERVICES.values())
+    others = (store.has_login() or store.has_login(device_auth=True) or copilot.ready()
+              or any(providers.api_key(v[2]) for v in KEY_SERVICES.values()))
     store.set_api_key(name, key)
     said = [f"Saved in {store.path} (only your account can read it). It is used when "
             f"{name} is not set in the environment."]
@@ -119,7 +120,8 @@ def save_key(label: str, provider: str | None, name: str, key: str, default: boo
     extra = session.service_settings(service or "", places, model)
     settings = session.load_settings()
     current = settings.get("provider") or providers.RESPONSES
-    same_service = current == provider and all(settings.get(k) == v for k, v in extra.items() if k != "model")
+    same_service = (current == provider and not providers.codex_signs(settings)
+                    and all(settings.get(k) == v for k, v in extra.items() if k != "model"))
     if default or (not same_service and not others):                # the only credential there is: use it
         dropped = session.set_default_provider(provider, extra)
         said.append(f"New sessions use {label}" + (f" (removed the previous provider's {', '.join(dropped)} from "
@@ -262,7 +264,34 @@ def login_copilot(args: argparse.Namespace) -> int:
     return 0
 
 
+def valid_device_auth(args: argparse.Namespace) -> bool:
+    if args.service != "chatgpt":
+        reason = "--device-auth is currently supported only for ChatGPT."
+    elif args.key_env is not None:
+        reason = "--device-auth cannot be combined with --key-env."
+    else:
+        return True
+    print(f"Error: {reason}\nUsage: freehand {args.command} chatgpt --device-auth", file=sys.stderr)
+    return False
+
+
 def cmd_login(args: argparse.Namespace) -> int:
+    if getattr(args, "device_auth", False):
+        if not valid_device_auth(args):
+            return 2
+        from freehand import session
+        try:
+            acct = auth.login_device(auth.Store(), notify=lambda text: print(text, flush=True))
+        except auth.AuthError as exc:
+            print(f"Sign-in failed: {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("\nSign-in cancelled.", file=sys.stderr)
+            return 1
+        session.set_default_provider(providers.RESPONSES, {"api_base": auth.CODEX_API_BASE})
+        print(f"Signed in with ChatGPT as {acct.get('email') or acct['subject']}.")
+        print("New sessions use the Codex backend. " + plan_line())
+        return 0
     if args.service == "copilot" and not args.key_env:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
@@ -297,6 +326,17 @@ def cmd_login(args: argparse.Namespace) -> int:
 
 
 def cmd_logout(args: argparse.Namespace) -> int:
+    if getattr(args, "device_auth", False):
+        if not valid_device_auth(args):
+            return 2
+        revoked = auth.logout_device(auth.Store())
+        if revoked is None:
+            print("No ChatGPT device sign-in is saved.")
+        elif revoked:
+            print("Signed out of the ChatGPT device session.")
+        else:
+            print("Signed out of the ChatGPT device session locally. OpenAI did not confirm revocation.")
+        return 0
     if args.service == "copilot" and not args.key_env:
         from freehand.runtime import copilot
         try:
@@ -315,14 +355,15 @@ def cmd_logout(args: argparse.Namespace) -> int:
         print(f"Removed the saved {target[0]} API key." if store.set_api_key(target[2], None)
               else f"No {target[0]} API key is saved.")
         return 0
-    if not store.active() or not store.active().get("refresh_token"):
-        print("Not signed in.")
-        return 0
-    if auth.logout(store):
+    if not (store.active() or {}).get("refresh_token"):
+        print("No browser sign-in is saved." if store.has_login(device_auth=True) else "Not signed in.")
+    elif auth.logout(store):
         print("Signed out; the refresh token was revoked.")
     else:
         print("Signed out locally, but revocation could not be confirmed. To be sure, disconnect Freehand in ChatGPT "
               "Settings > Security and login > Sign in with ChatGPT.")
+    if store.has_login(device_auth=True):
+        print("ChatGPT device sign-in is still active. Run `freehand logout --device-auth` to remove it.")
     return 0
 
 
@@ -334,6 +375,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     store = auth.Store()
     acct = store.active()
     signed_in = bool(acct and acct.get("refresh_token"))
+    device = store.active(device_auth=True)
+    device_ready = bool(device and device.get("refresh_token"))
     if signed_in:
         print(f"Signed in with ChatGPT as {acct.get('email') or acct['subject']}")
         if acct.get("plan_usage"):
@@ -342,8 +385,10 @@ def cmd_status(args: argparse.Namespace) -> int:
             print("Plan usage is not enabled for this sign-in; run `freehand login` again and allow it.")
         left = float(acct.get("expires_at") or 0) - time.time()
         print(f"Access token: {'valid for %d min' % (left // 60) if left > 0 else 'expired'} (refreshed automatically)")
-    else:
+    elif not device_ready:
         print("Not signed in with ChatGPT (`freehand login`).")
+    if device_ready:
+        print(f"ChatGPT device sign-in: {device.get('email') or device['subject']} (Codex backend)")
     saved = store.api_keys()
     names = sorted({v[2] for v in KEY_SERVICES.values()} | set(saved))
     found = [(n, "environment" if os.environ.get(n) else "saved") for n in names if os.environ.get(n) or n in saved]
@@ -356,10 +401,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     if copilot_ready:
         print("GitHub Copilot: configured (official runtime verifies credentials when used).")
     settings = session.load_settings()
-    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
-          + (" (through the gateway in config.json)" if session.gateway() else ""))
+    route = (" (through the gateway in config.json)" if session.gateway() else
+             " (ChatGPT device sign-in, Codex backend)" if providers.codex_signs(settings) else "")
+    print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}{route}")
     print(f"Credentials: {store.path}")
-    return 0 if signed_in or found or copilot_ready else 1
+    return 0 if signed_in or device_ready or found or copilot_ready else 1
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -398,7 +444,12 @@ def cmd_models(args: argparse.Namespace) -> int:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
-        if name == providers.RESPONSES and not gw and auth.Store().has_login():
+        config = {"provider": name, "api_base": base, "api_key_env": env,
+                  "auth": settings.get("auth") if mine else None, "gateway": gw}
+        if providers.codex_signs(config):
+            token = auth.Store().access_token(device_auth=True)
+            models = auth.list_models(token, base)
+        elif base.rstrip("/") == auth.RESOURCE and not gw and runtime.plan_signs(config):
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
             # leaves a retired token behind and the next refresh signs the person out.
             token = auth.Store().access_token()
@@ -463,6 +514,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     prov_name = str(cfg.get("provider") or providers.RESPONSES)
     store = auth.Store()
     acct = store.active()
+    device_auth = providers.codex_signs(cfg)
     use_chatgpt = (prov_name == providers.RESPONSES
                    and str(cfg.get("api_base") or "").rstrip("/") == runtime.DEFAULT_CONFIG["api_base"].rstrip("/")
                    and bool(acct and acct.get("refresh_token")) and not overrides.get("api_key_env"))
@@ -499,6 +551,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 result = copilot.invoke("models")
                 copilot.remember(result["status"])
                 listed = result["models"]
+            elif device_auth:
+                listed = sess.refresh_models(store.access_token(device_auth=True), base)
             else:
                 listed = sess.refresh_models(key or "", base, prov_name)
             slugs = [str(m.get("slug")) for m in listed if m.get("slug")]
@@ -1240,13 +1294,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
+    p.add_argument("--device-auth", action="store_true",
+                   help="ChatGPT only: sign in using a device code instead of a local browser callback. "
+                        "New sessions use the Codex backend.")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
     p.add_argument("--allow-plaintext", action="store_true", help="copilot: agree, without being asked, that the "
                    "GitHub sign-in is kept in a file under Freehand's home instead of the system keychain")
     p.set_defaults(func=cmd_login)
-    p = sub.add_parser("logout", help="revoke and remove the ChatGPT sign-in, or remove a saved API key")
+    p = sub.add_parser("logout", help="remove the ChatGPT browser sign-in, device sign-in (--device-auth), or a key")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES])
+    p.add_argument("--device-auth", action="store_true",
+                   help="ChatGPT only: sign out of the device session without removing the browser sign-in")
     p.add_argument("--key-env", metavar="NAME", help="remove the key saved under this variable's name")
     p.set_defaults(func=cmd_logout)
     sub.add_parser("status", help="show the sign-in and which API keys are there").set_defaults(func=cmd_status)

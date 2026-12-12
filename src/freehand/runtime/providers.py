@@ -50,6 +50,12 @@ COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
+def codex_signs(cfg: dict[str, Any]) -> bool:
+    return ((cfg.get("provider") or RESPONSES) == RESPONSES and (cfg.get("auth") or "auto") == "auto"
+            and str(cfg.get("api_base") or "").rstrip("/") == _auth.CODEX_API_BASE
+            and not cfg.get("api_key_env") and not cfg.get("gateway"))
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
@@ -343,7 +349,10 @@ class Responses:
         body = self.body(agent, kind == "chatgpt")
         headers = {"Content-Type": "application/json"}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
+            if kind == "chatgpt" and codex_signs(cfg):
+                headers.update(_auth.codex_headers(token))
+            else:
+                headers["Authorization"] = f"Bearer {token}"
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
@@ -378,6 +387,8 @@ class Responses:
         true or false."""
         cfg = agent.cfg
         setting = cfg.get("mid_turn_steering", "auto")
+        if codex_signs(cfg):
+            return False
         if setting in (False, "off") or not getattr(agent, "steerable", False) or getattr(agent, "_ws_off", False):
             return False
         if setting in (True, "on"):
@@ -632,7 +643,7 @@ class _StallWatch:
             raise self.error() from None
 
 
-def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
+def _abortable_opener(tracker: _SocketTracker, *, no_redirect: bool = False) -> urllib.request.OpenerDirector:
     def wrap_create(orig: Any) -> Any:
         def create(*args: Any, **kwargs: Any) -> Any:
             return tracker.track(orig(*args, **kwargs))
@@ -659,7 +670,8 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    handlers = (_auth.NoRedirect(),) if no_redirect else ()
+    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler(), *handlers)
 
 
 class _TrackedNetStream:
@@ -709,7 +721,8 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
         req.add_header("User-Agent", agent.user_agent)
     try:
         with _SocketTracker(agent) as tracker:
-            with _abortable_opener(tracker).open(req, timeout=response_timeout(agent)) as resp:
+            opener = _abortable_opener(tracker, no_redirect=codex_signs(agent.cfg))
+            with opener.open(req, timeout=response_timeout(agent)) as resp:
                 agent._response_started = True
                 agent._resp = resp
                 try:

@@ -540,3 +540,28 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"API key\"]').placeholder") \
         == "Leave empty to keep the saved key"
     assert not chrome_page.exceptions
+
+
+def test_device_connection_uses_terminal_sign_in_and_survives_web_edits(client, chrome_page, monkeypatch):
+    from freehand.runtime import providers
+    session.set_default_provider(providers.RESPONSES, {"api_base": auth.CODEX_API_BASE})
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("view.overview?.device_auth && !view.overview.ready")
+    page.eval("setInput('keep this draft'); void send()")
+    page.wait_for("document.querySelector('.models-simple')?.textContent.includes('freehand login --device-auth')")
+    assert page.eval("input.value") == "keep this draft"
+    assert not page.eval("Boolean(document.querySelector('.models-simple input[type=password]'))")
+    page.eval("document.querySelector('.settings-close').click()")
+    page.wait_for("!document.querySelector('#dialog').open")
+    monkeypatch.setattr(auth.Store, "has_login", lambda self, *, device_auth=False: device_auth)
+    open_models(page)
+    page.wait_for("document.querySelector('.connection-row.selected')?.textContent.includes('Signed in')")
+    assert page.eval("document.querySelector('[aria-label=\"API key\"]').closest('.card').hidden")
+    edit(page, "Connection name", "Remote")
+    edit(page, "Default model", "test-model")
+    save(page)
+    loaded(page)
+    cfg = session.read_settings()
+    assert cfg["model"] == "test-model" and providers.codex_signs(cfg)
+    assert client.hub.ready(cfg) and not page.exceptions

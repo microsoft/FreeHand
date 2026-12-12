@@ -1318,7 +1318,7 @@
       // the exact ID stays in the tooltip and in what is saved
       const modelOf = (p) => p.config.model || p.default_model || "";
       const nameOf = (id) => id ? [modelLabel(id), modelSource(id)].filter(Boolean).join(" · ") : "";
-      const signs = (p) => p.config.provider === "copilot" || p.config.auth === "chatgpt"
+      const signs = (p) => p.credential?.device_auth || p.config.provider === "copilot" || p.config.auth === "chatgpt"
         || (serviceOf(p)?.id === "chatgpt");
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready", "可以使用")]
         : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in", "需要登录")]
@@ -1335,7 +1335,9 @@
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
           modelsView.open = first ? first.id : null;
-          if (!data.items.some((p) => p.credential?.ready)) modelsView.adding = modelsView.adding || "pick";
+          if (!current?.credential?.device_auth && !data.items.some((p) => p.credential?.ready)) {
+            modelsView.adding = modelsView.adding || "pick";
+          }
         }
         const nodes = [];
         // what new conversations use, and whether it works yet
@@ -1426,6 +1428,13 @@
                 "需要安装可选的官方 SDK；使用你的 Copilot 订阅。"),
             button(tr("Sign in with GitHub", "使用 GitHub 登录"), () => signIn(() => request("connections")
               .then((d) => { data = d; if (active(body)) draw(); }), "copilot"), "ink"));
+          }
+          if (p.credential?.device_auth) {
+            return sub(tr("ChatGPT device sign-in", "ChatGPT 设备登录"), p.credential.ready
+              ? tr("Signed in. To sign out, run `freehand logout --device-auth` in a terminal.",
+                "已登录。要退出，请在终端运行 `freehand logout --device-auth`。")
+              : tr("Run `freehand login --device-auth` in a terminal, then reopen Settings.",
+                "请在终端运行 `freehand login --device-auth`，然后重新打开设置。"));
           }
           if (signs(p)) {
             if (p.credential?.ready) return sub(tr("ChatGPT", "ChatGPT"), tr("Signed in with your ChatGPT plan.",
@@ -1956,8 +1965,9 @@
         const source = p.credential?.source, signs = p.config.auth === "chatgpt" || p.config.provider === "copilot";
         const said = { environment: tr("Key from environment", "密钥来自环境变量"), saved: tr("Key saved", "密钥已保存"),
           "sign-in": tr("Signed in", "已登录"), none: tr("No key needed", "无需密钥") }[source];
-        return [p.config.model || p.default_model || tr("Service default", "服务默认"),
-          said || (signs ? tr("Sign in below", "请在下方登录") : tr("Needs a key", "需要密钥")), !said];
+        const missing = p.credential?.device_auth ? "freehand login --device-auth"
+          : signs ? tr("Sign in below", "请在下方登录") : tr("Needs a key", "需要密钥");
+        return [p.config.model || p.default_model || tr("Service default", "服务默认"), said || missing, !said];
       };
       // a connection's mark: its service's brand, or for a gateway or a custom endpoint the brand of its model
       const brands = (p) => {
@@ -2470,7 +2480,8 @@
       // A key means nothing to a ChatGPT sign-in or to a local server without authentication.
       const showKey = () => {
         keyCard.hidden = provider.value === "copilot" || (Boolean(profile)
-          && ["chatgpt", "none"].includes(authentication.value));
+          && ["chatgpt", "none"].includes(authentication.value))
+          || (profile?.credential?.device_auth && authentication.value === "auto");
       };
       authentication.addEventListener("change", showKey);
       showKey();

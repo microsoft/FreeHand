@@ -24,6 +24,8 @@ def label(config: dict) -> str:
         return "GitHub Copilot"
     if config.get("gateway"):
         return "Gateway"
+    if providers.codex_signs(config):
+        return "ChatGPT device sign-in"
     name, base, env = identity(config)[:3]
     found = session.service_of(name, base)
     if found and env == identity(session.SERVICES[found])[2]:
@@ -37,7 +39,7 @@ def identity(config: dict) -> tuple:
     base = str(config.get("api_base") or prov.api_base).rstrip("/")
     mode = config.get("auth") or "auto"
     if mode == "auto" and (name != providers.RESPONSES or base != prov.api_base.rstrip("/")):
-        mode = "api_key"
+        mode = "device" if providers.codex_signs(config) else "api_key"
     return (name, base, providers.key_env(config, prov) or "", mode,
             config.get("gateway"))
 
@@ -96,6 +98,10 @@ def credential(config: dict) -> dict:
         return {"source": "sign-in" if copilot.ready() else "", "variable": "COPILOT_GITHUB_TOKEN",
                 "ready": copilot.ready(), "saved": False}
     mode = config.get("auth") or "auto"
+    if providers.codex_signs(config):
+        ready = auth.Store().has_login(device_auth=True)
+        return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False,
+                "device_auth": True}
     if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
         ready = auth.google_problem() is None
         return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
@@ -257,10 +263,10 @@ def mutate(request: dict) -> dict:
                         "Choose a default model before using this connection for new conversations.")
             require(cid or len(profiles) < 100, "At most 100 connections may be saved.")
             cid = cid or uuid.uuid4().hex[:12]
-            # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
-            # signed by a sign-in, Copilot's or Google's, take none).
+            # A generated key variable would disable device sign-in even on a rename or a model change.
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
-                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
+                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"
+                    and not providers.codex_signs(config)):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)

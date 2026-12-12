@@ -4,6 +4,7 @@
 
 ```bash
 freehand login            # Continue with ChatGPT: requests count toward your ChatGPT plan (Plus or Pro)
+freehand login chatgpt --device-auth  # device code for SSH and headless terminals (Codex backend)
 freehand login anthropic  # or save an API key instead (also: login openai); it is asked for, never an argument
 freehand status           # which credentials are there
 cd your/project
@@ -34,11 +35,31 @@ ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or 
 until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
 list back at any time.
 
+### ChatGPT device sign-in
+
+`--device-auth` is for ChatGPT only. `freehand login openai` is for OpenAI API keys, not ChatGPT accounts.
+For SSH or headless terminals, enable device code authentication in your ChatGPT security settings or workspace
+permissions, then run `freehand login chatgpt --device-auth`. Open the printed URL in a browser on any device
+and enter the one-time code. Never share that code.
+
+After browser approval, wait for Freehand to confirm sign-in in the terminal. The machine running Freehand
+must also be able to reach OpenAI to complete sign-in.
+
+Device sign-in uses the Codex OAuth client and selects the Codex Responses backend for new sessions. Existing
+sessions keep their connection. Use `freehand models` to list the models available on this connection.
+
+`freehand status` shows browser and device sign-ins separately. `freehand logout chatgpt --device-auth` removes
+only the device sign-in; `freehand logout` removes only the browser sign-in. Signing out does not switch
+connections. To use browser sign-in for new sessions again, run `freehand login --default`.
+
+Because ChatGPT is the default service, `freehand login --device-auth` and `freehand logout --device-auth`
+are equivalent to the commands above with `chatgpt` specified.
+
 ## Providers
 
 | Provider | Flag | Credentials |
 |---|---|---|
-| OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
+| OpenAI Responses (default) | none | ChatGPT browser or device sign-in, `freehand login openai`, or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
 | OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
 
@@ -106,7 +127,7 @@ sharing.
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
-| `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
+| `/logout` | remove a ChatGPT browser or device sign-in or a saved key; asks which when there are several |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at

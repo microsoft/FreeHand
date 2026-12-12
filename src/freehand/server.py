@@ -459,7 +459,7 @@ class Hub:
                 "home": str(Path.home()), "sessions": rows,
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
-                "connection": fresh.get("connection_id") or "current",
+                "connection": fresh.get("connection_id") or "current", "device_auth": providers.codex_signs(fresh),
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
@@ -487,6 +487,11 @@ class Hub:
         rows = [{"id": "chatgpt", "label": "ChatGPT", "present": signed_in, "source": "sign-in" if signed_in else "",
                  "detail": str(acct.get("email") or acct.get("plan") or "") if signed_in else "", "primary": True}]
         rows[0]["name"] = "ChatGPT"
+        device = store.active(device_auth=True) or {}
+        ready = bool(device.get("refresh_token"))
+        rows.append({"id": "chatgpt-device", "name": "ChatGPT device sign-in", "label": "ChatGPT device sign-in",
+                     "present": ready, "source": "sign-in" if ready else "", "primary": False,
+                     "detail": str(device.get("email") or device.get("subject") or "") if ready else ""})
         from freehand.runtime import copilot
         ready = copilot.ready()
         rows.append({"id": "copilot", "name": "GitHub Copilot", "label": "GitHub Copilot",
@@ -520,6 +525,8 @@ class Hub:
         base = str(s.get("api_base") or own).rstrip("/")
         if name == providers.COPILOT:
             return "copilot"
+        if providers.codex_signs(s):
+            return "chatgpt-device"
         if name == providers.RESPONSES and base == own:
             return "chatgpt" if plan_signs(s) else "openai"
         return session.service_of(name, base)
@@ -552,7 +559,8 @@ class Hub:
         _, provider, env = KEYS[service]
         store = auth.Store()
         from freehand.runtime import copilot
-        others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEYS.values())
+        others = (store.has_login() or store.has_login(device_auth=True) or copilot.ready()
+                  or any(providers.api_key(v[2]) for v in KEYS.values()))
         preset = self.preset(service) if make_default or not others else None
         store.set_api_key(env, key.strip())
         if preset is not None:
@@ -563,7 +571,7 @@ class Hub:
         if service == "copilot":
             session.set_default_provider(providers.COPILOT)
             return
-        if service == "chatgpt":
+        if service in ("chatgpt", "chatgpt-device"):
             session.set_default_provider(providers.RESPONSES, self.preset(service))
             return
         if service not in KEYS:
@@ -574,6 +582,8 @@ class Hub:
     def preset(service: str) -> dict[str, Any]:
         """The settings that pick *service* out of the others on its provider. The sign-in and an OpenAI key share
         one provider, and auth says which of the two signs (without it the sign-in always would)."""
+        if service == "chatgpt-device":
+            return {"api_base": auth.CODEX_API_BASE}
         if service == "chatgpt":
             return {"auth": "auto"}
         if service == "openai":
@@ -593,6 +603,8 @@ class Hub:
                 copilot.invoke("logout")
             except copilot.CopilotError as exc:
                 raise ApiError(400, str(exc)) from None
+        elif service == "chatgpt-device":
+            auth.logout_device(store)
         elif service == "chatgpt":
             auth.logout(store)
         else:
