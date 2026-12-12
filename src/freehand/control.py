@@ -209,6 +209,7 @@ class Controller:
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self._early_exit_hook: Callable[[], None] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
@@ -645,9 +646,14 @@ class Controller:
                 state = self.state()
                 # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
                 stopped, self._interrupted_event = self._interrupted_event, None
+                hook, self._early_exit_hook = self._early_exit_hook, None
                 if stopped is not None:
                     self.emit({**stopped, "state": state})
                 self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+            # Run after idle, so a message sent during a slow hook starts its own turn instead of slipping into a later
+            # request.
+            if hook is not None:
+                hook()
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
@@ -690,6 +696,10 @@ class Controller:
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
+        def post_turn(status: str, elapsed: float) -> None:
+            hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
+                                          "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+
         def stopped() -> None:
             # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
             # another window had started meanwhile.
@@ -709,6 +719,7 @@ class Controller:
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
+            elapsed = time.time() - t0
             self._said = ""
             pending = self.agent.take_pending()
             with self.lock:
@@ -724,19 +735,24 @@ class Controller:
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
                                        "not_sent": dropped, "give_back": list(self.queued),
                                        "returned_images": returned_images, "kept": bool(kept)}
+            self._early_exit_hook = lambda: post_turn("interrupted", elapsed)
             return False
         except SessionBusy:
+            elapsed = time.time() - t0
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
             self.emit({"type": "turn_end", "status": "error", "not_sent": [asked], "give_back": [asked],
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
+            self._early_exit_hook = lambda: post_turn("error", elapsed)
             return False
         except Exception as exc:  # noqa: BLE001
+            elapsed = time.time() - t0
             ready.wait()
             self.report_changes(snap.get("commit"))
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
+            self._early_exit_hook = lambda: post_turn("error", elapsed)
             return False
         finally:
             self.agent.tools_gate = None
