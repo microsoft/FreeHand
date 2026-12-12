@@ -4,10 +4,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
 
@@ -204,6 +206,43 @@ def find_images(text: str, cwd: Path, max_bytes: int = 4_000_000) -> tuple[list[
     return images, problems
 
 
+def _bmp_to_png(data: bytes) -> bytes | None:
+    """WSLg can offer Windows screenshots only as image/bmp. Accept uncompressed BGR and BGRX rasters."""
+    if len(data) < 54 or not data.startswith(b"BM"):
+        return None
+    offset, header, width, height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)
+    if header < 40 or offset < 14 + header or planes != 1 or bits not in (24, 32):
+        return None
+    if compression == 3 and bits == 32:  # BI_BITFIELDS: only the standard Windows RGB masks
+        if offset < 66 or data[54:66] != struct.pack("<III", 0xff0000, 0xff00, 0xff):
+            return None
+    elif compression != 0:
+        return None
+    step = bits // 8
+    stride = (width * step + 3) & ~3
+    rows = abs(height)
+    if width <= 0 or not rows or max(width, rows) > 32768 or width * rows > 64_000_000:
+        return None
+    if offset + stride * rows > len(data):
+        return None
+
+    def chunk(tag: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
+
+    # Positive BMP heights store the bottom row first. PNG needs top-down RGB with a filter byte per row.
+    compressor = zlib.compressobj()
+    pixels = bytearray()
+    line = bytearray(1 + width * 3)
+    for y in range(rows):
+        start = offset + (rows - 1 - y if height > 0 else y) * stride
+        row = data[start:start + width * step]
+        line[1::3], line[2::3], line[3::3] = row[2::step], row[1::step], row[0::step]
+        pixels.extend(compressor.compress(line))
+    pixels.extend(compressor.flush())
+    ihdr = struct.pack(">IIBBBBB", width, rows, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", bytes(pixels)) + chunk(b"IEND", b"")
+
+
 def clipboard_image() -> bytes | None:
     """The image on the clipboard as PNG bytes, or None. macOS reads it with osascript (PNG, or TIFF converted with
     sips); Linux with wl-paste on Wayland or xclip on X11."""
@@ -228,6 +267,10 @@ def clipboard_image() -> bytes | None:
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
                 return subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout or None
+            if "image/bmp" in types.split():
+                bmp = subprocess.run(["wl-paste", "--type", "image/bmp"], capture_output=True, timeout=5)
+                if bmp.returncode == 0 and (png := _bmp_to_png(bmp.stdout)):
+                    return png
         if shutil.which("xclip"):
             targets = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"], capture_output=True,
                                      text=True, timeout=5).stdout
