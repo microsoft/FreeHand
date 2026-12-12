@@ -1331,7 +1331,12 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    def end_session(self) -> None:
+        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
+
     def open(self, session_dir: Path) -> None:
+        if hasattr(self, "dir"):
+            self.end_session()
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1684,6 +1689,7 @@ class Interactive:
                     sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
+            self.end_session()
 
     def goodbye(self) -> str:
         """The line left in the terminal: what the session used, and how to come back to it."""
