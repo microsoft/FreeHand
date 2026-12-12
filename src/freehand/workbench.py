@@ -212,7 +212,7 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
-            "context_window", "max_output_tokens", "model_options", "service_tier"}
+            "context_window", "max_output_tokens", "model_options", "service_tier", "persistent_clock"}
 
 
 def validate_advanced(values: dict) -> None:
@@ -246,6 +246,8 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
+        elif key == "persistent_clock":
+            require(value in ("auto", "hosted", "local"), "Choose auto, hosted or local for the Persistent clock.")
         elif key == "service_tier":
             require(isinstance(value, str) and 0 < len(value) <= 100 and not any(c.isspace() for c in value),
                     "Service tier must be a nonempty name, or null to leave it unspecified.")

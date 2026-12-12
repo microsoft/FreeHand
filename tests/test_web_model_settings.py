@@ -78,6 +78,19 @@ def test_models_edits_defaults_without_changing_existing_session_or_other_settin
     assert c.agent.meta["model_calls"] == 0
 
 
+def test_persistent_clock_for_a_gateway_only_affects_new_sessions(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    open_models(chrome_page)
+    choose(chrome_page, "Persistent clock", "local")
+    save(chrome_page)
+    loaded(chrome_page)
+    assert session.new_config(client.hub.cwd, interactive=True)["persistent_clock"] == "local"
+    assert client.hub.controller(sid).agent.cfg["persistent_clock"] == "auto"
+    choose(chrome_page, "Protocol", "openai-chat")
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Persistent clock\"]').closest('.card').hidden")
+
+
 def test_load_models_is_explicit_uses_saved_defaults_and_accepts_custom_ids(client, chrome_page, monkeypatch):
     calls = []
     monkeypatch.setattr(ui, "models_now", lambda cfg: calls.append(cfg.copy()) or ["alpha", "beta"])

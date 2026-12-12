@@ -209,6 +209,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream": True,
     "prompt_cache_key": True,
     "reasoning_effort": "high",
+    "persistent_clock": "auto",
     "reasoning_summary": None,
     "service_tier": None,
     "progress_updates": False,
@@ -246,6 +247,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "a fixed reasoning level, or persistent for GPT-6.3 Astra on the Responses API",
+        "persistent_clock": "auto uses local time with ChatGPT sign-in and the hosted clock otherwise",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -681,6 +683,14 @@ def connection_failure(exc: BaseException) -> bool:
 def network_error(exc: BaseException) -> bool:
     return connection_failure(exc) or isinstance(exc, (
         urllib.error.URLError, TimeoutError, http.client.HTTPException, ssl.SSLError))
+
+
+DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
+
+
+class DeadlineExceeded(ModelError):
+    def __init__(self) -> None:
+        super().__init__(0, DEADLINE_EXPIRED)
 
 
 class Cancelled(Exception):
@@ -1124,8 +1134,14 @@ class Agent:
         default = DEFAULT_CONFIG[key]
         return min(100, max(0, int(default if value is None else value)))
 
+    def _deadline_reached(self, wait: float = 0) -> bool:
+        cutoff = self.meta.get("local_deadline")
+        return cutoff is not None and now() + wait >= cutoff
+
     def _backoff(self, wait: float, reason: str, attempt: int, status: int | None = None, detail: str = "",
                  *, layer: str = "stream", max_retries: int | None = None) -> bool:
+        if self._deadline_reached(wait):
+            raise DeadlineExceeded()
         # An explicitly configured legacy budget remains an additional cap on waits, not a request deadline.
         budget = self.cfg.get("retry_budget_s")
         if budget is not None and self._retry_waited + wait > float(budget):
@@ -1148,6 +1164,8 @@ class Agent:
         self.observe("transport_fallback", message=message, detail=detail[:2000])
 
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
+        if self._deadline_reached():
+            raise DeadlineExceeded()
         t1 = now()
         self._req, self._summary = None, ""
         self._pending_summaries = []
@@ -1484,7 +1502,7 @@ class Agent:
         self._check_cancel()
         replacement = [self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *prepared["kept"]]
-        if original_cfg.get("reasoning_effort") == "persistent":
+        if original_cfg.get("reasoning_effort") == "persistent" and "local_deadline" not in self.meta:
             deadline = latest_deadline(original)
             if deadline and deadline not in prepared["kept"]:
                 replacement.insert(1, deadline)
@@ -1537,6 +1555,9 @@ class Agent:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
+        # The snapshot gate or a hook can outlast the remaining budget.
+        if self._deadline_reached():
+            return DEADLINE_EXPIRED
         t1 = now()
         shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
@@ -1727,8 +1748,20 @@ class Agent:
             return "error", "Persistent reasoning requires GPT-6.3 Astra on the Responses API."
         if persistent and not self.cfg.get("keep_reasoning_items", True):
             return "error", "Persistent reasoning requires keep_reasoning_items for tool continuations."
+        clock = self.cfg.get("persistent_clock", "auto")
+        if persistent and clock not in ("auto", "local", "hosted"):
+            return "error", "persistent_clock must be auto, local or hosted."
+        local = persistent and (clock == "local" or (clock == "auto" and plan_signs(self.cfg)))
+        if local:
+            # submit() starts a new user turn. A restart or a steer keeps the original cutoff.
+            if interactive or "local_deadline" not in self.meta:
+                self.meta["local_deadline"] = int(now()) + 24 * 60 * 60
+                self.save_meta()
+        else:
+            self.meta.pop("local_deadline", None)
+        hosted = persistent and not local
         # A resumed headless run can start with an outstanding tool result from a previous process.
-        deadline = latest_deadline(self.items) if persistent and not interactive else None
+        deadline = latest_deadline(self.items) if hosted and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
         empty_replies = 0
@@ -1741,6 +1774,8 @@ class Agent:
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             self._check_cancel()
+            if self._deadline_reached():
+                return "error", DEADLINE_EXPIRED
             self.load_transcript_if_edited()
             self.flush_notes()
             for text, images in self.take_pending():
@@ -1765,11 +1800,12 @@ class Agent:
             try:
                 resp = self.call_model()
             except ModelError as exc:
-                if persistent and exc.code == "reasoning_deadline_exceeded":
-                    return "error", "The Persistent reasoning deadline expired."
+                if isinstance(exc, DeadlineExceeded) or (persistent and exc.code == "reasoning_deadline_exceeded"):
+                    return "error", DEADLINE_EXPIRED
                 if (persistent and exc.status in (200, 400, 422)
                         and re.search(r"persistent|clock|reasoning_deadline", exc.body, re.I)):
-                    return "error", f"This connection rejected Persistent reasoning. {self.failure_text(exc)}"
+                    hint = " For a ChatGPT plan gateway, use --persistent-clock local." if hosted else ""
+                    return "error", f"This connection rejected Persistent reasoning. {self.failure_text(exc)}{hint}"
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
                     return "error", self.failure_text(exc)
@@ -1844,14 +1880,15 @@ class Agent:
                 self.save_meta()
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
-            if persistent:
-                if (resp.get("incomplete_details") or {}).get("reason") == "reasoning_deadline_exceeded":
-                    self.items.extend(it for it in new_items if it.get("type") != "function_call")
-                    self.save_transcript()
-                    return "error", "The Persistent reasoning deadline expired."
+            if persistent and (resp.get("incomplete_details") or {}).get("reason") == "reasoning_deadline_exceeded":
+                self.items.extend(it for it in new_items if it.get("type") != "function_call")
+                self.save_transcript()
+                return "error", DEADLINE_EXPIRED
+            if hosted:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
-                    return "error", "This connection did not return a deadline for Persistent reasoning."
+                    return "error", ("This connection did not return a deadline for Persistent reasoning. "
+                                     "For a ChatGPT plan gateway, use --persistent-clock local.")
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
@@ -1880,6 +1917,10 @@ class Agent:
                 self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
+                if self._deadline_reached():
+                    self.provider.pair_calls(self.items, DEADLINE_EXPIRED)
+                    self.save_transcript()
+                    return "error", DEADLINE_EXPIRED
                 name = call.get("name")
                 try:
                     args = json.loads(call.get("arguments") or "{}")
@@ -1896,6 +1937,8 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif local and name == _providers.LOCAL_CLOCK["name"]:
+                            result = _providers.utc_time(now())
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:

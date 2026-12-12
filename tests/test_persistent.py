@@ -27,9 +27,10 @@ def test_persistent_is_opt_in_for_astra_responses_only(tmp_path, monkeypatch, ca
 
     monkeypatch.setattr(cli, "run_print", run)
     args = ["--model", ASTRA, "--effort", "persistent", "-p", "test"]
-    assert cli.main(args) == 0
+    assert cli.main(["--persistent-clock", "local", *args]) == 0
     cfg, = seen
     assert cfg["reasoning_effort"] == "persistent"
+    assert cfg["persistent_clock"] == "local"
     assert "persistent" in session.model_efforts(cfg)
     assert session.fit_effort("none", session.model_efforts(cfg)) == "low"
     assert session.model_changes(cfg, "gpt-6.2-astra")["reasoning_effort"] == "high"
@@ -127,10 +128,11 @@ def test_deadline_or_unsupported_connection_stops_without_retrying(tmp_path, fai
         srv.close()
 
 
-def test_compaction_keeps_the_cutoff_out_of_the_summary_request_and_in_the_task(tmp_path):
+@pytest.mark.parametrize("clock", ["hosted", "local"])
+def test_compaction_keeps_the_cutoff_out_of_the_summary_request_and_in_the_task(tmp_path, clock):
     srv = FakeResponses([[say("Checkpoint")], [say("Finished")]])
     try:
-        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent",
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock=clock,
                          compaction={"enabled": True, "threshold_tokens": 1000, "keep_recent_tokens": 100})
         agent = load_runtime(h).Agent(h)
         agent.start()
@@ -141,7 +143,107 @@ def test_compaction_keeps_the_cutoff_out_of_the_summary_request_and_in_the_task(
         assert agent.run_turn() == ("done", "Finished")
         summary, task = srv.requests
         assert not summary["tools"] and summary["reasoning"] == {"effort": "low"}
-        assert task["input"].count(DEADLINE) == 1
-        assert task["tools"][-1] == {"type": "clock"}
+        if clock == "hosted":
+            assert task["input"].count(DEADLINE) == 1
+            assert task["tools"][-1] == {"type": "clock"}
+        else:
+            assert DEADLINE not in task["input"]
+            assert providers.utc_time(agent.meta["local_deadline"]) in str(task["input"][-1])
+            assert task["tools"][-1]["name"] == "clock_current_time"
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("auth,clock", [("chatgpt", "auto"), ("api_key", "local")])
+def test_plan_and_gateway_run_the_clock_locally_across_restart(tmp_path, monkeypatch, auth, clock):
+    srv = FakeResponses([[call("clock_current_time", 1)], [call("bash", 2, command="echo checked")],
+                         [say("Done")], [say("Next")], [say("Ordinary")]])
+    try:
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", auth=auth,
+                         persistent_clock=clock, max_turns=1, stream=False, max_output_tokens=123)
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod._auth.Store, "access_token", lambda self, force=False: None)
+        start = 1893506400
+        for offset in (0, 20, 50):
+            monkeypatch.setattr(mod, "now", lambda: start + offset)
+            assert mod.Agent(h).run() == 0
+            assert meta(h)["local_deadline"] == start + 86400
+        assert meta(h)["bash_calls"] == 1 and meta(h)["finish_summary"] == "Done"
+        for req in srv.requests:
+            assert req["reasoning"] == {"effort": "disabled", "context": "all_turns"}
+            assert req["stream"] and "max_output_tokens" not in req
+            assert [t["name"] for t in req["tools"]] == ["bash", "clock_current_time"]
+            assert req["input"][-1]["role"] == "developer"
+            assert providers.utc_time(start + 86400) in str(req["input"][-1])
+            assert "Persistent mode" in req["instructions"]
+        result, = [i for i in srv.requests[1]["input"] if i["type"] == "function_call_output"]
+        assert result["call_id"] == "call_clock_current_time_1" and result["output"] == providers.utc_time(start)
+        assert "checked" in str(srv.requests[2]["input"])
+        assert providers.utc_time(start + 86400) not in str(transcript(h))
+
+        agent = mod.Agent(h)
+        agent.start()
+        assert agent.submit("New turn") == ("replied", "Next")
+        assert agent.meta["local_deadline"] == start + 50 + 86400
+        agent.cfg["reasoning_effort"] = "high"
+        assert agent.submit("Ordinary turn") == ("replied", "Ordinary")
+        assert "local_deadline" not in agent.meta
+        ordinary = srv.requests[-1]
+        assert ordinary["reasoning"] == {"effort": "high"} and ordinary["tools"] == agent.tools
+        assert "Persistent mode" not in ordinary["instructions"]
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("expire", ["response", "hook"])
+def test_local_clock_stops_before_late_tools_and_expired_restarts(tmp_path, monkeypatch, expire):
+    def late(body):
+        if expire == "response":
+            monkeypatch.setattr(mod, "now", lambda: 86401)
+        return [call("bash", 1, command="echo late")]
+
+    srv = FakeResponses([late])
+    try:
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock="local")
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod, "now", lambda: 1)
+        agent = mod.Agent(h)
+        if expire == "hook":
+            agent.pre_bash_hook = lambda cmd: monkeypatch.setattr(mod, "now", lambda: 86401)
+        assert agent.run() == 1
+        assert meta(h)["bash_calls"] == 0 and "expired" in meta(h)["finish_summary"]
+        assert not providers.Responses().open_calls(transcript(h))
+        assert mod.Agent(h).run() == 1 and len(srv.requests) == 1
+    finally:
+        srv.close()
+
+
+def test_local_clock_does_not_retry_past_the_deadline(tmp_path):
+    def respond(handler, k, body):
+        send_json(handler, 429, {"error": {"code": "rate_limit_exceeded"}}, {"Retry-After": "90000"})
+
+    srv = _Server(respond)
+    try:
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock="local")
+        agent = load_runtime(h).Agent(h)
+        agent._sleep = lambda seconds: pytest.fail("retry beyond deadline")
+        assert agent.run() == 1 and len(srv.requests) == 1
+        assert "expired" in meta(h)["finish_summary"]
+    finally:
+        srv.close()
+
+
+def test_local_clock_survives_live_steering_and_websocket_reconnect(tmp_path):
+    srv = FakeResponsesWS([{"output": [say("Starting")], "hold": True, "continue": [call("clock_current_time", 1)]},
+                           [say("Finished")]])
+    try:
+        _, agent = steerable_agent(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent",
+                                   persistent_clock="local")
+        assert run_and_steer(agent, srv, "Test", "Add this") == ("replied", "Finished")
+        first, second = srv.creates
+        for request in (first, second):
+            assert providers.utc_time(agent.meta["local_deadline"]) in str(request["input"][-1])
+            assert request["tools"][-1]["name"] == "clock_current_time"
+        assert "Add this" in str(second["input"]) and not srv.http
     finally:
         srv.close()

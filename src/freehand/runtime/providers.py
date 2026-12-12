@@ -217,6 +217,16 @@ def _text(parts: Any) -> str:
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
+LOCAL_CLOCK = {
+    "type": "function", "name": "clock_current_time", "description": "Read the current UTC time.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False}, "strict": True,
+}
+
+
+def utc_time(timestamp: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
+
+
 # ----------------------------------------------------------------------------------------------------------------- #
 class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
@@ -322,22 +332,40 @@ class Responses:
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
         effort = cfg.get("reasoning_effort") or "medium"
+        # A gateway can use ChatGPT plan credentials behind its own API key. Its summary requests
+        # share the plan's transport restrictions, but never the task's clock.
+        plan = plan or "local_deadline" in agent.meta
+        local_deadline = agent.meta.get("local_deadline") if effort == "persistent" else None
+        hosted = effort == "persistent" and local_deadline is None
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items) if effort == "persistent" or it.get("type") not in self.TIMING]
+                 for it in self.sendable(agent.items) if hosted or it.get("type") not in self.TIMING]
         tools = agent.tools
-        if effort == "persistent":
+        instructions = agent.prompt
+        if local_deadline is not None:
+            # ChatGPT plan requests use a client-managed budget. Keep the reminder out of the editable
+            # transcript so it survives compaction without leaking into later turns.
+            reasoning = {"effort": "disabled", "context": "all_turns"}
+            tools = [*tools, LOCAL_CLOCK]
+            instructions += (
+                "\n\nPersistent mode is active for this task. Keep working toward the user's goal, check results, "
+                "and correct problems within scope. Finish when the task is complete or you need the user's input. "
+                "Use clock_current_time to check the time during long steps. Finish early when you can."
+            )
+            items.append(self.note(f"The task deadline is {utc_time(local_deadline)}. "
+                                   f"The current time is {utc_time(time.time())}."))
+        elif hosted:
             # Repeat the same settings with the replayed deadline on every tool continuation.
             reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}
             tools = [*tools, {"type": "clock"}]
         else:
             reasoning = {"effort": effort}
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt,
+            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": instructions,
             "input": items, "tools": tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
             "reasoning": reasoning,
             "store": False, "include": ["reasoning.encrypted_content"],
-            "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
+            "stream": bool(cfg.get("stream", True)) or plan,
         }
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]
