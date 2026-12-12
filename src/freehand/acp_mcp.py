@@ -219,8 +219,14 @@ class Slot:
             self.lock.release()
 
 
+def previous_names(directory: Path) -> set[str]:
+    """Names in the copied or reloaded history stay reserved, even if the client drops those servers."""
+    old = binding(directory, reconnect=True) or {}
+    return set(old.get("names", []) + old.get("removed", []))
+
+
 class Broker:
-    def __init__(self, directory: Path, specs: dict[str, dict[str, Any]]):
+    def __init__(self, directory: Path, specs: dict[str, dict[str, Any]], *, reserved: set[str] | None = None):
         self.directory = directory
         state = directory / ".state"
         state.mkdir(exist_ok=True)
@@ -237,14 +243,15 @@ class Broker:
         self.root: Path | None = None
         self.sock: socket.socket | None = None
         try:
-            old = binding(directory, reconnect=True) or {}
+            if reserved is None:
+                reserved = previous_names(directory)
             self.root = Path(tempfile.mkdtemp(prefix="freehand-acp-", dir="/tmp"))
             self.path = self.root / "mcp.sock"
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.bind(str(self.path))
             self.sock.listen(16)
             self.sock.settimeout(.1)
-            removed = sorted(set(old.get("names", []) + old.get("removed", [])) - specs.keys())
+            removed = sorted(reserved - specs.keys())
             # Keep names outside transient state too: losing the socket marker must not enable global fallback.
             info = metadata(directory)
             info["acp_mcp_names"] = sorted(set(removed) | specs.keys())

@@ -117,6 +117,7 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     hello = peer.initialize()
     assert hello["protocolVersion"] == 1
     assert hello["agentCapabilities"]["loadSession"]
+    assert hello["agentCapabilities"]["sessionCapabilities"]["fork"] == {}
     assert hello["agentCapabilities"]["mcpCapabilities"] == {"http": True, "sse": False}
     assert peer.response(peer.send("not/a/method"))["error"]["code"] == -32601
     for params in ({"cwd": ".", "mcpServers": []}, {"cwd": str(tmp_path), "mcpServers": [{}]}):
@@ -153,6 +154,81 @@ def test_prompt_bash_stream_and_reload(peers, tmp_path):
         srv.close()
 
 
+def test_fork_continues_immediately_and_both_histories_reload(peers, tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="printf shared")], [say("First")],
+                         [say("Side reply")], [say("Main reply")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        assert peer.response(peer.prompt(sid, "start"))["result"]["stopReason"] == "end_turn"
+        session.set_trust(tmp_path, True)  # a later change must not grant the copy more access than its source
+        before = len(peer.seen)
+        params = {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}
+        fork = peer.request("session/fork", params)["sessionId"]
+        assert fork != sid and len(peer.seen) == before + 1  # no implicit replay
+        assert not json.loads((session.sessions_dir() / fork / "config.json").read_text())["project_instructions"]
+        assert peer.response(peer.prompt(fork, "side"))["result"]["stopReason"] == "end_turn"
+        assert peer.response(peer.prompt(sid, "main"))["result"]["stopReason"] == "end_turn"
+        # Both requests have the same structured history, not a transcript pasted into the new prompt.
+        shared = srv.requests[2]["input"][:-1]
+        assert shared == srv.requests[3]["input"][:-1]
+        assert any(i.get("type") == "function_call_output" and "shared" in i["output"] for i in shared)
+        assert [i["content"][0]["text"] for i in shared if i.get("role") == "assistant"] == ["First"]
+        peer.close()
+
+        resumed = peers()
+        resumed.initialize()
+        for saved, reply in ((fork, "Side reply"), (sid, "Main reply")):
+            resumed.seen.clear()
+            resumed.request("session/load", {**params, "sessionId": saved})
+            assert [u["content"]["text"] for u in updates(resumed, "agent_message_chunk")] == ["First", reply]
+            assert len(updates(resumed, "tool_call")) == 1
+        assert len(srv.requests) == 4
+    finally:
+        srv.close()
+
+
+def test_fork_from_another_connection_keeps_mcp_bindings_separate(peers, tmp_path):
+    from freehand import mcp
+    from test_acp_mcp import http_server, remote
+    owner, peer = peers(), peers()
+    owner.initialize()
+    peer.initialize()
+    root = session.sessions_dir()
+    with http_server("original") as (one, _, _, _), http_server("branch") as (two, _, _, _):
+        sid = owner.new(tmp_path, [one])
+        params = {"sessionId": sid, "cwd": str(tmp_path)}
+        fork = peer.request("session/fork", {**params, "mcpServers": [two]})["sessionId"]
+        assert mcp.result_text(remote(root / fork).call("echo", {})) == "branch"
+        assert mcp.result_text(remote(root / sid).call("echo", {})) == "original"
+        # Omitting the servers must not expose a global server under a name in the copied history.
+        session.save_setting("mcp_servers", {"host": {"url": two["url"]}})
+        other = peer.request("session/fork", {**params, "cursorId": None})["sessionId"]
+        with pytest.raises(mcp.McpError, match="no longer"):
+            remote(root / other).tools()
+
+
+def test_fork_rejects_invalid_options_and_locked_source_before_copying(peers, tmp_path):
+    from freehand.runtime.agent import Agent
+    peer = peers()
+    peer.initialize()
+    sid = peer.new(tmp_path)
+    params = {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}
+    root = session.sessions_dir()
+    missing = peer.response(peer.send("session/fork", {**params, "sessionId": "missing"}))["error"]
+    assert missing["code"] == -32002 and missing["data"] == {"sessionId": "missing"}
+    for bad in ({"sessionId": "../bad"}, {"cwd": "."}, {"cwd": str(tmp_path.parent)},
+                {"mcpServers": [{}]}, {"cursorId": "earlier"}, {"systemPrompt": {}},
+                {"additionalDirectories": [str(tmp_path.parent)]}, {"configOptions": [{}]}):
+        assert peer.response(peer.send("session/fork", {**params, **bad}))["error"]["code"] == -32602
+    with Agent(root / sid)._session_lock():
+        error = peer.response(peer.send("session/fork", params))["error"]
+        assert error["code"] != -32000 and "running" in error["message"]
+    assert list(root.iterdir()) == [root / sid]
+
+
 def test_cancel_running_command_and_continue(peers, tmp_path):
     command = "echo $$ > command.pid; printf started; sleep 20; touch should-not-exist"
     srv = FakeResponses([[call("bash", 1, command=command)], [say("Again")]])
@@ -170,6 +246,9 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
         os.kill(pid, 0)
         busy = peer.response(peer.prompt(sid, "must not steer"))
         assert "error" in busy
+        fork = peer.send("session/fork", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        error = peer.response(fork)["error"]
+        assert error["code"] != -32000 and "running" in error["message"]
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
         with pytest.raises(ProcessLookupError):

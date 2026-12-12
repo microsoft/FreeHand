@@ -37,7 +37,7 @@ async def check(root: Path):
     os.environ["FREEHAND_HOME"] = str(root / "home")
     work = root / "work"
     work.mkdir()
-    srv = FakeResponses([[say("SDK connected")],
+    srv = FakeResponses([[say("SDK connected")], [say("SDK branch")],
                          [call("bash", 1, command="printf SDK-running; sleep 20; touch should-not-exist")],
                          [say("SDK resumed")]])
     session.write_settings({"api_base": srv.url, "model": "offline", "auth": "none", "session_titles": "off"})
@@ -48,9 +48,14 @@ async def check(root: Path):
         async with spawn_agent_process(client, sys.executable, "-m", "freehand", "acp", env=env) as (agent, _):
             hello = await agent.initialize(protocol_version=PROTOCOL_VERSION)
             assert hello.protocol_version == 1 and hello.agent_capabilities.load_session
+            assert hello.agent_capabilities.session_capabilities.fork is not None
             opened = await agent.new_session(cwd=str(work), mcp_servers=[])
             sid = opened.session_id
             reply = await agent.prompt(session_id=sid, prompt=[text_block("Say hello")])
+            assert reply.stop_reason == "end_turn"
+            fork = await agent.fork_session(cwd=str(work), session_id=sid, mcp_servers=[])
+            assert fork.session_id != sid
+            reply = await agent.prompt(session_id=fork.session_id, prompt=[text_block("Side question")])
             assert reply.stop_reason == "end_turn"
             pending = asyncio.create_task(agent.prompt(session_id=sid, prompt=[text_block("Run a long command")]))
             await asyncio.wait_for(client.started.wait(), 5)
@@ -64,7 +69,7 @@ async def check(root: Path):
             await asyncio.wait_for(client.replayed.wait(), 5)
             reply = await agent.prompt(session_id=sid, prompt=[text_block("Continue")])
             assert reply.stop_reason == "end_turn"
-        print("ACP SDK 0.8.1: initialize, new, text, tool updates, actual cancellation, load and continue passed.")
+        print("ACP SDK 0.8.1: initialize, new, text, fork, tool updates, cancellation, load and continue passed.")
     finally:
         srv.close()
 
