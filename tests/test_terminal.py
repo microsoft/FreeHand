@@ -450,6 +450,33 @@ def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deploymen
     drv.quit()
 
 
+def test_a_first_start_can_pick_entra_id_and_a_managed_identity(tmp_path, isolated_home, monkeypatch):
+    monkeypatch.setattr("freehand.runtime.auth.entra_installed", lambda: True)
+    work = tmp_path / "work"
+    work.mkdir()
+    drv = Session(session.create(work, interactive=True), work)
+    drv.asked("Set up Freehand")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # another service
+    drv.asked("Which service?")
+    drv.send("openai (entra\r")
+    drv.asked("Azure OpenAI (Entra ID) resource")
+    drv.send("contoso-ai\r")
+    drv.asked("Azure OpenAI (Entra ID) deployment name")
+    drv.send("\x15prod-gpt\r")
+    drv.asked("Sign in as which identity?")
+    drv.send("\x1b[B\x1b[B\x1b[B\r")                              # user-assigned managed identity
+    drv.asked("Which ID names the identity?")
+    drv.send("\r")                                                 # client ID
+    drv.asked("client ID")
+    drv.send("1111-2222\r")
+    drv.back()
+    cfg = drv.app.agent.cfg
+    assert cfg["auth"] == "entra" and cfg["model"] == "prod-gpt" and not cfg.get("api_key_env")
+    assert cfg["entra"] == {"identity": "managed", "client_id": "1111-2222"}
+    assert not auth.Store().api_keys()
+    drv.quit()
+
+
 def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_path, isolated_home, monkeypatch):
     gcloud = tmp_path / "gcloud"
     gcloud.mkdir()

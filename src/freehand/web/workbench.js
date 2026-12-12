@@ -1308,7 +1308,8 @@
       const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
         || data.presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config.api_base || "")
           && x.config.provider === p.config.provider
-          && (x.config.auth === "chatgpt") === (p.config.auth === "chatgpt"));
+          && (x.config.auth === "chatgpt") === (p.config.auth === "chatgpt")
+          && (x.config.auth === "entra") === (p.config.auth === "entra"));
       const mark = (p) => {
         const initial = ((p.name || "?").trim() || "?").slice(0, 1).toUpperCase(), service = serviceOf(p);
         if (p.config.gateway) return brandTile([], initial);
@@ -1321,7 +1322,7 @@
       const signs = (p) => p.config.provider === "copilot" || p.config.auth === "chatgpt"
         || (serviceOf(p)?.id === "chatgpt");
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready", "可以使用")]
-        : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in", "需要登录")]
+        : signs(p) || ["google", "entra"].includes(p.config.auth) ? ["warn", tr("Needs you to sign in", "需要登录")]
           : ["warn", tr("Needs an API key", "需要 API 密钥")];
       const save = async (p, change, key = null) => {
         await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
@@ -1439,6 +1440,11 @@
             p.credential?.ready ? tr("Found on this computer.", "已在本机找到。")
               : tr("Run `gcloud auth application-default login`, and install freehand-ai[vertex].",
                 "请运行 `gcloud auth application-default login`，并安装 freehand-ai[vertex]。"));
+          // Microsoft Entra ID: the identity the connection names signs; there is no API key here
+          if (p.config.auth === "entra") return sub(tr("Microsoft Entra ID sign-in", "Microsoft Entra ID 登录"),
+            p.credential?.ready ? tr("Requests are signed with your Entra ID identity.", "请求用你的 Entra ID 身份签名。")
+              : tr("Install freehand-ai[entra], then check the identity (`az login`, or its client secret).",
+                "请安装 freehand-ai[entra]，并检查身份配置（`az login` 或客户端密钥）。"));
           const box = textBox("", "password", tr("Paste your API key", "粘贴 API 密钥"));
           box.autocomplete = "new-password";
           box.setAttribute("aria-label", "API key");
@@ -1711,6 +1717,8 @@
               : ["ollama", "lmstudio"].includes(preset.id) ? tr("Runs on this computer", "在本机运行")
                 : preset.id === "custom" ? tr("Any compatible endpoint", "任意兼容接口")
                   : preset.config.auth === "google" ? tr("Google Cloud sign-in, no key", "Google Cloud 登录，无需密钥")
+                  : preset.config.auth === "entra" ? tr("Microsoft Entra ID sign-in, no key",
+                    "Microsoft Entra ID 登录，无需密钥")
                     : tr("API key", "API 密钥");
             const words = el("span", "words");
             words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
@@ -1785,6 +1793,49 @@
             "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
             `在你的 ${name || "服务"} 账户中获取。`), key));
         }
+        // Microsoft Entra ID: which identity signs, and what names it
+        let entraOptions = () => null;
+        if (config.auth === "entra") {
+          const who = select([["default", tr("Default", "默认")], ["cli", tr("Azure CLI user", "Azure CLI 用户")],
+            ["system", tr("System-assigned managed identity", "系统分配的托管标识")],
+            ["user", tr("User-assigned managed identity", "用户分配的托管标识")],
+            ["service-principal", tr("Service principal", "服务主体")]], "default");
+          who.setAttribute("aria-label", "Identity");
+          const by = select([["client_id", tr("Client ID", "客户端 ID")], ["object_id", tr("Object ID", "对象 ID")],
+            ["resource_id", tr("Resource ID", "资源 ID")]], "client_id");
+          by.setAttribute("aria-label", "Identity ID type");
+          const box = (title, type = "text") => {
+            const node = textBox("", type);
+            node.setAttribute("aria-label", title);
+            return node;
+          };
+          const userId = box("Identity ID"), tenant = box("Tenant ID"), client = box("Client ID");
+          key.placeholder = tr("Client secret", "客户端密钥");
+          key.setAttribute("aria-label", "Client secret");
+          const cards = {
+            user: [card(tr("Identity ID type", "标识 ID 类型"), "", by), card(tr("Identity ID", "标识 ID"), "", userId)],
+            "service-principal": [card(tr("Tenant ID", "租户 ID"), "", tenant),
+              card(tr("Client ID", "客户端 ID"), "", client), card(tr("Client secret", "客户端密钥"),
+                tr("Leave empty to use AZURE_CLIENT_SECRET.", "留空则使用 AZURE_CLIENT_SECRET。"), key)] };
+          const show = () => {
+            for (const [name, list] of Object.entries(cards)) for (const node of list) node.hidden = who.value !== name;
+          };
+          who.addEventListener("change", show);
+          rows.push(card(tr("Microsoft Entra ID sign-in", "Microsoft Entra ID 登录"), preset.signin || tr(
+            "The identity needs the Cognitive Services User role on the resource.",
+            "该身份需要在资源上拥有 Cognitive Services User 角色。"), who), ...cards.user, ...cards["service-principal"]);
+          show();
+          entraOptions = () => {
+            if (who.value === "default") return null;
+            if (who.value === "cli") return { identity: "cli" };
+            if (who.value === "system") return { identity: "managed" };
+            if (who.value === "user") {
+              if (!userId.value.trim()) throw new Error(tr("Enter the identity's ID.", "请填写标识 ID。"));
+              return { identity: "managed", [by.value]: userId.value.trim() };
+            }
+            return { identity: "service-principal", tenant_id: tenant.value.trim(), client_id: client.value.trim() };
+          };
+        }
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
         if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
           preset.signin || tr("Found on this computer; requests are signed with it.", "已在本机找到，请求将用它签名。")));
@@ -1816,6 +1867,10 @@
           if (preset.id === "custom" && !config.api_base) throw new Error(tr("Enter the service's address.",
             "请填写服务地址。"));
           if (preset.id === "custom") config.auth = key.value.trim() ? "api_key" : "none";
+          if (config.auth === "entra") {
+            config.entra = entraOptions();                           // null: the library's own chain
+            if (config.entra?.identity !== "service-principal") key.value = "";
+          }
           // a connection to this service that never worked (a new install's own) is finished, not doubled
           const unfinished = preset.id !== "custom" && data.items.find((p) => serviceOf(p)?.id === preset.id
             && !p.credential?.ready);
@@ -2085,6 +2140,7 @@
       provider.setAttribute("aria-label", "Protocol");
       const authentication = select([["auto", tr("Automatic", "自动")], ["api_key", tr("API key", "API 密钥")],
         ["chatgpt", tr("ChatGPT sign-in", "ChatGPT 登录")], ["google", tr("Google Cloud sign-in", "Google Cloud 登录")],
+        ["entra", tr("Microsoft Entra ID sign-in", "Microsoft Entra ID 登录")],
         ["none", tr("No authentication", "无需认证")]],
       values.auth || "auto");
       authentication.setAttribute("aria-label", "Authentication");
@@ -2373,6 +2429,8 @@
         if (fields.model.value.trim() !== selectedModel) throw new Error(tr(
           "The selected model changed. Review its limits and save again.", "所选模型已更改，请确认限额后重新保存。"));
         const next = { provider: provider.value, auth: authentication.value };
+        // which identity signs has no field here: it is kept as the connection has it
+        if (authentication.value === "entra" && values.entra) next.entra = values.entra;
         if (!modelOnly) next.unbounded_connection_retries = network;
         const overrides = Object.create(null);
         for (const entry of modelRows.filter((r) => r.box.isConnected)) {

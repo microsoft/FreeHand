@@ -43,13 +43,14 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
-USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
-                 "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
+USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "entra", "api_key_env", "bash_timeout_s",
+                 "request_extra", "shell_environment_policy", "retry_budget_s", "request_max_retries",
+                 "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning",
                  "context_window", "max_output_tokens", "model_options", "service_tier")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "entra", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "model_options", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
@@ -101,6 +102,12 @@ SERVICES: dict[str, dict[str, Any]] = {
               "api_base": "https://{resource}.openai.azure.com/openai/v1", "model": DEFAULT_MODEL, "deployment": True},
     "azure-claude": {"label": "Azure Foundry Claude", "provider": providers.ANTHROPIC,
                      "api_key_env": "ANTHROPIC_FOUNDRY_API_KEY",
+                     "api_base": "https://{resource}.services.ai.azure.com/anthropic", "model": "claude-opus-5-5",
+                     "deployment": True},
+    # The same two signed by Microsoft Entra ID instead of a key (auth "entra"), through `freehand-ai[entra]`
+    "entra": {"label": "Azure OpenAI (Entra ID)", "provider": providers.RESPONSES, "auth": "entra",
+              "api_base": "https://{resource}.openai.azure.com/openai/v1", "model": DEFAULT_MODEL, "deployment": True},
+    "entra-claude": {"label": "Azure Foundry Claude (Entra ID)", "provider": providers.ANTHROPIC, "auth": "entra",
                      "api_base": "https://{resource}.services.ai.azure.com/anthropic", "model": "claude-opus-5-5",
                      "deployment": True},
     # Vertex AI signs requests with the person's Google Cloud sign-in instead of a key (auth "google"), in their
@@ -359,7 +366,7 @@ def service_settings(service: str, places: dict[str, str] | None = None, model: 
             **({"model": model} if model else {})}
 
 
-def service_of(provider: str, api_base: str) -> str | None:
+def service_of(provider: str, api_base: str, auth_mode: str | None = None) -> str | None:
     """The preset an address belongs to, in whichever region it names; None for an address of the person's own."""
     base = str(api_base or "").rstrip("/")
     for name, spec in SERVICES.items():
@@ -367,7 +374,9 @@ def service_of(provider: str, api_base: str) -> str | None:
         pattern = re.escape(own)
         for place, (allowed, _) in PLACES.items():
             pattern = pattern.replace(re.escape("{" + place + "}"), allowed.pattern)
-        if spec["provider"] == provider and re.fullmatch(pattern, base):
+        # the Entra ID services share their addresses with the key ones: how requests are signed tells them apart
+        if (spec["provider"] == provider and re.fullmatch(pattern, base)
+                and (spec.get("auth") == "entra") == (auth_mode == "entra")):
             return name
     return None
 
@@ -397,6 +406,9 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
+    if mode == "entra":
+        return auth.entra_problem(str(cfg.get("api_base") or ""), cfg.get("entra"),
+                                  providers.api_key(str(cfg.get("api_key_env") or auth.ENTRA_SECRET_ENV)))
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):

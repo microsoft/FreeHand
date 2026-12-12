@@ -230,9 +230,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
         "provider": "openai-responses | anthropic | openai-chat: the API, and the native format of transcript.json",
         "api_key_env": "environment variable holding the API key; unset = no key (e.g. behind a proxy)",
-        "auth": "auto | chatgpt | api_key | google | none: auto uses the ChatGPT sign-in (`freehand login`) when there "
-                "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
-                "access token from the Google Cloud sign-in (Vertex AI)",
+        "auth": "auto | chatgpt | api_key | google | entra | none: auto uses the ChatGPT sign-in (`freehand login`) "
+                "when there is one, otherwise the API key from api_key_env, otherwise no Authorization header; "
+                "google sends an access token from the Google Cloud sign-in (Vertex AI); entra sends a Microsoft Entra "
+                "ID token to an Azure resource",
+        "entra": "who signs with auth entra: {identity: default | cli | managed | service-principal, tenant_id, "
+                 "client_id | object_id | resource_id}; a service principal's secret is read from api_key_env",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
@@ -1096,12 +1099,18 @@ class Agent:
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
     def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
+        """The secret for the next call and which credential: "chatgpt", "google", "entra", "api_key" or "none"."""
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
         mode = str(self.cfg.get("auth") or "auto")
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
+        if mode == "entra":
+            # checked here too: --api-base and a hand-edited config.json never pass the connection's validation
+            if self.cfg.get("gateway") or not _auth.azure_address(str(self.cfg.get("api_base") or "")):
+                raise _auth.NeedLogin(_auth.AZURE_ADDRESS)
+            secret = _providers.api_key(str(self.cfg.get("api_key_env") or _auth.ENTRA_SECRET_ENV))
+            return _auth.entra_token(self.cfg.get("entra"), secret, force_refresh), "entra"
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
@@ -1286,9 +1295,11 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
+                if exc.status == 401 and kind in ("chatgpt", "google", "entra") and not refreshed:
                     refreshed = force_refresh = True
                     continue
+                if exc.status in (401, 403) and kind == "entra":
+                    last = ModelError(exc.status, f"{_auth.ENTRA_REFUSED} {error_detail(exc.body)}")
                 if last.code in NON_RETRYABLE_CODES:
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.

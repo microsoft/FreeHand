@@ -25,7 +25,7 @@ import pytest
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
 from freehand import server, session
-from freehand.runtime import providers, wsclient
+from freehand.runtime import auth, providers, wsclient
 
 
 def _find_chrome() -> str | None:
@@ -400,6 +400,49 @@ def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path
         assert settings["provider"] == providers.RESPONSES and settings["api_key_env"] == "AZURE_OPENAI_API_KEY"
         assert settings["api_base"] == "https://contoso-ai.openai.azure.com/openai/v1"
         assert settings["model"] == "prod-gpt"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_web_e2e_entra_is_added_with_a_service_principal(tmp_path, isolated_home, chrome_page, monkeypatch):
+    monkeypatch.delenv("AZURE_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr("freehand.runtime.auth.entra_installed", lambda: True)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = "#dialog .service-tile[data-service=entra]"
+        chrome_page.wait_for(f"Boolean(document.querySelector('{tile}'))")
+        chrome_page.eval(f"document.querySelector('{tile}').click()")
+        chrome_page.wait_for("Boolean(document.querySelector('#dialog select[aria-label=Identity]'))")
+        secret = "#dialog input[aria-label=\"Client secret\"]"
+        assert chrome_page.eval(f"document.querySelector('{secret}').offsetParent === null")
+        chrome_page.eval("""(() => {
+            const who = document.querySelector('#dialog select[aria-label=Identity]');
+            who.value = 'service-principal';
+            who.dispatchEvent(new Event('change'));
+            const type = (label, value) => {
+              document.querySelector(`#dialog input[aria-label="${label}"]`).value = value;
+            };
+            type('Resource', 'contoso-ai');
+            type('Deployment', 'prod-gpt');
+            type('Tenant ID', 'tenant-1');
+            type('Client ID', 'client-1');
+            type('Client secret', 'sp-secret-value');
+            [...document.querySelectorAll('#dialog button.ink')]
+              .find(b => b.textContent === 'Add connection').click();
+        })()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('Entra ID') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["auth"] == "entra"
+        assert settings["entra"] == {"identity": "service-principal", "tenant_id": "tenant-1", "client_id": "client-1"}
+        assert auth.Store().api_keys()[settings["api_key_env"]] == "sp-secret-value"
+        assert "sp-secret-value" not in session.settings_path().read_text()
     finally:
         httpd.shutdown()
         httpd.server_close()

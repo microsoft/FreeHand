@@ -25,8 +25,9 @@ def label(config: dict) -> str:
     if config.get("gateway"):
         return "Gateway"
     name, base, env = identity(config)[:3]
-    found = session.service_of(name, base)
-    if found and env == identity(session.SERVICES[found])[2]:
+    found = session.service_of(name, base, config.get("auth"))
+    # Entra ID has no key variable to tell by: a service principal's names where its secret is kept
+    if found and (config.get("auth") == "entra" or env == identity(session.SERVICES[found])[2]):
         return session.SERVICES[found]["label"]
     return "Current connection"
 
@@ -39,7 +40,7 @@ def identity(config: dict) -> tuple:
     if mode == "auto" and (name != providers.RESPONSES or base != prov.api_base.rstrip("/")):
         mode = "api_key"
     return (name, base, providers.key_env(config, prov) or "", mode,
-            config.get("gateway"))
+            config.get("gateway"), config.get("entra"))
 
 
 def materialize(settings: dict) -> dict:
@@ -99,6 +100,12 @@ def credential(config: dict) -> dict:
     if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
         ready = auth.google_problem() is None
         return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
+    if mode == "entra":                                     # an identity; only a service principal has a secret
+        env = str(config.get("api_key_env") or auth.ENTRA_SECRET_ENV)
+        secret = providers.api_key(env)
+        ready = auth.entra_problem(str(config.get("api_base") or ""), config.get("entra"), secret) is None
+        saved = bool(config.get("api_key_env") and auth.Store().api_keys().get(env))
+        return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": saved}
     env = (config.get("gateway") or {}).get("api_key_env") or providers.key_env(config, prov) or ""
     source = ""
     if mode == "none":
@@ -129,7 +136,8 @@ def service_preset(name: str, spec: dict) -> dict:
     return {"id": name, "name": spec["label"], "config": {**config, "auth": spec.get("auth", "api_key")},
             **({"places": places, "address": spec["api_base"]} if places else {}),
             **({"deployment": True} if spec.get("deployment") else {}),
-            **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {})}
+            **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {}),
+            **({"signin": "" if auth.entra_installed() else auth.ENTRA_INSTALL} if spec.get("auth") == "entra" else {})}
 
 
 def overview() -> dict:
@@ -173,6 +181,15 @@ def validate(config: Any) -> dict:
         require(config["provider"] != providers.ANTHROPIC or providers.VERTEX.fullmatch(str(config.get("api_base"))),
                 "Claude on Vertex AI is reached at https://aiplatform.googleapis.com/v1/projects/<project>/locations/"
                 "<location>.")
+    if config.get("auth") == "entra":
+        require(config["provider"] in (providers.RESPONSES, providers.ANTHROPIC) and not config.get("gateway")
+                and auth.azure_address(str(config.get("api_base") or "")), auth.AZURE_ADDRESS)
+        problem = auth.entra_options_problem(config.get("entra"))
+        require(not problem, problem or "")
+        if (config.get("entra") or {}).get("identity") != "service-principal":
+            config.pop("api_key_env", None)                 # nothing else has a secret to name
+    else:
+        config.pop("entra", None)
     if config.get("auth") == "chatgpt":
         require(config["provider"] == providers.RESPONSES and not config.get("gateway")
                 and (config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
@@ -242,6 +259,9 @@ def mutate(request: dict) -> dict:
         require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
                 "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
+        require(not (key and config.get("auth") == "entra"
+                     and (config.get("entra") or {}).get("identity") != "service-principal"),
+                "Only a service principal takes a client secret.")
     models = clean_models(request.get("models")) if operation == "models" else None
     if operation == "models":
         require(cid is not None, "Choose a connection.")
@@ -260,7 +280,8 @@ def mutate(request: dict) -> dict:
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
-                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
+                    and config["provider"] != providers.COPILOT and config.get("auth") != "google"
+                    and (config.get("auth") != "entra" or key)):    # a secret typed in gets a variable of its own
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
             check_required = (previous is None or identity(previous["config"]) != identity(config)
