@@ -269,6 +269,8 @@ class Responses:
             elif t == "message":
                 kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
                              "content": it.get("content", [])})
+                if it.get("phase"):
+                    kept[-1]["phase"] = it["phase"]
                 text += _text(it.get("content"))
             elif t == "function_call":
                 kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
@@ -308,6 +310,7 @@ class Responses:
     # upstream that pools connections rejects an ID minted on another connection
     # ("input item ID does not belong to this connection", 2 of 6 replays of one request, 0 of 6 without IDs).
     UNSENT_ID = ("message", "reasoning", "function_call")
+    TIMING = ("reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output")
 
     @staticmethod
     def sendable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -318,13 +321,21 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items)]
         effort = cfg.get("reasoning_effort") or "medium"
+        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
+                 for it in self.sendable(agent.items) if effort == "persistent" or it.get("type") not in self.TIMING]
+        tools = agent.tools
+        if effort == "persistent":
+            # Repeat the same settings with the replayed deadline on every tool continuation.
+            reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}
+            tools = [*tools, {"type": "clock"}]
+        else:
+            reasoning = {"effort": effort}
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
+            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt,
+            "input": items, "tools": tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
-            "reasoning": {"effort": effort},
+            "reasoning": reasoning,
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }

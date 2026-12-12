@@ -1217,8 +1217,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
-                        help="reasoning effort for this session, among those the model takes (none: thinking off)")
+    parser.add_argument("--effort", dest="session_effort",
+                        choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
+                        help="reasoning effort for this session (none: thinking off; persistent: GPT-6.3 Astra on "
+                             "Responses, up to 24 hours per turn, potentially higher cost)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "

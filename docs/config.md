@@ -27,7 +27,7 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | [Reasoning options](#reasoning-effort) | `high` | `/effort` saves it, `--effort` overrides it |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
@@ -187,6 +187,18 @@ blocks are removed together before a new attempt; completed tool results stay. F
 details. The **Try again** button resends the last user message after rewinding only the conversation; files stay.
 
 ### Reasoning effort
+
+The usual levels are `low`, `medium`, `high`, `xhigh` and `max`. The choices depend on the model and provider.
+
+For GPT-6.3 Astra on the Responses API, select **Persistent** with `/effort persistent` or start a session with
+`freehand --model gpt-6.3-astra --effort persistent`. The service gives each user turn up to 24 hours to work
+through a task. Time spent running commands counts toward the deadline. The model can finish earlier, and
+Freehand's cost, turn and command limits still apply. Long tasks can use substantially more tokens.
+
+This requires [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning)
+and the hosted `clock` tool. Freehand sends the deadline in place of a fixed effort and keeps it across tool calls.
+If your provider rejects the request or the deadline expires, Freehand reports an error. You can switch back
+with `/effort high`.
 
 For providers with an effort field, Freehand sends the selected `reasoning_effort` unchanged. It does not
 upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
