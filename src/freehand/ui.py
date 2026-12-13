@@ -461,6 +461,8 @@ def bash_parts(result: str) -> tuple[str, bool, str]:
     body, _, tail = result.rpartition("\n")
     if not tail.startswith("["):
         body, tail = result, ""
+    if tail.startswith("[background "):
+        return body, True, tail.strip("[]")
     ok = tail.startswith("[exit 0")
     parts = tail.strip("[]").split(", ") if tail else ["not run"]
     return body, ok, " · ".join(parts[1:] if ok else parts)
