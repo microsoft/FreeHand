@@ -14,6 +14,7 @@ freehand -p "..." --json  # headless with one JSON event per line on stdout
 freehand -c -p "and now the tests"   # headless: the next message of the last session here (--resume ID for another)
 git diff | freehand -p -  # headless: the task is read from standard input
 freehand check            # a few small live requests that confirm the sign-in works end to end
+freehand responses request.json  # send native Responses JSON using the active connection
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
@@ -33,6 +34,13 @@ Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the 
 ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
 until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
 list back at any time.
+
+## Native audio
+
+Select GPT-6.3 Astra on a Responses connection. Add a WAV or MP3 to the browser or desktop composer, or type
+`@clip.wav` in the terminal for a file in the project. Quote paths containing spaces as `@"my clip.wav"`.
+Freehand sends one audio file per message (up to 8 MB) as `input_audio`. Audio is included in the saved transcript
+and request trace. The browser also saves a copy in the session's media directory.
 
 ## Providers
 

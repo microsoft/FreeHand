@@ -55,6 +55,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import providers as _providers
     from . import compaction as _compaction
     from . import progress as _progress
+    from . import media as _media
     from . import shellenv as _shellenv
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -63,6 +64,7 @@ except ImportError:                    # run as a script (container mode): its o
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
+    import media as _media  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -258,7 +260,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
-        "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
+        "request_extra": "extra fields for Chat Completions or Responses, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",
@@ -1639,7 +1641,14 @@ class Agent:
             if not resumed:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
-                self.items = [self.provider.user([{"type": "input_text", "text": task}])]
+                try:
+                    # The CLI prepends project instructions. Only the user's task can attach files.
+                    message = task.rpartition("\n</context>\n\n")[2] if task.startswith("<context>\n") else task
+                    audio = self.audio_parts(message)
+                except (OSError, ValueError) as exc:
+                    self.finish("error", str(exc))
+                    return 1
+                self.items = [self.provider.user([{"type": "input_text", "text": task}, *audio])]
                 self.save_transcript()
                 self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
@@ -1660,8 +1669,19 @@ class Agent:
             self.journal("user", text=text, context_only=True)
             self.save_transcript()
 
+    def media_paths(self, text: str) -> list[Path]:
+        if not _media.supports(self.provider.name, self.cfg.get("model")):
+            return []
+        return _media.attachments(text, Path(self.cfg.get("workdir") or "/app"), self.state_dir / "media")
+
+    def audio_parts(self, text: str) -> list[dict[str, Any]]:
+        paths = self.media_paths(text)
+        if len(paths) > 1:
+            raise ValueError("Attach one audio file per message.")
+        return [_media.read_media(path) for path in paths]
+
     def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
-               on_cancel: Callable[[], None] | None = None) -> tuple[str, str]:
+               on_cancel: Callable[[], None] | None = None, attachment_text: str | None = None) -> tuple[str, str]:
         """Interactive: add the person's message (and any images) and run one turn. Returns (status, summary or reply
         text). A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
@@ -1672,8 +1692,12 @@ class Agent:
                     self.reset_cancel()
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
+                try:
+                    audio = self.audio_parts(text if attachment_text is None else attachment_text)
+                except (OSError, ValueError) as exc:
+                    return "error", str(exc)
                 self.flush_notes()
-                self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or [])]))
+                self.items.append(self.provider.user([{"type": "input_text", "text": text}, *(images or []), *audio]))
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()

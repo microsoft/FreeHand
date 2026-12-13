@@ -3770,7 +3770,7 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
-    if (file.path) { box.append(localFileCard(file, i)); return; }
+    if (file.path || file.media) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
     chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
     const type = el("span", "attachment-type");
@@ -3830,7 +3830,7 @@ function drawThumbs() {
 const filePreviews = new WeakMap();
 function localFileCard(file, index) {
   const card = el("figure", "file-card");
-  card.title = file.path;
+  card.title = file.path || file.name;
   const preview = el("img", "file-card-preview");
   preview.alt = "";
   preview.hidden = true;
@@ -3849,7 +3849,8 @@ function localFileCard(file, index) {
   const ext = (file.name.match(/\.([a-z0-9]{1,10})$/i) || [])[1];
   const meta = el("small", "file-card-meta");
   const details = [ext?.toUpperCase(), Number.isFinite(file.size) ? fileSize(file.size) : ""].filter(Boolean);
-  meta.append(el("span", "", "Local file"), document.createTextNode(details.length ? " · " + details.join(" · ") : ""));
+  const kind = file.media ? "Audio" : "Local file";
+  meta.append(el("span", "", kind), document.createTextNode(details.length ? " · " + details.join(" · ") : ""));
   info.append(el("span", "file-card-name file-name", file.name), meta);
   const remove = el("button", "icon file-card-remove");
   remove.type = "button";
@@ -3864,6 +3865,7 @@ function localFileCard(file, index) {
 
 // A browser cannot tell the page where a binary file lives. Desktop references never read it as text or upload it.
 const TEXT_MAX = 200_000;
+const AUDIO_MAX = 8e6;
 const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|"
   + "scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|m|mm|php|pl|lua|r|sql|sh|bash|"
   + "zsh|fish|ps1|bat|vue|svelte|tex|bib|diff|patch|proto|graphql|gradle|make|mk|cmake|dockerfile|gitignore|lock)$",
@@ -3897,8 +3899,10 @@ function attach(files, asPaths = false) {
     const path = pathOf(file);
     if (path && asPaths) { paths.push(path); continue; }
     const image = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
-    const text = !/^image\//.test(file.type) && isText(file);
-    if (!text && !image) {
+    const media = /\.(wav|mp3)$/i.test(file.name) && modelNow()?.toLowerCase() === "gpt-6.3-astra"
+      && (view.state || view.overview)?.provider === "openai-responses";
+    const text = !media && !/^image\//.test(file.type) && isText(file);
+    if (!text && !image && !media) {
       if (path) {
         if (texts.some((f) => f.path === path)) continue;
         const attached = { name: file.name, size: file.size, path };
@@ -3921,9 +3925,13 @@ function attach(files, asPaths = false) {
         + "it with @, or attach it as a local file in the desktop app");
       continue;
     }
-    const read = { key, name: file.name || "image", image };
+    if (media && (texts.some((entry) => entry.media) || pendingAttachments().some((read) => read.media))) {
+      toast("Attach one audio file per message.");
+      continue;
+    }
+    const read = { key, name: file.name || "image", image, media };
     attachmentReads.push(read);
-    const limit = image ? 4e6 : TEXT_MAX;
+    const limit = media ? AUDIO_MAX : image ? 4e6 : TEXT_MAX;
     if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
     if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
       read.error = "Eight images at most";
@@ -3932,13 +3940,14 @@ function attach(files, asPaths = false) {
     const promise = text ? file.text() : new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Could not read this image"));
+      reader.onerror = () => reject(new Error("Could not read this file"));
       reader.readAsDataURL(file);
     });
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
+      if (media) texts.push({ name: file.name, size: file.size, media, data: data.split(",")[1] });
+      else if (text) texts.push({ name: file.name, size: file.size, text: data });
       else images.push({ name: read.name, size: file.size, data: data.split(",")[1], url: URL.createObjectURL(file) });
       draftFiles[key] = texts;
       draftImages[key] = images;
@@ -4148,7 +4157,9 @@ async function send(mode = "steer") {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
+    const body = { mode, text: withFiles(text, files.filter((f) => !f.media)),
+      images: images.map(({ name, data }) => ({ name, data })),
+      media: files.filter((f) => f.media).map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;

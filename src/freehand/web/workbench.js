@@ -2261,8 +2261,8 @@
             + "routes by model name.",
           "包含 api_base、api_key_env、accounts，可另设 anthropic_api_base。覆盖上面的地址，并按模型名称路由。")),
         jsonField("request_extra", tr("Extra request parameters (JSON)", "额外请求参数（JSON）"), tr(
-          "Chat Completions only. For example: {\"temperature\": 0.7}. Not applied to Responses or Anthropic.",
-          "仅用于 Chat Completions，例如 {\"temperature\": 0.7}；不作用于 Responses 或 Anthropic。")),
+          "For Responses or Chat Completions. In Responses, tools and include are added to the session defaults.",
+          "用于 Responses 或 Chat Completions。Responses 会将 tools 和 include 添加到会话默认值。")),
       ];
       const modelOptions = el("div", "model-overrides");
       modelOptions.append(el("h4", "", tr("Per-model overrides", "单模型覆盖")), text(tr(
@@ -2297,7 +2297,7 @@
         box.append(tierRow.wrap);
         showTiers();
         // Request bodies remain opt-in raw JSON; they are never implied to work for every protocol.
-        const extra = field(tr("Extra parameters (Chat only, JSON)", "额外参数（仅 Chat，JSON）"),
+        const extra = field(tr("Extra request parameters (JSON)", "额外请求参数（JSON）"),
           values.request_extra ? JSON.stringify(values.request_extra, null, 2) : "", "textarea");
         extra.input.setAttribute("aria-label", "Override request_extra");
         inputs.request_extra = extra.input;

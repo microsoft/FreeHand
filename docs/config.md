@@ -32,7 +32,7 @@ replaced by defaults and never written over.
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
-| `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
+| `request_extra` | an object | none | extra request fields for `openai-chat` and `openai-responses` |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
@@ -147,7 +147,7 @@ resuming it:
 Unset or `null` omits `service_tier`; an explicit value is sent unchanged, including over WebSocket transport.
 Freehand does not change model, effort or authentication, silently downgrade the tier, or retry a rejected tier
 without it. The service decides availability and actual processing; requesting a tier does not guarantee it is used.
-`request_extra` remains Chat Completions only; this setting does not add a tier to Chat or Anthropic requests.
+This setting does not add a tier to Chat or Anthropic requests.
 
 Authentication differences (official documentation checked 2026-12-03; no live inference probe):
 
@@ -166,6 +166,28 @@ Authentication differences (official documentation checked 2026-12-03; no live i
   it never falls back to an API key to obtain a tier. Leave it unspecified if unsure.
 - **Compatible Responses services:** support and pricing are defined by that service. Saved tier names not in the
   dropdown are preserved; Freehand does not maintain a model-specific tier allowlist.
+
+### Native Responses fields
+
+Use `request_extra` to send optional fields supported by your Responses connection. For example, to request
+source details when using a web search tool, add this to your configuration:
+
+```json
+{
+  "request_extra": {
+    "include": ["web_search_call.action.sources"]
+  }
+}
+```
+
+Freehand appends `tools` to its built-in tools and merges `include` without duplicates, keeping encrypted reasoning.
+It manages `model`, `input`, `instructions`, `stream`, `store`, `background`, `previous_response_id` and `conversation`
+in its chat loop. Set `service_tier` separately. ChatGPT sign-in still omits `max_output_tokens`. Other fields
+replace their entire top-level value, so a custom `reasoning` object should contain all the options you want.
+
+To send your own full JSON body, run `freehand responses request.json` or pipe JSON to `freehand responses -`.
+Include a `model` ID. The command uses the active Responses connection (API key or unauthenticated service,
+without ChatGPT sign-in), leaves session history alone and writes the server's JSON or SSE to standard output.
 
 ### Retries and recovery
 

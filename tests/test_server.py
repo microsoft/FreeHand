@@ -1116,7 +1116,7 @@ def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     observed = []
     monkeypatch.setattr(session, "credentials_problem", lambda _cfg: None)
 
-    def submit(text, images, clear_cancel, on_cancel):
+    def submit(text, images, clear_cancel, on_cancel, attachment_text=None):
         c.agent.items.append(c.agent.provider.user([{"type": "input_text", "text": text}]))
         c.agent.journal("user", text=text)
         c.agent.save_transcript()

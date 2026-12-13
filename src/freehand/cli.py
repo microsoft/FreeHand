@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -420,6 +422,49 @@ def cmd_models(args: argparse.Namespace) -> int:
         return 1
     for m in models:
         print(m["slug"] if m["name"] == m["slug"] else f"{m['slug']}  ({m['name']})")
+    return 0
+
+
+def cmd_responses(args: argparse.Namespace) -> int:
+    """Send the person's JSON body without session defaults or transcript changes."""
+    from freehand import session
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_: Any) -> None:
+            return None
+
+    try:
+        raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not payload["model"].strip():
+            raise ValueError("The request must be a JSON object with a model ID.")
+        cfg = session.new_config(Path.cwd(), interactive=False, overrides={"model": payload["model"]})
+        if cfg.get("provider") != providers.RESPONSES or runtime.plan_signs(cfg) or cfg.get("auth") == "google":
+            raise ValueError("Choose a Responses connection with an API key or a local unauthenticated service.")
+        key_env = cfg.get("api_key_env")
+        if not key_env and cfg.get("auth") == "api_key":
+            raise ValueError("Set api_key_env for this Responses connection.")
+        token = None if cfg.get("auth") == "none" else providers.api_key(key_env)
+        if not token and cfg.get("auth") == "api_key":
+            raise ValueError(f"Set or save the API key for {key_env}.")
+        headers = {"Content-Type": "application/json",
+                   "Accept": "text/event-stream" if payload.get("stream") is True else "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        url = str(cfg["api_base"]).rstrip("/") + "/responses"
+        request = urllib.request.Request(url, data=raw, headers=headers)
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=args.timeout) as response:
+            for line in response:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+    except urllib.error.HTTPError as exc:
+        print(f"HTTP {exc.code}", file=sys.stderr)
+        shutil.copyfileobj(exc, sys.stdout.buffer)
+        exc.close()
+        return 1
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
     return 0
 
 
@@ -1257,6 +1302,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="refresh models.json context windows and pricing from the model catalog (models.dev)")
     p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
     p.set_defaults(func=cmd_models)
+    p = sub.add_parser("responses", help="send a native POST /responses JSON body through the active connection")
+    p.add_argument("file", nargs="?", default="-", help="JSON request file, or - for stdin")
+    p.add_argument("--timeout", type=int, default=120, help="HTTP inactivity timeout in seconds (default 120)")
+    p.set_defaults(func=cmd_responses)
     p = sub.add_parser("sessions", help="list, export or delete sessions")
     p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix is enough)")
