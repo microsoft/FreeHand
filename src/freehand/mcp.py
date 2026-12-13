@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, shellenv
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -72,7 +72,8 @@ class Stdio:
 
     def __init__(self, spec: dict[str, Any]) -> None:
         value = str if spec.get("_literal") else expand
-        env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
+        env = shellenv.clean_bundle_env({**os.environ,
+                                         **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}})
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

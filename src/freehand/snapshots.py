@@ -24,7 +24,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime import shellenv
+
 TIMEOUT_S = 30
+
+
+def _git_env() -> dict[str, str]:
+    return shellenv.clean_bundle_env({k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+
+
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
 # can be made again. A file once left out stays out for the session, so undo never mistakes it for a new file.
@@ -145,7 +153,7 @@ class Snapshots:
                     self._flocked = False
 
     def _git(self, *args: str, check: bool = True) -> str:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = _git_env()
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
         # not (a Windows drive in WSL), git must compare names as the work tree does: otherwise a case-only rename
         # looks like a new file beside the old one, and undo deletes the only copy. Given on every call, so
@@ -197,7 +205,7 @@ class Snapshots:
 
     def _borrow_objects(self) -> None:
         """In a git repository: read the project's objects instead of storing a copy (never written to)."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = _git_env()
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
                                  text=True, timeout=TIMEOUT_S, env=env)
@@ -210,7 +218,7 @@ class Snapshots:
             (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
 
     def _has_commit(self, path: str) -> bool:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = _git_env()
         try:
             return subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD"], cwd=self.workdir / path,
                                   capture_output=True, timeout=TIMEOUT_S, env=env).returncode == 0
@@ -361,7 +369,7 @@ class Snapshots:
         return found
 
     def _blob(self, oid: str) -> bytes:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = _git_env()
         out = subprocess.run([*GIT, f"--git-dir={self.git_dir}", "cat-file", "blob", oid], capture_output=True,
                              timeout=TIMEOUT_S, env=env)
         if out.returncode != 0:
@@ -385,7 +393,8 @@ class Snapshots:
                 (Path(tmp) / name).write_bytes(data)
                 names.append(str(Path(tmp) / name))
             try:
-                out = subprocess.run([*GIT, "merge-file", "-p", *names], capture_output=True, timeout=TIMEOUT_S)
+                out = subprocess.run([*GIT, "merge-file", "-p", *names], capture_output=True, timeout=TIMEOUT_S,
+                                     env=_git_env())
             except (OSError, subprocess.SubprocessError):
                 return None
         return out.stdout if out.returncode == 0 else None

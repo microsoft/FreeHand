@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, shellenv
 
 CODEX_TIMEOUT_S = 15
 INSTALL_TIMEOUT_S = 300
@@ -70,7 +70,8 @@ def install_codex() -> dict[str, Any]:
         return {"ok": False, "detail": "npm was not found. Install Node.js first, then try again."}
     try:
         done = subprocess.run([npm, *CODEX_INSTALL.split()[1:]], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=INSTALL_TIMEOUT_S, stdin=subprocess.DEVNULL)
+                              errors="replace", timeout=INSTALL_TIMEOUT_S, stdin=subprocess.DEVNULL,
+                              env=shellenv.clean_bundle_env(dict(os.environ)))
     except subprocess.TimeoutExpired:
         return {"ok": False, "detail": "The installation did not finish in time."}
     except OSError as exc:
@@ -82,7 +83,7 @@ def install_codex() -> dict[str, Any]:
 def _rpc(command: list[str], calls: list[tuple[str, dict[str, Any] | None]], timeout: float) -> list[dict[str, Any]]:
     """Run an app server over standard input and output (a JSON object a line) and return the reply to each call."""
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            text=True, encoding="utf-8")
+                            text=True, encoding="utf-8", env=shellenv.clean_bundle_env(dict(os.environ)))
     timer = threading.Timer(timeout, proc.kill)         # a server that never answers must not hold the request
     timer.start()
     try:

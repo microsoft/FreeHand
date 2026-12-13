@@ -8,9 +8,13 @@ import sys
 def main() -> None:
     import fcntl
     import termios
+    from freehand.runtime import shellenv
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     shell = sys.argv[-1]
-    os.execv(shell, [shell, "-i"])
+    # PyInstaller's bootloader re-prepends _internal when this frozen child starts; only the shell must not
+    # inherit it.
+    env = shellenv.clean_bundle_env(dict(os.environ))
+    os.execve(shell, [shell, "-i"], env)
 
 
 if __name__ == "__main__":
