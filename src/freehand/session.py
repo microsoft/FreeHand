@@ -256,6 +256,8 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
     name = str(model if model is not None else config.get("model") or "")
+    if config.get("provider") == providers.RESPONSES and name.lower() == "gpt-6.3-astra":
+        return list(modelmetadata.DEFAULT_EFFORTS)
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found

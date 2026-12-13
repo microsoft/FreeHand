@@ -18,6 +18,7 @@ import base64
 import binascii
 import csv
 import io
+import hashlib
 import hmac
 import json
 import os
@@ -38,7 +39,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, media, providers
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -83,6 +84,40 @@ class ApiError(Exception):
     def __init__(self, status: int, message: str, code: str = "error", **extra: Any) -> None:
         super().__init__(message)
         self.status, self.payload = status, {"error": message, "code": code, **extra}
+
+
+def attached_media(c: Controller, value: Any) -> str:
+    if not isinstance(value, list) or len(value) != 1 or not isinstance(value[0], dict):
+        raise ApiError(400, "Attach one audio file per message.")
+    if not media.supports(c.agent.provider.name, c.agent.cfg.get("model")):
+        raise ApiError(400, "Select GPT-6.3 Astra on a Responses connection to send audio.")
+    item = value[0]
+    name = str(item.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    limit = media.limit(Path(name).suffix.lower())
+    encoded = item.get("data")
+    if not limit or len(name.encode("utf-8")) > 240 or any(ord(char) < 32 for char in name):
+        raise ApiError(400, "Choose a WAV or MP3 file.")
+    if not isinstance(encoded, str) or not encoded:
+        raise ApiError(400, "The media attachment could not be read.")
+    if len(encoded) > 4 * ((limit + 2) // 3):
+        raise ApiError(413, f"The attachment exceeds {limit // 1_000_000} MB.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError(400, "The media attachment could not be read.") from None
+    if len(raw) > limit:
+        raise ApiError(413, f"The attachment exceeds {limit // 1_000_000} MB.")
+    root = c.agent.state_dir / "media" / hashlib.sha256(raw).hexdigest()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=root)
+    path = root / name
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    return json.dumps(str(path), ensure_ascii=False)
 
 
 # A reply may point at a document, not launch a program. Unknown types can still be revealed or downloaded.
@@ -1207,8 +1242,10 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images[:IMAGES_MAX], mode=mode)}
+                text = hub.expand(c, str(data.get("text") or ""))
+                if data.get("media"):
+                    text = "\n\n".join(filter(None, (text, attached_media(c, data["media"]))))
+                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

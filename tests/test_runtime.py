@@ -34,6 +34,64 @@ def reply(handler, status, payload):
 
 
 # ---- basics --------------------------------------------------------------------------------------------------------- #
+def test_astra_sends_wav_as_native_input(tmp_path):
+    import wave
+
+    srv = FakeResponses([[say("I received the audio.")]])
+    try:
+        h = make_session(tmp_path, srv.url + "/v1", model="gpt-6.3-astra")
+        clip = tmp_path / "work" / "short clip.wav"
+        with wave.open(str(clip), "wb") as stream:
+            stream.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            stream.writeframes(b"\0" * 3200)
+        task = '<context>\nExample: @example.mp3\n</context>\n\nListen to @"short clip.wav".'
+        (h / "task.md").write_text(task, encoding="utf-8")
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    content = srv.requests[0]["input"][0]["content"]
+    assert content[-1] == {"type": "input_audio", "audio_url":
+                          "data:audio/wav;base64," + base64.b64encode(clip.read_bytes()).decode()}
+
+
+def test_responses_adds_native_fields_without_replacing_the_session(tmp_path):
+    srv = FakeResponses([[say("OK")]])
+    tool = {"type": "video_read", "execution": "server"}
+    reasoning = {"experimental": {"persistent": {"deadline": "24h"}}}
+    try:
+        extra = {"tools": [tool], "reasoning": reasoning, "input": "ignored", "stream": False,
+                 "include": ["reasoning.encrypted_content", "web_search_call.action.sources"],
+                 "service_tier": "ignored", "store": True}
+        h = make_session(tmp_path, srv.url + "/v1", request_extra=extra)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    body = srv.requests[0]
+    assert body["tools"][-1] == tool and any(t.get("name") == "bash" for t in body["tools"])
+    assert body["reasoning"] == reasoning
+    assert body["include"] == ["reasoning.encrypted_content", "web_search_call.action.sources"]
+    assert isinstance(body["input"], list) and body["stream"] is True
+    assert body["store"] is False and "service_tier" not in body
+
+
+def test_native_request_keeps_default_key_off_custom_endpoint(tmp_path, monkeypatch, capsys):
+    from freehand import cli, session
+
+    srv = FakeResponses([[say("OK")]])
+    payload = {"model": "fake", "input": "hello", "metadata": {"source": "cli"}}
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": srv.url + "/v1"})
+        monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+        assert cli.main(["responses", str(path)]) == 0
+    finally:
+        srv.close()
+    assert srv.paths == ["/v1/responses"] and srv.requests == [payload]
+    assert "Authorization" not in srv.headers[0]
+    assert json.loads(capsys.readouterr().out)["status"] == "completed"
+
+
 def test_versions_match(tmp_path):
     assert load_runtime(tmp_path / "s").VERSION == freehand.__version__
 

@@ -336,6 +336,25 @@ class Responses:
             body["prompt_cache_key"] = agent.meta["session_id"]
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])
+        extra = cfg.get("request_extra")
+        if extra is None:
+            return body
+        if not isinstance(extra, dict):
+            raise HTTPStatusError(400, "Responses request_extra must be a JSON object.")
+        for field, item_type, label in (("tools", dict, "objects"), ("include", str, "strings")):
+            values = extra.get(field)
+            if values is not None and (not isinstance(values, list)
+                                       or not all(isinstance(value, item_type) for value in values)):
+                raise HTTPStatusError(400, f"Responses request_extra.{field} must be a JSON array of {label}.")
+        managed = {"model", "instructions", "input", "stream", "store", "background", "previous_response_id",
+                   "conversation", "service_tier", "tools", "include"}
+        if plan:
+            managed.add("max_output_tokens")
+        body.update((key, value) for key, value in extra.items() if key not in managed)
+        if extra.get("tools"):
+            body["tools"] = [*body["tools"], *extra["tools"]]
+        if extra.get("include"):
+            body["include"] = list(dict.fromkeys([*body["include"], *extra["include"]]))
         return body
 
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:

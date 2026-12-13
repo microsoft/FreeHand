@@ -519,6 +519,8 @@ class Controller:
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
         text = text.strip()
+        if self.agent.media_paths(text):
+            mode = "queue"
         if not text and not images:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
@@ -707,7 +709,8 @@ class Controller:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                on_cancel=stopped, attachment_text=asked)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()

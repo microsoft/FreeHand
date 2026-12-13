@@ -1814,8 +1814,8 @@ class Interactive:
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
-                if images:
-                    self.renderer.notice("Images go with a new message once the model is done (esc stops it); your "
+                if images or self.agent.media_paths(model_text):
+                    self.renderer.notice("Attachments go with a new message once the model is done (esc stops it); your "
                                          "message is back in the input.", "warn")
                     self.prefill = text
                     return None
@@ -2017,7 +2017,8 @@ class Interactive:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                on_cancel=stopped, attachment_text=asked)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
             self._said = ""

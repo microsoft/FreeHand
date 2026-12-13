@@ -122,6 +122,8 @@ def estimate(value: Any) -> int:
         if isinstance(v, dict):
             if v.get("type") in ("image", "input_image", "image_url"):
                 return 4800
+            if v.get("type") == "input_audio":
+                return max(1200, len(str(v.get("audio_url") or "")) // 100)
             return sum(chars(x) for k, x in v.items()
                        if k not in ("id", "signature", "encrypted_content", "thought_signature"))
         return 0
