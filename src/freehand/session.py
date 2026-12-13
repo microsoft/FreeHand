@@ -22,7 +22,7 @@ except ImportError:
     fcntl = None  # type: ignore[assignment]
 
 from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, providers, shellenv
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -937,7 +937,7 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 def git_root(cwd: Path) -> Path | None:
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+                             timeout=5, env=shellenv.clean_bundle_env(dict(os.environ)))
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None

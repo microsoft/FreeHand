@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, shellenv
 from freehand.terminals import Terminal
 
 
@@ -75,11 +75,12 @@ def all_records(trash: bool = False) -> list[dict]:
 
 
 def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_LITERAL_PATHSPECS="1", GIT_TERMINAL_PROMPT="0")
+    env = shellenv.clean_bundle_env(env)
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                                encoding="utf-8", errors="replace", timeout=timeout,
-                                env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+                                encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
