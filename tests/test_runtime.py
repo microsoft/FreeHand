@@ -341,6 +341,8 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert result.returncode == 0, result.stderr
     assert len(requests) == 3
     assert requests[2]["input"][0] == requests[0]["input"][0]
+    assert any(i.get("type") == "function_call_output" and i.get("call_id") == "call_bash_1"
+               for i in requests[2]["input"])
     assert not any(i.get("call_id") == "orphan" for i in transcript(h))
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
@@ -348,6 +350,47 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert len([item for item in journal if item["kind"] == "transcript_revert"]) == 1
     assert "; retrying in " not in (h / "log" / "harness.log").read_text()
+
+
+def test_rejected_between_turn_edit_preserves_submitted_user_message(tmp_path):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(request)
+            if any(i.get("call_id") == "orphan" for i in request["input"]):
+                error = {"code": "validation_error",
+                         "message": "No tool call found for function call output with call_id orphan."}
+                reply(self, 400, {"error": error})
+            else:
+                reply(self, 200, {"id": f"resp{len(requests)}", "status": "completed", "output": [say("ok")],
+                                  "usage": {"input_tokens": 10, "output_tokens": 1}})
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, max_turns=4)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("first") == ("replied", "ok")
+        p = h / "transcript.json"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        data["items"].append({"type": "function_call_output", "call_id": "orphan", "output": "invalid"})
+        p.write_text(json.dumps(data), encoding="utf-8")
+        assert agent.submit("NEW_USER_WITNESS") == ("replied", "ok")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert ["NEW_USER_WITNESS" in json.dumps(r["input"]) for r in requests] == [False, True, True]
+    assert not any(i.get("call_id") == "orphan" for i in transcript(h))
+    assert "NEW_USER_WITNESS" in json.dumps(transcript(h))
+    assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
+    assert meta(h)["transcript_edit_pending"] is False
+    assert "transcript_edit_base_len" not in meta(h)
+
 
 
 # ---- runner and failure handling ------------------------------------------------------------------------------------- #
