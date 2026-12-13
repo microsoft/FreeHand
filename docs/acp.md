@@ -23,10 +23,16 @@ Set defaults through Freehand's normal configuration, or put per-process overrid
 freehand --provider openai-chat --api-base http://localhost:8000/v1 --model local-model acp
 ```
 
-Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP model/mode
-selectors are not exposed in this version. Clients launched outside a terminal may have a different `PATH` and
-environment; use an absolute executable path and arrange for any required API-key environment variable to be
-inherited. Do not put keys in command-line arguments.
+Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. Clients launched
+outside a terminal may have a different `PATH` and environment; use an absolute executable path and arrange for any
+required API-key environment variable to be inherited. Do not put keys in command-line arguments.
+
+### Choosing a model and reasoning effort
+
+Clients that support ACP session config options can switch models and reasoning effort between turns. Changes stay
+with the session, including after reload, without changing defaults for other chats. The model picker uses the
+connection's saved list or asks the provider. The current model remains available even if discovery fails. The
+reasoning effort picker follows the selected model and disappears when its effort cannot be set.
 
 ### Zed
 
@@ -81,6 +87,10 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
 ## Supported protocol surface
 
 - `initialize`: negotiates protocol version 1 and declares only implemented capabilities.
+- `session/new` and `session/load` return `configOptions` for `model` and, when supported, `reasoning_effort`
+  (category `thought_level`). A late model list arrives as a `config_option_update` in `session/update`.
+- `session/set_config_option`: pass `sessionId`, `configId` and an advertised `value`. Use the complete list of
+  `configOptions` in the reply: changing models can change the available effort levels.
 - `session/new`: creates a normal Freehand session in an existing absolute `cwd`.
 - `session/prompt`: streams assistant text, reasoning when provided by the model, tool starts, running command output
   and final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected.

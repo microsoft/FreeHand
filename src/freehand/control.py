@@ -1097,9 +1097,9 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
-    def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
+    def configure(self, key: str, value: Any, *, save_default: bool = True) -> None:
+        """Configure this session and, by default, new ones. Only default changes can queue during a turn;
+        session-only callers need an immediate result for their picker."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
@@ -1119,6 +1119,8 @@ class Controller:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
             if self.busy:
+                if not save_default:
+                    raise ControlError("This waits until the model is done.")
                 self.pending[key] = value
                 return
         self.suggestions.cancel()
@@ -1140,6 +1142,8 @@ class Controller:
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
+        if not save_default:
+            return
         if key in ("model", "reasoning_effort"):
             session.save_session_setting(self.agent.cfg, key, value)
         else:

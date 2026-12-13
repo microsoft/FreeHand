@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, say, send_json
 from freehand import session
 
 
@@ -126,6 +126,106 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
 
 
+def test_config_options_apply_to_the_next_request_and_only_this_session(peers, tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    configure(srv)
+    before = session.settings_path().read_bytes()
+    session._atomic_write_json(session.settings_path().with_name("models.json"), {
+        "efforts": {"127.0.0.1": {"small": "low medium", "fixed": ""}}})
+
+    def models(handler):
+        send_json(handler, 200, {"data": [{"id": m} for m in ("small", "fixed", "small")]})
+
+    srv.httpd.RequestHandlerClass.do_GET = models
+    try:
+        peer = peers()
+        peer.initialize()
+        params = {"cwd": str(tmp_path), "mcpServers": []}
+        opened = peer.request("session/new", params)
+        sid = opened["sessionId"]
+        model, effort = opened["configOptions"]
+        assert model["category"] == "model" and model["currentValue"] == "offline"
+        assert [o["value"] for o in model["options"]] == ["offline", "small", "fixed"]
+        assert effort["category"] == "thought_level"
+
+        def choose(key, value):
+            args = {"sessionId": sid, "configId": key, "value": value}
+            return peer.request("session/set_config_option", args)["configOptions"]
+
+        assert len(choose("model", "fixed")) == 1
+        model, effort = choose("model", "small")
+        assert model["currentValue"] == "small" and effort["currentValue"] == "medium"
+        assert [o["value"] for o in effort["options"]] == ["low", "medium"]
+        selected = choose("reasoning_effort", "low")
+        assert selected[1]["currentValue"] == "low"
+        for key, value in [("model", "unknown"), ("reasoning_effort", "high"), ("api_base", "bad"), ("model", {})]:
+            args = {"sessionId": sid, "configId": key, "value": value}
+            assert peer.response(peer.send("session/set_config_option", args))["error"]["code"] == -32602
+        assert peer.response(peer.prompt(sid, "hello"))["result"]["stopReason"] == "end_turn"
+        assert srv.requests[0]["model"] == "small" and srv.requests[0]["reasoning"]["effort"] == "low"
+        assert peer.request("session/new", params)["configOptions"][0]["currentValue"] == "offline"
+        peer.close()
+        resumed = peers()
+        resumed.initialize()
+        loaded = resumed.request("session/load", {**params, "sessionId": sid})
+        assert [o["currentValue"] for o in loaded["configOptions"]] == ["small", "low"]
+        assert before == session.settings_path().read_bytes()
+    finally:
+        srv.close()
+
+
+def test_late_discovery_keeps_the_current_effort_and_does_not_delay_cancel(peers, tmp_path):
+    release = threading.Event()
+    started = threading.Event()
+    srv = FakeResponses([[call("bash", 1, command="sleep 20")]])
+    configure(srv)
+
+    def models(handler):
+        started.set()
+        if release.wait(10):
+            send_json(handler, 200, {"data": [{"id": "another"}]})
+
+    srv.httpd.RequestHandlerClass.do_GET = models
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        assert started.is_set()
+        change = {"sessionId": sid, "configId": "reasoning_effort", "value": "low"}
+        peer.request("session/set_config_option", change)
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: m.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call")
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"]["stopReason"] == "cancelled"
+        release.set()
+        msg = peer.until(lambda m: m.get("params", {}).get("update", {}).get("sessionUpdate") == "config_option_update")
+        model, effort = msg["params"]["update"]["configOptions"]
+        assert model["options"][-1]["value"] == "another" and effort["currentValue"] == "low"
+    finally:
+        release.set()
+        srv.close()
+
+
+def test_saved_gateway_models_switch_api_and_back_without_discovery(peers, tmp_path):
+    gateway = {"api_base": "http://127.0.0.1:1/v1", "api_key_env": "ACP_TEST_KEY"}
+    profile = {"config": {"gateway": gateway}, "models": ["claude-demo", "gemini-demo"]}
+    session.write_settings({"gateway": gateway, "model": "offline", "active_connection": "local",
+                            "connections": {"local": profile}})
+    peer = peers()
+    peer.initialize()
+    sid = peer.new(tmp_path)
+    path = session.sessions_dir() / sid / "config.json"
+    for model, api in [("claude-demo", "anthropic"), ("gemini-demo", "openai-chat"), ("offline", "openai-responses")]:
+        reply = peer.request("session/set_config_option", {"sessionId": sid, "configId": "model", "value": model})
+        assert reply["configOptions"][0]["currentValue"] == model
+        assert json.loads(path.read_text())["provider"] == api
+    cfg = json.loads(path.read_text())
+    path.write_text(json.dumps({**cfg, "model": "changed"}))
+    args = {"sessionId": sid, "configId": "model", "value": "claude-demo"}
+    assert peer.response(peer.send("session/set_config_option", args))["error"]["code"] == -32004
+    assert json.loads(path.read_text())["model"] == "changed"
+
+
 def test_prompt_bash_stream_and_reload(peers, tmp_path):
     srv = FakeResponses([[call("bash", 1, command="printf acp-demo > result.txt; printf running")],
                          [say("Done ✓")], [say("Resumed")]])
@@ -170,6 +270,8 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
         os.kill(pid, 0)
         busy = peer.response(peer.prompt(sid, "must not steer"))
         assert "error" in busy
+        change = {"sessionId": sid, "configId": "reasoning_effort", "value": "low"}
+        assert peer.response(peer.send("session/set_config_option", change))["error"]["code"] == -32003
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
         with pytest.raises(ProcessLookupError):
@@ -274,7 +376,8 @@ def test_load_replays_a_history_longer_than_the_output_queue(peers, tmp_path):
             f.write(json.dumps({"kind": "assistant", "text": f"answer {n}"}) + "\n")
     resumed = peers()
     resumed.initialize()
-    assert resumed.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}) == {}
+    loaded = resumed.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+    assert loaded["configOptions"][0]["category"] == "model"
     asked = [u["content"]["text"] for u in updates(resumed, "user_message_chunk")]
     answered = [u["content"]["text"] for u in updates(resumed, "agent_message_chunk")]
     assert asked == [f"question {n}" for n in range(turns)]

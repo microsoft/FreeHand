@@ -50,6 +50,8 @@ async def check(root: Path):
             assert hello.protocol_version == 1 and hello.agent_capabilities.load_session
             opened = await agent.new_session(cwd=str(work), mcp_servers=[])
             sid = opened.session_id
+            changed = await agent.set_config_option(session_id=sid, config_id="reasoning_effort", value="low")
+            assert changed.config_options[1].root.current_value == "low"
             reply = await agent.prompt(session_id=sid, prompt=[text_block("Say hello")])
             assert reply.stop_reason == "end_turn"
             pending = asyncio.create_task(agent.prompt(session_id=sid, prompt=[text_block("Run a long command")]))
@@ -60,11 +62,12 @@ async def check(root: Path):
         client = DemoClient()
         async with spawn_agent_process(client, sys.executable, "-m", "freehand", "acp", env=env) as (agent, _):
             await agent.initialize(protocol_version=PROTOCOL_VERSION)
-            await agent.load_session(cwd=str(work), session_id=sid, mcp_servers=[])
+            loaded = await agent.load_session(cwd=str(work), session_id=sid, mcp_servers=[])
+            assert loaded.config_options[1].root.current_value == "low"
             await asyncio.wait_for(client.replayed.wait(), 5)
             reply = await agent.prompt(session_id=sid, prompt=[text_block("Continue")])
             assert reply.stop_reason == "end_turn"
-        print("ACP SDK 0.8.1: initialize, new, text, tool updates, actual cancellation, load and continue passed.")
+        print("ACP SDK 0.8.1: initialize, new, effort, text, tool updates, cancellation, load and continue passed.")
     finally:
         srv.close()
 

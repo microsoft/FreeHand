@@ -17,8 +17,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session
-from freehand.runtime.agent import image_part
+from freehand import __version__, acp_mcp, connections, control, mcp, session, ui
+from freehand.runtime.agent import SessionBusy, image_part
 
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -96,7 +96,70 @@ class Conversation:
         self.tool: str | None = None
         self.output = ""
         self.finished: threading.Thread | None = None
+        self.models: list[str] = []
+        self.discovery: queue.SimpleQueue[list[str]] | None = None
         ctl.listeners.append(self.event)
+
+    def discover(self, *, first: bool) -> None:
+        cfg = self.ctl.agent.cfg.copy()
+        self.models = [cfg["model"]]
+        saved = connections.saved_models(cfg)
+        if saved is not None:
+            self.models = list(dict.fromkeys([*self.models, *saved]))
+            return
+        results: queue.SimpleQueue[list[str]] = queue.SimpleQueue()
+        self.discovery = results
+
+        def fetch() -> None:
+            try:
+                models = ui.models_now(cfg)
+            except Exception:  # an offline service or missing key must not prevent opening a session
+                models = []
+            results.put(models)
+
+        threading.Thread(target=fetch, name="freehand-acp-models", daemon=True).start()
+        # Some clients build the picker from the first reply alone. Never wait if another session can be cancelled.
+        self.collect_models(timeout=2 if first else 0)
+
+    def collect_models(self, timeout: float = 0) -> bool:
+        if self.discovery is None:
+            return False
+        try:
+            found = self.discovery.get(timeout=timeout)
+        except queue.Empty:
+            return False
+        self.discovery = None
+        models = [m for m in found if isinstance(m, str) and m.strip() and "\x00" not in m]
+        self.models = list(dict.fromkeys([*self.models, *models]))
+        return len(self.models) > 1
+
+    def config_options(self) -> list[dict[str, Any]]:
+        cfg = self.ctl.agent.cfg
+        options = [{"id": "model", "name": "Model", "category": "model", "type": "select",
+                    "currentValue": cfg["model"], "options": [{"value": m, "name": m} for m in self.models]}]
+        efforts = session.model_efforts(cfg)
+        if efforts:
+            options.append({"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+                            "type": "select", "currentValue": session.fit_effort(cfg.get("reasoning_effort"), efforts),
+                            "options": [{"value": e, "name": ui.effort_label(e, efforts)} for e in efforts]})
+        return options
+
+    def set_config(self, key: str, value: str) -> dict[str, Any]:
+        if self.active:
+            raise RpcError(-32003, "Cannot configure a session while a prompt is running.")
+        option = next((o for o in self.config_options() if o["id"] == key), None)
+        if not option or not any(choice["value"] == value for choice in option["options"]):
+            raise RpcError(-32602, "Unknown session config option or value.")
+        try:
+            with self.ctl.agent._session_lock():
+                saved = json.loads((self.ctl.dir / "config.json").read_text(encoding="utf-8"))
+                if any(saved.get(k) != self.ctl.agent.cfg.get(k) for k in ("model", "provider", "reasoning_effort")):
+                    raise RpcError(-32004, "Session settings changed elsewhere. Reload the session first.")
+                if self.ctl.agent.cfg.get(key) != value:
+                    self.ctl.configure(key, value, save_default=False)
+        except SessionBusy:
+            raise RpcError(-32003, "Session is running in another process.") from None
+        return {"configOptions": self.config_options()}
 
     def update(self, **update: Any) -> None:
         self.write({"jsonrpc": "2.0", "method": "session/update",
@@ -299,12 +362,14 @@ class Server:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
             return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+        if method not in ("session/prompt", "session/cancel", "session/set_config_option"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+        if method == "session/set_config_option":
+            return conv.set_config(string(params, "configId"), string(params, "value"))
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -352,8 +417,12 @@ class Server:
                                    + (mcp.note(names, session.own_command() + " mcp") if names else "No MCP servers.")
                                    + "\n</context>")
             conv = Conversation(ctl, broker, self.write)
+            conv.discover(first=not self.sessions)
+            result = {"configOptions": conv.config_options()}
             if load:
                 conv.replay()
+            else:
+                result["sessionId"] = directory.name
             self.sessions[directory.name] = conv
         except Exception:
             if "ctl" in locals():
@@ -361,7 +430,13 @@ class Server:
                 ctl.suggestions.cancel()
             broker.close()
             raise
-        return {} if load else {"sessionId": directory.name}
+        return result
+
+    def publish_models(self) -> None:
+        # Serialize late discovery with replies, and never publish from a replaced session after a reload.
+        for conv in self.sessions.values():
+            if conv.collect_models():
+                conv.update(sessionUpdate="config_option_update", configOptions=conv.config_options())
 
     def close(self) -> None:
         for conv in self.sessions.values():
@@ -433,6 +508,7 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     try:
         fd = sys.stdin.fileno()
         while not wire.stopped.is_set():
+            server.publish_models()
             if not select.select([fd], [], [], .1)[0]:
                 continue
             chunk = os.read(fd, 65536)
