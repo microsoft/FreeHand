@@ -1010,9 +1010,8 @@ class Agent:
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
-    def load_transcript_if_edited(self, when: str = "before the call") -> None:
-        """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
-        results, when the edit happened mid-turn through bash) are kept after the edited items."""
+    def load_transcript_if_edited(self, when: str = "before the call", *, allow_checkpoint: bool = False) -> None:
+        """Ordinary edits keep the current turn. A checkpoint archives it with the work being summarized."""
         p = self.h / "transcript.json"
         try:
             raw = p.read_bytes()
@@ -1020,18 +1019,33 @@ class Agent:
             return
         if sha(raw) == self.transcript_sha:
             return
-        tail = self.items[self.saved_len:]
+        before = self.saved_len
+        old, tail = self.items[:before], self.items[before:]
         try:
             data = json.loads(raw.decode("utf-8"))
-            items = data["items"] if isinstance(data, dict) else data
+            checkpoint = isinstance(data, dict) and "checkpoint" in data
+            if checkpoint:
+                if not allow_checkpoint or set(data) != {"checkpoint", "summary"}:
+                    raise ValueError("write only checkpoint and summary in one silent, successful bash call")
+                if any(i.get("role") == "user" and not _compaction.calls_and_results(i)[1] for i in tail):
+                    raise ValueError("new user input arrived; retry after reading it")
+                items = _compaction.checkpoint(old, data["checkpoint"], data["summary"], self.provider)
+            else:
+                items = data["items"] if isinstance(data, dict) else data
             if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
                 raise ValueError("expected {\"items\": [ {...}, ... ]}")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
-        before = self.saved_len
-        old = self.items[:before]
+        if checkpoint:
+            # The request that returned this command accepted the saved history, even after a previous edit.
+            write_json(self.state_dir / "transcript.last_good.json", {"items": old})
+            # The call that wrote the checkpoint also depends on the old history. Never replay it after the cut.
+            self.apply_compaction(items, _compaction.context_tokens(self), "checkpoint")
+            self.notes.append("[harness] Checkpoint applied. The summary above is your own record of the work "
+                              "since the retained messages. Continue from there.")
+            return
         self.trace.edit(self.meta["turn"], when, old, items)
         self.items = items + tail
         self.transcript_sha = sha(raw)
@@ -1480,11 +1494,18 @@ class Agent:
         if self.transcript_sha != original_sha:
             self.compaction_event("compaction_failed", error="the transcript changed while summarizing; kept the edit")
             return False
+        self.apply_compaction(replacement, before, reason, fallback=not opts["enabled"])
+        return True
+
+    def apply_compaction(self, replacement: list[dict[str, Any]], before: int, reason: str, *,
+                         fallback: bool = False) -> None:
+        original = self.items
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
         write_json(archive, {"items": original})
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
-        self.request_ends = []
+        if reason != "checkpoint":
+            self.request_ends = []
         self.meta.pop("compaction_usage", None)
         self.context_est = _compaction.context_tokens(self)
         self.edited_pending = True
@@ -1492,8 +1513,7 @@ class Agent:
         self.save_meta()
         self.compaction_event("compaction", tokens_before=before, estimated_tokens_after=self.context_est,
                               old_items=len(original), new_items=len(replacement), archive=str(archive),
-                              reason=reason, fallback=not opts["enabled"])
-        return True
+                              reason=reason, fallback=fallback)
 
     # ---- tools ------------------------------------------------------------------------------------------------------ #
     def out_path(self, k: int) -> Path:
@@ -1576,6 +1596,7 @@ class Agent:
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
+        self._quiet_bash = rc == 0 and not killed and not text.strip()
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
@@ -1840,6 +1861,7 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
+            self._quiet_bash = False
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -1867,7 +1889,7 @@ class Agent:
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 self.observe("tool_end", name=name, args=args, result=result)
-            self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
+            self.load_transcript_if_edited(when="mid-turn", allow_checkpoint=len(calls) == 1 and self._quiet_bash)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())

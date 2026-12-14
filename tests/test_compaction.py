@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
-from fake_providers import FakeAnthropic, FakeChat, text as anthropic_text
+from fake_providers import FakeAnthropic, FakeChat, text as anthropic_text, thinking, tool_use
 from freehand.runtime import compaction as c, providers
 
 
@@ -72,6 +72,144 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         assert len([r for r in records if r.get("purpose") == "compaction"]) == 1
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
+def test_agent_checkpoint_preserves_signed_prefix_and_summarizes_suffix(tmp_path, provider):
+    # Keep the first complete tool round. Responses stores its reasoning as a separate item.
+    keep = len(history(provider)) + (3 if provider == providers.RESPONSES else 2)
+    checkpoint = json.dumps({"checkpoint": keep, "summary": "The build passed."})
+    commands = ["echo retained", "printf 'NOISE%.0s' {1..500}",
+                f'''printf '%s' '{checkpoint}' > "$FREEHAND_SESSION/transcript.json"''']
+    if provider == providers.RESPONSES:
+        server = FakeResponses([[call("bash", i, command=cmd)] for i, cmd in enumerate(commands)] + [[say("done")]])
+        signature = "enc0"
+    elif provider == providers.ANTHROPIC:
+        rounds = [[thinking("plan", f"signed-{i}"), tool_use("bash", i, command=cmd)] for i, cmd in enumerate(commands)]
+        server = FakeAnthropic(rounds + [[anthropic_text("done")]])
+        signature = "signed-0"
+    else:
+        rounds = []
+        for i, cmd in enumerate(commands):
+            extra = {"extra_content": {"google": {"thought_signature": f"gem-{i}"}}}
+            rounds.append({"tool_calls": [("bash", {"command": cmd}, extra)]})
+        server = FakeChat(rounds + [{"content": "done"}])
+        signature = "gem-0"
+    try:
+        model = "gemini-4-neon" if provider == providers.CHAT else "fake"
+        a, _ = agent(tmp_path, server.url, provider, model=model, status_line=False, compaction={"enabled": False})
+        events = []
+        a.observer = lambda kind, data: events.append((kind, data))
+        assert a.run_turn(interactive=True) == ("replied", "done")
+    finally:
+        server.close()
+
+    def messages(request):
+        if provider == providers.RESPONSES:
+            return request["input"]
+        items = copy.deepcopy(request["messages"])
+        if provider == providers.ANTHROPIC:
+            for item in items:
+                for block in item["content"]:
+                    block.pop("cache_control", None)
+        return items
+
+    assert len(server.requests) == a.meta["model_calls"] == 4
+    prefix = messages(server.requests[1])
+    assert signature in json.dumps(prefix)
+    assert "echo retained" in json.dumps(prefix[-2]) and "retained" in json.dumps(prefix[-1])
+    assert "NOISENOISE" in json.dumps(messages(server.requests[2]))
+    after = messages(server.requests[3])
+    assert after[:len(prefix)] == prefix
+    assert "NOISE" not in json.dumps(after)
+    assert "transcript.json" not in json.dumps(after[len(prefix):])
+    summary = after[len(prefix)]
+    assert summary["role"] == "user" and "The build passed." in c.text(summary["content"])
+    assert "Checkpoint applied" in c.text(after[len(prefix) + 1]["content"])
+    (event,) = [data for kind, data in events if kind == "compaction"]
+    assert event["reason"] == "checkpoint"
+    assert "NOISENOISE" in Path(event["archive"]).read_text()
+
+
+@pytest.mark.parametrize("keep,summary", [(True, "note"), (0, "note"), (3, "note"), (1, "  "), (1, "x" * 600)])
+def test_checkpoint_requires_a_valid_count_and_a_shorter_summary(keep, summary):
+    with pytest.raises(ValueError):
+        c.checkpoint([user("task"), say("x" * 500)], keep, summary, providers.Responses())
+
+
+def test_checkpoint_can_keep_or_replace_an_earlier_summary():
+    p = providers.Responses()
+    first = c.checkpoint([user("task"), say("x" * 500)], 1, "found the station", p)
+    longer = first + [say("y" * 500)]
+    assert c.checkpoint(longer, 2, "found the code", p)[:2] == first
+    updated = c.checkpoint(longer, 1, "found both", p)
+    assert len(updated) == 2 and "found both" in c.text(updated[1]["content"])
+
+
+def test_checkpoint_rejects_a_new_request_or_an_incomplete_parallel_exchange():
+    first = call("bash", 1, command="a")
+    result = {"type": "function_call_output", "call_id": first["call_id"], "output": "a" * 500}
+    # A gateway can reuse an ID from an earlier round. Its earlier result cannot close the current call.
+    second = call("bash", 2, command="b")
+    items = [user("task"), first, result, second, first, {**result, "call_id": second["call_id"]}, result]
+    with pytest.raises(ValueError, match="together"):
+        c.checkpoint(items, 6, "note", providers.Responses())
+    with pytest.raises(ValueError, match="latest user"):
+        c.checkpoint(items + [user("new instruction")], 3, "note", providers.Responses())
+
+
+@pytest.mark.parametrize("extra", ["; echo output", "; exit 1", "parallel"])
+def test_checkpoint_cannot_swallow_other_tool_results(tmp_path, extra):
+    command = """echo '{"checkpoint":1,"summary":"short"}' > "$FREEHAND_SESSION/transcript.json" """
+    calls = ([call("bash", 1, command=command), call("bash", 2, command="echo parallel")]
+             if extra == "parallel" else [call("bash", 1, command=command + extra)])
+    server = FakeResponses([calls, [say("done")]])
+    try:
+        a, _ = agent(tmp_path, server.url, compaction={"enabled": False})
+        a.items = [user("task"), say("x" * 500)]
+        a.save_transcript()
+        a.run_turn()
+    finally:
+        server.close()
+    sent = server.requests[1]["input"]
+    assert "x" * 500 in str(sent) and "silent" in str(sent)
+    assert len([i for i in sent if i.get("type") == "function_call_output"]) == len(calls)
+    assert not list(a.out_dir.glob("compaction-*.json"))
+
+
+def test_checkpoint_cannot_replace_input_received_during_the_turn(tmp_path):
+    a, _ = agent(tmp_path)
+    a.items = [user("task"), say("x" * 500)]
+    a.save_transcript()
+    a.items.append(user("new instruction"))
+    (a.h / "transcript.json").write_text(json.dumps({"checkpoint": 1, "summary": "done"}))
+    a.load_transcript_if_edited(when="mid-turn", allow_checkpoint=True)
+    assert "new user input" in a.notes[-1] and a.items[-1] == user("new instruction")
+
+
+def test_rejected_checkpoint_restores_the_previous_history_after_restart(tmp_path):
+    a, mod = agent(tmp_path, compaction={"enabled": False})
+    original = [user("task"), say("x" * 500)]
+    a.items = original
+    # The provider accepted a previous edit and requested a checkpoint in the very same reply.
+    a.edited_pending = True
+    a.save_transcript()
+    a.edited_pending = False
+    (a.h / "transcript.json").write_text(json.dumps({"checkpoint": 1, "summary": "a summary"}))
+    a.load_transcript_if_edited(when="mid-turn", allow_checkpoint=True)
+    resumed = mod.Agent(a.h)
+    assert resumed.start() and resumed.edited_pending
+    assert "a summary" in str(resumed.items)
+
+    def respond():
+        if resumed.edited_pending:
+            raise mod.ModelError(400, "invalid input")
+        assert resumed.items[:2] == original
+        return {"status": "completed", "output": [say("recovered")]}
+
+    resumed.call_model = respond
+    assert resumed.run_turn() == ("done", "recovered")
+    assert not resumed.edited_pending
 
 
 def test_disabled_keeps_existing_behavior(tmp_path):

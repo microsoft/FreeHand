@@ -172,6 +172,27 @@ def user_start(item: dict[str, Any]) -> bool:
             and not text(item.get("content")).startswith(("[harness]", PREFIX)))
 
 
+def checkpoint(items: list[dict[str, Any]], keep: int, summary: str, provider: Any) -> list[dict[str, Any]]:
+    """Keep a complete, unchanged prefix. Nothing signed against the omitted history can follow the summary."""
+    if type(keep) is not int or not 0 < keep < len(items):
+        raise ValueError("checkpoint must count the first N items, leaving some work to summarize")
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("checkpoint needs a non-empty summary")
+    prefix = items[:keep]
+    if any(user_start(item) for item in items[keep:]):
+        raise ValueError("keep the latest user request")
+    # A trailing Claude system note changes roles if followed by a user message. Stop at the results instead.
+    last = prefix[-1]
+    if last.get("role") != "user" and not calls_and_results(last)[1]:
+        raise ValueError("end the checkpoint just after a user request or tool results, before the status line")
+    if calls_and_results(items[keep])[1] or provider.open_calls(prefix):
+        raise ValueError("keep tool calls together with all their results")
+    note = provider.user([{"type": "input_text", "text": PREFIX + summary.strip() + SUFFIX}])
+    if estimate(note) >= estimate(items[keep:]):
+        raise ValueError("the summary would not reduce the context")
+    return [*prefix, note]
+
+
 def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | None:
     previous = text(items[0].get("content")) if items else ""
     start = int(previous.startswith(PREFIX) and previous.endswith(SUFFIX))

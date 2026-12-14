@@ -252,6 +252,30 @@ cancelled attempts) so reloads, reconnects and multiple tabs do not start anothe
 requests have no tools or hooks, do not edit the main context, do not retry, and are cancelled after 15 seconds.
 A model may return nothing when no natural follow-up is implied; suggestions are never a promise of a next task.
 
+### Agent checkpoints
+
+The model can choose how much history to keep and write its own summary of the rest. This works without
+automatic compaction or a separate summarization request. It uses the existing bash tool and `transcript.json`.
+
+For example, to retain the first three entries in `items`, the model can run this command on its own.
+
+```bash
+printf '%s' '{"checkpoint":3,"summary":"All parser tests passed. The full log is in build.log."}' \
+  > "$FREEHAND_SESSION/transcript.json"
+```
+
+Count entries in the transcript's `items` array. The count depends on the provider and the work done so far. Choose
+a boundary after the latest user request or a later complete set of tool results, before the status line.
+The count must leave some work to summarize. The command must succeed silently, with no other calls in that turn.
+
+Freehand keeps those entries in their original format and appends the model's summary as a user message.
+The next request confirms that the checkpoint succeeded. The model can keep that summary in a later checkpoint.
+It archives the original transcript, including the command that requested the checkpoint, under
+`<session>/log/outputs/compaction-*.json`. The omitted reasoning is no longer sent. Reuse of the retained
+portion in a provider's cache depends on the provider. An invalid request or a summary that would not reduce
+the estimated context leaves the history intact. If the provider rejects the edit, Freehand restores the last
+accepted transcript. Ordinary transcript edits and optional automatic compaction still work as before.
+
 ### Optional context compaction
 
 Context remains model-managed by default: Freehand does not summarize or remove history on a schedule. The one
