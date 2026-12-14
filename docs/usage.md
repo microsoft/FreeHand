@@ -12,6 +12,7 @@ freehand -c               # continue the last session here (--resume to pick one
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 freehand -p "..." --json  # headless with one JSON event per line on stdout
 freehand -c -p "and now the tests"   # headless: the next message of the last session here (--resume ID for another)
+freehand --ssh devbox:~/proj        # work in a folder on another machine over SSH (see below)
 git diff | freehand -p -  # headless: the task is read from standard input
 freehand check            # a few small live requests that confirm the sign-in works end to end
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
@@ -248,9 +249,14 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   ready while you are elsewhere), Appearance (light or dark, type, density, language), Shortcuts, Models (sign in
   with ChatGPT or save an API key), Context, MCP servers (add, check, remove), Skills, Usage, Workspaces, Trash,
   Advanced (the defaults new conversations start with) and About.
-- **Projects.** The sidebar lists the folders you have worked in, each with its sessions. `+` beside "Projects"
-  adds a folder; `+` beside a project starts a session in it; its menu takes it off the list (the sessions stay,
-  and working there again brings it back). "New conversation" starts one in the project you are in.
+- **Projects.** The sidebar lists the folders you have worked in, each with its sessions. `+` beside
+  "Projects" opens **Add project**. Pick the machine at the top right (**This computer**, an SSH host, or
+  **Add SSH host…**), then either open an **Existing** folder (search the folders there, or type a path such
+  as `~/` or `/srv/` and move through its folders with **..** and **›**) or make a **New folder** (a name and
+  a location). In the desktop app, **Browse** on This computer opens the system's folder window. See
+  [over SSH](#a-folder-on-another-machine-over-ssh). `+` beside a project starts a session in it; its menu
+  takes it off the list (the sessions stay, and working there again brings it back). "New conversation"
+  starts one in the project you are in.
 - **Sessions.** Search (the magnifier, across Conversations and Projects; it finds projects by name too), rename
   (F2, or Enter on the title), pin to the top, archive (off the list; the Conversations or project menu lists them,
   and search still finds them),
@@ -305,6 +311,63 @@ With `--json`, stdout carries one JSON object per line instead:
 `schema` is 1. It goes up when an event changes its meaning or loses a field; new events and new fields do not
 change it, so ignore what you do not know.
 
+## A folder on another machine over SSH
+
+```bash
+freehand --ssh devbox:~/proj                 # interactive, in ~/proj on the host devbox
+freehand --ssh me@gpu-box:/srv/app -p "run the tests"
+freehand --ssh devbox:~/proj -c              # continue the last session there
+```
+
+`HOST` is an alias from `~/.ssh/config` or `user@host`: ports, keys and jump hosts come from your SSH
+configuration. With `--ssh`, `PATH` is absolute, `~/…` or relative to the remote home directory, and must
+already exist.
+
+Freehand itself, the model calls, your credentials, the sessions, hooks and MCP servers stay on this machine. On
+the other one run the model's commands and your `!` commands. Nothing is installed there: it needs `sshd` and a
+POSIX `sh`, ideally bash and git. The web workbench leaves SSH conversations out for now: continue one from the
+terminal, with `freehand --resume <session id>` or `freehand --ssh HOST:PATH -c`.
+
+- **Connecting.** Freehand runs the system `ssh` with `BatchMode=yes`, so nothing can ask for a password, a
+  passphrase or a new host key: the host must accept a key from ssh-agent or one without a passphrase, and must
+  already be in `known_hosts` (run `ssh HOST` once in a terminal). When it cannot connect, you see ssh's own
+  message. One connection is shared by the commands (`ControlMaster`, its socket in `~/.freehand/ssh/`) and
+  closes after 10 idle minutes.
+- **Commands** run as they do locally: `bash -lc` in the folder (`sh -lc` without bash), with the same timeout,
+  live output and result line. They get the remote account's login environment; your local environment variables
+  are not sent. Stopping a command, or its timeout, kills its whole process group on the remote, also when
+  Freehand exits or the connection drops. A job started with `nohup … &` keeps running, as it does locally.
+- **The model's context.** The model edits its context through `transcript.json`, so a copy lives on the remote in
+  `~/.cache/freehand/sessions/<id>/` (mode 0600), and `$FREEHAND_SESSION` points there. Freehand uploads it before
+  a command when it changed and takes back an edit the model made there; the session on this machine stays the
+  real one. The full output of a truncated command goes to `outputs/` in the same directory. Deleting the session
+  removes that directory when the host can be reached; otherwise delete it yourself.
+- **Trust** works as for a local folder; the answer is kept for `HOST:/repository/root`.
+
+Not available in SSH workspaces yet: `/undo` and restoring files when going back (rewinding the conversation
+still works); MCP servers and your
+own skills, which are on this machine where the model's commands cannot reach them (your own `AGENTS.md` still
+applies); a project's own slash commands in `.freehand/commands/` (your personal commands work); passwords and
+two-factor logins; forwarding a remote port (run `ssh -L` yourself). This machine must run macOS or Linux.
+
+When the connection drops mid-command, Freehand gives up on a silent connection within about a minute
+(`ServerAliveInterval=15`, `ServerAliveCountMax=3`) and says so in the command's result — `[ssh connection lost
+after …s: the output may be incomplete, and the command may still be running on the remote]` — and the next command
+connects again. On the
+remote, the command's process group is killed as soon as `sshd` sees the connection close. A connection that only
+went silent can go unnoticed there for a long time (`ClientAliveInterval` is off by default, which leaves it to TCP
+keepalive, often two hours), so the model's commands are also stopped on the remote at their timeout plus 15
+seconds, whatever the connection does. A `!` command has no timeout: it runs until `sshd` notices. After the first
+upload, each command sends only the part of `transcript.json` that changed.
+
+Worth knowing:
+
+- `bash -lc` reads the remote's login files (`~/.bash_profile` or `~/.profile`), not `~/.bashrc` unless they source
+  it, so a `PATH` set only in `~/.bashrc` is missing, as it would be locally.
+- A background job that keeps writing to a command's output after the command returned gets SIGPIPE: send its
+  output to a file (`nohup CMD > LOG 2>&1 &`).
+- The remote `sshd`'s `MaxSessions` (10 by default) caps how many commands share the connection at once.
+
 ## Trust and permissions
 
 Freehand has no sandbox and does not ask before a command runs. Every command the model runs, and every MCP server it
@@ -337,7 +400,7 @@ them, and never writes to your repository, index or branches); `/undo` restores 
 snapshotted, nor are files over 1 MB (data, media, archives) or folders that can be made again (`node_modules`,
 `.venv`, `venv`, `__pycache__`, tool caches); a file left out once stays out for the session. The snapshot is taken
 while the model is first called, so it does not hold the model up; the model's first command waits for it. Undo
-is off when the working directory is your home directory.
+is off when the working directory is your home directory, and in SSH workspaces.
 
 ## Files
 
@@ -349,6 +412,7 @@ is off when the working directory is your home directory.
 | `~/.freehand/skills/` | your skills |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
+| `~/.freehand/ssh/` | sockets of shared SSH connections (`/tmp/freehand-ssh-<uid>/` when this path is too long) |
 | `~/.freehand/models.json` | cached model list and context windows |
 
 ## Prices

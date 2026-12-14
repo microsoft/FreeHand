@@ -14,6 +14,7 @@ from typing import Any
 
 from freehand import session
 from freehand.runtime import auth
+from freehand import remotehost
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BUILTIN = {
@@ -32,6 +33,10 @@ BUILTIN = {
 def command_dirs(cwd: Path, project: bool = True) -> list[Path]:
     dirs = [auth.home() / "commands"]
     if project:
+        if remotehost.is_remote(cwd):
+            # a remote path must never be resolved locally; the project's command files live on the remote and
+            # are not read in this version. The person's own files work: they are local text, sent as the message.
+            return dirs
         cwd = cwd.resolve()
         for base in dict.fromkeys([session.git_root(cwd) or cwd, cwd]):
             dirs.append(base / ".freehand" / "commands")

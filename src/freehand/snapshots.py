@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand import remotehost
+
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -91,7 +93,7 @@ def ignores_case(folder: Path) -> bool:
 class Snapshots:
     def __init__(self, session_dir: Path, workdir: Path) -> None:
         own = session_dir / "snapshots.git"          # a session from before the shared store keeps its own
-        self.git_dir = own if (own / "HEAD").exists() else store_for(workdir)
+        self.git_dir = own
         self.index = session_dir / "snapshots.json"
         self.workdir = workdir
         self.disabled: str | None = None
@@ -102,6 +104,11 @@ class Snapshots:
         self._held = 0                               # how deep this process is inside the file lock
         self._flocked = False
         self._ignore_case: bool | None = None
+        self._remote = remotehost.is_remote(workdir)
+        if self._remote:                                 # no local repository or .resolve()/git on a remote folder
+            self.disabled = "undo is off in SSH workspaces"
+            return
+        self.git_dir = own if (own / "HEAD").exists() else store_for(workdir)
         home = Path.home().resolve()
         if workdir.resolve() in (home, Path("/")):
             self.disabled = f"undo is off when working directly in {workdir}"
@@ -145,6 +152,8 @@ class Snapshots:
                     self._flocked = False
 
     def _git(self, *args: str, check: bool = True) -> str:
+        if self._remote:                             # never run git (or .resolve()) on a remote folder
+            raise SnapshotError(self.disabled)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
         # not (a Windows drive in WSL), git must compare names as the work tree does: otherwise a case-only rename
