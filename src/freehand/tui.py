@@ -800,9 +800,8 @@ class QuestionPanel:
         q, a = self.questions[self.page], self.answers[self.page]
         multi = q.get("multiSelect")
         rows = []
-        for i, option in enumerate(q["options"]):
-            mark = "☑ " if i in a["selected"] else "☐ " if multi else ""
-            rows.append(("option", mark + option["label"], " ".join(option["description"].split())))
+        for option in q["options"]:
+            rows.append(("option", option["label"], " ".join(option["description"].split())))
         rows.append(("other", a["other"] or "Type something…", ""))
         if any(o.get("preview") for o in q["options"]):
             rows.append(("notes", "Notes", a["notes"]))
@@ -929,8 +928,11 @@ class QuestionPanel:
 
         out: Fragments = []
         for i, (q, a) in enumerate(zip(self.questions, self.answers)):
-            tick = "☑" if a["selected"] or a["other"].strip() else "☐"
-            out.append(("class:accent reverse" if i == self.page else "class:dim", f" {tick} {clean(q['header'])} "))
+            answered = bool(a["selected"] or a["other"].strip())
+            tab = "class:accent reverse" if i == self.page else "class:dim"
+            mark = "class:accent" if answered and i != self.page else tab
+            out.append((mark, " ■ " if answered else " □ "))
+            out.append((tab, clean(q["header"]) + " "))
         if self.review:
             out.append(("class:accent reverse" if self.page == len(self.questions) else "class:dim", " ✓ Submit "))
         if self.page == len(self.questions):
@@ -956,6 +958,11 @@ class QuestionPanel:
                 out.append(("[SetCursorPosition]", ""))
             out.append(("class:accent", "❯ " if active else "  "))
             out.append(("class:dim", f"{i + 1}. "))
+            if kind == "option":
+                if i in self.answers[self.page]["selected"]:
+                    out.append(("class:accent", "■ "))
+                elif self.questions[self.page].get("multiSelect"):
+                    out.append(("class:dim", "□ "))
             style = "class:accent" if active else "class:suggest"
             if not active and kind == "other" and not self.answers[self.page]["other"]:
                 style = "class:dim"

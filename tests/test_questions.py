@@ -140,7 +140,14 @@ def test_terminal_review_and_change_an_answer(tmp_path):
         driver.send("Ask me\r")
         panel = driver.app.prompt.panel
         wait_until(lambda: panel.request, timeout=5)
-        driver.send("1124")
+        driver.send("11\x1b[B")
+        wait_until(lambda: panel.page == 1 and panel.row == 1, timeout=4)
+        body = panel.body()
+        assert ("class:accent", "■ ") in body
+        text = "".join(t for _, t in body)
+        assert "■ Layout" in text and "■ Reports" in text
+        assert "1. ■ Daily" in text and "2. □ Weekly" in text
+        driver.send("24")
         wait_until(lambda: panel.page == 2, timeout=4)
         assert len(srv.requests) == 1
         driver.send("\t2\t\r")
