@@ -37,7 +37,9 @@ def test_terminal_title_tracks_work_questions_and_session_switches(tmp_path, iso
     session.save_setting("api_base", srv.url)
     session.save_setting("auth", "none")
     session.set_trust(tmp_path, True)
-    term = Pty([], tmp_path, environment(tmp_path, isolated_home))
+    env = environment(tmp_path, isolated_home)
+    env.pop("WT_SESSION", None)
+    term = Pty([], tmp_path, env)
     try:
         term.wait_for("Ask anything")
         assert titles(term) == ["𝓯 Freehand"]
@@ -59,7 +61,47 @@ def test_terminal_title_tracks_work_questions_and_session_switches(tmp_path, iso
         term.send("\x04")
         assert term.wait_exit() == 0
         assert titles(term)[-1] == ""
+        assert "\x1b]9;4;" not in term.raw
         assert len(srv.requests) == 2
+    finally:
+        gate.set()
+        term.close()
+        srv.close()
+
+
+@pytest.mark.parametrize("quit_while_busy", [False, True])
+def test_windows_terminal_animates_the_tab_icon_instead_of_the_title(tmp_path, isolated_home, quit_while_busy):
+    gate = threading.Event()
+    srv = FakeResponses([lambda body: gate.wait(15) and [say("Done.")]])
+    session.save_setting("api_base", srv.url)
+    session.save_setting("auth", "none")
+    session.set_trust(tmp_path, True)
+    term = Pty([], tmp_path, environment(tmp_path, isolated_home, WT_SESSION="test"))
+    try:
+        term.wait_for("Ask anything")
+        term.send("check indexes\r")
+        wait_until(lambda: titles(term)[-1].endswith(" check indexes"), what="working title")
+        term.send("/rename Query plan\r")
+        wait_until(lambda: titles(term)[-1].endswith(" Query plan"), what="renamed while working")
+        assert titles(term) == ["𝓯 Freehand", "𝓯 check indexes", "𝓯 Query plan"]
+        start, stop = "\x1b]9;4;3\x07", "\x1b]9;4;0\x07"
+        assert term.raw.count(start) == 1 and stop not in term.raw
+        term.send("/theme\r")
+        wait_until(lambda: titles(term)[-1] == "𝓯 ? Query plan", what="picker title")
+        assert term.raw.count(stop) == 1
+        term.send("\x1b")
+        wait_until(lambda: titles(term)[-1] == "𝓯 Query plan", what="back to work")
+        assert term.raw.count(start) == 2
+        if quit_while_busy:
+            term.send("/quit\r")
+        else:
+            gate.set()
+            term.wait_for("Worked for")
+            assert term.raw.count(stop) == 2
+            term.send("\x04")
+        assert term.wait_exit() == 0
+        assert term.raw.count(stop) == 2
+        assert titles(term)[-2:] == ["𝓯 Query plan", ""]
     finally:
         gate.set()
         term.close()
@@ -73,7 +115,8 @@ def test_start_named_and_optionally_leave_the_terminal_alone(tmp_path, isolated_
     session.save_setting("auth", "none")
     session.save_setting("terminal_title", enabled)
     session.set_trust(tmp_path, True)
-    term = Pty([option, "My project", "fix tests"], tmp_path, environment(tmp_path, isolated_home))
+    env = environment(tmp_path, isolated_home, WT_SESSION="test")
+    term = Pty([option, "My project", "fix tests"], tmp_path, env)
     try:
         term.wait_for("Worked for")
         term.wait_for("Ask anything")
@@ -89,6 +132,7 @@ def test_start_named_and_optionally_leave_the_terminal_alone(tmp_path, isolated_
             assert titles(term)[-2:] == ["𝓯 A different name", ""]
         else:
             assert titles(term) == []
+            assert "\x1b]9;4;" not in term.raw
     finally:
         term.close()
         srv.close()
