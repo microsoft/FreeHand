@@ -756,6 +756,8 @@ class InputBuffer(Buffer):
 class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
+    waiting_for_input = Condition(lambda: False)  # The normal prompt never blocks a running turn.
+
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
                  input: Any = None, output: Any = None, log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files = host, commands, files
@@ -786,7 +788,7 @@ class InputArea:
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
             hold_screen(self.app)
-            self.app.before_render += lambda _: log.on_render(False)
+            self.app.before_render += lambda _: log.on_render(self.waiting_for_input())
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
