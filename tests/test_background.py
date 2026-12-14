@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 import threading
 
 import pytest
@@ -102,6 +104,107 @@ def test_invalid_background_does_not_start_command(tmp_path, value):
         assert Agent(h).run() == 0
         assert not (tmp_path / "work" / "bad").exists()
         assert "background must be" in next(i["output"] for i in transcript(h) if "output" in i)
+    finally:
+        srv.close()
+
+
+def test_terminal_interrupt_keeps_jobs_and_wakes_for_each_result(tmp_path):
+    first = "trap 'echo released > cleanup' EXIT; echo $$ > pid; until test -f ready; do sleep 0.05; done; echo first"
+    second = "touch second; sleep 30"
+    srv = FakeResponses([
+        [call("bash", 1, command=first, background=True),
+         call("bash", 2, command="touch waiting; sleep 30")],
+        [call("bash", 3, command=second, background=True)], [say("Both running")],
+        [say("Second stopped")], [say("First finished")],
+    ])
+    session.save_setting("api_base", srv.url)
+    work = tmp_path / "project"
+    work.mkdir()
+    driver = Driver(session.create(work, interactive=True), work)
+    try:
+        driver.send("start\r")
+        wait_until(lambda: (work / "waiting").exists() and (work / "pid").exists(), what="foreground wait")
+        driver.send("\x1b")
+        wait_until(lambda: "Interrupted" in driver.out, timeout=4, what="interrupt receipt")
+        assert driver.app.busy and not driver.app.stopping
+        assert len(srv.requests) == 1
+        driver.send("run another\r")
+        wait_until(lambda: "Both running" in driver.out and (work / "second").exists(), what="second command")
+        pid = int((work / "pid").read_text())
+        assert f"[background t001_c1 started, PID {pid}]" in json.dumps(srv.requests[1]["input"])
+        driver.send("/ps\r")
+        wait_until(lambda: f"t001_c1  PID {pid}" in driver.out and "t002_c1  PID" in driver.out, what="both IDs")
+        driver.send("/stop\r/stop t001_c2\r")
+        wait_until(lambda: "Usage: /stop" in driver.out and "No running" in driver.out, what="invalid stops")
+        assert len(srv.requests) == 3
+        driver.send("/stop t002_c1\r")
+        wait_until(lambda: "Second stopped" in driver.out, timeout=4, what="second result")
+        assert not (work / "cleanup").exists()
+        (work / "ready").touch()
+        driver.wait_idle(5)
+        assert (work / "cleanup").read_text().strip() == "released"
+        assert len(srv.requests) == 5
+        assert "run another" in json.dumps(srv.requests[1]["input"])
+        last = json.dumps(srv.requests[-1]["input"])
+        assert last.count("background bash t002_c1 completed") == 1
+        assert last.count("background bash t001_c1 completed") == 1
+        assert "first\\n[exit 0" in last
+        assert "/stop" not in last and "/ps" not in last
+        assert "First finished" in driver.out
+    finally:
+        (work / "ready").touch()
+        driver.app.agent.cancel()
+        driver.quit()
+        srv.close()
+
+
+def test_terminal_interrupt_wakes_without_another_message(tmp_path):
+    srv = FakeResponses([[call("bash", n, command=f"until test -f ready{n}; do sleep 0.05; done; echo job{n}",
+                               background=True) for n in (1, 2)],
+                         [call("bash", 3, command="touch waiting; sleep 30")],
+                         [say("Received one")], [say("Received both")]])
+    session.save_setting("api_base", srv.url)
+    work = tmp_path / "project"
+    work.mkdir()
+    driver = Driver(session.create(work, interactive=True), work)
+    try:
+        driver.send("start\r")
+        wait_until(lambda: (work / "waiting").exists(), what="foreground wait")
+        driver.send("\x1b")
+        wait_until(lambda: "Interrupted" in driver.out, timeout=4, what="interrupt receipt")
+        (work / "ready2").touch()
+        wait_until(lambda: "Received one" in driver.out, timeout=4, what="automatic wake")
+        (work / "ready1").touch()
+        driver.wait_idle(5)
+        assert len(srv.requests) == 4
+        for request, n in zip(srv.requests[2:], (2, 1)):
+            assert f"job{n}\\n[exit 0" in json.dumps(request["input"])
+        assert "Received both" in driver.out
+    finally:
+        for n in (1, 2):
+            (work / f"ready{n}").touch()
+        driver.app.agent.cancel()
+        driver.quit()
+        srv.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("timeout"), reason="Linux process groups")
+def test_stop_reaches_timeout_in_its_own_process_group(tmp_path):
+    srv = FakeResponses([])
+    work = tmp_path / "work"
+    agent = Agent(make_session(tmp_path, srv.url))
+    agent.start()
+    try:
+        cmd = ("trap 'touch released' EXIT; timeout 10 bash -c 'trap \"touch stopped; exit\" TERM; "
+               "touch started; sleep 15'; echo done")
+        agent.tool_bash({"command": cmd, "background": True}, 1)
+        wait_until(lambda: (work / "started").exists(), what="nested command")
+        [(key, pid, command)] = agent.background_jobs()
+        assert command == cmd and not agent.stop_background(str(pid))
+        assert agent.stop_background(key)
+        wait_until(lambda: (work / "stopped").exists() and (work / "released").exists(), timeout=3, what="cleanup")
+        wait_until(lambda: not agent.background_jobs(), timeout=3, what="stopped job")
+        assert not agent.stop_background(key)
     finally:
         srv.close()
 
