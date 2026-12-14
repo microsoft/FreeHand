@@ -40,6 +40,7 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Inline preview | Images, Markdown (source or rendered), UTF-8 text, PDF (up to 30 MB) and CSV/TSV (up to 2 MB, first 1,000 rows × 100 columns). HTML and SVG are shown as source text and never executed. |
 | Web preview | Connects to a local port you started in a terminal, with desktop/mobile widths and an open-in-browser link. Does not start servers automatically. |
 | Project migration | Copy or move files from a **No project** workspace into a project folder. The original conversation and context remain unchanged; the target project starts a fresh conversation. |
+| SSH workspaces | Git panel, file tree, previews, downloads and terminals work on the remote folder over the session's SSH connection. New worktrees, external editors, Finder, Save As, the Changed files view, undo and code rewind are not available there; rewinding the conversation works. |
 | Storage and cleanup | Shows size, file count and owners (including empty chats, forks and Trash) for each workspace; only unreferenced directories can be removed. |
 | Desktop packaging | Self-contained CLI bundling, macOS signing/notarization config, explicit release workflow and `electron-updater`; see [desktop/README.md](../desktop/README.md). |
 | Startup and recovery | Automatically reconnects to the local service while keeping sessions intact; offers retry, CLI selection, data-folder access and backup-before-reset for invalid config files. |

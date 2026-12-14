@@ -21,6 +21,8 @@ class Terminal:
             raise ValueError("Integrated terminals currently require macOS or Linux.")
         import fcntl
         import termios
+        from freehand import remotehost
+        from freehand.runtime import remote
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
         self.output, self.offset = "", 0
@@ -29,11 +31,22 @@ class Terminal:
         try:
             os.set_blocking(self.fd, False)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-            shell = os.environ.get("SHELL") or "/bin/bash"
             env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
-            command = ([sys.executable, "__terminal__", shell] if getattr(sys, "frozen", False)
-                       else [sys.executable, "-m", "freehand.terminal_child", shell])
-            self.process = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
+            if remotehost.is_remote(cwd):
+                # a remote terminal needs only the host and path: ssh -tt from the local home; the remote login
+                # shell parses the cd line, so its folder must survive quoting unchanged
+                loc = remote.parse(str(cwd))
+                path = loc.path
+                if any(ch in path for ch in ("'", "\\", "!")) or any(ord(ch) < 32 for ch in path):
+                    raise ValueError("This folder's path cannot be opened in a terminal over SSH.")
+                command = remote.ssh_argv(loc.host, tty=True) + [f"cd {remote.shq(path)} && exec $SHELL -l"]
+                start = Path.home()
+            else:
+                shell = os.environ.get("SHELL") or "/bin/bash"
+                command = ([sys.executable, "__terminal__", shell] if getattr(sys, "frozen", False)
+                           else [sys.executable, "-m", "freehand.terminal_child", shell])
+                start = cwd
+            self.process = subprocess.Popen(command, cwd=start, stdin=slave, stdout=slave, stderr=slave,
                                             start_new_session=True, env=env)
         except BaseException:
             os.close(self.fd)

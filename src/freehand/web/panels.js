@@ -397,14 +397,19 @@
     if (!s?.repo) return;
     const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
+      // new worktrees live on this machine's disk: the server refuses them in an SSH workspace, so the Local
+      // line stays and the worktree entries (and the branch list that would make them) are not offered there
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
         [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
           view.nextWorktree = null; drawBranch(); }],
-        [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
-          () => guard(chooseWorktree)(s.branch || "HEAD")],
-        ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
-      ], others, guard(chooseWorktree));
+        ...(!s.ssh
+          ? [[tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
+              () => guard(chooseWorktree)(s.branch || "HEAD")],
+             ...(others.length
+                ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : [])]
+          : []),
+      ], s.ssh ? [] : others, s.ssh ? () => {} : guard(chooseWorktree));
       return;
     }
     branchMenu([

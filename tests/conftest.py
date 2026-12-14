@@ -93,3 +93,24 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
     return home
+
+
+@pytest.fixture
+def fake_ssh(tmp_path, monkeypatch):
+    """A fake ssh on PATH that runs the remote command locally with HOME = a tmp "remote home" (see
+    tests/fake_ssh.py): every SSH test runs against it, never against a real host."""
+    import sys
+    from pathlib import Path
+    from ssh_helpers import FakeSsh
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "ssh"
+    fake.write_text(f"#!{sys.executable}\n" + (Path(__file__).parent / "fake_ssh.py").read_text(encoding="utf-8"))
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    home = tmp_path / "remote-home"
+    home.mkdir()
+    monkeypatch.setenv("FAKE_SSH_HOME", str(home))
+    log = tmp_path / "ssh.log"
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    return FakeSsh(home, log)

@@ -19,6 +19,11 @@ boundary around Freehand, and inside it every decision is the model's.
 - **Your environment is passed on.** Commands inherit your environment variables, API keys among them, unless
   `shell_environment_policy` in `config.json` leaves them out (`{"ignore_default_excludes": false}` drops every
   `*KEY*`, `*SECRET*` and `*TOKEN*` variable).
+- **SSH workspaces run as the remote account.** In a folder opened with `--ssh`, or added through **Add project**
+  on an SSH host, commands, terminals and Git operations run on that machine with that account's permissions and
+  credentials. Your local environment variables are not sent, and Freehand reads nothing under `~/.ssh` itself (the
+  system `ssh` does, with `BatchMode=yes`). While the session exists, a copy of its transcript is kept on the remote
+  in `~/.cache/freehand/sessions/` (mode 0600).
 - **Undo is a convenience, not a backup.** `/undo` restores files in the working directory from per-turn snapshots.
   Files your `.gitignore` excludes, files over 1 MB, dependency and cache folders (`node_modules`, `.venv`, ...),
   anything outside the working directory and anything sent over the network are not covered.
