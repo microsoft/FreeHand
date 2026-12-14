@@ -629,7 +629,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "-n", "--name", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -700,6 +700,8 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         if session.trust(cwd) is None and ask_trust(cwd) is None:
             return 0
         d = session.create(cwd, interactive=True, overrides=overrides)
+    if getattr(args, "session_name", None):
+        session.set_title(d, args.session_name)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
@@ -1212,6 +1214,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(text, tool_start, tool_end, context_edit, ..., then result)")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true",
                         help="continue the most recent session in this directory (with -p: TASK is its next message)")
+    parser.add_argument("-n", "--name", dest="session_name", metavar="NAME",
+                        help="name this interactive session (also shown in the terminal title)")
     parser.add_argument("--resume", nargs="?", const="", metavar="SESSION",
                         help="resume a session by ID (prefix), or pick one from this directory")
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
@@ -1337,6 +1341,12 @@ def main(argv: list[str] | None = None) -> int:
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
     args.first = first
+    if args.session_name is not None:
+        if args.command or args.task is not None:
+            parser.error("--name is for interactive sessions only")
+        if not args.session_name.strip():
+            parser.error(f"expected a non-empty session name, got {args.session_name!r}")
+        args.session_name = args.session_name.strip()
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
     from freehand import session
