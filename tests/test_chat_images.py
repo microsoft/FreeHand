@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import copy
 import json
 from pathlib import Path
@@ -297,3 +298,56 @@ def test_a_schema_error_naming_image_url_is_not_an_image_rejection(tmp_path):
 def test_runtime_changes_stay_python39_compatible():
     for name in ("providers.py", "agent.py"):
         ast.parse(Path(providers.__file__).with_name(name).read_text(), feature_version=(3, 9))
+
+
+def test_local_image_path_is_sent_as_inline_data(tmp_path):
+    """A local path the model attached is read on the wire; `file:` URLs are refused by every API (#<issue>)."""
+    image = tmp_path / "shot.png"
+    image.write_bytes(base64.b64decode(DATA))
+    items = messages({"type": "image_url", "image_url": {"url": f"file://{image}"}})
+
+    sent = body(items, workdir=str(tmp_path))
+    url = parts(sent)[1]["image_url"]["url"]
+
+    assert url == "data:image/png;base64," + DATA
+    assert items[0]["content"][1]["image_url"]["url"] == f"file://{image}"
+
+
+def test_a_local_image_path_that_cannot_be_read_becomes_text(tmp_path):
+    """An unreadable path must not fail the request it is in: the model sees why and can fix it."""
+    items = messages({"type": "image_url", "image_url": {"url": "file:///nonexistent/shot.png"}})
+
+    sent = body(items, workdir=str(tmp_path))
+    part = parts(sent)[1]
+
+    assert part["type"] == "text"
+    assert "image not sent" in part["text"] and "does not exist" in part["text"]
+
+
+def test_an_image_url_with_an_unfetchable_scheme_becomes_text(tmp_path):
+    items = messages({"type": "image_url", "image_url": {"url": "gopher://example.com/a.png"}})
+
+    sent = body(items, workdir=str(tmp_path))
+
+    assert parts(sent)[1]["type"] == "text"
+
+
+def test_http_and_data_image_urls_are_left_alone(tmp_path):
+    items = messages({"type": "image_url", "image_url": {"url": "https://example.com/a.png"}})
+    assert parts(body(items, workdir=str(tmp_path)))[1]["image_url"]["url"] == "https://example.com/a.png"
+
+
+def test_responses_local_image_path_is_inlined_too(tmp_path):
+    """The Responses API takes the same local attachments as Chat Completions."""
+    image = tmp_path / "shot.png"
+    image.write_bytes(base64.b64decode(DATA))
+    agent = SimpleNamespace(items=[{"type": "message", "role": "user", "content": [
+        {"type": "input_text", "text": "what is this"},
+        {"type": "input_image", "image_url": f"file://{image}"}]}],
+        cfg={"model": "gpt-5", "workdir": str(tmp_path)}, prompt="test", tools=[],
+        meta={"session_id": "00000000-0000-0000-0000-000000000000"})
+
+    sent = providers.Responses().body(agent, False)["input"][0]["content"][1]
+
+    assert sent["image_url"] == "data:image/png;base64," + DATA
+    assert agent.items[0]["content"][1]["image_url"] == f"file://{image}"

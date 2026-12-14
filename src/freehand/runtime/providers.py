@@ -199,6 +199,78 @@ def image_mime(data: bytes) -> str:
         return "image/webp"
     return ""
 
+LOCAL_IMAGE_MAX = 20_000_000        # bytes of one image read from this machine; the page uses the same cap
+
+_UNFETCHED_IMAGE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+
+def _local_image_path(raw: str) -> str:
+    """The file an image URL names on this machine (`file:///tmp/a.png`, `file://localhost/tmp/a.png`, `/tmp/a.png`),
+    or "" when it names something the API fetches itself (http, https, data) or another host's file."""
+    if raw.startswith("file://"):
+        rest = raw[7:]
+        if rest.startswith("localhost/"):
+            return rest[len("localhost"):]
+        return rest if rest.startswith("/") else ""       # file://host/path is not this machine's file
+    return raw if raw.startswith(("/", "~")) else ""
+
+
+def _inline_image(raw: str, workdir: str) -> tuple[str, str]:
+    """(data URL, "") for an image on this machine, or ("", why it cannot be sent).
+
+    The extension is not evidence: a .png that is an HTML error page, a truncated download or a placeholder is
+    refused by the API for the whole request. The bytes are sniffed and a bad file becomes text the model can read
+    and work around."""
+    if "\x00" in raw:
+        return "", "local image path contains a NUL byte."
+    try:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = Path(workdir) / path
+        # Pipes and devices can block a model call indefinitely; only regular files are attachments.
+        if not path.is_file():
+            return "", f"{raw!r} does not exist or is not a regular file."
+        with path.open("rb") as f:
+            head = f.read(12)
+            mime = image_mime(head)
+            if not mime:
+                return "", f"{raw!r} is not a supported PNG, JPEG, GIF or WEBP image."
+            data = head + f.read(LOCAL_IMAGE_MAX + 1)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return "", f"could not read {raw!r}: {exc}"
+    if len(data) > LOCAL_IMAGE_MAX:
+        return "", f"{raw!r} is larger than {LOCAL_IMAGE_MAX // 1_000_000} MB."
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", ""
+
+
+def local_image_urls(items: list[dict[str, Any]], workdir: str) -> list[dict[str, Any]]:
+    """Resolve the image parts of a request that a local path names, on the wire only: the transcript keeps the path,
+    so a file that changes or disappears later never has to be repaired in the history. A part the API could not
+    fetch (an unreadable path, an `ftp:` URL, a string that is not a URL) becomes text instead of failing every
+    later request of the session."""
+    def one(block: Any) -> Any:
+        if not isinstance(block, dict) or block.get("type") not in ("image_url", "input_image"):
+            return block
+        raw = block.get("image_url")
+        url = raw.get("url") if isinstance(raw, dict) else raw
+        if not isinstance(url, str):
+            return block
+        if url.startswith("data:") or url.lower().startswith(("http://", "https://")):
+            return block
+        local = _local_image_path(url)
+        if local:
+            data, why = _inline_image(local, workdir)
+            if data:
+                return {**block, "image_url": ({"url": data} if isinstance(raw, dict) else data)}
+            return {"type": "text", "text": "[harness] image not sent: " + why}
+        if _UNFETCHED_IMAGE.match(url):
+            return {"type": "text", "text": f"[harness] image not sent: {url.split(':', 1)[0]}: URLs cannot be "
+                                            "fetched; use a data: URL or a path on this machine."}
+        return block                       # not a URL at all: the API decides, nothing here can resolve it
+
+    return [{**m, "content": [one(b) for b in m["content"]]} if isinstance(m.get("content"), list) else m
+            for m in items]
+
 
 def _data_url(url: str) -> tuple[str, str] | None:
     """(media type, base64 data) from a data: URL."""
@@ -318,8 +390,9 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(agent.items)]
+        items = local_image_urls([{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID
+                                  and "id" in it else it for it in self.sendable(agent.items)],
+                                 cfg.get("workdir") or "/app")
         effort = cfg.get("reasoning_effort") or "medium"
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
@@ -1010,7 +1083,7 @@ class Chat:
         mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
         messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
-        for it in self.normalize_parts(agent.items):
+        for it in local_image_urls(self.normalize_parts(agent.items), cfg.get("workdir") or "/app"):
             role = it.get("role")
             if role == "assistant":
                 m = dict(it) if send_reasoning else {

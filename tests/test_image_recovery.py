@@ -40,7 +40,9 @@ def images(items):
 @pytest.mark.parametrize("edited", [True, False], ids=["edited-transcript", "resumed-transcript"])
 def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, event, edited):
     requests = []
-    bad_url = "file:///tmp/diagnostic-image.png"
+    # A URL the runtime cannot resolve locally and the API refuses: `file:` paths are inlined before they are sent
+    # (test_chat_images.py), so they no longer reach this path.
+    bad_url = "https://example.invalid/diagnostic-image.png"
     good_url = "data:image/png;base64,iVBORw0KGgo="
 
     class Handler(BaseHTTPRequestHandler):
