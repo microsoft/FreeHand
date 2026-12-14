@@ -444,19 +444,47 @@ def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_
     assert "Rewound to before “second message”" in drv.out
 
 
+def test_rename_wins_over_a_late_title(tmp_path, monkeypatch):
+    d = session.create(tmp_path, interactive=True)
+
+    def generate(directory):
+        session.set_title(directory, "My title")     # renamed while the model was choosing a name
+        return "Late suggestion"
+
+    monkeypatch.setattr(session, "generate_title", generate)
+    assert session.auto_title(d) is None
+    assert session.info(d)["title"] == "My title"
+
+
+def test_rename_without_messages_keeps_an_existing_name(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    session.set_title(d, "Original name")
+    out = io.StringIO()
+    app = ui.Interactive(d, tmp_path, console=Console(file=out))
+    app.wait = lambda label, work: (True, work())
+    app.handle("/rename")
+    assert "Could not generate a name" in out.getvalue()
+    assert session.info(d)["title"] == "Original name"
+
+
 def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeypatch):
     monkeypatch.setattr(session, "auto_titles", lambda: True)
-    srv = FakeResponses([[say("Hello from the model.")], [say("Greeting the model")]])
+    srv = FakeResponses([[say("Hello from the model.")], [say("Greeting the model")],
+                         [say("Another reply")], [say("Second topic")]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)
         drv = Driver(d, tmp_path)
         drv.turn("hello there")
         wait_until(lambda: session.info(d).get("title") == "Greeting the model", what="the name")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != d and drv.app.prompt.app.is_running)
+        drv.turn("second message")
+        wait_until(lambda: session.info(drv.app.dir).get("title") == "Second topic", what="the new session's name")
         drv.quit()
     finally:
         srv.close()
-    assert len(srv.requests) == 2
+    assert len(srv.requests) == 4
 
 
 def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):

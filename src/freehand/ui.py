@@ -62,7 +62,7 @@ COMMAND_GROUPS = [
     ("Session", {
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
-        "/rename": "give this session a title",
+        "/rename": "name this session (/rename TITLE), or generate a name from the conversation",
         "/status": "model, credentials, context and cost of this session",
         "/quit": "leave (Ctrl-D also works)",
     }),
@@ -83,7 +83,6 @@ COMMAND_GROUPS = [
     }),
 ]
 COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.items()}
-NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
@@ -1272,7 +1271,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/rename"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1296,6 +1295,10 @@ class Interactive:
         self.renderer = Renderer(self.c, thinking=str(settings.get("show_thinking", "titles")), draw_spinner=False,
                                  live=True, workdir=cwd, theme=settings.get("theme"))
         self.theme_setting = str(settings.get("theme") or "auto")
+        self.title_changed = threading.Event()
+        self.last_title = ""
+        if self.log is not None and settings.get("terminal_title", True) is not False:
+            self.log.on_render = self.update_title
         self.terminal_theme: TerminalTheme | None = None
         tui.mouse_capture[0] = settings.get("mouse", True) is not False
         self.renderer.live_blocks = self.logc is not None
@@ -1335,6 +1338,8 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        self.session_title = session.info(session_dir).get("title") or ""
+        self.titling = False
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
@@ -1589,11 +1594,33 @@ class Interactive:
         settings = session.load_settings()
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
-                             needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
+                             input=self.pt_input, output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
+
+    def update_title(self, waiting: bool) -> None:
+        """Only the UI thread writes to the terminal. A late result may belong to a session we have left."""
+        if self.title_changed.is_set():
+            self.title_changed.clear()
+            self.session_title = session.info(self.dir).get("title") or self.session_title
+        prefix = brand.TITLE_MARK
+        if waiting:
+            prefix += " ?"
+        elif self.busy or self.asking:
+            prefix += " " + FRAMES[int(time.monotonic() * 3) % len(FRAMES)]
+        name = " ".join(clean(self.session_title).split())
+        name = re.sub(r"[\x80-\x9f]", "", name)
+        title = f"{prefix} {session.clip_title(name) or brand.NAME}"
+        if title != self.last_title:
+            self.pt_output.set_title(title)
+            self.last_title = title
+
+    def auto_title(self, directory: Path) -> None:
+        if session.auto_title(directory):
+            self.title_changed.set()
+            self.refresh()
 
     def banner(self) -> None:
         """The welcome at the top of a clean page, then the resumed conversation if there is one."""
@@ -1702,6 +1729,9 @@ class Interactive:
         finally:
             self.status_cmd.close()
             if self.log is not None:
+                if self.last_title:
+                    self.pt_output.clear_title()
+                    self.pt_output.flush()
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
                 sys.stdout.write("\x1b[?1049l\x1b[?7h\x1b[?25h")
@@ -1867,6 +1897,8 @@ class Interactive:
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
+        if not self.session_title and stripped:
+            self.session_title = session.clip_title(stripped.splitlines()[0])
         self.start_turn(model_text, images)
         return None
 
@@ -2104,9 +2136,9 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
-            if not getattr(self, "titling", False) and session.auto_titles():
+            if not self.titling and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
-                threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
+                threading.Thread(target=self.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
         self.notify(elapsed, status)
         window = self.agent.cfg.get("context_window")
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
@@ -2604,11 +2636,17 @@ class Interactive:
         elif cmd == "/resume":
             self.resume()
         elif cmd == "/rename":
-            if arg:
-                session.set_title(self.dir, arg)
-                self.say(f"Renamed: {arg}", "dim")
-            else:
-                self.say("Usage: /rename <title>", "dim")
+            if not arg:
+                directory = self.dir
+                done, arg = self.wait("Naming this session", lambda: session.generate_title(directory, recent=True))
+                if not done:
+                    return None
+                if not arg:
+                    self.say("Could not generate a name. Use /rename <title> to name this session.", "err")
+                    return None
+            session.set_title(self.dir, arg)
+            self.session_title = arg
+            self.say(f"Renamed: {arg}", "dim")
         elif cmd == "/export":
             target = Path(arg).expanduser() if arg else self.cwd / f"freehand-{self.dir.name}.html"
             text = session.export_markdown(self.dir) if target.suffix.lower() in (".md", ".markdown") else export.export_html(self.dir)
