@@ -22,6 +22,7 @@ def no_copilot_credentials(monkeypatch):
     for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(copilot, "available", lambda: True)
+    monkeypatch.setattr(copilot, "_fusion_efforts", None)
 
 
 def test_login_default_models_logout_without_copying_tokens(monkeypatch, capsys, isolated_home):
@@ -259,7 +260,8 @@ def test_sdk_session_is_disposable_one_turn_and_declaration_only(monkeypatch, su
         assert params["system_message"] == {"mode": "replace", "content": request["prompt"]}
         assert params["tools"]["available_tools"] == ["custom:bash"]
         tool = params["tools"]["definitions"][0]
-        assert tool.handler is None and tool.description == "unchanged description"
+        assert tool.handler is None and tool.skip_permission is True
+        assert tool.description == "unchanged description"
         assert params["execution"]["max_tool_turns"] == 1
         assert params["execution"]["autopilot"]["continuation_enabled"] is False
         assert params["state"]["infinite_sessions"]["enabled"] is False
@@ -597,3 +599,337 @@ def test_idle_adapter_releases_native_runtime_memory(monkeypatch):
         assert bridge.process is None
     finally:
         bridge.close()
+
+
+def test_list_models_replaces_auto_with_copilot_fusion_when_tiers_are_enabled():
+    started = []
+    tiers = [
+        NS(display_name="Fast", fusion_tier=None, status=NS(enabled=True, picker_visible=False)),
+        NS(display_name="Standard", fusion_tier="standard", status=NS(enabled=True, picker_visible=None)),
+        NS(display_name="High", fusion_tier="high", status=NS(enabled=True, picker_visible=None)),
+        NS(display_name="Max", fusion_tier="max", status=NS(enabled=True, picker_visible=None)),
+        NS(display_name="Preview", fusion_tier="preview", status=NS(enabled=False, picker_visible=None)),
+        NS(display_name="Hidden", fusion_tier="hidden", status=NS(enabled=True, picker_visible=False)),
+    ]
+    async def start():
+        started.append(True)
+    async def list_rpc(req):
+        assert isinstance(req, Wire)
+        return NS(models=[NS(id="claude-sonnet-4.6", name="Claude Sonnet 4.6"),
+                          NS(id="auto", name="Auto"),
+                          NS(id="gpt-5.4", name="GPT-5.4")],
+                  auto=NS(tiers=tiers))
+    client = NS(start=start, rpc=NS(models=NS(list=list_rpc)))
+    got = asyncio.run(copilot_bridge.list_models(client, NS(ModelsListRequest=Wire)))
+    assert started == [True]
+    assert got == [
+        {"slug": "claude-sonnet-4.6", "name": "Claude Sonnet 4.6"},
+        {"slug": "copilot-fusion", "name": "Copilot Fusion", "efforts": ["standard", "high", "max"]},
+        {"slug": "gpt-5.4", "name": "GPT-5.4"},
+    ]
+    # When no Fusion tiers are enabled or auto metadata is absent, "auto" stays untouched.
+    async def disabled_fusion(_req):
+        return NS(models=[NS(id="auto", name="Auto"), NS(id="gpt-5.4", name="GPT-5.4")],
+                  auto=NS(tiers=[NS(display_name="Standard", fusion_tier="standard",
+                                    status=NS(enabled=False, picker_visible=None))]))
+    assert asyncio.run(copilot_bridge.list_models(NS(start=start, rpc=NS(models=NS(list=disabled_fusion))),
+                                                  NS(ModelsListRequest=Wire))) == [
+        {"slug": "auto", "name": "Auto"},
+        {"slug": "gpt-5.4", "name": "GPT-5.4"},
+    ]
+    async def no_auto(_req):
+        return NS(models=[NS(id="gpt-5.4", name="GPT-5.4")], auto=None)
+    assert asyncio.run(copilot_bridge.list_models(
+        NS(start=start, rpc=NS(models=NS(list=no_auto))),
+        NS(ModelsListRequest=Wire))) == [{"slug": "gpt-5.4", "name": "GPT-5.4"}]
+    # A catalog without an "auto" entry inserts at index 0; an existing "copilot-fusion" entry updates in place.
+    async def without_auto_entry(_req):
+        return NS(models=[NS(id="gpt-5.4", name="GPT-5.4")],
+                  auto=NS(tiers=[NS(display_name="Standard", fusion_tier="standard",
+                                    status=NS(enabled=True, picker_visible=None)),
+                                 NS(display_name="High", fusion_tier="high",
+                                    status=NS(enabled=True, picker_visible=None))]))
+    assert asyncio.run(copilot_bridge.list_models(NS(start=start, rpc=NS(models=NS(list=without_auto_entry))),
+                                                  NS(ModelsListRequest=Wire))) == [
+        {"slug": "copilot-fusion", "name": "Copilot Fusion", "efforts": ["standard", "high"]},
+        {"slug": "gpt-5.4", "name": "GPT-5.4"},
+    ]
+    async def duplicate_fusion_entry(_req):
+        return NS(models=[NS(id="gpt-5.4", name="GPT-5.4"), NS(id="auto", name="Auto"),
+                          NS(id="copilot-fusion", name="Copilot Fusion")],
+                  auto=NS(tiers=[NS(display_name="Standard", fusion_tier="standard",
+                                    status=NS(enabled=True, picker_visible=None))]))
+    assert asyncio.run(copilot_bridge.list_models(
+        NS(start=start, rpc=NS(models=NS(list=duplicate_fusion_entry))), NS(ModelsListRequest=Wire))) == [
+        {"slug": "gpt-5.4", "name": "GPT-5.4"},
+        {"slug": "copilot-fusion", "name": "Copilot Fusion", "efforts": ["standard"]},
+    ]
+
+
+@pytest.mark.parametrize("selected, effort, expected_tier", [
+    ("auto", "high", None),
+    ("copilot-fusion", "standard", "standard"),
+    ("copilot-fusion", "high", "high"),
+    ("copilot-fusion", "max", "max"),
+    ("copilot-fusion", "low", "standard"),
+    ("copilot-fusion", "xhigh", "max"),
+    ("hydrafusion", "low", "high"),
+    ("hydrafusion-max", "low", "max"),
+])
+def test_fusion_and_auto_models_route_through_auto_without_reasoning_effort(monkeypatch, selected, effort,
+                                                                            expected_tier):
+    monkeypatch.setitem(sys.modules, "copilot.tools", NS(Tool=Wire))
+    async def run():
+        created = []
+        callback = []
+        emitted = []
+        async def list_models():
+            pytest.fail("auto and fusion routing must not query model reasoning capabilities or send reasoning_effort")
+        async def send(data):
+            assert data.messages == [] and not hasattr(data, "max_tool_turns")
+            callback[0]({"type": "assistant.turn_start"})
+            callback[0]({"type": "assistant.message", "data": {"content": "ok"}})
+            callback[0]({"type": "assistant.usage", "data": {"inputTokens": 1, "outputTokens": 1}})
+            callback[0]({"type": "session.idle"})
+        async def policy():
+            return {"failClosed": False, "managedKeys": [], "bypassPermissionsDisabled": False}
+        async def import_history(_data):
+            return None
+        async def noop(*_args):
+            return None
+        async def create(**kwargs):
+            created.append(kwargs)
+            return NS(session_id="s", on=lambda h: (callback.append(h), lambda: None)[1], abort=noop,
+                      rpc=NS(history=NS(import_conversation=import_history), send_messages=send,
+                             managed_settings=NS(get=policy)))
+        request = {"prompt": "p", "model": selected, "effort": effort,
+                   "items": [{"role": "user", "content": "hi"}], "tools": []}
+        result = await copilot_bridge.call(NS(create_session=create, delete_session=noop, list_models=list_models),
+                                           NS(SessionHistoryImportConversationRequest=Wire, SendMessagesRequest=Wire),
+                                           request, emitted.append)
+        assert result["model"] == selected
+        assert [e["event"] for e in emitted] == [
+            "response.output_text.delta", "response.output_item.done", "response.completed"]
+        assert emitted[0]["data"] == {"delta": "ok"}
+        params = created[0]
+        assert params["model"] == "auto"
+        assert "inference" not in params
+        assert "max_tool_turns" not in params["execution"]
+        assert params["github"]["fetch_managed_settings"] is True
+        if expected_tier is None:
+            assert "capi" not in params["github"]
+        else:
+            assert params["github"]["capi"] == {"fusion_tier": expected_tier}
+    asyncio.run(run())
+
+
+def test_hydrafusion_commit_replay_hides_drafts_and_maps_completed_usage():
+    emitted = []
+    turn = copilot_bridge.Turn(emitted.append)
+    turn.event({"type": "assistant.fusion_phase_started", "data": {"phaseId": "phase:0", "conversationScope": "root"}})
+    turn.event({"type": "assistant.message_delta", "data": {"deltaContent": "draft", "fusion": {
+        "phaseId": "phase:0", "conversationScope": "root"}}})
+    turn.event({"type": "assistant.message", "data": {"content": "draft", "fusion": {
+        "phaseId": "phase:0", "conversationScope": "root"}}})
+    turn.event({"type": "assistant.message", "data": {"content": '{"decision":"refine"}', "fusion": {
+        "phaseId": "judge", "conversationScope": "internal"}}})
+    assert not emitted and not turn.done.is_set()
+
+    turn.event({"type": "session.fusion_commit_started", "data": {"selectedCandidateId": "repair"}})
+    turn.event({"type": "assistant.turn_start"})
+    turn.event({"type": "assistant.message", "data": {"content": "Committed answer"}})
+    assert not turn.done.is_set()
+    turn.event({"type": "session.fusion_completed", "data": {
+        "inputTokens": 1255, "outputTokens": 567, "cachedTokens": 1206, "cacheWriteTokens": 12}})
+    assert turn.done.is_set()
+
+    result = turn.result("copilot-fusion")
+    assert result["output"] == {"role": "assistant", "content": "Committed answer"}
+    assert result["usage"] == {"input_tokens": 1255, "output_tokens": 567,
+                               "input_tokens_details": {"cached_tokens": 1206, "cache_write_tokens": 12}}
+    assert emitted == [
+        {"event": "response.output_text.delta", "data": {"delta": "Committed answer"}},
+        {"event": "response.output_item.done", "data": {}},
+        {"event": "response.completed", "data": {}},
+    ]
+
+
+def test_hydrafusion_staged_tool_handoff_discards_rejected_draft_and_stops_on_external_tool():
+    emitted = []
+    turn = copilot_bridge.Turn(emitted.append)
+    turn.event({"type": "assistant.message", "data": {"content": "imported old turn"}})
+    turn.event({"type": "assistant.fusion_phase_started", "data": {"phaseId": "phase:0", "conversationScope": "root"}})
+    turn.event({"type": "assistant.usage", "data": {"inputTokens": 100, "outputTokens": 20,
+                                                    "fusion": {"phaseId": "phase:0", "conversationScope": "root"}}})
+    turn.event({"type": "assistant.message", "data": {"content": "rejected draft",
+                                                      "fusion": {"phaseId": "phase:0", "conversationScope": "root"}}})
+    turn.event({"type": "assistant.fusion_phase_started",
+                "data": {"phaseId": "judge", "conversationScope": "internal"}})
+    turn.event({"type": "assistant.message", "data": {"content": '{"decision":"refine"}',
+                                                      "fusion": {"phaseId": "judge", "conversationScope": "internal"}}})
+    turn.event({"type": "assistant.fusion_phase_started", "data": {"phaseId": "repair", "conversationScope": "root"}})
+    turn.event({"type": "assistant.usage", "data": {
+        "inputTokens": 450, "outputTokens": 35, "cacheReadTokens": 400, "cacheWriteTokens": 0,
+        "fusion": {"phaseId": "repair", "conversationScope": "root"}}})
+    turn.event({"type": "assistant.message", "data": {
+        "content": "Checking directory.",
+        "toolRequests": [{"toolCallId": "call-1", "name": "bash", "arguments": {"command": "pwd"}}],
+        "fusion": {"phaseId": "repair", "conversationScope": "root"}}})
+    assert not turn.done.is_set()
+    turn.event({"type": "external_tool.requested", "data": {"toolCallId": "call-1", "toolName": "bash"}})
+    assert turn.done.is_set()
+
+    result = turn.result("copilot-fusion")
+    assert result["output"] == {
+        "role": "assistant",
+        "content": "Checking directory.",
+        "tool_calls": [{"id": "call-1", "type": "function",
+                        "function": {"name": "bash", "arguments": '{"command": "pwd"}'}}],
+    }
+    assert result["usage"] == {"input_tokens": 450, "output_tokens": 35,
+                               "input_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 0}}
+    assert emitted == [
+        {"event": "response.output_text.delta", "data": {"delta": "Checking directory."}},
+        {"event": "response.output_item.done", "data": {}},
+        {"event": "response.completed", "data": {}},
+    ]
+
+
+def test_copilot_fusion_exposes_tier_efforts_while_auto_and_aliases_report_none(tmp_path, monkeypatch):
+    from test_server import Client
+    cfg = {"provider": "copilot", "model": "copilot-fusion"}
+    assert session.model_efforts(cfg, "copilot-fusion") == ["standard", "high", "max"]
+    for name in ("auto", "hydrafusion", "hydrafusion-max"):
+        assert session.model_efforts(cfg, name) == []
+    assert session.model_efforts(cfg, "claude-opus-4.6") != []
+
+    copilot.remember({"authenticated": True, "login": "octocat"})
+    monkeypatch.setattr(copilot, "invoke", lambda op, **_kw: {
+        "status": {"authenticated": True, "login": "octocat"},
+        "models": [{"slug": "copilot-fusion", "name": "Copilot Fusion", "efforts": ["standard", "high"]},
+                   {"slug": "gpt-5.4", "name": "GPT-5.4"}],
+    })
+    project = tmp_path / "project"
+    project.mkdir()
+    session.set_trust(project, True)
+    client = Client(project)
+    try:
+        assert client.request("/api/provider", {"service": "copilot"})[0] == 200
+        code, reply = client.request("/api/models?provider=copilot")
+        assert code == 200
+        assert reply["models"] == ["copilot-fusion", "gpt-5.4"]
+        assert reply["efforts"]["copilot-fusion"] == ["standard", "high"]
+        assert session.model_efforts(cfg, "copilot-fusion") == ["standard", "high"]
+        sid = client.request("/api/sessions", {})[1]["id"]
+        code, configured = client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "copilot-fusion"})
+        assert code == 200 and configured["state"]["reasoning_effort"] in ("standard", "high")
+        assert configured["state"]["efforts"] == ["standard", "high"]
+        code, configured = client.request(f"/api/sessions/{sid}/config",
+                                          {"key": "reasoning_effort", "value": "standard"})
+        assert code == 200 and configured["state"]["reasoning_effort"] == "standard"
+        code, _ = client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "max"})
+        assert code == 409
+        assert copilot.resolve_model("copilot-fusion", "max") == ("auto", "high")
+        assert copilot.resolve_model("copilot-fusion", "xhigh") == ("auto", "high")
+        assert copilot.resolve_model("copilot-fusion", "low") == ("auto", "standard")
+    finally:
+        client.close()
+
+
+def test_hydrafusion_completion_without_commit_replay_and_ordered_usage():
+    # Direct completion without a commit-replay turn_start still promotes the winning root phase.
+    emitted = []
+    direct = copilot_bridge.Turn(emitted.append)
+    direct.event({"type": "assistant.fusion_phase_started",
+                  "data": {"phaseId": "phase:0", "conversationScope": "root"}})
+    direct.event({"type": "assistant.message",
+                  "data": {"content": "Direct winner", "fusion": {"phaseId": "phase:0", "conversationScope": "root"}}})
+    direct.event({"type": "session.fusion_completed",
+                  "data": {"inputTokens": 800, "outputTokens": 40, "cachedTokens": 700, "cacheWriteTokens": 0}})
+    assert direct.done.is_set()
+    res = direct.result("copilot-fusion")
+    assert res["output"] == {"role": "assistant", "content": "Direct winner"}
+    assert res["usage"]["input_tokens_details"]["cached_tokens"] == 700
+
+    # Commit replay waits for session.fusion_completed rather than finishing on subturn usage.
+    replay = copilot_bridge.Turn(lambda _e: None)
+    replay.event({"type": "session.fusion_commit_started", "data": {"selectedCandidateId": "repair"}})
+    replay.event({"type": "assistant.turn_start"})
+    replay.event({"type": "assistant.message", "data": {"content": "Replayed winner"}})
+    replay.event({"type": "assistant.usage", "data": {"inputTokens": 50, "outputTokens": 10, "cacheReadTokens": 0}})
+    assert not replay.done.is_set()
+    replay.event({"type": "session.fusion_completed",
+                  "data": {"inputTokens": 2100, "outputTokens": 300, "cachedTokens": 1900, "cacheWriteTokens": 25}})
+    assert replay.done.is_set()
+    replay.event({"type": "assistant.usage", "data": {"inputTokens": 50, "outputTokens": 10, "cacheReadTokens": 0}})
+    assert replay.result("copilot-fusion")["usage"] == {
+        "input_tokens": 2100,
+        "output_tokens": 300,
+        "input_tokens_details": {"cached_tokens": 1900, "cache_write_tokens": 25},
+    }
+
+
+def test_hydrafusion_route_failure_falls_back_to_streaming_turn():
+    emitted = []
+    turn = copilot_bridge.Turn(emitted.append)
+    turn.event({"type": "session.idle"})
+    assert not turn.done.is_set()
+    turn.event({"type": "session.fusion_route_started", "data": {}})
+    turn.event({"type": "session.fusion_completed", "data": {"outcome": "failed", "inputTokens": 0, "outputTokens": 0}})
+    turn.event({"type": "session.fusion_route_failed", "data": {"reason": "router_unavailable"}})
+    assert not turn.done.is_set()
+    turn.event({"type": "assistant.turn_start"})
+    turn.event({"type": "assistant.message_delta", "data": {"deltaContent": "Fallback ok"}})
+    turn.event({"type": "assistant.message", "data": {"content": "Fallback ok"}})
+    turn.event({"type": "assistant.usage", "data": {"inputTokens": 12, "outputTokens": 3, "cacheReadTokens": 4}})
+    assert turn.done.is_set()
+    res = turn.result("copilot-fusion")
+    assert res["output"] == {"role": "assistant", "content": "Fallback ok"}
+    assert res["usage"]["input_tokens"] == 12
+    assert [e["event"] for e in emitted] == [
+        "response.output_text.delta", "response.output_item.done", "response.completed"]
+
+
+def test_cli_check_copilot_fits_fusion_and_omits_auto_effort(monkeypatch, capsys):
+    monkeypatch.setattr(copilot, "available", lambda: True)
+    copilot.remember({"authenticated": True, "login": "octocat"})
+    monkeypatch.setattr(copilot, "invoke", lambda op, **_kw: {
+        "status": {"authenticated": True, "login": "octocat"},
+        "models": [{"slug": "copilot-fusion", "name": "Copilot Fusion", "efforts": ["high", "max"]},
+                   {"slug": "auto", "name": "Auto"}],
+    })
+    seen = []
+
+    class FakeAgent:
+        def __init__(self, sdir):
+            self.sdir = sdir
+            self.log_to_stderr = True
+            self.stream_listener = None
+
+        def run(self):
+            seen.append(json.loads((self.sdir / "config.json").read_text(encoding="utf-8")))
+            assert self.stream_listener is not None
+            self.stream_listener("response.output_item.done", {})
+            self.stream_listener("response.completed", {})
+            state = self.sdir / ".state"
+            state.mkdir(exist_ok=True)
+            (state / "meta.json").write_text(json.dumps({
+                "status": "done", "model_calls": 2, "input_tokens": 10, "cached_tokens": 0, "output_tokens": 5,
+            }), encoding="utf-8")
+            (self.sdir / "transcript.json").write_text(json.dumps({
+                "items": [{"role": "tool", "content": "freehand-check ok"}],
+            }), encoding="utf-8")
+            return 0
+
+    monkeypatch.setattr("freehand.runtime.agent.Agent", FakeAgent)
+    assert cli.main(["check", "--provider", "copilot", "--model", "copilot-fusion"]) == 0
+    out = capsys.readouterr().out
+    assert "model for the run: copilot-fusion (reasoning effort high)" in out
+    assert seen[-1]["reasoning_effort"] == "high"
+
+    assert cli.main(["check", "--provider", "copilot", "--model", "auto"]) == 0
+    out = capsys.readouterr().out
+    assert "model for the run: auto\n" in out
+    assert seen[-1]["reasoning_effort"] is None
+
+

@@ -20,6 +20,35 @@ except ImportError:
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
+FUSION_MODEL = "copilot-fusion"
+FUSION_NAME = "Copilot Fusion"
+FUSION_EFFORTS = ("standard", "high", "max")
+FUSION_ALIASES = {"hydrafusion": "high", "hydrafusion-max": "max"}
+_EFFORT_RANK = {"none": 0, "low": 1, "medium": 2, "standard": 2, "high": 3, "xhigh": 4, "max": 5}
+_fusion_efforts: list[str] | None = None
+
+
+def resolve_model(name: str, effort: Any = None) -> tuple[str, str | None]:
+    if name == FUSION_MODEL:
+        efforts = fusion_efforts()
+        if effort in efforts:
+            return "auto", str(effort)
+        at = _EFFORT_RANK.get(effort, 2)
+        return "auto", min(efforts, key=lambda item: (abs(_EFFORT_RANK[item] - at), -_EFFORT_RANK[item]))
+    if name in FUSION_ALIASES:
+        return "auto", FUSION_ALIASES[name]
+    return name, None
+
+
+def remember_models(models: list[dict[str, Any]]) -> None:
+    global _fusion_efforts
+    entry = next((m for m in models if isinstance(m, dict) and m.get("slug") == FUSION_MODEL), None)
+    efforts = [e for e in (entry.get("efforts") or []) if e in FUSION_EFFORTS] if entry else []
+    _fusion_efforts = efforts or None
+
+
+def fusion_efforts() -> list[str]:
+    return list(_fusion_efforts or FUSION_EFFORTS)
 
 
 class CopilotError(Exception):
@@ -209,3 +238,10 @@ def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = N
         return result
     finally:
         bridge.close()
+
+
+def list_models() -> list[dict[str, Any]]:
+    result = invoke("models")
+    remember(result["status"])
+    remember_models(result["models"])
+    return result["models"]

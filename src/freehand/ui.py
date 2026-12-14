@@ -3157,9 +3157,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     provider = str(cfg.get("provider") or "openai-responses")
     if provider == providers.COPILOT:
         from freehand.runtime import copilot
-        result = copilot.invoke("models")
-        copilot.remember(result["status"])
-        return [m["slug"] for m in result["models"]]
+        return [m["slug"] for m in copilot.list_models()]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
         return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),

@@ -77,11 +77,15 @@ def test_the_bundled_icons_are_served_to_the_page_without_the_network(tmp_path, 
 
 
 # what the pages ask for besides model names: a service's brand (serviceBrand in web/app.js)
-@pytest.mark.parametrize("word", ["openai", "claude", "moonshot", "ollama", "lmstudio", "vertexai",
-                                  *sorted({k.removesuffix("-cn") for k in session.SERVICES} - {"kimi", "vertex"})])
+@pytest.mark.parametrize("word", ["openai", "claude", "copilot", "githubcopilot", "moonshot", "ollama", "lmstudio",
+                                  "vertexai", *sorted({k.removesuffix("-cn") for k in session.SERVICES}
+                                                      - {"kimi", "vertex"})])
 def test_every_service_offered_has_a_bundled_brand(word):
     slug = modelicons.icon_for(word)
     assert slug and modelicons.svg(slug).startswith(b"<svg")
+    assert modelicons.icon_for("copilot-fusion") == "githubcopilot"
+    assert modelicons.icon_for("auto") == ""
+    assert modelicons.icon_for("morph/auto") == "morph-color"
 
 
 def test_every_icon_the_index_can_name_is_bundled_and_draws_nothing_but_shapes():

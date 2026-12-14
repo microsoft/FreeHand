@@ -22,7 +22,7 @@ except ImportError:
     fcntl = None  # type: ignore[assignment]
 
 from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, copilot, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -256,19 +256,33 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
     name = str(model if model is not None else config.get("model") or "")
+    if config.get("provider") == providers.COPILOT:
+        if name == copilot.FUSION_MODEL:
+            return copilot.fusion_efforts()
+        if copilot.resolve_model(name)[0] == "auto":
+            return []
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+
+
+def _effort_rank(effort: Any) -> int | None:
+    level = "medium" if effort == "standard" else effort
+    return modelmetadata.LEVELS.index(level) if level in modelmetadata.LEVELS else None
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
     """The offered level nearest to *effort*, a higher one on a tie; thinking is never turned off in its place."""
     if not efforts or effort in efforts:
         return effort
-    levels = modelmetadata.LEVELS
-    at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
+    rank = _effort_rank(effort)
+    at = rank if rank is not None else modelmetadata.LEVELS.index(DEFAULT_CONFIG["reasoning_effort"])
     choices = [e for e in efforts if e != "none"] or efforts
-    return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
+    def score(item: str) -> tuple[int, int]:
+        pos = _effort_rank(item)
+        idx = pos if pos is not None else at
+        return (abs(idx - at), -idx)
+    return min(choices, key=score)
 
 
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:

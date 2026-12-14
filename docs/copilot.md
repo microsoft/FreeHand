@@ -38,8 +38,10 @@ code. Authorize the sign-in in your browser; `--no-browser` prints the URL witho
 
 `--default` changes the connection for **new** conversations only. Without that flag, select it with
 `--provider copilot`. The default model is Copilot's `auto`; `--model MODEL_ID`
-selects a specific model from `freehand models --provider copilot`.
-Reasoning effort is sent only to models whose Copilot capabilities support it; Auto uses its own routing defaults.
+selects a specific model from `freehand models --provider copilot`. When Copilot Fusion is enabled on your account,
+it appears as `copilot-fusion` (**Copilot Fusion**) in place of `auto`, with `standard`, `high`, and `max` reasoning
+effort levels. For other models, reasoning effort is sent only when their Copilot capabilities support it (`auto`
+manages routing and reasoning effort automatically).
 
 In the terminal, `/login` also offers GitHub Copilot. In the browser or desktop interface, open **Models → Add
 connection → GitHub Copilot**. Both ask the same storage question before a device code is shown, and the device code
