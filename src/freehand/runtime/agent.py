@@ -48,6 +48,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
+    from . import transcript as _transcript
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import osutil as _osutil
@@ -58,6 +59,7 @@ except ImportError:                    # run as a script (container mode): its o
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
+    import transcript as _transcript  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import osutil as _osutil  # noqa: E402
@@ -1082,11 +1084,10 @@ class Agent:
             return
         tail = self.items[self.saved_len:]
         try:
-            items = self._transcript_items(raw)
-            candidate = items + tail
-            _compaction.validate_tool_pairs(candidate)
-        except Exception as exc:  # noqa: BLE001
-            self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
+            items = _transcript.load(raw, self.provider.name, tail=tail)
+        except (ValueError, RecursionError) as exc:
+            self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); "
+                              "the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
         before, bytes_before = self.saved_len, self.saved_bytes
@@ -1098,7 +1099,7 @@ class Agent:
         self.trace.edit(self.meta["turn"], when, old, items)
         if not self.edited_pending:
             self._edit_tail = tail
-        self.items = self.items + extra if append_view else candidate
+        self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
         if not append_view:
             # What the file now holds, so that a second edit before the next save takes only the items added after it.
@@ -1140,14 +1141,6 @@ class Agent:
         self.meta["elapsed_s"] = round(now() - self.meta["t0"], 1)
         write_json(self.state_dir / "meta.json", self.meta)
 
-    @staticmethod
-    def _transcript_items(raw: bytes) -> list[dict[str, Any]]:
-        data = json.loads(raw.decode("utf-8"))
-        items = data["items"] if isinstance(data, dict) else data
-        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
-            raise ValueError("expected {\"items\": [ {...}, ... ]}")
-        return items
-
     def _recover_turn(self) -> int:
         # A crash can leave an output on disk before the corresponding journal entry or counter update.
         last = 0
@@ -1182,17 +1175,17 @@ class Agent:
             return bool(meta)
         raw = _osutil.read_bytes(p)
         try:
-            items = self._transcript_items(raw)
             digest = sha(raw)
             # Only a runtime checkpoint can have unfinished calls for repair_tool_pairs() to close.
             checkpoint = not self.edited_pending and digest == self.meta["transcript_sha"]
-            _compaction.validate_tool_pairs(items, allow_unfinished=checkpoint)
-            self.items = items
+            self.items = _transcript.load(raw, self.provider.name, allow_unfinished=checkpoint)
             self.transcript_sha = digest
         except (ValueError, RecursionError):
             good = self.state_dir / "transcript.last_good.json"
-            self.items = self._transcript_items(_osutil.read_bytes(good))
-            _compaction.validate_tool_pairs(self.items)
+            raw = _osutil.read_bytes(good)
+            restored = _transcript.load(raw, self.provider.name, tail=self._edit_tail)
+            self.items = restored + self._edit_tail
+            self._edit_tail = []
             self.edited_pending = False
             self.transcript_sha = ""  # Revisit the edit through the normal validation and reporting path.
         self.saved_len = len(self.items)
@@ -1847,13 +1840,13 @@ class Agent:
 
     def start(self) -> bool:
         """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
-        resumed = self.load_state()
-        self.state_loaded = True
         self.load_config()
         previous = getattr(self, "provider", None)
         if hasattr(previous, "close"):
             previous.close()
         self.provider = _providers.get(self.cfg.get("provider"))
+        resumed = self.load_state()
+        self.state_loaded = True
         if self.provider.name == _providers.COPILOT:
             self.provider.apply_window(self)
         self.load_prompt()
@@ -2036,8 +2029,13 @@ class Agent:
                 # Only a manual edit should revert immediately. A compacted tail may just need the same
                 # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.
                 if rollback is None and self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    self.items = json.loads(_osutil.read_text(last_good))["items"] + self._edit_tail
-                    self._edit_tail = []
+                    try:
+                        raw = _osutil.read_bytes(last_good)
+                        restored = _transcript.load(raw, self.provider.name, tail=self._edit_tail)
+                        self.items = restored + self._edit_tail
+                        self._edit_tail = []
+                    except (ValueError, RecursionError) as invalid:
+                        return "error", f"Cannot restore the last accepted transcript: {invalid}"
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
