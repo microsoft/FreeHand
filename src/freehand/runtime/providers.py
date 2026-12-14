@@ -1306,8 +1306,16 @@ class Anthropic:
         return added
 
     @staticmethod
-    def cache_points(ends: list[int], messages: list[dict[str, Any]]) -> list[int]:
-        """Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended.
+    def breakpoints(messages: list[dict[str, Any]]) -> int:
+        """The `cache_control` blocks already in *messages*; with the top-level one they count against the limit."""
+        return sum(1 for m in messages if isinstance(m.get("content"), list)
+                   for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
+
+    @staticmethod
+    def cache_points(ends: list[int], messages: list[dict[str, Any]],
+                     budget: int = CACHE_BREAKPOINTS) -> list[int]:
+        """Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended, within
+        *budget*, the API's limit per request and the top-level automatic breakpoint included.
 
         The top-level automatic breakpoint caches every request whole, but a read only finds an entry written at an
         earlier breakpoint within about 20 blocks. When the transcript is edited near its end (the model swapping images
@@ -1322,11 +1330,10 @@ class Anthropic:
             last = c[-1]
             return (isinstance(last, dict) and last.get("type") not in ("thinking", "redacted_thinking")
                     and not (last.get("type") == "text" and not last.get("text")) and "cache_control" not in last)
-        used = sum(1 for m in messages if isinstance(m.get("content"), list)
-                   for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
+        used = Anthropic.breakpoints(messages)
         points: list[int] = []
         for end in sorted(set(ends), reverse=True):
-            if len(points) >= CACHE_BREAKPOINTS - 1 - used:
+            if len(points) >= budget - 1 - used:
                 break
             i = min(end - 1, len(messages) - 2)       # the final message has the automatic breakpoint
             while i >= 0 and not cacheable(messages[i]):
@@ -1543,26 +1550,39 @@ class Anthropic:
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
                                   timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
         params = self.params(agent)
-        points = self.cache_points(agent.request_ends, params["messages"])
-        agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
-        wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
+        budget = int(getattr(agent, "_cache_budget", CACHE_BREAKPOINTS))
         try:
-            with _SocketTracker(agent) as tracker:
-                _hook_httpx_sockets(client, tracker)
-                with client.beta.messages.stream(**wire) as stream:
-                    agent._response_started = True
-                    agent._resp = stream
-                    try:
-                        kinds: dict[int, str] = {}
-                        # The SDK drops ping events and SSE comments, so only reply events reach this loop.
-                        with _StallWatch(tracker, stall_timeout(agent)) as watch:
-                            for event in stream:
-                                watch.data()
-                                self.relay(agent, event, kinds)
-                            watch.ended()
-                        msg = stream.get_final_message()
-                    finally:
-                        agent._resp = None
+            for retried in (False, True):      # a second refusal is reported like any other
+                points = self.cache_points(agent.request_ends, params["messages"], budget)
+                agent.sending(params, "messages", points)   # the SDK's serialization may differ from json.dumps
+                wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
+                try:
+                    with _SocketTracker(agent) as tracker:
+                        _hook_httpx_sockets(client, tracker)
+                        with client.beta.messages.stream(**wire) as stream:
+                            agent._response_started = True
+                            agent._resp = stream
+                            try:
+                                kinds: dict[int, str] = {}
+                                # The SDK drops ping events and SSE comments, so only reply events reach this loop.
+                                with _StallWatch(tracker, stall_timeout(agent)) as watch:
+                                    for event in stream:
+                                        watch.data()
+                                        self.relay(agent, event, kinds)
+                                    watch.ended()
+                                msg = stream.get_final_message()
+                            finally:
+                                agent._resp = None
+                    break
+                except anthropic.APIStatusError as exc:
+                    # A gateway can put a breakpoint of its own on the request, so one that carries the whole limit is
+                    # refused for as long as it stays there; one fewer breakpoint keeps the session going.
+                    if retried or not (exc.status_code in (400, 422) and budget > 1
+                                       and self.breakpoints(params["messages"]) + len(points) + 1 >= budget):
+                        raise
+                    budget -= 1
+                    agent._cache_budget = budget
+                    agent.journal("cache_points_reduced", breakpoints=budget)
         except anthropic.APIStatusError as exc:
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
             raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None

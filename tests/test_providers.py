@@ -113,6 +113,73 @@ def test_overloaded_and_rate_limited_calls_are_retried(tmp_path, monkeypatch):
     assert len(srv.requests) == 3 and meta(h)["throttle_waits"] == 2
 
 
+def cache_breakpoints(body):
+    return 1 + sum(1 for m in body["messages"] if isinstance(m.get("content"), list)
+                   for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
+
+
+def refusing_gateway(above):
+    """An Anthropic-compatible gateway that puts a breakpoint of its own on every request (#450): a body within the
+    API's limit is one over upstream, and every later request that keeps the same history is refused the same way."""
+    def respond(body):
+        if cache_breakpoints(body) > above:
+            return ("error", 400, {"type": "error", "error": {"type": "invalid_request_error",
+                                                              "message": "Invalid request."}})
+        return [text("still going")]
+    return respond
+
+
+def journal(h):
+    return [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+
+
+def test_a_gateway_that_adds_a_cache_breakpoint_does_not_wedge_the_session(tmp_path, monkeypatch):
+    srv = FakeAnthropic([[text("one")], [text("two")], [text("three")],
+                         refusing_gateway(3), refusing_gateway(3)])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        for said in ("say one", "say two", "say three", "say four", "say five"):
+            assert agent.submit(said)[0] == "replied"
+    finally:
+        srv.close()
+    # The fourth request fills the limit, is refused, and goes out again one breakpoint short; the session keeps that.
+    assert [cache_breakpoints(r) for r in srv.requests] == [1, 2, 3, 4, 3, 3]
+    assert [e["breakpoints"] for e in journal(h) if e["kind"] == "cache_points_reduced"] == [3]
+
+
+def test_a_refused_request_below_the_breakpoint_budget_is_not_retried(tmp_path, monkeypatch):
+    srv = FakeAnthropic([refusing_gateway(0)])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        status, reply = agent.submit("say one")
+    finally:
+        srv.close()
+    assert status == "error" and "400" in reply
+    # One breakpoint is nowhere near the limit, so the refusal is reported rather than sent again.
+    assert len(srv.requests) == 1 and not [e for e in journal(h) if e["kind"] == "cache_points_reduced"]
+
+
+def test_a_second_refusal_is_reported_like_any_other_and_the_next_turn_fits(tmp_path, monkeypatch):
+    srv = FakeAnthropic([[text("one")], [text("two")], [text("three")], *[refusing_gateway(2)] * 4])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        for said in ("say one", "say two", "say three"):
+            assert agent.submit(said)[0] == "replied"
+        status, reply = agent.submit("say four")        # one retry only: refused at four and at three
+        assert status == "error" and "400" in reply
+        assert agent.submit("say five")[0] == "replied"  # the next turn carries what the refusals taught
+    finally:
+        srv.close()
+    assert [cache_breakpoints(r) for r in srv.requests] == [1, 2, 3, 4, 3, 3, 2]
+    assert agent._cache_budget == 2
+
+
 def test_a_tool_call_cut_off_by_max_tokens_is_not_run(tmp_path, monkeypatch):
     srv = FakeAnthropic([([tool_use("bash", 1, command="touch should-not-exist")], "max_tokens"),
                          [text("ok")]])
