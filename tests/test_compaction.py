@@ -320,29 +320,6 @@ def test_summary_request_isolated_from_live_context_but_cancel_reaches_transport
 
 
 @pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
-def test_edits_must_keep_matching_tool_calls_and_results(provider):
-    items = [call("bash", 1, command="first"), call("bash", 2, command="second"),
-             {"type": "function_call_output", "call_id": "call_bash_2", "output": "b"},
-             {"type": "function_call_output", "call_id": "call_bash_1", "output": "a"}]
-
-    def validate(*indices):
-        c.validate_tool_pairs(providers.convert([items[i] for i in indices], providers.RESPONSES, provider))
-
-    validate(0, 1, 2, 3)
-    validate(1, 2)
-    with pytest.raises(ValueError, match="no matching earlier call"):
-        validate(1, 2, 3)
-    with pytest.raises(ValueError, match="no matching earlier call"):
-        validate(3, 0)
-    with pytest.raises(ValueError, match="no matching earlier call"):
-        validate(0, 3, 3)
-    with pytest.raises(ValueError, match="has no result"):
-        validate(0, 1, 2)
-    with pytest.raises(ValueError, match="duplicate tool call"):
-        validate(0, 0, 3)
-
-
-@pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
 def test_parallel_tool_calls_cannot_be_cut_between_results(provider):
     native = providers.convert([user("old user " + "x" * 12000), say("old answer"), user("new task"),
                                 call("bash", 1, command="first"), call("bash", 2, command="second"),

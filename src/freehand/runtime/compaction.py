@@ -170,28 +170,6 @@ def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     return calls, results
 
 
-def validate_tool_pairs(items: list[dict[str, Any]], *, allow_unfinished: bool = False) -> None:
-    """An edit must keep both sides of each tool exchange, including parallel calls."""
-    pending: dict[str, int] = {}
-    for index, item in enumerate(items):
-        calls, results = calls_and_results(item)
-        for call_id in results:
-            if not isinstance(call_id, str) or not call_id.strip():
-                raise ValueError(f"items[{index}]: tool result needs a non-empty call ID")
-            if call_id not in pending:
-                raise ValueError(f"items[{index}]: tool result {call_id!r} has no matching earlier call")
-            del pending[call_id]
-        for call_id in calls:
-            if not isinstance(call_id, str) or not call_id.strip():
-                raise ValueError(f"items[{index}]: tool call needs a non-empty ID")
-            if call_id in pending:
-                raise ValueError(f"items[{index}]: duplicate tool call {call_id!r}")
-            pending[call_id] = index
-    if pending and not allow_unfinished:
-        call_id, index = next(iter(pending.items()))
-        raise ValueError(f"items[{index}]: tool call {call_id!r} has no result")
-
-
 def user_start(item: dict[str, Any]) -> bool:
     return (item.get("role") == "user" and not calls_and_results(item)[1]
             and not text(item.get("content")).startswith(("[harness]", PREFIX)))

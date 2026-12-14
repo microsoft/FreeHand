@@ -54,6 +54,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
+    from . import transcript as _transcript
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
@@ -62,6 +63,7 @@ except ImportError:                    # run as a script (container mode): its o
     import auth as _auth  # noqa: E402
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
+    import transcript as _transcript  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
@@ -1022,20 +1024,16 @@ class Agent:
             return
         tail = self.items[self.saved_len:]
         try:
-            data = json.loads(raw.decode("utf-8"))
-            items = data["items"] if isinstance(data, dict) else data
-            if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
-                raise ValueError("expected {\"items\": [ {...}, ... ]}")
-            candidate = items + tail
-            _compaction.validate_tool_pairs(candidate)
-        except Exception as exc:  # noqa: BLE001
-            self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
+            items = _transcript.load(raw, self.provider.name, tail=tail)
+        except (ValueError, RecursionError) as exc:
+            self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); "
+                              "the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
         before = self.saved_len
         old = self.items[:before]
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = candidate
+        self.items = items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
@@ -1087,17 +1085,14 @@ class Agent:
         if p.exists():
             raw = p.read_bytes()
             try:
-                items = json.loads(raw.decode("utf-8"))["items"]
                 digest = sha(raw)
                 # Only a runtime checkpoint can have unfinished calls for repair_tool_pairs() to close.
                 checkpoint = not self.edited_pending and digest == self.meta["transcript_sha"]
-                _compaction.validate_tool_pairs(items, allow_unfinished=checkpoint)
-                self.items = items
+                self.items = _transcript.load(raw, self.provider.name, allow_unfinished=checkpoint)
                 self.transcript_sha = digest
-            except Exception:  # noqa: BLE001
+            except (ValueError, RecursionError):
                 good = self.state_dir / "transcript.last_good.json"
-                self.items = json.loads(good.read_text(encoding="utf-8"))["items"]
-                _compaction.validate_tool_pairs(self.items)
+                self.items = _transcript.load(good.read_bytes(), self.provider.name)
                 self.edited_pending = False
                 self.transcript_sha = ""  # Revisit the edit through the normal validation and reporting path.
             self.saved_len = len(self.items)
@@ -1628,13 +1623,13 @@ class Agent:
 
     def start(self) -> bool:
         """Load state, config and prompt. Returns whether an earlier run of this session was resumed."""
-        resumed = self.load_state()
-        self.state_loaded = True
         self.load_config()
         previous = getattr(self, "provider", None)
         if hasattr(previous, "close"):
             previous.close()
         self.provider = _providers.get(self.cfg.get("provider"))
+        resumed = self.load_state()
+        self.state_loaded = True
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
@@ -1761,7 +1756,10 @@ class Agent:
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 last_good = self.state_dir / "transcript.last_good.json"
                 if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
+                    try:
+                        self.items = _transcript.load(last_good.read_bytes(), self.provider.name)
+                    except (ValueError, RecursionError) as invalid:
+                        return "error", f"Cannot restore the last accepted transcript: {invalid}"
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
