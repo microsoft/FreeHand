@@ -13,7 +13,7 @@ from repl_driver import wait_until
 import test_web_e2e as e2e
 import test_web_files as files
 from browser_ui import click, key
-from test_web_images import assert_fitted, picture_rect
+from test_web_images import assert_fitted, attach_images, picture_rect
 
 client = files.client
 launches = files.launches
@@ -256,6 +256,7 @@ def test_image_symlink_with_document_name_uses_server_type(preview, launches):
 def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrome_page, launches):
     page = chrome_page
     page.call('Page.addScriptToEvaluateOnNewDocument', {'source': "window.freehandDesktop = {platform:'darwin'}"})
+    page.set_viewport(1280, 660)
     page, _, cwd = load_preview(client, page)
     page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
     click(page, 'img.md-img')
@@ -277,7 +278,11 @@ def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrom
     assert launches[0][0] == ['/usr/bin/open', '-R', str(cwd / 'figure.png')]
     assert page.eval('dialog.open')
     key(page, 'Escape')
-    page.eval("log.append(userNode({text:'Attachment', pics:[log.querySelector('img.md-img').src]}))")
+    # Use a real attachment large enough to click outside the menu, not the 1px file from the reply.
+    attach_images(page, [(640, 400, 'photo.png')])
+    # Let the conversation follow the new message before the click helper measures its thumbnail.
+    page.eval("add(userNode({text:'Attachment', pics:[view.images[0].url]}))")
+    page.eval("log.querySelector('.pics img').decode()")
     click(page, '.pics img')
     picture_rect(page)
     assert right_click() == basic
