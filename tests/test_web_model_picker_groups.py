@@ -860,7 +860,8 @@ def test_typing_an_id_the_default_list_also_lists_stays_on_the_default_connectio
 
 def test_favorites_show_their_connection_and_route_in_the_list_and_composer(client, chrome_page, monkeypatch):
     page = chrome_page
-    models = {A_BASE: ["gpt-4.1"], B_BASE: ["substrate-gpt-4.1", "copilot-gpt-4.1"]}
+    models = {A_BASE: ["openai/gpt-4.1", "OpenAI/gpt-5.2", "gemini-pro"],
+              B_BASE: ["substrate-gpt-4.1", "copilot-gpt-4.1"]}
     for base, name in [(A_BASE, "OpenRouter"), (B_BASE, "Gateway")]:
         connections.add(client, name, {"provider": "openai-chat", "api_base": base, "auth": "none",
                                        "model": models[base][0]}, default=base == A_BASE)
@@ -874,7 +875,8 @@ def test_favorites_show_their_connection_and_route_in_the_list_and_composer(clie
               "document.querySelector('.model-groups .star').click()")
     sources = "[...document.querySelectorAll('.pop.models button .source')].map(s => s.textContent)"
     chip = "document.querySelector('#model .source')?.textContent"
-    assert page.eval(sources) == ["OpenRouter", "Gateway › substrate", "Gateway › copilot"]
+    # One prefix, even with mixed case and unprefixed models, needs no extra label.
+    assert page.eval(sources) == ["OpenRouter"] * 3 + ["Gateway › substrate", "Gateway › copilot"]
     assert page.eval(chip) == "OpenRouter"
     for query, expected in [("gateway", ["Gateway › substrate", "Gateway › copilot"]),
                             ("SUBSTRATE", ["Gateway › substrate"])]:
@@ -884,8 +886,13 @@ def test_favorites_show_their_connection_and_route_in_the_list_and_composer(clie
         assert page.eval("document.querySelector('.pop.models button.on').title") == "substrate-gpt-4.1"
     e2e._press(page, "Enter", 13)
     page.wait_for("modelNow() === 'substrate-gpt-4.1' && !document.querySelector('.pop.models')")
+    page.wait_for("!view.modelsLoading")
     assert page.eval(chip) == "Gateway › substrate"
+    mp.picker(page)
+    page.wait_for("document.querySelectorAll('.model-groups button').length === 3")
+    assert page.eval(sources) == ["Gateway › substrate", "Gateway › copilot"] + ["OpenRouter"] * 3
+    page.eval("closeMenus()")
     page.eval(f"openSession({json.dumps(sid)})")
-    assert mp.picker(page) == ["gpt-4.1"]
-    assert page.eval(sources) == ["OpenRouter"] and page.eval(chip) == "OpenRouter"
+    assert mp.picker(page) == models[A_BASE]
+    assert page.eval(sources) == ["OpenRouter"] * 3 and page.eval(chip) == "OpenRouter"
     clean(page)
