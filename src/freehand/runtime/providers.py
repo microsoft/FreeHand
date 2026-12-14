@@ -278,6 +278,16 @@ class Responses:
                  for it in resp.get("output") or [] if it.get("type") == "function_call"]
         return kept, calls, text
 
+    @staticmethod
+    def final_reply(resp: dict[str, Any], fallback: str) -> str:
+        # A steered turn can contain several responses separated by a user message.
+        if resp.get("status") != "completed" or resp.get("_steered"):
+            return fallback
+        parts = [_text(item.get("content")) for item in resp.get("output") or []
+                 if item.get("type") == "message" and item.get("role") == "assistant"
+                 and item.get("phase") == "final_answer"]
+        return "".join(parts) if parts else fallback
+
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
         answered = {i.get("call_id") for i in items if i.get("type") == "function_call_output"}
         return [i.get("call_id") for i in items if i.get("type") == "function_call" and i.get("call_id") not in answered]

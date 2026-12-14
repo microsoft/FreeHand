@@ -1814,7 +1814,18 @@ class Agent:
                 self.save_meta()
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
-            if not calls and not reply.strip() and resp.get("status") != "incomplete":
+            finished = not calls and resp.get("status") != "incomplete"
+            answer = reply
+            if finished and self.provider.name == _providers.RESPONSES:
+                answer = self.provider.final_reply(resp, reply)
+            empty = finished and not answer.strip()
+            # Keep activity visible even when the marked answer is blank and this request must be retried.
+            if not empty or reply.strip():
+                if progress is not None:
+                    progress.observe(reply)
+                if reply:
+                    self.journal("assistant", text=reply)
+            if empty:
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
@@ -1822,22 +1833,17 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
-                    return "error", ("the model returned no assistant text or tool calls in 3 consecutive responses; "
-                                     "no final answer was received")
-                self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
+                    return "error", "the model returned no final answer in 3 consecutive responses without a tool call"
+                self.log(f"model returned no final answer or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,
                              attempt=empty_replies, max_retries=2, layer="empty")
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
-            if progress is not None:
-                progress.observe(reply)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
-            if reply:
-                self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
@@ -1875,8 +1881,8 @@ class Agent:
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
-            if not calls and resp.get("status") != "incomplete":
-                return ("replied" if interactive else "done"), reply
+            if finished:
+                return ("replied" if interactive else "done"), answer
 
 
 def main() -> int:
