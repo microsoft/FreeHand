@@ -156,6 +156,8 @@
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
+    "Copy image": "复制图片", "Download image": "下载图片", "Save image as…": "图片另存为…",
+    "Image copied": "图片已复制", "Could not save this image.": "无法保存此图片。",
     "Copy reply": "复制回复",
     "Show it whole": "完整显示", "Image preview": "图片预览", "Preview image": "预览图片",
     "Previous image": "上一张", "Next image": "下一张",

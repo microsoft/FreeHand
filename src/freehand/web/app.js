@@ -27,6 +27,7 @@ const ICONS = {
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
@@ -189,14 +190,17 @@ const fetchBlob = async (path) => {
   }
   return response.blob();
 };
-const saveBlob = (blob, name) => {
-  const url = URL.createObjectURL(blob);
+const saveURL = (url, name) => {
   const a = el("a");
   a.href = url;
   a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
+};
+const saveBlob = (blob, name) => {
+  const url = URL.createObjectURL(blob);
+  saveURL(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.cwd };
@@ -412,7 +416,7 @@ function applyTheme(theme = "dark") {
   else delete document.documentElement.dataset.theme;
 }
 
-// A small menu next to what was clicked: [label, action, cls] rows, "-" for a rule, a bare string for a heading.
+// Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
 function closeMenus() {
   document.querySelectorAll(".pop").forEach((p) => { if (p._cleanup) p._cleanup(); p.remove(); });
   document.querySelectorAll("[data-menu].open").forEach((b) => b.classList.remove("open"));
@@ -446,7 +450,7 @@ function leaveMenu() {
 function watchMenu(pop, anchor) {
   const away = (event) => {
     const trigger = event.target.closest?.("[data-menu]");
-    if (pop.contains(event.target) || anchor.contains(event.target) || (trigger && sameMenu(trigger))) return;
+    if (pop.contains(event.target) || anchor?.contains(event.target) || (trigger && sameMenu(trigger))) return;
     closeMenus();
   };
   const resized = () => {
@@ -468,8 +472,8 @@ function growFrom(pop, box, left, below) {
   pop.style.transformOrigin = `${Math.round(x)}px ${below ? "top" : "bottom"}`;
 }
 
-function popMenu(anchor, rows, cls = "") {
-  if (toggleMenuClosed(anchor)) return;
+function popMenu(anchor, rows, cls = "", point = null) {
+  if (!point && toggleMenuClosed(anchor)) return;
   closeMenus();
   view.menuFrom = anchor;
   anchor.setAttribute("aria-expanded", "true");
@@ -478,11 +482,15 @@ function popMenu(anchor, rows, cls = "") {
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls] = row;
+    const [label, action, cls, shortcut] = row;
     const button = el("button", cls || "");
     button.append(label);
+    if (shortcut) button.append(el("kbd", "", shortcut));
     button.type = "button";
-    button.addEventListener("click", () => { closeMenus(); action(); });
+    button.addEventListener("click", () => {
+      if (point) leaveMenu(); else closeMenus();
+      action();
+    });
     pop.append(button);
   }
   pop.tabIndex = -1;
@@ -511,15 +519,23 @@ function popMenu(anchor, rows, cls = "") {
       items[next]?.focus();
     }
   });
-  document.body.append(pop);
+  // A context menu must live inside its modal; the rest of the page is inert.
+  const parent = point && anchor.closest("dialog");
+  (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
+  watchMenu(pop, point ? null : anchor);
+  if (point) {
+    pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min(point.clientY, innerHeight - pop.offsetHeight - 8))}px`;
+    pop.style.transformOrigin = "top left";
+    return pop;
+  }
   const box = anchor.getBoundingClientRect();
   const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
   const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
   pop.style.left = `${left}px`;
   pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
   growFrom(pop, box, left, below);
-  watchMenu(pop, anchor);
   return pop;
 }
 
@@ -532,7 +548,7 @@ function dismissOnOutside(box, done) {
   const outside = (event) => {
     if (!box.open || [...document.querySelectorAll("dialog[open]")].at(-1) !== box) return false;
     if (box.classList.contains("picture")) {
-      return !event.target.closest("img,button,a,input,select,textarea,.picture-controls");
+      return !event.target.closest("img,button,a,input,select,textarea,.picture-controls,.pop");
     }
     if (event.target !== box) return false;
     const r = box.getBoundingClientRect();
@@ -1326,12 +1342,36 @@ function viewPicture(event) {
   if (!source) return;
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
-  showPictures(shown.map((img) => ({ url: img.currentSrc || img.src, title: img.alt })), shown.indexOf(source));
+  showPictures(shown.map((img) => ({ url: img.currentSrc || img.src, title: img.alt, path: img.dataset.path })),
+               shown.indexOf(source));
 }
 
-const showPicture = (url, title) => showPictures([{ url, title }], 0);
+async function copyPicture(img) {
+  try {
+    // Use the decoded image, not its scaled or cropped viewport. ClipboardItem accepts PNG across browsers.
+    const canvas = el("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    const png = new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    toast("Image copied");
+  } catch { toast("Could not reach the clipboard"); }
+}
+
+async function savePicture({ url, title, path }) {
+  const name = path ? path.split(/[\\/]/).pop() : title;
+  const filename = isImagePath(name) ? name : "image";
+  // Attachments already have a download URL. Keep session tickets out of the download history.
+  if (/^(blob|data):/.test(url)) { saveURL(url, filename); return; }
+  try { saveBlob(await fetchBlob(url), filename); }
+  catch { toast("Could not save this image."); }
+}
+
+const showPicture = (url, title, path) => showPictures([{ url, title, path }], 0);
 function showPictures(pictures, at) {
   let cleanup = () => {};
+  const sid = view.session;
   return openDialog((box, done) => {
     box.setAttribute("aria-label", "Image preview");
     const header = el("div", "picture-header");
@@ -1355,9 +1395,15 @@ function showPictures(pictures, at) {
     const actual = button("picture-actual", "100%", "Actual size", () => zoom(1));
     const fit = button("picture-fit", "Fit", "Fit to window", () => { fitted = true; x = y = 0; paint(); });
     controls.append(less, percent, more, actual, fit);
+    const actions = el("div", "picture-actions");
+    const copyImage = button("icon picture-copy", "", "Copy image", () => copyPicture(img));
+    const save = button("icon picture-save", "", "Download image", () => savePicture(pictures[at]));
+    copyImage.append(icon("copy"));
+    save.append(icon("download"));
+    actions.append(copyImage, save);
     const close = button("icon picture-close", "", "Close", () => done(null));
     close.append(icon("close"));
-    header.append(heading, controls, close);
+    header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
     stage.title = "Scroll to zoom · Drag to pan · Double-click to fit";
     box.append(header, stage);
@@ -1379,7 +1425,7 @@ function showPictures(pictures, at) {
     const minScale = () => Math.min(.05, fitScale());
     const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
     const paint = () => {
-      for (const b of [less, more, actual, fit]) b.disabled = !loaded;
+      for (const b of [less, more, actual, fit, copyImage, save]) b.disabled = !loaded;
       if (!loaded || !alive || !stage.clientWidth || !stage.clientHeight) return;
       if (fitted) scale = fitScale();
       const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
@@ -1462,8 +1508,33 @@ function showPictures(pictures, at) {
       else paint();
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) stage.addEventListener(type, release);
+    // Browsers already offer an image menu. Electron leaves the right-click to the page.
+    if (desktop) stage.addEventListener("contextmenu", async (event) => {
+      if (!loaded || event.target !== img) return;
+      event.preventDefault();
+      const picture = img, current = pictures[at], { path } = current;
+      const rows = [
+        ["Copy image", () => copyPicture(picture), "", `${MOD}C`],
+        ["Save image as…", () => savePicture(current), "", `${MOD}S`],
+      ];
+      if (sid && path) {
+        try {
+          const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
+          rows.push("-");
+          if (info.can_preview) rows.push(["Open in Preview", () => fileAction(sid, path, "preview")]);
+          else if (info.can_open) rows.push(["Open with default app", () => fileAction(sid, path, "open")]);
+          rows.push([info.reveal_label, () => fileAction(sid, path, "reveal")],
+                    ["Copy path", () => copy(info.path, "file path copied")]);
+        } catch { /* The displayed pixels are still copyable if the file is gone. */ }
+      }
+      if (alive && img === picture) {
+        picture.tabIndex = -1;
+        popMenu(picture, rows, "picture-menu", event);
+      }
+    });
     const show = (next) => {
       if (next < 0 || next >= pictures.length) return;
+      if (box.querySelector(".picture-menu")) closeMenus();
       at = next;
       const { url, title } = pictures[at], held = document.activeElement;
       name.textContent = name.title = title;
@@ -1493,7 +1564,20 @@ function showPictures(pictures, at) {
       picture.src = url;
     };
     box.onkeydown = (event) => {
-      if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (composing(event) || event.altKey || event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey) {
+        const key = event.key.toLowerCase();
+        if (!event.shiftKey && (key === "c" || key === "s")) {
+          event.preventDefault(); event.stopPropagation();
+          if (box.querySelector(".picture-menu")) leaveMenu();
+          if (loaded && !event.repeat) (key === "c" ? copyImage : save).click();
+        }
+        return;
+      }
+      if (box.querySelector(".picture-menu")) {
+        if (event.key === "Escape") { event.preventDefault(); leaveMenu(); }
+        return;
+      }
       const sideways = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       // Left and right pan a picture larger than the window; one that fits has nowhere to go but its neighbours,
       // and those stay reachable past a picture that is still loading or failed to.
@@ -1512,7 +1596,10 @@ function showPictures(pictures, at) {
     };
     const resize = new ResizeObserver(paint);
     resize.observe(stage);
-    cleanup = () => { alive = false; resize.disconnect(); pointers.clear(); };
+    cleanup = () => {
+      alive = false; resize.disconnect(); pointers.clear();
+      if (box.querySelector(".picture-menu")) closeMenus();
+    };
     show(at);
   }, "picture").finally(() => cleanup());
 }
@@ -2121,7 +2208,7 @@ function previewIcon(name, label, action) {
 function previewFile(sid, path) {
   if (sid !== view.session) return;
   if (isImagePath(path)) {
-    void showPicture(authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}`), baseName(path));
+    void showPicture(authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}`), baseName(path), path);
     return;
   }
   drawerRequest++;
@@ -2153,7 +2240,8 @@ function drawFilePreview() {
     tab.panel?.remove();
     activeFile = fileTabs.filter((t) => t.sid === tab.sid).at(-1) || null;
     if (activeFile) drawFilePreview(); else closeDrawer();
-    void showPicture(authURL(`/api/sessions/${tab.sid}/file?path=${encodeURIComponent(tab.data.path)}`), tab.data.name);
+    const { path, name } = tab.data;
+    void showPicture(authURL(`/api/sessions/${tab.sid}/file?path=${encodeURIComponent(path)}`), name, path);
     return;
   }
   const focusTabs = $("drawer-tools").contains(document.activeElement);
