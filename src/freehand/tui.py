@@ -759,20 +759,25 @@ class QuestionPanel:
     def __init__(self) -> None:
         self.request: questions.Request | None = None
         self.pending: questions.Request | None = None
-        self.editor = Buffer(multiline=False, on_text_changed=self.changed)
+        self.editor = Buffer(multiline=True, on_text_changed=self.changed)
         self.field = ""
         self.active = Condition(lambda: self.request is not None)
         self.listing = Window(FormattedTextControl(self.body, focusable=True), dont_extend_height=True,
                               wrap_lines=True, always_hide_cursor=True)
+        placeholder = ConditionalProcessor(AfterInput([("class:placeholder", "Type something…")]),
+                                           filter=Condition(lambda: self.field == "other" and not self.editor.text))
+        editor = BufferControl(buffer=self.editor, input_processors=[placeholder])
+        remaining = FormattedTextControl(lambda: self.row_lines(self.row + 1))
         self.container = ConditionalContainer(HSplit([
             Window(char="─", height=1, style="class:rule"),
             VSplit([self.listing, ConditionalContainer(
                 Window(FormattedTextControl(self.preview), width=self.preview_width, wrap_lines=True,
                        dont_extend_height=True, get_line_prefix=lambda *_: [("class:dim", " │ ")]),
                 filter=Condition(lambda: bool(self.preview_width())))]),
-            ConditionalContainer(Window(BufferControl(buffer=self.editor), height=1,
-                                        get_line_prefix=lambda *_: [("class:accent.bold", " › ")]),
-                                 filter=Condition(lambda: bool(self.field))),
+            ConditionalContainer(HSplit([
+                Window(editor, wrap_lines=True, dont_extend_height=True, get_line_prefix=self.editor_prefix),
+                Window(remaining, wrap_lines=True, dont_extend_height=True, always_hide_cursor=True),
+            ]), filter=Condition(lambda: bool(self.field))),
             Window(FormattedTextControl(self.hint), height=1),
         ]), filter=self.active)
 
@@ -916,15 +921,20 @@ class QuestionPanel:
         from freehand.ui import clean
         return [("class:dim", "\n\n" + clean(self.preview_text()))]
 
+    def editor_prefix(self, line: int, wrap_count: int) -> Fragments:
+        label = "Notes: " if self.field == "notes" else ""
+        if line or wrap_count:
+            return [("", " " * (5 + len(label)))]
+        return [("class:accent", "❯ "), ("class:dim", f"{self.row + 1}. "), ("class:accent", label)]
+
+    def wrapped(self, text: str, indent: str = "") -> str:
+        from freehand.ui import clean
+        room = max(self.columns - self.preview_width() - len(indent) - 1, 2)
+        lines = (part for line in clean(text).split("\n") for part in wrap(line, room))
+        return ("\n" + indent).join(lines)
+
     def body(self) -> Fragments:
         from freehand.ui import clean
-        preview_width = self.preview_width()
-        width = self.columns - preview_width
-
-        def wrapped(text: str, indent: str = "") -> str:
-            room = max(width - len(indent) - 1, 2)
-            lines = (part for line in clean(text).split("\n") for part in wrap(line, room))
-            return ("\n" + indent).join(lines)
 
         out: Fragments = []
         for i, (q, a) in enumerate(zip(self.questions, self.answers)):
@@ -946,14 +956,27 @@ class QuestionPanel:
                     out.append(("class:dim", clean("\n   " + a["notes"])))
         else:
             q = self.questions[self.page]
-            out.append(("class:title", "\n\n" + wrapped(q["question"])))
-        out.append(("", "\n"))
+            out.append(("class:title", "\n\n" + self.wrapped(q["question"])))
+        out.append(("", "\n\n"))
+        out.extend(self.row_lines(0))
+        return out
+
+    def row_lines(self, start: int) -> Fragments:
+        from freehand.ui import clean
+        preview_width = self.preview_width()
+        width = self.columns - preview_width
         indent = "     "  # The arrow and the single-digit number take five cells.
-        for i, (kind, label, detail) in enumerate(self.rows()):
-            if kind == "discuss":
-                out.append(("class:rule", "\n" + "─" * width))
-            out.append(("", "\n"))
+        out: Fragments = []
+        for i, (kind, label, detail) in enumerate(self.rows()[start:], start):
             active = i == self.row
+            if active and self.field:
+                # Keep the preceding choice in view just above the editor.
+                out.append(("[SetCursorPosition]", ""))
+                return out
+            if i > start:
+                out.append(("", "\n"))
+            if kind == "discuss":
+                out.append(("class:rule", "─" * width + "\n"))
             if active:
                 out.append(("[SetCursorPosition]", ""))
             out.append(("class:accent", "❯ " if active else "  "))
@@ -966,9 +989,9 @@ class QuestionPanel:
             style = "class:accent" if active else "class:suggest"
             if not active and kind == "other" and not self.answers[self.page]["other"]:
                 style = "class:dim"
-            out.append((style, wrapped(label, indent)))
+            out.append((style, self.wrapped(label, indent)))
             if detail:
-                out.append(("class:dim", "\n" + indent + wrapped(detail, indent)))
+                out.append(("class:dim", "\n" + indent + self.wrapped(detail, indent)))
             if active and not preview_width and self.preview_text():
                 prefix = "\n" + indent + "│ "
                 out.append(("class:dim", prefix + clean(self.preview_text()).replace("\n", prefix)))

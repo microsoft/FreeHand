@@ -1,6 +1,8 @@
 """Interactive questions with a scripted model and real terminal/server input paths."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from prompt_toolkit.application import Application, set_app
 from prompt_toolkit.data_structures import Size
@@ -132,6 +134,36 @@ def test_terminal_question_wraps_each_description_as_one_indented_paragraph(colu
         assert lines[chat - 1] == "─" * width
         assert lines[chat + 1] == ""
         assert "Tab" not in lines[-1]
+
+
+@pytest.mark.parametrize(("row", "prefix"), [(2, "❯ 3. "), (3, "❯ 4. Notes: ")])
+def test_terminal_question_edits_wrapped_text_once_in_its_row(row, prefix):
+    panel = tui.QuestionPanel()
+    panel.pending = questions.Request({"questions": [CHOICE]})
+    output = DummyOutput()
+    columns = 40
+    output.get_size = lambda: Size(rows=25, columns=columns)
+    with create_pipe_input() as inp:
+        app = Application(layout=Layout(panel.container), input=inp, output=output)
+        with set_app(app):
+            panel.sync(app)
+            panel.move(app, row)
+            first = "Начало ".ljust(columns - len(prefix), "а")
+            panel.editor.insert_text(first + "конец")
+            panel.editor.cursor_left(2)
+
+            async def render():
+                app.renderer.render(app, app.layout)
+
+            asyncio.run(render())
+        screen = app.renderer.last_rendered_screen
+        lines = ["".join(screen.data_buffer[y][x].char for x in range(columns)).rstrip() for y in range(screen.height)]
+        assert sum(line.count("конец") for line in lines) == 1
+        start = lines.index(prefix + first)
+        assert lines[start - 1] == ("     More space" if row == 2 else "  3. Type something…")
+        assert lines[start + 1] == " " * len(prefix) + "конец"
+        assert screen.get_cursor_position(app.layout.current_window) == (len(prefix) + 3, start + 1)
+        assert lines.index("  5. Chat about this") > start + 1
 
 
 def test_terminal_review_and_change_an_answer(tmp_path):
