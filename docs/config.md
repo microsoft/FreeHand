@@ -406,3 +406,23 @@ environment at each call.
 A repository cannot change Freehand's settings: a file in it could point requests (and your key) at another
 server, add a hook, or add an MCP server. What a repository can give the model is instructions
 (`AGENTS.md`) and skills, and only in a folder you trust.
+
+### Local server context discovery and performance
+
+For loopback OpenAI Chat Completions servers (`localhost`, `127.0.0.1`, or `::1`), Freehand reads the selected
+model's context window from `/models` at session startup and before each user turn, with a two-second timeout.
+Sushi's `meta.context_length` is supported along with the existing top-level limit fields. A changed limit,
+including a smaller one, applies to the next turn. There is no polling during a model request. Discovery remains
+in memory and does not pin the server's limit into your configuration. Explicit connection and per-model limits
+still take precedence. If discovery fails, the current limit remains in use. Cloud servers are not polled this way.
+Model-list discovery keeps endpoint-specific metadata so the same model ID on two servers can have different limits.
+
+The terminal footer and `/status`, and the web composer footer, show the last ordinary model call's performance.
+The terminal context meter also shows exact `used/window` token counts next to its percentage. After a context
+edit, estimated usage is prefixed with `≈`; before the first usage report it shows `?/window`. On narrow terminals
+the bar and additional metrics yield space to the token counts before the counts themselves are hidden.
+When a Chat Completions server supplies `timings`, generation and prefill rates use the server's compute timings.
+Prefill counts only new prompt tokens (`prompt_n - cached_n`). Both JSON replies and final SSE chunks are supported.
+If server generation timings are absent, `request N tok/s` means output tokens divided by the entire request time,
+including prefill and waiting; it is not presented as decode speed. Unavailable metrics are omitted. Automatic
+summary requests do not replace the last ordinary call's displayed rates.

@@ -55,6 +55,8 @@ try:                                   # imported as freehand.runtime.agent
     from . import providers as _providers
     from . import compaction as _compaction
     from . import progress as _progress
+    from . import modelinfo as _modelinfo
+    from . import performance as _performance
     from . import shellenv as _shellenv
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -63,6 +65,8 @@ except ImportError:                    # run as a script (container mode): its o
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
+    import modelinfo as _modelinfo  # noqa: E402
+    import performance as _performance  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -1390,7 +1394,11 @@ class Agent:
         m["last_context_tokens"] = inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        performance = _performance.metrics(resp)
+        if not self._compacting:
+            m["performance"] = performance
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
+                     performance=performance,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
@@ -1622,6 +1630,7 @@ class Agent:
         resumed = self.load_state()
         self.state_loaded = True
         self.load_config()
+        self.refresh_local_context()
         previous = getattr(self, "provider", None)
         if hasattr(previous, "close"):
             previous.close()
@@ -1702,11 +1711,17 @@ class Agent:
         self.save_transcript()
         self.save_meta()
 
+    def refresh_local_context(self) -> None:
+        _modelinfo.refresh_local(self.cfg, lambda url: _auth.get_json(
+            url, None if self.cfg.get("auth") == "none" else _providers.api_key(str(self.cfg.get("api_key_env") or "")),
+            timeout=2))
+
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
         # Keep session-wide turn numbers while giving each run its own loop budget.
+        self.refresh_local_context()
         start_turn = self.meta["turn"]
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None

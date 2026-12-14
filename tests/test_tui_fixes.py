@@ -878,3 +878,24 @@ def test_the_model_list_is_kept_and_fetched_again_behind_it_when_old(monkeypatch
     ui.warm_models(other)
     wait_until(lambda: ui.models_key(other) in ui._models_seen, what="the warm fetch")
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("columns", [45, 70, 90, 120, 200])
+def test_footer_shows_context_counts_without_overflow(columns):
+    area = tui.InputArea(host(footer_parts=lambda: ("Qwen4 · high", 56700 / 192000, "gen 49.2 tok/s"),
+                              footer_context=lambda: "56700/192000"),
+                         commands={}, files=None, history=InMemoryHistory(), style=style.pt_style(DARK),
+                         input=create_pipe_input().__enter__(), output=Sized(columns))
+    text = plain(area._footer())
+    assert get_cwidth(text) <= columns
+    assert "56700/192000" in text
+    assert "30%" in text
+    if columns >= 120:
+        assert "gen 49.2 tok/s" in text and "━" in text
+
+
+def test_footer_can_show_total_before_first_response():
+    area = tui.InputArea(host(footer_parts=lambda: ("Qwen4", None, ""), footer_context=lambda: "?/192000"),
+                         commands={}, files=None, history=InMemoryHistory(), style=style.pt_style(DARK),
+                         input=create_pipe_input().__enter__(), output=Sized(90))
+    assert "context ?/192000" in plain(area._footer())
