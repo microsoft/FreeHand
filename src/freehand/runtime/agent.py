@@ -1045,6 +1045,8 @@ class Agent:
         tail = self.items[self.saved_len:]
         try:
             items = self._transcript_items(raw)
+            candidate = items + tail
+            _compaction.validate_tool_pairs(candidate)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
@@ -1052,7 +1054,7 @@ class Agent:
         before = self.saved_len
         old = self.items[:before]
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = items + tail
+        self.items = candidate
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
@@ -1134,12 +1136,19 @@ class Agent:
             return bool(meta)
         raw = p.read_bytes()
         try:
-            self.items = self._transcript_items(raw)
-            self.transcript_sha = sha(raw)
-        except (ValueError, KeyError):
+            items = self._transcript_items(raw)
+            digest = sha(raw)
+            # Only a runtime checkpoint can have unfinished calls for repair_tool_pairs() to close.
+            checkpoint = not self.edited_pending and digest == self.meta["transcript_sha"]
+            _compaction.validate_tool_pairs(items, allow_unfinished=checkpoint)
+            self.items = items
+            self.transcript_sha = digest
+        except (ValueError, RecursionError):
             good = self.state_dir / "transcript.last_good.json"
             self.items = self._transcript_items(good.read_bytes())
-            self.transcript_sha = ""
+            _compaction.validate_tool_pairs(self.items)
+            self.edited_pending = False
+            self.transcript_sha = ""  # Revisit the edit through the normal validation and reporting path.
         self.saved_len = len(self.items)
         # A crash can leave the conversation on disk before its counters. Missing spend isn't zero spend.
         if self.items and "cost_usd" not in meta:
