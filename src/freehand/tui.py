@@ -767,9 +767,9 @@ class QuestionPanel:
         self.container = ConditionalContainer(HSplit([
             Window(char="─", height=1, style="class:rule"),
             VSplit([self.listing, ConditionalContainer(
-                Window(FormattedTextControl(self.preview), wrap_lines=True, dont_extend_height=True,
-                       get_line_prefix=lambda *_: [("class:dim", " │ ")]),
-                filter=Condition(lambda: self.wide and bool(self.preview_text())))]),
+                Window(FormattedTextControl(self.preview), width=self.preview_width, wrap_lines=True,
+                       dont_extend_height=True, get_line_prefix=lambda *_: [("class:dim", " │ ")]),
+                filter=Condition(lambda: bool(self.preview_width())))]),
             ConditionalContainer(Window(BufferControl(buffer=self.editor), height=1,
                                         get_line_prefix=lambda *_: [("class:accent.bold", " › ")]),
                                  filter=Condition(lambda: bool(self.field))),
@@ -778,7 +778,7 @@ class QuestionPanel:
 
     def sync(self, app: Application[Any]) -> None:
         # The worker only publishes requests. Layout and buffers belong to the input thread.
-        self.wide = app.output.get_size().columns >= 88
+        self.columns = app.output.get_size().columns
         request = self.pending
         if request is self.request:
             return
@@ -896,8 +896,16 @@ class QuestionPanel:
         return kb
 
     def hint(self) -> Fragments:
-        return [("class:flash", self.error)] if self.error else [
-            ("class:dim", " ↑↓ move · Enter select · Tab switch · Esc cancel · Ctrl-C stop")]
+        if self.error:
+            return [("class:flash", self.error)]
+        tabs = " · Tab switch" if self.review else ""
+        hint = f"Enter select · ↑↓ move{tabs} · Esc cancel"
+        if len(hint) > self.columns:
+            hint = "Enter · ↑↓ · Tab · Esc" if self.review else "Enter · ↑↓ · Esc"
+        return [("class:dim", hint)]
+
+    def preview_width(self) -> int:
+        return self.columns // 2 if self.columns >= 88 and self.preview_text() else 0
 
     def preview_text(self) -> str:
         if self.page == len(self.questions):
@@ -911,14 +919,22 @@ class QuestionPanel:
 
     def body(self) -> Fragments:
         from freehand.ui import clean
+        preview_width = self.preview_width()
+        width = self.columns - preview_width
+
+        def wrapped(text: str, indent: str = "") -> str:
+            room = max(width - len(indent) - 1, 2)
+            lines = (part for line in clean(text).split("\n") for part in wrap(line, room))
+            return ("\n" + indent).join(lines)
+
         out: Fragments = []
         for i, (q, a) in enumerate(zip(self.questions, self.answers)):
             tick = "☑" if a["selected"] or a["other"].strip() else "☐"
-            out.append(("class:band bold" if i == self.page else "class:dim", f" {tick} {clean(q['header'])} "))
+            out.append(("class:accent reverse" if i == self.page else "class:dim", f" {tick} {clean(q['header'])} "))
         if self.review:
-            out.append(("class:band bold" if self.page == len(self.questions) else "class:dim", " ✓ Submit "))
+            out.append(("class:accent reverse" if self.page == len(self.questions) else "class:dim", " ✓ Submit "))
         if self.page == len(self.questions):
-            out.append(("class:title", "\n\n Review your answers"))
+            out.append(("class:title", "\n\nReview your answers"))
             for q, a in zip(self.questions, self.answers):
                 choices = [q["options"][i]["label"] for i in a["selected"]]
                 if a["other"].strip():
@@ -928,19 +944,28 @@ class QuestionPanel:
                     out.append(("class:dim", clean("\n   " + a["notes"])))
         else:
             q = self.questions[self.page]
-            out.append(("class:title", "\n\n " + clean(q["question"])))
+            out.append(("class:title", "\n\n" + wrapped(q["question"])))
         out.append(("", "\n"))
-        for i, (_, label, detail) in enumerate(self.rows()):
+        indent = "     "  # The arrow and the single-digit number take five cells.
+        for i, (kind, label, detail) in enumerate(self.rows()):
+            if kind == "discuss":
+                out.append(("class:rule", "\n" + "─" * width))
             out.append(("", "\n"))
-            if i == self.row:
+            active = i == self.row
+            if active:
                 out.append(("[SetCursorPosition]", ""))
-            mark = " ❯ " if i == self.row else "   "
-            style = "class:suggest.selected bold" if i == self.row else "class:suggest"
-            out.append((style, f"{mark}{i + 1}. {clean(label)}"))
+            out.append(("class:accent", "❯ " if active else "  "))
+            out.append(("class:dim", f"{i + 1}. "))
+            style = "class:accent" if active else "class:suggest"
+            if not active and kind == "other" and not self.answers[self.page]["other"]:
+                style = "class:dim"
+            out.append((style, wrapped(label, indent)))
             if detail:
-                out.append(("class:dim", "\n      " + clean(detail)))
-            if i == self.row and not self.wide and self.preview_text():
-                out.append(("class:dim", "\n      │ " + clean(self.preview_text()).replace("\n", "\n      │ ")))
+                out.append(("class:dim", "\n" + indent + wrapped(detail, indent)))
+            if active and not preview_width and self.preview_text():
+                prefix = "\n" + indent + "│ "
+                out.append(("class:dim", prefix + clean(self.preview_text()).replace("\n", prefix)))
+        out.append(("", "\n"))
         return out
 
 

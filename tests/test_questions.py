@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import pytest
+from prompt_toolkit.application import Application, set_app
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout import Layout
+from prompt_toolkit.output import DummyOutput
 
 import test_server as api
 from fakes import FakeResponses, call, say
-from freehand import control, session
+from freehand import control, session, tui
 from freehand.runtime import questions
 from freehand.runtime.agent import Agent
 from repl_driver import Driver, wait_until
@@ -98,6 +103,33 @@ def test_terminal_choice_other_cancel_discuss_and_stop(tmp_path, keys, expected)
         driver.wait_idle()
         driver.quit()
         srv.close()
+
+
+@pytest.mark.parametrize(("columns", "preview"), [(43, ""), (88, "Map")])
+def test_terminal_question_keeps_wrapped_and_multiline_details_under_the_label(columns, preview):
+    panel = tui.QuestionPanel()
+    option = {"label": "За городом", "description": "Утром — доехать на электричке до озера.\nДнём — пикник."}
+    if preview:
+        option["preview"] = preview
+    question = {**CHOICE, "options": [option, {"label": "Дома", "description": "Выспаться."}]}
+    panel.pending = questions.Request({"questions": [question]})
+    output = DummyOutput()
+    output.get_size = lambda: Size(rows=25, columns=columns)
+    with create_pipe_input() as inp:
+        app = Application(layout=Layout(panel.container), input=inp, output=output)
+        with set_app(app):
+            panel.sync(app)
+            app.renderer.render(app, app.layout)
+        screen = app.renderer.last_rendered_screen
+        width = columns // 2 if preview else columns
+        lines = ["".join(screen.data_buffer[y][x].char for x in range(width)).rstrip() for y in range(screen.height)]
+        start = lines.index("❯ 1. За городом")
+        assert lines[start + 1:start + 4] == [
+            "     Утром — доехать на электричке до", "     озера.", "     Днём — пикник."]
+        chat = next(i for i, line in enumerate(lines) if line.endswith("Chat about this"))
+        assert lines[chat - 1] == "─" * width
+        assert lines[chat + 1] == ""
+        assert "Tab" not in lines[-1]
 
 
 def test_terminal_review_and_change_an_answer(tmp_path):
