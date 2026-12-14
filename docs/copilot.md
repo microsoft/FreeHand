@@ -79,8 +79,9 @@ Freehand remains responsible for bash execution, the transcript, and advancing t
 4. It returns the response and tool calls to Freehand, then aborts and deletes the temporary SDK session.
 
 SDK built-in tool discovery, repository hooks/instructions, memory, skills, automatic compaction, and autonomous
-continuations are disabled. Managed-policy fetching remains enabled. This first version refuses connections with
-organization/device-managed settings or unresolved policy rather than bypassing required approvals or sandboxing.
+continuations are disabled. Managed-policy fetching remains enabled. Connections with unresolved policy or
+organization/device-managed settings that Freehand cannot enforce (anything beyond disabling unsupported SDK features
+such as `features.computerUse: false`) are refused rather than bypassing required approvals or sandboxing.
 Streaming text, reasoning summaries,
 usage, cancellation, and inline images are supported. Images must use inline data URLs, not remote URLs or paths.
 
