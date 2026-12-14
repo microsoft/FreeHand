@@ -3437,7 +3437,10 @@ function stopListening() {
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
 for (const images of Object.values(draftImages)) {
-  for (const image of images) image.url = `data:image/${/\.png$/i.test(image.name) ? "png" : "jpeg"};base64,${image.data}`;
+  for (const image of images) {
+    const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
+    image.url = `data:${mime};base64,${image.data}`;
+  }
 }
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
@@ -3788,7 +3791,9 @@ function drawThumbs() {
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
     preview.type = "button";
-    preview.title = image.name + (image.size ? " · " + fileSize(image.size) : "");
+    const size = image.originalSize > image.size ? `${fileSize(image.originalSize)} → ${fileSize(image.size)}`
+      : image.size ? fileSize(image.size) : "";
+    preview.title = image.name + (size ? " · " + size : "");
     preview.setAttribute("aria-haspopup", "dialog");
     const img = el("img");
     img.src = image.url;
@@ -3888,6 +3893,60 @@ function insertPaths(paths) {
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
 const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+// Keep the wire payload small even when several Retina screenshots are dropped together. Decode
+// large originals one at a time; the preview, draft and message all use the same prepared bytes.
+let imageWork = Promise.resolve();
+async function fitImage(file, budget) {
+  const url = file.url || URL.createObjectURL(file), image = new Image(), canvas = document.createElement("canvas");
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Could not read this image"));
+      image.src = url;
+    });
+    const w = image.naturalWidth, h = image.naturalHeight;
+    if (w * h > 40e6) throw new Error("Too many pixels · limit 40 MP");
+    const mime = (file.type || file.mime) === "image/jpeg" ? "image/jpeg" : "image/png";
+    let scale = Math.min(1, 4096 / Math.max(w, h));
+    for (let i = 0; i < 8; i++) {
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const copy = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.9));
+      if (!copy) throw new Error("Could not resize this image");
+      if (copy.size <= budget) return copy;
+      scale *= Math.min(0.9, Math.sqrt(budget / copy.size) * 0.96);
+    }
+    throw new Error("Too large after resizing");
+  } finally {
+    canvas.width = canvas.height = 0;
+    if (!file.url) URL.revokeObjectURL(url);
+  }
+}
+
+const imageBudget = () => view.state?.image_max_bytes || view.overview?.image_max_bytes || 4e6;
+function readImage(file, read, budget = imageBudget()) {
+  // Queue the entire read so a small attachment cannot overtake a screenshot being resized.
+  const task = imageWork.then(() => read.cancelled ? null : imageCopy(file, read, budget));
+  imageWork = task.then(() => {}, () => {});
+  return task;
+}
+
+async function imageCopy(file, read, budget) {
+  const blob = file.size > budget ? await fitImage(file, budget) : file;
+  if (read.cancelled) return;
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("Could not read this image"));
+    reader.readAsDataURL(blob);
+  });
+  if (!read.cancelled) return { name: read.name, size: blob.size, originalSize: file.originalSize || file.size,
+                                mime: blob.type, data, url: URL.createObjectURL(blob) };
+}
+
 function attach(files, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
@@ -3923,23 +3982,18 @@ function attach(files, asPaths = false) {
     }
     const read = { key, name: file.name || "image", image };
     attachmentReads.push(read);
-    const limit = image ? 4e6 : TEXT_MAX;
+    const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
     if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
       read.error = "Eight images at most";
       continue;
     }
-    const promise = text ? file.text() : new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Could not read this image"));
-      reader.readAsDataURL(file);
-    });
+    const promise = text ? file.text() : readImage(file, read);
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
       if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push({ name: read.name, size: file.size, data: data.split(",")[1], url: URL.createObjectURL(file) });
+      else images.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
@@ -4134,6 +4188,25 @@ async function send(mode = "steer") {
     notice("This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough.");
     return;
+  }
+  // A model switch or restored draft may have a tighter budget than the initial attachment.
+  const budget = imageBudget(), draft = view.images;
+  if (draft.some(image => image.size > budget)) {
+    view.sending = true;
+    try {
+      for (const [i, image] of draft.entries()) {
+        if (!(image.size > budget)) continue;
+        const copy = await readImage(image, image, budget);
+        if (draft !== view.images || draft[i] !== image) { URL.revokeObjectURL(copy.url); return; }
+        if (image.url.startsWith("blob:")) URL.revokeObjectURL(image.url);
+        draft[i] = copy;
+        drawThumbs();
+      }
+    } catch (error) { notice(error.message); return; }
+    finally { view.sending = false; }
+    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+      return;
+    }
   }
   view.sending = true;
   view.sentAt = Date.now();
