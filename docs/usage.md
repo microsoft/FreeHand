@@ -84,9 +84,10 @@ input and a footer with the model, context use and cost.
 | Ctrl-D | quit; the conversation stays in the terminal's scrollback (while the model works, a second Ctrl-D) |
 | `?` | list the shortcuts |
 
-The terminal tab shows `𝓯` and the session name. A spinning arc means Freehand is working; `?` marks a question
-or picker. Until the session has a name, the tab shows the first line you sent. Set `"terminal_title": false` in
-`~/.freehand/config.json` to leave the tab alone, including on exit.
+The terminal tab shows `𝓯` and the session name. Until the session has a name, the tab shows the first line you sent.
+A spinning arc means Freehand is working; `?` marks a question or picker. In Windows Terminal, a progress ring replaces
+the tab icon while Freehand works so you can hover over the tab to read the title.
+Set `"terminal_title": false` in `~/.freehand/config.json` to leave the tab alone, including on exit.
 
 Type `/` for commands and `@` for files (the model reads a file itself if it wants to). A long paste is shown
 collapsed. Start a line with `!` to run a command yourself and share its output with the model; `!!` runs it without

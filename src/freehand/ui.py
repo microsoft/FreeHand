@@ -1297,6 +1297,8 @@ class Interactive:
         self.theme_setting = str(settings.get("theme") or "auto")
         self.title_changed = threading.Event()
         self.last_title = ""
+        self.windows_terminal = bool(os.environ.get("WT_SESSION"))
+        self.progress_ring = False
         if self.log is not None and settings.get("terminal_title", True) is not False:
             self.log.on_render = self.update_title
         self.terminal_theme: TerminalTheme | None = None
@@ -1600,15 +1602,24 @@ class Interactive:
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
 
+    def set_progress_ring(self, active: bool) -> None:
+        if active != self.progress_ring:
+            self.pt_output.write_raw("\x1b]9;4;3\x07" if active else "\x1b]9;4;0\x07")
+            self.progress_ring = active
+
     def update_title(self, waiting: bool) -> None:
         """Only the UI thread writes to the terminal. A late result may belong to a session we have left."""
         if self.title_changed.is_set():
             self.title_changed.clear()
             self.session_title = session.info(self.dir).get("title") or self.session_title
+        working = not waiting and (self.busy or bool(self.asking))
+        if self.windows_terminal:
+            # Changing the title resets the tooltip's hover delay. Animate the tab icon instead.
+            self.set_progress_ring(working)
         prefix = brand.TITLE_MARK
         if waiting:
             prefix += " ?"
-        elif self.busy or self.asking:
+        elif working and not self.windows_terminal:
             prefix += " " + FRAMES[int(time.monotonic() * 3) % len(FRAMES)]
         name = " ".join(clean(self.session_title).split())
         name = re.sub(r"[\x80-\x9f]", "", name)
@@ -1730,6 +1741,7 @@ class Interactive:
             self.status_cmd.close()
             if self.log is not None:
                 if self.last_title:
+                    self.set_progress_ring(False)
                     self.pt_output.clear_title()
                     self.pt_output.flush()
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
