@@ -46,6 +46,8 @@ def loaded(page):
 
 
 def test_models_edits_defaults_without_changing_existing_session_or_other_settings(client, chrome_page, monkeypatch):
+    session.save_setting("image_max_bytes", 2_000_000)
+    session.save_setting("model_options", {"smaller": {"image_max_bytes": 500_000}})
     session.save_setting("bash_timeout_s", 43)
     session.save_setting("shell_environment_policy", {"inherit": "none"})
     sid = wb.create(client)
@@ -69,6 +71,8 @@ def test_models_edits_defaults_without_changing_existing_session_or_other_settin
     loaded(chrome_page)
     assert session.read_settings()["model"] == "my-private-model"
     assert session.read_settings()["reasoning_effort"] == "max"
+    assert session.read_settings()["image_max_bytes"] == 2_000_000
+    assert session.read_settings()["model_options"]["smaller"]["image_max_bytes"] == 500_000
     assert session.read_settings()["bash_timeout_s"] == 43
     assert session.read_settings()["shell_environment_policy"] == {"inherit": "none"}
     assert c.agent.cfg == before
@@ -79,13 +83,15 @@ def test_models_edits_defaults_without_changing_existing_session_or_other_settin
 
 
 def test_persistent_clock_for_a_gateway_only_affects_new_sessions(client, chrome_page):
+    session.save_setting("image_max_bytes", 2_000_000)
     sid = wb.create(client)
     start(chrome_page, client, sid)
     open_models(chrome_page)
     choose(chrome_page, "Persistent clock", "local")
     save(chrome_page)
     loaded(chrome_page)
-    assert session.new_config(client.hub.cwd, interactive=True)["persistent_clock"] == "local"
+    fresh = session.new_config(client.hub.cwd, interactive=True)
+    assert fresh["persistent_clock"] == "local" and fresh["image_max_bytes"] == 2_000_000
     assert client.hub.controller(sid).agent.cfg["persistent_clock"] == "auto"
     choose(chrome_page, "Protocol", "openai-chat")
     assert chrome_page.eval("document.querySelector('[aria-label=\"Persistent clock\"]').closest('.card').hidden")

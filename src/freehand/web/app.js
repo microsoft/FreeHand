@@ -2656,6 +2656,24 @@ function modelSource(id) {
   return prefix.split(/[-_.]/)[0] || (id.includes("/") ? id.split("/")[0] : "");
 }
 
+// Discovery replaces the list as a whole. Count once per list, never on a filtered subset of its rows.
+const multipleSources = new WeakMap();
+function hasMultipleSources(models) {
+  if (!models?.length) return false;
+  if (!multipleSources.has(models)) {
+    const sources = new Set(models.map((id) => modelSource(id).toLowerCase()).filter(Boolean));
+    multipleSources.set(models, sources.size > 1);
+  }
+  return multipleSources.get(models);
+}
+
+// Search the full origin even when a single source makes the prefix redundant on screen.
+function modelOrigin(id, connection, showPrefix = true) {
+  const prefix = showPrefix ? modelSource(id) : "";
+  return prefix && connection && prefix.toLowerCase() !== connection.toLowerCase()
+    ? `${connection} › ${prefix}` : connection || prefix;
+}
+
 // A model's brand icon before its name: Claude's spark, OpenAI's mark. The server works out which (modelicons.py,
 // from public catalogs, not a list here); names are asked for in one batch and kept for the page's life.
 const modelIcons = new Map();                         // name -> icon ("" for none), once answered
@@ -2764,9 +2782,11 @@ function drawModel() {
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
   chip.replaceChildren(modelName(model, modelLabel(model)));
+  const source = modelOrigin(model, pickerName(), hasMultipleSources(view.models));
+  if (source) chip.append(el("span", "source raw", source));
   const offered = effortsFor(model);
   if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
-  chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
+  chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
   chip.append(icon("down"));
@@ -2802,6 +2822,7 @@ async function loadOverview(cwd, current = () => true) {
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
+  const previousName = pickerName();
   view.overview = data;
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
@@ -2815,7 +2836,7 @@ async function loadOverview(cwd, current = () => true) {
   if (!view.models) prefetchModels();               // so the model picker opens with its list
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
   applyTheme(data.theme);
-  if (!view.state) drawModel();
+  if (!view.state || pickerName() !== previousName) drawModel();
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
   return data;
@@ -3440,7 +3461,10 @@ function stopListening() {
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
 for (const images of Object.values(draftImages)) {
-  for (const image of images) image.url = `data:image/${/\.png$/i.test(image.name) ? "png" : "jpeg"};base64,${image.data}`;
+  for (const image of images) {
+    const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
+    image.url = `data:${mime};base64,${image.data}`;
+  }
 }
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
@@ -3791,7 +3815,9 @@ function drawThumbs() {
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
     preview.type = "button";
-    preview.title = image.name + (image.size ? " · " + fileSize(image.size) : "");
+    const size = image.originalSize > image.size ? `${fileSize(image.originalSize)} → ${fileSize(image.size)}`
+      : image.size ? fileSize(image.size) : "";
+    preview.title = image.name + (size ? " · " + size : "");
     preview.setAttribute("aria-haspopup", "dialog");
     const img = el("img");
     img.src = image.url;
@@ -3891,6 +3917,60 @@ function insertPaths(paths) {
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
 const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+// Keep the wire payload small even when several Retina screenshots are dropped together. Decode
+// large originals one at a time; the preview, draft and message all use the same prepared bytes.
+let imageWork = Promise.resolve();
+async function fitImage(file, budget) {
+  const url = file.url || URL.createObjectURL(file), image = new Image(), canvas = document.createElement("canvas");
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Could not read this image"));
+      image.src = url;
+    });
+    const w = image.naturalWidth, h = image.naturalHeight;
+    if (w * h > 40e6) throw new Error("Too many pixels · limit 40 MP");
+    const mime = (file.type || file.mime) === "image/jpeg" ? "image/jpeg" : "image/png";
+    let scale = Math.min(1, 4096 / Math.max(w, h));
+    for (let i = 0; i < 8; i++) {
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const copy = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.9));
+      if (!copy) throw new Error("Could not resize this image");
+      if (copy.size <= budget) return copy;
+      scale *= Math.min(0.9, Math.sqrt(budget / copy.size) * 0.96);
+    }
+    throw new Error("Too large after resizing");
+  } finally {
+    canvas.width = canvas.height = 0;
+    if (!file.url) URL.revokeObjectURL(url);
+  }
+}
+
+const imageBudget = () => view.state?.image_max_bytes || view.overview?.image_max_bytes || 4e6;
+function readImage(file, read, budget = imageBudget()) {
+  // Queue the entire read so a small attachment cannot overtake a screenshot being resized.
+  const task = imageWork.then(() => read.cancelled ? null : imageCopy(file, read, budget));
+  imageWork = task.then(() => {}, () => {});
+  return task;
+}
+
+async function imageCopy(file, read, budget) {
+  const blob = file.size > budget ? await fitImage(file, budget) : file;
+  if (read.cancelled) return;
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("Could not read this image"));
+    reader.readAsDataURL(blob);
+  });
+  if (!read.cancelled) return { name: read.name, size: blob.size, originalSize: file.originalSize || file.size,
+                                mime: blob.type, data, url: URL.createObjectURL(blob) };
+}
+
 function attach(files, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
@@ -3926,23 +4006,18 @@ function attach(files, asPaths = false) {
     }
     const read = { key, name: file.name || "image", image };
     attachmentReads.push(read);
-    const limit = image ? 4e6 : TEXT_MAX;
+    const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
     if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
       read.error = "Eight images at most";
       continue;
     }
-    const promise = text ? file.text() : new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("Could not read this image"));
-      reader.readAsDataURL(file);
-    });
+    const promise = text ? file.text() : readImage(file, read);
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
       if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push({ name: read.name, size: file.size, data: data.split(",")[1], url: URL.createObjectURL(file) });
+      else images.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
@@ -4137,6 +4212,25 @@ async function send(mode = "steer") {
     notice("This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough.");
     return;
+  }
+  // A model switch or restored draft may have a tighter budget than the initial attachment.
+  const budget = imageBudget(), draft = view.images;
+  if (draft.some(image => image.size > budget)) {
+    view.sending = true;
+    try {
+      for (const [i, image] of draft.entries()) {
+        if (!(image.size > budget)) continue;
+        const copy = await readImage(image, image, budget);
+        if (draft !== view.images || draft[i] !== image) { URL.revokeObjectURL(copy.url); return; }
+        if (image.url.startsWith("blob:")) URL.revokeObjectURL(image.url);
+        draft[i] = copy;
+        drawThumbs();
+      }
+    } catch (error) { notice(error.message); return; }
+    finally { view.sending = false; }
+    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+      return;
+    }
   }
   view.sending = true;
   view.sentAt = Date.now();
@@ -4399,6 +4493,7 @@ function prefetchModels() {
       view.models = got.models || [];
       view.modelEfforts = got.efforts || {};
       view.modelsError = null;
+      drawModel();                                  // the chip can now tell whether its prefix distinguishes a source
     })
     .catch((err) => { if (current() && !view.models) view.modelsError = err.message; })
     .finally(() => { if (view.modelsLoading === loading) view.modelsLoading = null; });
@@ -4414,6 +4509,8 @@ const modelNow = () => (view.state ? view.state.pending?.model || view.state.mod
 const MODEL_LISTS = { recent: ["freehand.recentByConnection", "freehand.recentModels"],
                       favorites: ["freehand.favoritesByConnection", "freehand.favoriteModels"] };
 const pickerConnection = () => (view.state ? view.state.connection : view.overview?.connection) || "current";
+const pickerName = () => view.overview?.connection_names?.[pickerConnection()]
+  || (view.state || view.overview)?.service || "";
 const modelLists = (kind) => {
   const all = recall(MODEL_LISTS[kind][0], {});
   return all && typeof all === "object" && !Array.isArray(all) ? all : {};
@@ -4501,8 +4598,8 @@ function pickModelAndEffort() {
   pop.setAttribute("aria-label", "Model and reasoning effort");
   const search = el("input");
   search.type = "search";
-  search.placeholder = "Search models";
-  search.setAttribute("aria-label", "Search models");
+  search.placeholder = "Search models, connections or sources";
+  search.setAttribute("aria-label", search.placeholder);
   search.autocomplete = "off";
   // a combobox whose options are the rows below: arrowing through them is announced and Enter on a group row
   // switches the default connection, so the active row is named for assistive technology.
@@ -4518,7 +4615,7 @@ function pickModelAndEffort() {
   groups.id = "model-groups";
   let shown = [], at = -1, lastQuery = null, seq = 0;
   let groupOrder = [];                                // the other saved connections, in the overview's order
-  let mainName = "";                                  // the default connection's name, once groups are shown
+  let mainName = pickerName();
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
@@ -4564,8 +4661,13 @@ function pickModelAndEffort() {
     if (connection) button.dataset.connection = connection.id;
     button.append(listed ? modelName(name, modelLabel(name)) : el("span", "name", `Use “${name}”`));
     if (current) button.append(icon("check"));        // by the name, so the sources stay in one column
-    const source = listed ? modelSource(name) : "";
-    if (source) button.append(el("span", "source", source));
+    const models = connection ? groupData.get(connection.id).models : view.models;
+    const source = listed ? modelOrigin(name, connection?.name || mainName, hasMultipleSources(models)) : "";
+    if (source) {
+      const label = el("span", "source raw", source);
+      label.title = source;
+      button.append(label);
+    }
     button.title = name;
     if (listed) {                                     // a name only typed is not one to keep
       const starred = starredOn(connection).has(name);
@@ -4593,7 +4695,8 @@ function pickModelAndEffort() {
     // query, otherwise the default connection's current model.
     const queryChanged = lastQuery !== q;
     const prev = !queryChanged && at >= 0 && at < shown.length ? shown[at] : null;
-    const matches = (name) => `${name} ${modelLabel(name)}`.toLowerCase().includes(q);
+    const matches = (name, service) => !q || `${name} ${modelLabel(name)}`.toLowerCase().includes(q)
+      || modelOrigin(name, service).toLowerCase().includes(q);
     list.replaceChildren();
     const available = new Set(view.models || []);
     // Where discovery is unavailable, the configured model and explicitly typed names still work, not global history.
@@ -4603,15 +4706,24 @@ function pickModelAndEffort() {
     // With other connections' groups below, this list is one more group: named for its connection and ordered
     // like the others, as Favorites/Recent/All models headings would read as every connection's.
     const grouped = groupOrder.length > 0;
-    if (grouped) {
+    shown = ordered(null, available).filter((name) => matches(name, mainName))
+      .map((name) => ({ name, connection: null }));
+    // Searching another connection or prefix should highlight its models, not offer the source as a custom ID.
+    if (typed && !shown.length) {
+      const sourceMatch = groupOrder.some(({ id, name }) => {
+        const data = groupData.get(id);
+        if (name.toLowerCase().includes(q)) return true;
+        const models = data.models?.length ? data.models : data.current ? [data.current] : [];
+        return models.some((model) => modelOrigin(model, name).toLowerCase().includes(q));
+      });
+      if (!sourceMatch) shown.push({ name: typed, connection: null });
+    }
+    if (grouped && (shown.length || !q)) {
       const heading = el("h3", "model-heading");
       heading.append(mainName, " · ", el("span", "", "Default"));
       list.append(heading);
     }
     if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
-    shown = ordered(null, available).filter(matches).map((name) => ({ name, connection: null }));
-    if (typed && !shown.length) shown.push({ name: typed, connection: null });
-    // A deliberate custom ID, never an advertised service model, still applies to the default connection.
     let section = "";
     shown.forEach((row, i) => {
       const name = row.name, listed = available.has(name);
@@ -4643,7 +4755,7 @@ function pickModelAndEffort() {
       } else {
         const listed = new Set(data.models);
         if (!listed.size && data.current) listed.add(data.current);
-        group.append(...ordered(connection, listed).filter(matches).map((name) => {
+        group.append(...ordered(connection, listed).filter((name) => matches(name, connection.name)).map((name) => {
           const index = shown.length;
           shown.push({ name, connection });
           return modelRow(name, listed.has(name), connection, index);
@@ -4678,7 +4790,7 @@ function pickModelAndEffort() {
     lastQuery = q;
     mark();
   };
-  search.addEventListener("input", draw);
+  search.addEventListener("input", () => { draw(); place(); });
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -4725,12 +4837,16 @@ function pickModelAndEffort() {
       // load and answers only fill the reserved space.
       const fixed = pop.offsetHeight - list.offsetHeight - groups.offsetHeight;
       const budget = room - fixed;
-      groups.style.height = `${Math.max(0, Math.min(220, budget - 120))}px`;
+      groups.style.maxHeight = `${Math.max(0, Math.min(220, budget - 120))}px`;
+      // Once discovery has settled a filter need not leave a blank pane below its matches.
+      const filtering = search.value.trim() && groupOrder.every(({ id }) => groupData.get(id).state !== "loading");
+      groups.style.height = filtering ? "auto" : groups.style.maxHeight;
       list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
     } else {
       list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
     }
-    const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+    // A shorter result list should not jump across the composer while typing.
+    const below = innerHeight - box.bottom > box.top && box.bottom + 6 + pop.offsetHeight < innerHeight;
     const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
@@ -4772,7 +4888,7 @@ function pickModelAndEffort() {
       // "current" profile included); only the active one is already the default list above.
       const others = (overview.items || []).filter((item) => item.id !== overview.active);
       if (!others.length) return;                     // one connection: the panel is exactly as before
-      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || "";
+      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || mainName;
       groupOrder = others;
       others.forEach((connection) => {
         // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists

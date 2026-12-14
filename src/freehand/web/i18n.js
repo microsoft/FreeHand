@@ -270,6 +270,7 @@
     "The branch the work is on": "当前工作所在的分支", "Send (Enter)": "发送（Enter）", "Stop (Esc)": "停止（Esc）",
     "Send to the model as it works (Enter)": "在模型工作时发送（Enter）",
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
+    "Search models, connections or sources": "搜索模型、连接或来源",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
     "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
     "Other connections' models": "其他连接的模型",
