@@ -56,7 +56,7 @@ def pull_request(root: Path, branch: str) -> dict[str, Any] | None:
     """The open or last pull request of *branch*, through the GitHub CLI when it is installed and signed in. A
     minute's cache: the header asks after every turn, and `gh` asks the network. In a remote repository gh runs
     on the remote, with its own credentials."""
-    if not branch or not gh_available(root):
+    if not branch or branch.startswith("-") or not gh_available(root):
         return None
     key = (str(root), branch)
     with _PRS_LOCK:
@@ -171,12 +171,14 @@ def commit_all(root: Path, message: str) -> str:
 def push(root: Path) -> str:
     branch = _try(root, "branch", "--show-current")
     require(branch, "Switch to a branch before pushing.")
+    require(not branch.startswith("-"), "Invalid branch name.")
     if _try(root, "rev-parse", "--abbrev-ref", "@{upstream}"):
         return git(root, "push", timeout=120)
     remotes = _try(root, "remote").splitlines()
     require(remotes, "Add a remote in the Git panel before pushing.")
     remote = "origin" if "origin" in remotes else remotes[0]
-    return git(root, "push", "--set-upstream", remote, branch, timeout=120)
+    require(not remote.startswith("-"), "Invalid remote name.")
+    return git(root, "push", "--set-upstream", "--", remote, branch, timeout=120)
 
 
 def create_pr(root: Path, title: str = "", body: str = "") -> dict[str, Any]:
@@ -236,6 +238,7 @@ def merge_back(worktree: Path) -> dict[str, Any]:
     require(main != root, "This conversation is not in a linked worktree.")
     branch = _try(root, "branch", "--show-current")
     require(branch, "The worktree is not on a branch.")
+    require(not branch.startswith("-"), "Invalid branch name.")
     require(not git(root, "status", "--porcelain=v1", "--untracked-files=no").strip(),
             "Commit the worktree's changes first: only commits are merged.", 409)
     target = _try(main, "branch", "--show-current")
