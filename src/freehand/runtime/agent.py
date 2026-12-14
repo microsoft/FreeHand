@@ -1572,7 +1572,7 @@ class Agent:
             with self._inbox_lock:
                 self._background[outfile.stem] = BackgroundJob(p, thread, cmd)
             self.meta["bash_calls"] += 1
-            return f"Output: {outfile}\n[background {outfile.stem} started, PID {p.pid}]"
+            return f"Output: {outfile}\n[background started: job ID {outfile.stem}, shell PID {p.pid}]"
 
         with self._cancel_lock:
             self._proc = p

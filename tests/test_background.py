@@ -131,7 +131,7 @@ def test_terminal_interrupt_keeps_jobs_and_wakes_for_each_result(tmp_path):
         driver.send("run another\r")
         wait_until(lambda: "Both running" in driver.out and (work / "second").exists(), what="second command")
         pid = int((work / "pid").read_text())
-        assert f"[background t001_c1 started, PID {pid}]" in json.dumps(srv.requests[1]["input"])
+        assert f"[background started: job ID t001_c1, shell PID {pid}]" in json.dumps(srv.requests[1]["input"])
         driver.send("/ps\r")
         wait_until(lambda: f"t001_c1  PID {pid}" in driver.out and "t002_c1  PID" in driver.out, what="both IDs")
         driver.send("/stop\r/stop t001_c2\r")
