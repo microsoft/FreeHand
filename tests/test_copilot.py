@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -355,12 +356,40 @@ def test_packaged_app_runs_the_adapter_on_the_installed_sdk(monkeypatch, tmp_pat
     assert started == [[python, "-I", "-u", "-m", "freehand.copilot_bridge"]]
 
 
-@pytest.mark.parametrize("answer", ["", "0.0.1"])
-def test_packaged_app_without_a_matching_sdk_says_how_to_install_it(monkeypatch, tmp_path, answer):
+@pytest.mark.parametrize("answer,expected", [
+    ("", "Install Copilot support"),
+    ("0.0.1", "is version 0.0.1, but this app is .* uv tool upgrade freehand-ai"),
+    ("999.0.0", "is version 999.0.0, but this app is .* Update the desktop app"),
+])
+def test_packaged_app_without_a_matching_sdk_says_what_to_do(monkeypatch, tmp_path, answer, expected):
     packaged_app(monkeypatch, tmp_path, "#!{python}\n", answer)
     assert not copilot.available()
-    with pytest.raises(copilot.CopilotError, match="Install Copilot support"):
+    with pytest.raises(copilot.CopilotError, match=expected):
         copilot.Bridge().start()
+
+
+def test_packaged_app_looks_past_an_installation_of_another_version(monkeypatch, tmp_path):
+    python, _ = packaged_app(monkeypatch, tmp_path, "#!{python}\n", freehand.__version__)
+    old = tmp_path / "old" / "python"
+    old.parent.mkdir()
+    old.write_text("")
+    (old.parent / "freehand").write_text(f"#!{old}\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(old.parent), str(tmp_path / "bin")]))
+    monkeypatch.setattr(copilot.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
+        command, 0, stdout="0.0.1" if command[0] == str(old) else freehand.__version__))
+    assert copilot.interpreter() == python
+
+
+def test_packaged_app_notices_that_the_installation_changed(monkeypatch, tmp_path):
+    python, checks = packaged_app(monkeypatch, tmp_path, "#!{python}\n", freehand.__version__)
+    now = [1000.0]
+    monkeypatch.setattr(copilot.time, "monotonic", lambda: now[0])
+    assert copilot.interpreter() == python and copilot.interpreter() == python
+    assert len(checks) == 1
+    monkeypatch.setattr(copilot.subprocess, "run",
+                        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, stdout=""))
+    now[0] += copilot.RECHECK_SECONDS
+    assert copilot.interpreter() is None
 
 
 @pytest.mark.parametrize("original", [None, "/usr/lib/mine"])

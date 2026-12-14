@@ -53,7 +53,8 @@ uv tool install --python 3.12 "freehand-ai[copilot]"
 ```
 
 The app looks for the `freehand` command on `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`,
-and runs the Copilot adapter with that installation's Python. On Windows, or for an installation elsewhere, use
+and runs the Copilot adapter with that installation's Python. It does not find a `pip install --user` installation,
+because that Python runs isolated (`-I`). For that, on Windows, or for an installation elsewhere, use
 `FREEHAND_COPILOT_PYTHON`.
 
 For a separate adapter environment, `FREEHAND_COPILOT_PYTHON` can name its Python executable. That environment must
