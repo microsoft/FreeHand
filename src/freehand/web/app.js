@@ -886,7 +886,8 @@ function liveDescription() {
 }
 
 function liveLabel() {
-  return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
+  if (view.state?.stopping) return "Stopping…";
+  return view.state?.question ? "Waiting for your answer" : liveDescription() || "Working";
 }
 
 function addTool(name, args) {
@@ -1869,6 +1870,17 @@ function showEvent(ev) {
         closePaced(view.text);
       }
       break;
+    case "question":
+      closeBlocks();
+      endGroup();
+      setState({ ...view.state, question: ev.question });
+      tick();
+      break;
+    case "answers":
+      closeBlocks();
+      endGroup();
+      add(el("div", "note question-answers", ev.text));
+      break;
     case "tool_start":
       view.callNodes = new Set();
       closeBlocks();
@@ -2756,6 +2768,7 @@ function setStopping(on) {
 }
 function setState(state) {
   view.state = state;
+  showQuestion(state?.question);
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session

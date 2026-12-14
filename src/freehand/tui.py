@@ -25,11 +25,11 @@ from prompt_toolkit.filters import Condition, vi_navigation_mode, vi_waiting_for
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import History
 from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
-from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding import ConditionalKeyBindings, KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operator_decorator, vi_register_names
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -46,6 +46,7 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter, usercommands
+from freehand.runtime import questions
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -752,6 +753,197 @@ class InputBuffer(Buffer):
         return deleted
 
 
+class QuestionPanel:
+    """An in-turn picker with a separate input buffer, so the message draft stays intact."""
+
+    def __init__(self) -> None:
+        self.request: questions.Request | None = None
+        self.pending: questions.Request | None = None
+        self.editor = Buffer(multiline=False, on_text_changed=self.changed)
+        self.field = ""
+        self.active = Condition(lambda: self.request is not None)
+        self.listing = Window(FormattedTextControl(self.body, focusable=True), dont_extend_height=True,
+                              wrap_lines=True, always_hide_cursor=True)
+        self.container = ConditionalContainer(HSplit([
+            Window(char="─", height=1, style="class:rule"),
+            VSplit([self.listing, ConditionalContainer(
+                Window(FormattedTextControl(self.preview), wrap_lines=True, dont_extend_height=True,
+                       get_line_prefix=lambda *_: [("class:dim", " │ ")]),
+                filter=Condition(lambda: self.wide and bool(self.preview_text())))]),
+            ConditionalContainer(Window(BufferControl(buffer=self.editor), height=1,
+                                        get_line_prefix=lambda *_: [("class:accent.bold", " › ")]),
+                                 filter=Condition(lambda: bool(self.field))),
+            Window(FormattedTextControl(self.hint), height=1),
+        ]), filter=self.active)
+
+    def sync(self, app: Application[Any]) -> None:
+        # The worker only publishes requests. Layout and buffers belong to the input thread.
+        self.wide = app.output.get_size().columns >= 88
+        request = self.pending
+        if request is self.request:
+            return
+        if self.request is None:
+            self.previous = app.layout.current_window
+        self.request = request
+        if request is None:
+            app.layout.focus(self.previous)
+            return
+        self.questions = request.questions
+        self.answers = [dict(selected=[], other="", notes="") for _ in self.questions]
+        self.review = len(self.questions) > 1 or self.questions[0].get("multiSelect", False)
+        self.page = 0
+        self.move(app, 0)
+
+    def rows(self) -> list[tuple[str, str, str]]:
+        if self.page == len(self.questions):
+            return [("submit", "Submit answers", ""), ("cancel", "Cancel", "")]
+        q, a = self.questions[self.page], self.answers[self.page]
+        multi = q.get("multiSelect")
+        rows = []
+        for i, option in enumerate(q["options"]):
+            mark = "☑ " if i in a["selected"] else "☐ " if multi else ""
+            rows.append(("option", mark + option["label"], option["description"]))
+        rows.append(("other", a["other"] or "Type something…", ""))
+        if any(o.get("preview") for o in q["options"]):
+            rows.append(("notes", "Notes", a["notes"]))
+        if multi:
+            rows.append(("next", "Review answers" if self.page + 1 == len(self.questions) else "Next", ""))
+        rows.append(("discuss", "Chat about this", ""))
+        return rows
+
+    def move(self, app: Application[Any], row: int) -> None:
+        rows = self.rows()
+        self.row = row % len(rows)
+        kind = rows[self.row][0]
+        self.error = ""
+        self.field = kind if kind in ("other", "notes") else ""
+        if self.field:
+            text = self.answers[self.page][kind]
+            self.editor.reset(Document(text, len(text)))
+            app.vi_state.input_mode = InputMode.INSERT
+            app.layout.focus(self.editor)
+        else:
+            app.layout.focus(self.listing)
+
+    def changed(self, buffer: Buffer) -> None:
+        if self.field:
+            a = self.answers[self.page]
+            a[self.field] = buffer.text
+            if self.field == "other" and buffer.text.strip() and not self.questions[self.page].get("multiSelect"):
+                a["selected"] = []
+
+    def tab(self, app: Application[Any], step: int) -> None:
+        self.page = (self.page + step) % (len(self.questions) + self.review)
+        self.move(app, 0)
+
+    def choose(self, app: Application[Any]) -> None:
+        request = self.request
+        if request is None or request.done.is_set():
+            return
+        kind = self.rows()[self.row][0]
+        if kind == "notes":
+            self.move(app, 0)
+            return
+        if kind in ("option", "other", "next"):
+            q, a = self.questions[self.page], self.answers[self.page]
+            if kind == "option":
+                if q.get("multiSelect"):
+                    selected = a["selected"]
+                    if self.row in selected:
+                        selected.remove(self.row)
+                    else:
+                        selected.append(self.row)
+                    self.error = ""
+                    return
+                a.update(selected=[self.row], other="")
+            if not a["other"].strip() and (kind == "other" or not a["selected"]):
+                self.error = "Choose an answer or type your own."
+                return
+            if self.review:
+                self.tab(app, 1)
+                return
+            kind = "submit"
+        try:
+            request.answer(kind, None if kind == "cancel" else self.answers)
+        except ValueError as exc:
+            self.error = str(exc)
+
+    def bindings(self) -> KeyBindings:
+        kb = KeyBindings()
+        browsing = Condition(lambda: not self.field)
+        kb.add("up")(lambda e: self.move(e.app, self.row - 1))
+        kb.add("down")(lambda e: self.move(e.app, self.row + 1))
+        kb.add("tab")(lambda e: self.tab(e.app, 1))
+        kb.add("s-tab")(lambda e: self.tab(e.app, -1))
+        kb.add("left", filter=browsing)(lambda e: self.tab(e.app, -1))
+        kb.add("right", filter=browsing)(lambda e: self.tab(e.app, 1))
+        kb.add("enter")(lambda e: self.choose(e.app))
+        kb.add(" ", filter=browsing)(lambda e: self.choose(e.app))
+
+        @kb.add("escape", eager=True)
+        def _(event: Any) -> None:
+            if self.request and not self.request.done.is_set():
+                self.request.answer("cancel", None)
+
+        @kb.add(Keys.Any, filter=browsing)
+        def _(event: Any) -> None:
+            if event.data == "n" and self.preview_text():
+                self.move(event.app, len(self.questions[self.page]["options"]) + 1)
+            elif len(event.data) == 1 and event.data in "12345678" and int(event.data) <= len(self.rows()):
+                self.move(event.app, int(event.data) - 1)
+                if not self.field:
+                    self.choose(event.app)
+        return kb
+
+    def hint(self) -> Fragments:
+        return [("class:flash", self.error)] if self.error else [
+            ("class:dim", " ↑↓ move · Enter select · Tab switch · Esc cancel · Ctrl-C stop")]
+
+    def preview_text(self) -> str:
+        if self.page == len(self.questions):
+            return ""
+        options = self.questions[self.page]["options"]
+        return options[self.row].get("preview", "") if self.row < len(options) else ""
+
+    def preview(self) -> Fragments:
+        from freehand.ui import clean
+        return [("class:dim", "\n\n" + clean(self.preview_text()))]
+
+    def body(self) -> Fragments:
+        from freehand.ui import clean
+        out: Fragments = []
+        for i, (q, a) in enumerate(zip(self.questions, self.answers)):
+            tick = "☑" if a["selected"] or a["other"].strip() else "☐"
+            out.append(("class:band bold" if i == self.page else "class:dim", f" {tick} {clean(q['header'])} "))
+        if self.review:
+            out.append(("class:band bold" if self.page == len(self.questions) else "class:dim", " ✓ Submit "))
+        if self.page == len(self.questions):
+            out.append(("class:title", "\n\n Review your answers"))
+            for q, a in zip(self.questions, self.answers):
+                choices = [q["options"][i]["label"] for i in a["selected"]]
+                if a["other"].strip():
+                    choices.append(a["other"])
+                out.append(("", clean(f"\n · {q['question']} → {', '.join(choices) or '(unanswered)'}")))
+                if a["notes"]:
+                    out.append(("class:dim", clean("\n   " + a["notes"])))
+        else:
+            q = self.questions[self.page]
+            out.append(("class:title", "\n\n " + clean(q["question"])))
+        out.append(("", "\n"))
+        for i, (_, label, detail) in enumerate(self.rows()):
+            out.append(("", "\n"))
+            if i == self.row:
+                out.append(("[SetCursorPosition]", ""))
+            mark = " ❯ " if i == self.row else "   "
+            style = "class:suggest.selected bold" if i == self.row else "class:suggest"
+            out.append((style, f"{mark}{i + 1}. {clean(label)}"))
+            if detail:
+                out.append(("class:dim", "\n      " + clean(detail)))
+            if i == self.row and not self.wide and self.preview_text():
+                out.append(("class:dim", "\n      │ " + clean(self.preview_text()).replace("\n", "\n      │ ")))
+        return out
+
+
 class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
@@ -778,9 +970,15 @@ class InputArea:
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
-        self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
-                                             focused_element=self.input_window),
-                               key_bindings=self._bindings(), style=style, erase_when_done=log is None,
+        panel = self.panel = QuestionPanel()
+        bottom = HSplit([ConditionalContainer(self._layout(), filter=~panel.active), panel.container])
+        bindings = panel.bindings()
+        bindings.add("c-c")(lambda e: host.interrupt())
+        keys = merge_key_bindings([ConditionalKeyBindings(self._bindings(), ~panel.active),
+                                   ConditionalKeyBindings(bindings, panel.active)])
+        layout = Layout(bottom if log is None else HSplit([log.window(), bottom]), focused_element=self.input_window)
+        self.app = Application(layout=layout, before_render=panel.sync,
+                               key_bindings=keys, style=style, erase_when_done=log is None,
                                full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
@@ -794,6 +992,10 @@ class InputArea:
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()
+
+    def show_question(self, request: questions.Request | None) -> None:
+        self.panel.pending = request
+        self.app.invalidate()
 
     def _animate(self) -> None:
         """While the model works the activity line's light moves: redraw it often enough to look smooth."""

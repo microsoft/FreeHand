@@ -42,7 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
                       style, tui, usercommands)
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, providers, questions
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -1049,7 +1049,11 @@ class Renderer:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
-        if name == "bash" and self.live and self.group:
+        if name == questions.NAME:
+            self.end_group()
+            self.gap("tool")
+            self.c.print(Text(clean(result), style="dim"))
+        elif name == "bash" and self.live and self.group:
             g = self.group
             running = [c for c in g.calls if c["result"] is None]
             if running:
@@ -1236,6 +1240,8 @@ class Renderer:
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
             self.close_turn(Text(f"{entry['status']}: {entry.get('summary') or ''}".rstrip(": "), style="err"))
+        elif k == questions.NAME and entry.get("result"):
+            self.tool_end(k, entry["args"], entry["result"]["output"])
         elif k == "bash" and entry.get("stopped") and not entry.get("result") and "_truncated" not in entry["args"]:
             self.tool_start("bash", entry["args"])          # stopped with Esc: "Ran … · stopped", as it read live
             self.tool_end("bash", entry["args"], STOPPED)
@@ -1339,6 +1345,7 @@ class Interactive:
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
+        self.agent.on_question = self.show_question
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
@@ -1349,6 +1356,11 @@ class Interactive:
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self.status_cmd.trigger()
+
+    def show_question(self, request: questions.Request | None) -> None:
+        if self.prompt is None:
+            raise RuntimeError("The terminal input is not running.")
+        self.prompt.show_question(request)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":

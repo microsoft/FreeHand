@@ -119,3 +119,27 @@ def test_a_task_after_freehand_is_the_first_message(tmp_path, isolated_home):
 def test_the_first_word_that_is_no_command_is_the_message(argv, rest, first):
     from freehand import cli
     assert cli.first_message(argv, {"sessions", "login", "web"}) == (rest, first)
+
+
+def test_first_turn_question_preview_and_notes(tmp_path, isolated_home):
+    from test_questions import CHOICE, ask, result
+
+    work = tmp_path / "work"
+    work.mkdir()
+    srv = FakeResponses([[ask(CHOICE)], [say("Received.")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(work, True)
+    term = Pty(["ask me"], work, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+    try:
+        term.wait_for("Which layout?", timeout=6)
+        term.send("\x1b[B")
+        term.wait_for("[A] [B]", timeout=4)
+        term.send("nmore padding\r2")
+        term.wait_for("Received.", timeout=6)
+        term.wait_for("Ask anything", timeout=4)
+        assert "Grid" in result(srv) and "Notes: more padding" in result(srv)
+        term.send("\x04")
+        assert term.wait_exit() == 0
+    finally:
+        term.close()
+        srv.close()
