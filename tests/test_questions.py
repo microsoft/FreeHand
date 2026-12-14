@@ -89,9 +89,11 @@ def test_terminal_choice_other_cancel_discuss_and_stop(tmp_path, keys, expected)
         driver.send("Ask me\r")
         panel = driver.app.prompt.panel
         wait_until(lambda: panel.request, timeout=5, what="the question")
+        assert driver.app.prompt.waiting_for_input()
         assert "Which layout?" in "".join(text for _, text in panel.body())
         driver.send(keys)
         wait_until(lambda: not driver.app.busy and panel.request is None, timeout=5, what="submission")
+        assert not driver.app.prompt.waiting_for_input()
         if expected is None:
             assert len(srv.requests) == 1
             assert not list(driver.app.agent.provider.open_calls(driver.app.agent.items))

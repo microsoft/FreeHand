@@ -1003,11 +1003,12 @@ class InputArea:
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
         panel = self.panel = QuestionPanel()
-        bottom = HSplit([ConditionalContainer(self._layout(), filter=~panel.active), panel.container])
+        self.waiting_for_input = panel.active
+        bottom = HSplit([ConditionalContainer(self._layout(), filter=~self.waiting_for_input), panel.container])
         bindings = panel.bindings()
         bindings.add("c-c")(lambda e: host.interrupt())
-        keys = merge_key_bindings([ConditionalKeyBindings(self._bindings(), ~panel.active),
-                                   ConditionalKeyBindings(bindings, panel.active)])
+        keys = merge_key_bindings([ConditionalKeyBindings(self._bindings(), ~self.waiting_for_input),
+                                   ConditionalKeyBindings(bindings, self.waiting_for_input)])
         layout = Layout(bottom if log is None else HSplit([log.window(), bottom]), focused_element=self.input_window)
         self.app = Application(layout=layout, before_render=panel.sync,
                                key_bindings=keys, style=style, erase_when_done=log is None,
