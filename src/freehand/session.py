@@ -59,6 +59,10 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    # No default model: what bills (API balance, a Go subscription, the free tier) depends on the account,
+    # so the person names the model instead of the preset shipping one that 402s for someone else.
+    "opencode": {"label": "OpenCode", "provider": providers.CHAT, "api_key_env": "OPENCODE_API_KEY",
+                 "api_base": "https://opencode.ai/inference/openai/v1"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
