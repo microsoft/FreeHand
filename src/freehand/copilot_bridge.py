@@ -54,9 +54,27 @@ def history(items: list[dict]) -> list[dict]:
     return events
 
 
+def _enforced_policy(data: dict) -> bool:
+    keys = data.get("managedKeys")
+    if keys is None:
+        return True
+    if not isinstance(keys, list):
+        return False
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    for key in keys:
+        if key == "features":
+            features = settings.get("features")
+            # Freehand exposes no Computer Use capability, so disabling it is already enforced.
+            if isinstance(features, dict) and features and all(
+                    k == "computerUse" and v is False for k, v in features.items()):
+                continue
+        return False
+    return True
+
+
 def check_policy(snapshot: Any) -> None:
     data = snapshot if isinstance(snapshot, dict) else snapshot.to_dict() if snapshot is not None else None
-    if (not data or data.get("failClosed", True) or data.get("managedKeys")
+    if (not data or data.get("failClosed", True) or not _enforced_policy(data)
             or data.get("bypassPermissionsDisabled") or data.get("policyHelperFailure")
             or data.get("sandboxEnabledByUndeterminedPolicy")):
         raise CopilotError("This Copilot connection has managed settings or unresolved policy. "

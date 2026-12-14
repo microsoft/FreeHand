@@ -548,13 +548,31 @@ def test_tui_copilot_login_is_offered_without_changing_other_choices(monkeypatch
 
 
 @pytest.mark.parametrize("snapshot", [None, {}, {"failClosed": True},
+    {"failClosed": False, "managedKeys": "features"},
     {"failClosed": False, "managedKeys": ["permissions"]},
     {"failClosed": False, "managedKeys": ["sandbox"]},
     {"failClosed": False, "managedKeys": ["model"]},
+    {"failClosed": False, "managedKeys": ["features"]},
+    {"failClosed": False, "managedKeys": ["features"], "settings": {"features": {}}},
+    {"failClosed": False, "managedKeys": ["features"], "settings": {"features": {"computerUse": True}}},
+    {"failClosed": False, "managedKeys": ["features"], "settings": {"features": {"computerUse": 0}}},
+    {"failClosed": False, "managedKeys": ["features"], "settings": {"features": {"other": False}}},
+    {"failClosed": False, "managedKeys": ["features", "permissions"],
+     "settings": {"features": {"computerUse": False}}},
     {"failClosed": False, "managedKeys": [], "bypassPermissionsDisabled": True}])
 def test_organization_controls_fail_closed(snapshot):
     with pytest.raises(copilot.CopilotError, match="managed settings"):
         copilot_bridge.check_policy(snapshot)
+
+
+def test_already_enforced_disabled_computer_use_policy_allowed():
+    payload = {
+        "failClosed": False,
+        "managedKeys": ["features"],
+        "settings": {"features": {"computerUse": False}},
+    }
+    copilot_bridge.check_policy(payload)
+    copilot_bridge.check_policy(NS(to_dict=lambda: dict(payload)))
 
 
 @pytest.mark.parametrize("limit_first", [False, True])
