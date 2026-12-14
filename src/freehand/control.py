@@ -23,6 +23,7 @@ from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
+from freehand import live
 
 try:
     import fcntl
@@ -205,6 +206,7 @@ class Controller:
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
+        self.live_listener: live.Listener | None = None
         self.lock = threading.RLock()
         self.busy = False
         self.stopping = False
@@ -552,6 +554,25 @@ class Controller:
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
+
+    def live_message(self, request: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            if self.closed or not self.listeners:
+                return {"status": "closed"}
+            blocked = self.stopping or self.elsewhere or getattr(self, "question", None) is not None
+            state = live.status(self.agent, self.busy, blocked)
+            try:
+                return live.receive(self.dir, state, request, self.send)
+            except ControlError as exc:
+                return {"error": str(exc)}
+
+    def close_listener(self) -> None:
+        with self.lock:
+            if self.listeners and not self.closed:
+                return
+            listener, self.live_listener = self.live_listener, None
+        if listener:
+            listener.close()
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
         """Delivery and withdrawal must not consume an identical message queued in the other mode."""

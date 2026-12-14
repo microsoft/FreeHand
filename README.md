@@ -217,6 +217,19 @@ boundary around Freehand, and inside it every decision is the model's.
 The full model, including undo, local files and the browser interface, is in [docs/security.md](docs/security.md). To
 report a vulnerability, see [SECURITY.md](SECURITY.md).
 
+### Local messages on Unix
+
+An open terminal or web conversation listens for local text messages on a private Unix socket. Programs running
+as your user can start a model turn this way. Incoming text is labeled external, never parsed as a slash command,
+shell command or file reference. Closing the conversation removes its listener. Unattended runs do not listen.
+
+Clients discover `*.sock` in `$XDG_RUNTIME_DIR/freehand-live` (`~/.cache/freehand-live` if unset). Send one UTF-8
+JSON line per connection, including the newline within 262144 bytes. `{"op":"info"}` returns the current `session`,
+`cwd`, `name` and `status`. To submit text, send `op` set to `send`, the exact `session`, a canonical UUID `id`,
+a boolean `reply` and `text`. A response with `status` set to `accepted` echoes the ID and indicates admission,
+not completion. Clients own queueing and deduplication. Wait on `busy`, stop on `closed` or `error`, and never
+repeat a send with an uncertain outcome. During background work only replies may enter the running turn.
+
 ## Development
 
 ```bash
