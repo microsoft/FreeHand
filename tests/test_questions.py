@@ -106,9 +106,9 @@ def test_terminal_choice_other_cancel_discuss_and_stop(tmp_path, keys, expected)
 
 
 @pytest.mark.parametrize(("columns", "preview"), [(43, ""), (88, "Map")])
-def test_terminal_question_keeps_wrapped_and_multiline_details_under_the_label(columns, preview):
+def test_terminal_question_wraps_each_description_as_one_indented_paragraph(columns, preview):
     panel = tui.QuestionPanel()
-    option = {"label": "За городом", "description": "Утром — доехать на электричке до озера.\nДнём — пикник."}
+    option = {"label": "За городом", "description": "Утром — доехать на электричке до озера.\r\n\n  Днём — пикник."}
     if preview:
         option["preview"] = preview
     question = {**CHOICE, "options": [option, {"label": "Дома", "description": "Выспаться."}]}
@@ -125,7 +125,7 @@ def test_terminal_question_keeps_wrapped_and_multiline_details_under_the_label(c
         lines = ["".join(screen.data_buffer[y][x].char for x in range(width)).rstrip() for y in range(screen.height)]
         start = lines.index("❯ 1. За городом")
         assert lines[start + 1:start + 4] == [
-            "     Утром — доехать на электричке до", "     озера.", "     Днём — пикник."]
+            "     Утром — доехать на электричке до", "     озера. Днём — пикник.", "  2. Дома"]
         chat = next(i for i, line in enumerate(lines) if line.endswith("Chat about this"))
         assert lines[chat - 1] == "─" * width
         assert lines[chat + 1] == ""

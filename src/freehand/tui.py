@@ -802,7 +802,7 @@ class QuestionPanel:
         rows = []
         for i, option in enumerate(q["options"]):
             mark = "☑ " if i in a["selected"] else "☐ " if multi else ""
-            rows.append(("option", mark + option["label"], option["description"]))
+            rows.append(("option", mark + option["label"], " ".join(option["description"].split())))
         rows.append(("other", a["other"] or "Type something…", ""))
         if any(o.get("preview") for o in q["options"]):
             rows.append(("notes", "Notes", a["notes"]))
