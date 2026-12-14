@@ -693,6 +693,18 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def read_messages(d: Path) -> list[dict[str, Any]]:
+    """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
+    try:
+        return json.loads((d / "messages.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_messages(d: Path, records: list[dict[str, Any]]) -> None:
+    _atomic_write_json(d / "messages.json", records)
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
          rewind_users: int | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
@@ -725,12 +737,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
                                 "users": rewind_users}) + "\n")
-    if messages is None:
-        try:
-            messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            messages = []
-    _atomic_write_json(new / "messages.json", messages)
+    save_messages(new, read_messages(d) if messages is None else messages)
     (new / ".state").mkdir(exist_ok=True)
     meta = {**meta, "status": "idle", "finish_summary": None}
     _atomic_write_json(new / ".state" / "meta.json", meta)
