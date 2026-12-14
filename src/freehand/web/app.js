@@ -2653,6 +2653,13 @@ function modelSource(id) {
   return prefix.split(/[-_.]/)[0] || (id.includes("/") ? id.split("/")[0] : "");
 }
 
+// A prefix is part of the advertised ID, not a substitute for the saved connection's name.
+function modelOrigin(id, connection) {
+  const prefix = modelSource(id);
+  return prefix && connection && prefix.toLowerCase() !== connection.toLowerCase()
+    ? `${connection} › ${prefix}` : connection || prefix;
+}
+
 // A model's brand icon before its name: Claude's spark, OpenAI's mark. The server works out which (modelicons.py,
 // from public catalogs, not a list here); names are asked for in one batch and kept for the page's life.
 const modelIcons = new Map();                         // name -> icon ("" for none), once answered
@@ -2761,9 +2768,11 @@ function drawModel() {
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
   chip.replaceChildren(modelName(model, modelLabel(model)));
+  const source = modelOrigin(model, pickerName());
+  if (source) chip.append(el("span", "source raw", source));
   const offered = effortsFor(model);
   if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
-  chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
+  chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
   chip.append(icon("down"));
@@ -2799,6 +2808,7 @@ async function loadOverview(cwd, current = () => true) {
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
+  const previousName = pickerName();
   view.overview = data;
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
@@ -2812,7 +2822,7 @@ async function loadOverview(cwd, current = () => true) {
   if (!view.models) prefetchModels();               // so the model picker opens with its list
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
   applyTheme(data.theme);
-  if (!view.state) drawModel();
+  if (!view.state || pickerName() !== previousName) drawModel();
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
   return data;
@@ -4411,6 +4421,8 @@ const modelNow = () => (view.state ? view.state.pending?.model || view.state.mod
 const MODEL_LISTS = { recent: ["freehand.recentByConnection", "freehand.recentModels"],
                       favorites: ["freehand.favoritesByConnection", "freehand.favoriteModels"] };
 const pickerConnection = () => (view.state ? view.state.connection : view.overview?.connection) || "current";
+const pickerName = () => view.overview?.connection_names?.[pickerConnection()]
+  || (view.state || view.overview)?.service || "";
 const modelLists = (kind) => {
   const all = recall(MODEL_LISTS[kind][0], {});
   return all && typeof all === "object" && !Array.isArray(all) ? all : {};
@@ -4498,8 +4510,8 @@ function pickModelAndEffort() {
   pop.setAttribute("aria-label", "Model and reasoning effort");
   const search = el("input");
   search.type = "search";
-  search.placeholder = "Search models";
-  search.setAttribute("aria-label", "Search models");
+  search.placeholder = "Search models, connections or sources";
+  search.setAttribute("aria-label", search.placeholder);
   search.autocomplete = "off";
   // a combobox whose options are the rows below: arrowing through them is announced and Enter on a group row
   // switches the default connection, so the active row is named for assistive technology.
@@ -4515,7 +4527,7 @@ function pickModelAndEffort() {
   groups.id = "model-groups";
   let shown = [], at = -1, lastQuery = null, seq = 0;
   let groupOrder = [];                                // the other saved connections, in the overview's order
-  let mainName = "";                                  // the default connection's name, once groups are shown
+  let mainName = pickerName();
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
@@ -4561,8 +4573,12 @@ function pickModelAndEffort() {
     if (connection) button.dataset.connection = connection.id;
     button.append(listed ? modelName(name, modelLabel(name)) : el("span", "name", `Use “${name}”`));
     if (current) button.append(icon("check"));        // by the name, so the sources stay in one column
-    const source = listed ? modelSource(name) : "";
-    if (source) button.append(el("span", "source", source));
+    const source = listed ? modelOrigin(name, connection?.name || mainName) : "";
+    if (source) {
+      const label = el("span", "source raw", source);
+      label.title = source;
+      button.append(label);
+    }
     button.title = name;
     if (listed) {                                     // a name only typed is not one to keep
       const starred = starredOn(connection).has(name);
@@ -4590,7 +4606,8 @@ function pickModelAndEffort() {
     // query, otherwise the default connection's current model.
     const queryChanged = lastQuery !== q;
     const prev = !queryChanged && at >= 0 && at < shown.length ? shown[at] : null;
-    const matches = (name) => `${name} ${modelLabel(name)}`.toLowerCase().includes(q);
+    const matches = (name, service) => !q || `${name} ${modelLabel(name)}`.toLowerCase().includes(q)
+      || modelOrigin(name, service).toLowerCase().includes(q);
     list.replaceChildren();
     const available = new Set(view.models || []);
     // Where discovery is unavailable, the configured model and explicitly typed names still work, not global history.
@@ -4600,15 +4617,24 @@ function pickModelAndEffort() {
     // With other connections' groups below, this list is one more group: named for its connection and ordered
     // like the others, as Favorites/Recent/All models headings would read as every connection's.
     const grouped = groupOrder.length > 0;
-    if (grouped) {
+    shown = ordered(null, available).filter((name) => matches(name, mainName))
+      .map((name) => ({ name, connection: null }));
+    // Searching another connection or prefix should highlight its models, not offer the source as a custom ID.
+    if (typed && !shown.length) {
+      const sourceMatch = groupOrder.some(({ id, name }) => {
+        const data = groupData.get(id);
+        if (name.toLowerCase().includes(q)) return true;
+        const models = data.models?.length ? data.models : data.current ? [data.current] : [];
+        return models.some((model) => modelOrigin(model, name).toLowerCase().includes(q));
+      });
+      if (!sourceMatch) shown.push({ name: typed, connection: null });
+    }
+    if (grouped && (shown.length || !q)) {
       const heading = el("h3", "model-heading");
       heading.append(mainName, " · ", el("span", "", "Default"));
       list.append(heading);
     }
     if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
-    shown = ordered(null, available).filter(matches).map((name) => ({ name, connection: null }));
-    if (typed && !shown.length) shown.push({ name: typed, connection: null });
-    // A deliberate custom ID, never an advertised service model, still applies to the default connection.
     let section = "";
     shown.forEach((row, i) => {
       const name = row.name, listed = available.has(name);
@@ -4640,7 +4666,7 @@ function pickModelAndEffort() {
       } else {
         const listed = new Set(data.models);
         if (!listed.size && data.current) listed.add(data.current);
-        group.append(...ordered(connection, listed).filter(matches).map((name) => {
+        group.append(...ordered(connection, listed).filter((name) => matches(name, connection.name)).map((name) => {
           const index = shown.length;
           shown.push({ name, connection });
           return modelRow(name, listed.has(name), connection, index);
@@ -4675,7 +4701,7 @@ function pickModelAndEffort() {
     lastQuery = q;
     mark();
   };
-  search.addEventListener("input", draw);
+  search.addEventListener("input", () => { draw(); place(); });
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -4722,12 +4748,16 @@ function pickModelAndEffort() {
       // load and answers only fill the reserved space.
       const fixed = pop.offsetHeight - list.offsetHeight - groups.offsetHeight;
       const budget = room - fixed;
-      groups.style.height = `${Math.max(0, Math.min(220, budget - 120))}px`;
+      groups.style.maxHeight = `${Math.max(0, Math.min(220, budget - 120))}px`;
+      // Once discovery has settled a filter need not leave a blank pane below its matches.
+      const filtering = search.value.trim() && groupOrder.every(({ id }) => groupData.get(id).state !== "loading");
+      groups.style.height = filtering ? "auto" : groups.style.maxHeight;
       list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
     } else {
       list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
     }
-    const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+    // A shorter result list should not jump across the composer while typing.
+    const below = innerHeight - box.bottom > box.top && box.bottom + 6 + pop.offsetHeight < innerHeight;
     const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
@@ -4769,7 +4799,7 @@ function pickModelAndEffort() {
       // "current" profile included); only the active one is already the default list above.
       const others = (overview.items || []).filter((item) => item.id !== overview.active);
       if (!others.length) return;                     // one connection: the panel is exactly as before
-      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || "";
+      mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || mainName;
       groupOrder = others;
       others.forEach((connection) => {
         // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists

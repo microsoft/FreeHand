@@ -460,6 +460,9 @@ class Hub:
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
                 "connection": fresh.get("connection_id") or "current",
+                # An open conversation can still use a different connection from the new-session default.
+                "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
+                                     if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
                 "projects": projects, "projects_total": total, "pinned": pinned,
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),

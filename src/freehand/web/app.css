@@ -599,12 +599,17 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block;
                        border-color: transparent; background: none; color: var(--muted); }
 #composer .bar .chip:hover { background: var(--hover); color: var(--ink); }
-#composer .bar #model { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 60%; }
-#composer .bar #model .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#composer .bar #model { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 78%; }
+#composer .bar #model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#composer .bar #model .source { color: var(--muted); font-size: 11.5px; }
+#composer .bar #model .source::before, #composer .bar #model .source + .effort::before { content: "· "; }
 .model-logo { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none;
               background: var(--logo) center / contain no-repeat; }
 .model-logo.mono { background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat;
                    mask: var(--logo) center / contain no-repeat; }
+@media (max-width: 480px) {
+  #composer .bar #model { gap: 4px; padding-inline: 3px; }
+}
 #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
 #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
@@ -662,7 +667,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.branches-menu .branch-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
 .pop.branches-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
 /* the model chip's panel: a search, the models, the effort */
-.pop.models { width: min(340px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.pop.models { width: min(412px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
 .pop.models input { width: 100%; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 7px;
                     background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; outline: none; }
 .pop.models input:focus { border-color: var(--muted); box-shadow: var(--ring); }
@@ -673,6 +678,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models .model-list button.on { background: var(--hover); }
 .pop.models .model-groups { overflow-y: auto; overscroll-behavior: contain; max-height: 220px;
   display: flex; flex-direction: column; border-top: 1px solid var(--hair); }
+.pop.models .model-groups:empty { border: none; }
 .pop.models .model-group { display: flex; flex-direction: column; }
 .pop.models .model-groups button { justify-content: space-between; padding: 6px 10px; }
 .pop.models .model-groups button .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1573,8 +1579,8 @@ dialog.settings .usage-model .amount { text-align: right; font-size: 13.5px; fon
 .pop.models :is(.model-list, .model-groups) button { justify-content: flex-start; gap: 8px; border-radius: 7px; }
 .pop.models :is(.model-list, .model-groups) button .name { min-width: 0; }
 .pop.models .model-groups button .name { flex: 1; }
-.pop.models :is(.model-list, .model-groups) button .source { flex: none; font-size: 11.5px; color: var(--faint);
-  white-space: nowrap; }
+.pop.models :is(.model-list, .model-groups) button .source { flex: none; max-width: 49%; font-size: 11.5px;
+  font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop.models :is(.model-list, .model-groups) button > .i { margin-left: -2px; margin-right: auto; color: var(--ok); }
 .pop.models :is(.model-list, .model-groups) button > .i + .source { margin-left: 0; }
 .pop.models :is(.model-list, .model-groups) button > .source { margin-left: auto; }
