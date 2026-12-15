@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from fake_providers import FakeChat
 from fakes import FakeResponses, call, meta, say
 from repl_driver import Driver, wait_until
 from freehand import cli, session
@@ -88,6 +89,30 @@ def test_a_saved_api_key_signs_requests_and_is_never_printed(tmp_path, monkeypat
 
     assert cli.main(["logout", "openai"]) == 0 and "Removed" in capsys.readouterr().out
     assert auth.Store().api_keys() == {}
+
+
+def test_a_key_with_a_line_ending_is_stripped_before_it_is_sent(tmp_path, monkeypatch, capsys):
+    # Issue #667: a key read from a Windows file arrives with CRLF, and no header can carry that.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FAKEKEY", "sk-FAKE0000000000000000 \r\n")
+    srv = FakeChat([{"content": "hi"}])
+    try:
+        assert cli.main(["--provider", "openai-chat", "--api-base", srv.url + "/v1", "--api-key-env", "FAKEKEY",
+                         "--model", "x", "-p", "say hi"]) == 0
+        assert srv.headers[0]["authorization"] == "Bearer sk-FAKE0000000000000000"
+    finally:
+        srv.close()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_key_with_a_control_character_is_reported_without_echoing_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FAKEKEY", "sk-FAKE\x01SECRET")
+    assert cli.main(["--provider", "openai-chat", "--api-base", "http://127.0.0.1:9/v1",
+                     "--api-key-env", "FAKEKEY", "--model", "x", "-p", "say hi"]) == 2
+    err = capsys.readouterr().err
+    assert err.strip() == "The API key in FAKEKEY contains characters not allowed in an HTTP header"
+    assert "SECRET" not in err
 
 
 def test_the_only_credential_decides_the_provider_of_new_sessions(tmp_path, monkeypatch, capsys):
