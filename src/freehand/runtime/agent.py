@@ -52,6 +52,7 @@ except ImportError:
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
+    from . import cache_metrics as _metrics
     from . import providers as _providers
     from . import compaction as _compaction
     from . import progress as _progress
@@ -61,6 +62,7 @@ try:                                   # imported as freehand.runtime.agent
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
+    import cache_metrics as _metrics  # noqa: E402
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
@@ -1138,6 +1140,7 @@ class Agent:
 
     def fallback_http(self, detail: str) -> None:
         self._ws_off = True
+        self._cache_fallback = True
         message = "Falling back from WebSockets to HTTPS transport."
         self.log(f"{message} {detail}")
         self.observe("transport_fallback", message=message, detail=detail[:2000])
@@ -1148,6 +1151,7 @@ class Agent:
         self._pending_summaries = []
         self._response_started = False
         self._last_transport = "http"
+        self._cache_fallback = False
         try:
             out = self.provider.send(self._summary_request or self, token, kind)
         except BaseException as exc:
@@ -1358,7 +1362,27 @@ class Agent:
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
+            if self.provider.name == _providers.RESPONSES:
+                resumed = self._req > 1 and getattr(self, "_cache_trace", None) is not self.trace
+                self._cache_trace = self.trace
+                counts = _metrics.numbers(fields.get("usage"), self._cache_rates(), LONG_CONTEXT_ABOVE)
+                fields["cache_metrics"] = dict(transport=self._last_transport, resumed=resumed,
+                                               ws_fallback=self._cache_fallback, compaction=self._compacting,
+                                               after_compaction=not self._compacting and bool(
+                                                   self.meta.get("_cache_compacted")),
+                                               estimated_cost_usd=counts["estimated_cost_usd"])
+                if ok and not self._compacting:
+                    self.meta.pop("_cache_compacted", None)
             self.trace.response(self._req, ok, **fields)
+
+    def _cache_rates(self):
+        model = str(self.cfg.get("model"))
+        rate = self.cfg.get("pricing_per_token") or PRICING.get(base_model(model))
+        if rate:
+            return rate
+        if getattr(self, "_rates_model", None) != model:
+            self._rates_model, self._rates_fallback = model, cached_pricing(model)
+        return self._rates_fallback
 
     def account(self, resp: dict[str, Any]) -> None:
         u = resp.get("usage") or {}
@@ -1368,10 +1392,13 @@ class Agent:
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(priced)) or cached_pricing(priced)
+        pr = self._cache_rates()
         m = self.meta
         reported_cost = u.get("cost_usd")
-        if pr:
+        if self.cfg.get("provider") == _providers.RESPONSES and type(reported_cost) in (int, float):
+            cost = float(reported_cost)
+            has_cost = True
+        elif pr:
             rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
@@ -1487,6 +1514,8 @@ class Agent:
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
         write_json(archive, {"items": original})
+        if self.provider.name == _providers.RESPONSES:
+            self.meta["_cache_compacted"] = True
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
         self.request_ends = []

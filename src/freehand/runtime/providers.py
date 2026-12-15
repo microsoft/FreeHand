@@ -461,6 +461,7 @@ class Responses:
                                 final["output"] = [it for _, it in sorted(items, key=lambda p: p[0])]
                             output.extend(final.get("output") or [])
                             if last is not None:
+                                agent.trace.note(agent._req, "steer_usage", usage=last.get("usage"))
                                 agent.account(last)               # an earlier response of the chain
                             last, streaming = final, False
                             ended = True

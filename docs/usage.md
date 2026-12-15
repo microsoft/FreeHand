@@ -351,6 +351,18 @@ is off when the working directory is your home directory.
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
 
+## Inspect prompt cache usage
+
+`freehand trace ID --cache` prints one JSON line per request attempt, including failed or pending attempts.
+Use `-o report.jsonl` to save it. The report omits message text, tool output, raw errors and session keys.
+
+- `lcp_items` counts unchanged leading items. `prefix_items` also requires an unchanged request frame.
+  `lcp_input_bytes` compares compact UTF-8 JSON input arrays. These are local comparisons, not cache hits.
+- `cached_tokens` is the provider's count. `fresh_tokens` is input minus reads, including any `cache_write_tokens`.
+  Missing or inconsistent usage does not imply a cache miss. Earlier steered segments are listed separately.
+- `reported_cost_usd` comes from the provider. `estimated_cost_usd` uses available per-token rates, not a
+  subscription bill. Unknown values are `null`. New Responses traces also mark resumes, fallback and compaction.
+
 ## Prices
 
 The cost shown to you and to the model comes from a built-in table of list prices

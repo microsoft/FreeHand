@@ -769,6 +769,13 @@ def cmd_trace(args: argparse.Namespace) -> int:
     if not r.requests:
         print(f"{d.name} has no call trace: sessions record one from this version of Freehand on.", file=sys.stderr)
         return 1
+    if getattr(args, "cache", False):
+        from contextlib import nullcontext
+        from freehand.runtime.cache_metrics import rows
+        with open(args.output, "w", encoding="utf-8") if args.output else nullcontext(sys.stdout) as out:
+            for row in rows(r):
+                print(json.dumps(row, separators=(",", ":")), file=out)
+        return 0
     if args.request is not None:
         if args.request not in r.requests:
             print(f"No request {args.request}; this session has 1 to {max(r.requests)}.", file=sys.stderr)
@@ -1269,9 +1276,11 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_sessions)
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix; default: the latest session here)")
-    p.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")
-    p.add_argument("--verify", action="store_true", help="rebuild every request and check it against its hash")
-    p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
+    view = p.add_mutually_exclusive_group()
+    view.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")
+    view.add_argument("--cache", action="store_true", help="prefix reuse, token counts and cost per attempt (JSONL)")
+    view.add_argument("--verify", action="store_true", help="rebuild every request and check it against its hash")
+    p.add_argument("-o", "--output", help="--request or --cache: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
