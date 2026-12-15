@@ -351,8 +351,8 @@
     "DeepSeek, OpenRouter, Gemini, Kimi, Qwen…": "DeepSeek、OpenRouter、Gemini、Kimi、通义千问…",
     "Do you trust the files in this folder?": "你信任这个文件夹里的文件吗？",
     "Yes, I trust this folder": "是，我信任这个文件夹", "No": "否",
-    "Its AGENTS.md and project skills are loaded": "会加载其中的 AGENTS.md 和项目技能",
-    "Its AGENTS.md and project skills are left out": "不会加载其中的 AGENTS.md 和项目技能",
+    "Its project instructions and skills are loaded": "会加载其中的项目指令和技能",
+    "Its project instructions and skills are left out": "不会加载其中的项目指令和技能",
     ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code you do not "
       + "trust."]: "无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。",
     "Delete this session?": "删除这个会话？", "A title for this session.": "为这个会话起个标题。",

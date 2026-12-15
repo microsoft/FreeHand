@@ -733,7 +733,7 @@ class Hub:
         return found
 
     def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
-        """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
+        """A new session in *cwd*, started as the terminal interface starts one: whether the folder's instructions and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
         if self.workbench.config_problem():

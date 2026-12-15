@@ -221,7 +221,7 @@ boundary around Freehand, and inside it every decision is the model's.
 
 - Commands run as you, with your files, network, credentials and environment variables.
 - For code you do not trust, use a container or VM: [docs/container.md](docs/container.md).
-- Repository content is untrusted input. `AGENTS.md` and project skills load only in folders you have trusted.
+- Repository content is untrusted input. Project instructions and skills load only in folders you have trusted.
 - No telemetry. Freehand talks only to the model service and MCP servers you configure (in the web and desktop
   interfaces, public web links in replies also load site favicons from Google's favicon service; see
   [docs/security.md](docs/security.md)).

@@ -52,7 +52,7 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
-INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
+INSTRUCTION_FALLBACKS = ["CLAUDE.md"]
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
@@ -590,7 +590,7 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     prompt += DISPLAY_NOTE if web else ""
     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
-    # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
+    # Decided once, when the session starts: a folder the person has not said they trust keeps its instructions and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
     trusted_in = Path(worktree["project"]) if worktree else cwd
@@ -994,7 +994,7 @@ def set_trust(cwd: Path, trusted: bool) -> None:
 
 
 def project_files(cwd: Path) -> list[Path]:
-    """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, outermost first."""
+    """One file per directory, from the root to cwd: FREEHAND.md, then AGENTS.md, then configured fallbacks."""
     cwd = cwd.resolve()
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
@@ -1002,7 +1002,7 @@ def project_files(cwd: Path) -> list[Path]:
     fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
     if not isinstance(fallbacks, list):
         fallbacks = INSTRUCTION_FALLBACKS
-    names = ["AGENTS.md"]
+    names = ["FREEHAND.md", "AGENTS.md"]
     for n in fallbacks:
         # plain, visible file names only: no separators, `.`/`..`, hidden names or absolute paths
         if isinstance(n, str) and n and Path(n).name == n and not n.startswith(".") and "\\" not in n and n not in names:
@@ -1090,8 +1090,8 @@ def _model_invocation(value: str | None) -> bool:
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
-    own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
-    folder the person does not trust, whose AGENTS.md and skills are then left out.
+    own AGENTS.md, project instructions, where the skills are, and which MCP servers there are. *project* is False
+    in a folder the person does not trust, whose instructions and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
     mine = user_file()

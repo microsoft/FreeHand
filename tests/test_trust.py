@@ -1,5 +1,5 @@
 """Folder trust, and what Freehand promises without a sandbox: commands run with the person's own permissions, and a
-folder nobody has said they trust neither adds its AGENTS.md and skills to the context nor runs code of its own when
+folder nobody has said they trust neither adds its instructions and skills to the context nor runs code of its own when
 Freehand looks at it."""
 from __future__ import annotations
 
@@ -81,15 +81,16 @@ def test_the_trust_question_says_there_is_no_sandbox_and_records_the_answer(tmp_
     title, rows, subtitle = asked[0]
     assert title == "Do you trust the files in this folder?" and str((tmp_path / "sub").resolve()) in subtitle
     assert "no sandbox" in subtitle and "container" in subtitle
-    assert "AGENTS.md" in rows[0][1] and "sandbox" not in json.dumps(rows)
+    assert "project instructions" in rows[0][1] and "sandbox" not in json.dumps(rows)
     monkeypatch.setattr(tui, "select", lambda title, rows, **kw: None)          # Esc: no decision, no session
     assert cli.ask_trust(tmp_path) is None and session.trust(tmp_path) is None
     monkeypatch.setattr(tui, "select", lambda title, rows, **kw: 0)
     assert cli.ask_trust(tmp_path) is True and session.trust(tmp_path) is True
 
 
-def test_an_untrusted_folders_agents_md_is_left_out(tmp_path):
-    (tmp_path / "AGENTS.md").write_text("Always answer in French.\n")
+@pytest.mark.parametrize("filename", ["FREEHAND.md", "AGENTS.md", "CLAUDE.md"])
+def test_an_untrusted_folders_instructions_are_left_out(tmp_path, filename):
+    (tmp_path / filename).write_text("Always answer in French.\n")
     assert "Always answer in French." in session.context_block(tmp_path)
     assert "Always answer in French." not in session.context_block(tmp_path, project=False)
 
@@ -106,7 +107,7 @@ def test_print_mode_in_an_undecided_folder_writes_and_leaves_its_instructions_ou
     finally:
         srv.close()
     assert (work / "new.txt").exists()
-    assert "its AGENTS.md and project skills are left out" in capsys.readouterr().err   # the person is told why
+    assert "its project instructions and skills are left out" in capsys.readouterr().err   # the person is told why
     task = srv.requests[0]["input"][0]["content"][0]["text"]
     assert "Always answer in French." not in task and "sandbox" not in task
     assert "sandbox_permissions" not in json.dumps(srv.requests[0]["tools"])
