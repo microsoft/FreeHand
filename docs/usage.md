@@ -281,6 +281,10 @@ after ten minutes with nothing running and no window open.
 stderr. The exit status is 0 when the run ended normally, 1 on an error or a reached usage limit, 2 when it could
 not start (no credentials, no task) and 130 when interrupted.
 
+If the model starts a background Bash command, `freehand -p` waits for it even after the model replies. Freehand
+sends the result back to the model when the command finishes. It makes no model calls while waiting. If the run
+reaches `max_turns` or `max_cost_usd`, Freehand stops any remaining background commands before exiting.
+
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and
   `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
