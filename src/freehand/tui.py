@@ -1047,7 +1047,8 @@ class InputArea:
             self._accept_menu()
 
         # with messages queued while the model works, ↑ on an empty input takes the last one back
-        taking = Condition(lambda: self.host.busy and bool(getattr(self.host, "queued", None)))
+        taking = Condition(lambda: self.host.busy and bool(getattr(self.host, "queued", None)
+                                                             or getattr(self.host, "followups", None)))
 
         @kb.add("up", filter=~menu & empty & taking & typing)
         def _(event: Any) -> None:
@@ -1363,6 +1364,8 @@ class InputArea:
         if self.shell_mode():
             return [("class:prompt.shell", "! shell"),
                     ("class:dim", " · the model sees the output · !! keeps it private")]
+        if getattr(self.host, "queue_mode", False):
+            return [("class:dim", "Queue on · Enter queues while busy · /queue --off")]
         if self.host.busy:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]

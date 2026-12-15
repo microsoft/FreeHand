@@ -57,6 +57,7 @@ COMMAND_GROUPS = [
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
+        "/queue": "queue Enter while busy · /queue PROMPT for one turn · --off, --list or --clear",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
     ("Session", {
@@ -1309,6 +1310,9 @@ class Interactive:
         self.turns_started = 0
         self.turn_t0 = 0.0
         self.queued: list[str] = []
+        # Follow-ups never enter the current response, even if the provider supports steering.
+        self.followups: list[tuple[str, str, list[tuple[str, bytes]], list[str]]] = []
+        self.queue_mode = False
         self.queue_lock = threading.RLock()
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
         self.images: dict[int, tuple[str, bytes]] = {}
@@ -1333,6 +1337,7 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        self.queue_mode = False
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
@@ -1458,10 +1463,13 @@ class Interactive:
             for line in [] if r.expanded and self.logc is not None else r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
-        for n, text in enumerate(self.queued):
+        with self.queue_lock:
+            pending = [(t, "at the next step") for t in self.queued]
+            pending.extend((t, "separate turn") for t, *_ in self.followups)
+        for n, (text, when) in enumerate(pending):
             first = text.splitlines()[0] if text else ""
-            note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
+            note = f" · {when}"
+            if n == len(pending) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
                 note += " · ↑ takes it back"
             out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
                     ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
@@ -1786,6 +1794,27 @@ class Interactive:
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
+        later = cmd == "/queue"
+        if later:
+            arg = stripped[len(cmd):].strip()
+            if arg in ("", "--list", "--clear", "--on", "--off"):
+                with self.queue_lock:
+                    if arg == "--clear":
+                        self.followups.clear()
+                    elif arg in ("", "--on", "--off"):
+                        self.queue_mode = arg != "--off"
+                    state = "on" if self.queue_mode else "off"
+                    hint = "Type a prompt · /queue --off to stop queuing" if self.queue_mode else "/queue to enable"
+                    self.say(f"Queue mode {state} · {len(self.followups)} waiting · {hint}")
+                    if arg == "--list":
+                        for i, (t, *_) in enumerate(self.followups, 1):
+                            self.say(f"{i}. {t.splitlines()[0][:100]}", "dim")
+                self.refresh()
+                return None
+            # The argument is prompt text, never a shell or slash command.
+            if arg.startswith("-- "):
+                arg = arg[3:].lstrip()
+            text, stripped, cmd = arg, arg, ""
         if stripped.startswith("/") and cmd in COMMANDS:
             self.renderer.command(stripped)
             if self.busy and cmd not in self.BUSY_OK:
@@ -1815,13 +1844,23 @@ class Interactive:
             self.prefill = stripped                   # to correct: a guess put there, Enter would run it (/quit)
             return None
         if not self.busy and session.credentials_problem(self.agent.cfg):
-            self.prefill = text                       # the message waits in the input while the person signs in
+            self.prefill = self.queue_draft(text) if later else text
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
+                if later or self.queue_mode:
+                    if problems or self.stopping:
+                        for note in problems:
+                            self.say(note, "warn")
+                        self.prefill = self.queue_draft(text) if later else text
+                        self.say("Not queued · back in the input", "warn")
+                        return None
+                    self.followups.append((text, model_text, images, labels))
+                    self.refresh()
+                    return None
                 if images:
                     self.renderer.notice("Images go with a new message once the model is done (esc stops it); your "
                                          "message is back in the input.", "warn")
@@ -1903,23 +1942,34 @@ class Interactive:
             try:
                 message: str | None = text
                 attached = images or []
-                while message:
-                    if not self.send(message, attached):
-                        break
-                    attached = []
+                while message and self.send(message, attached):
                     with self.queue_lock:
-                        leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
+                        if self.stopping:
+                            break
+                        leftovers = self.agent.take_inbox()
                         if leftovers:
                             self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
-                    if message:
-                        self.renderer.user(message)
+                            self.sent_as.clear()
+                            shown = message = "\n\n".join(leftovers)
+                            attached, labels = [], []
+                        elif self.followups:
+                            shown, message, attached, labels = self.followups.pop(0)
+                        else:
+                            self.renderer.close_line()
+                            self.sent_as.clear()
+                            self.busy = False
+                            return
+                        self.turns_started += 1
+                        self.turn_t0 = time.time()
+                        self.renderer.stream_chars = 0
+                    self.renderer.user(shown, labels)
             finally:
                 with self.queue_lock:
-                    self.return_pending()
-                    self.stopping = False
-                    self.renderer.close_line()
-                    self.busy = False
+                    if self.worker is threading.current_thread() and self.busy:
+                        self.return_pending()
+                        self.stopping = False
+                        self.renderer.close_line()
+                        self.busy = False
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
@@ -1936,6 +1986,8 @@ class Interactive:
                 index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
                 restored.append(queued.pop(index) if index is not None else message)
             self.sent_as.clear()
+            restored.extend(self.queue_draft(text) for text, *_ in self.followups)
+            self.followups.clear()
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
@@ -1960,9 +2012,17 @@ class Interactive:
             self.prompt.buffer.history.append_string(left)        # replaced, not lost: ↑ brings it back
         self.prefill = sent[pick] if pick is not None else left
 
+    @staticmethod
+    def queue_draft(text: str) -> str:
+        return ("/queue -- " if text.startswith("--") else "/queue ") + text
+
     def take_back(self) -> str | None:
         """↑ while the model works: the last queued message back into the input, if the model has not read it."""
         with self.queue_lock:
+            if self.followups:
+                text = self.followups.pop()[0]
+                self.refresh()
+                return self.queue_draft(text)
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
             self.refresh()

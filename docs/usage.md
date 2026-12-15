@@ -63,7 +63,7 @@ input and a footer with the model, context use and cost.
 
 | Key | What it does |
 |---|---|
-| Enter | send; while the model works, the message is delivered at its next step |
+| Enter | send; while the model works, deliver at the next step by default, or in a separate turn with `/queue` |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
@@ -107,6 +107,9 @@ sharing.
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
+| `/queue` or `/queue --on` | Enter queues separate turns while busy; `/queue --off` restores the default |
+| `/queue PROMPT` | queue just this prompt without changing the mode; if idle, start it now |
+| `/queue --list`, `/queue --clear` | show or discard waiting separate turns without changing the mode |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
@@ -114,6 +117,12 @@ startup; run `/theme auto` again to request a fresh background reading. Explicit
 fixed. If the terminal does not answer a fresh query, the current palette stays in use.
 
 A word after `/` that is no command is not sent to the model: Freehand says so and offers the closest one.
+
+Type `/queue`, press Enter, then type your prompt. The footer shows **Queue on**. When the model is busy,
+follow-ups run in order after the current turn. Each gets its own undo point. Press ↑ in an empty input to take
+back the last pending prompt. Use `/queue -- TEXT` for literal text starting with an option. Turning the mode
+off does not discard waiting prompts. If a turn fails or is stopped, unsent prompts return to the input for
+review. The mode is local to the current terminal session, not saved to disk.
 
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
 `"off"` in `~/.freehand/config.json`.
