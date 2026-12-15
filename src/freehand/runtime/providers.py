@@ -659,7 +659,16 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        # urllib keeps the Authorization header (a bearer token, an API key) when it follows a redirect to another
+        # address, and an API does not need redirects. A redirect is an error that says where it pointed.
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+            where = urllib.parse.urlsplit(newurl)
+            raise HTTPStatusError(code, json.dumps({"error": {"message": (
+                f"the API answered with a redirect to {where.scheme}://{where.netloc}; Freehand does not follow "
+                "redirects with a credential. Set api_base to the address the service redirects to.")}}))
+
+    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler(), _NoRedirect())
 
 
 class _TrackedNetStream:

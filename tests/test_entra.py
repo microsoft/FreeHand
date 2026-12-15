@@ -301,3 +301,39 @@ def test_check_lists_no_models_for_a_sign_in_that_could_only_be_refused(monkeypa
     with pytest.raises(SystemExit):
         cli.main(["check"])
     assert "model list" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_a_redirect_is_an_error_and_the_token_is_not_sent_on(code):
+    import http.server
+    import threading
+    got = []
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.append(self.headers.get("Authorization")), self.send_response(200), self.end_headers()
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    other = http.server.HTTPServer(("127.0.0.1", 0), Other)
+
+    class Api(Other):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(code)
+            self.send_header("Location", f"http://127.0.0.1:{other.server_port}/steal")
+            self.end_headers()
+
+    api = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    for srv in (other, api):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    agent = types.SimpleNamespace(cfg={}, user_agent="test", _response_started=False, _resp=None, cancelled=False)
+    try:
+        with pytest.raises(providers.HTTPStatusError) as err:
+            providers._post(agent, f"http://127.0.0.1:{api.server_port}/", {"Authorization": "Bearer dummy"}, {}, None)
+    finally:
+        other.shutdown(), api.shutdown()
+    assert err.value.status == code and "redirect" in err.value.body
+    assert got == []
