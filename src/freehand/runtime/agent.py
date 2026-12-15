@@ -1704,7 +1704,8 @@ class Agent:
         return resumed
 
     def run(self) -> int:
-        """Headless: work on task.md until the model replies without a tool call or a stop condition is reached."""
+        """Headless: work on task.md until the model replies with no tool calls or pending background jobs,
+        or a stop condition is reached."""
         with self._session_lock():
             resumed = self.start()
             if not resumed:

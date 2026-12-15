@@ -48,6 +48,20 @@ def test_background_wakes_after_reply_without_user_or_polling(tmp_path):
         srv.close()
 
 
+def test_headless_max_turns_stops_background_job_after_reply(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="sleep 30", background=True)], [say("Waiting")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=2)
+        agent = Agent(h)
+        assert agent.run() == 0
+        assert agent.meta["status"] == "stopped_max_turns"
+        assert len(srv.requests) == 2
+        [result] = [e for e in export.journal(h) if e["kind"] == "tool_result" and e.get("background_id")]
+        assert result["exit_code"] < 0
+    finally:
+        srv.close()
+
+
 def test_explicit_background_timeout_wakes_and_runs_hook_once(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="sleep 30", background=True, timeout_s=1)],
                          [say("Waiting")], [say("Timed out")]])
