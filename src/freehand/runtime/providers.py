@@ -659,7 +659,16 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        # urllib keeps the Authorization header (a bearer token, an API key) when it follows a redirect to another
+        # address, and an API does not need redirects. A redirect is an error that says where it pointed.
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+            where = urllib.parse.urlsplit(newurl)
+            raise HTTPStatusError(code, json.dumps({"error": {"message": (
+                f"the API answered with a redirect to {where.scheme}://{where.netloc}; Freehand does not follow "
+                "redirects with a credential. Set api_base to the address the service redirects to.")}}))
+
+    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler(), _NoRedirect())
 
 
 class _TrackedNetStream:
@@ -1226,19 +1235,23 @@ VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/lo
 
 
 def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
-                     google: bool = False) -> Any:
+                     google: bool = False, bearer: bool = False) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
 
     *google*: *api_key* is a Google access token and *base_url* a Vertex AI location
     (https://aiplatform.googleapis.com/v1/projects/<project>/locations/<location>); the SDK's Vertex client puts
-    the model in the path and the API version in the body."""
+    the model in the path and the API version in the body.
+
+    *bearer*: *api_key* is an Entra ID token, which Azure takes as `Authorization: Bearer` and not as `x-api-key`."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    # No redirects: httpx drops Authorization when it follows one to another origin, but not x-api-key.
+    client_args: dict[str, Any] = {"follow_redirects": False}
     if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
-        kwargs["http_client"] = anthropic.DefaultHttpxClient(
-            mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
+        client_args["mounts"] = {"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None}
+    kwargs["http_client"] = anthropic.DefaultHttpxClient(**client_args)
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
@@ -1246,6 +1259,8 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     if vertex:
         return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
                                          region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
+    if bearer:          # an explicit auth_token also keeps the SDK from adding ANTHROPIC_API_KEY beside it
+        return anthropic.Anthropic(auth_token=api_key, **kwargs)
     return anthropic.Anthropic(api_key=api_key, **kwargs)
 
 
@@ -1541,7 +1556,8 @@ class Anthropic:
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google",
+                                  bearer=agent.cfg.get("auth") == "entra")
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)

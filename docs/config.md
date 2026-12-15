@@ -31,7 +31,8 @@ replaced by defaults and never written over.
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | where requests go; the OpenAI ones include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
-| `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
+| `auth` | `auto`, `chatgpt`, `api_key`, `google`, `entra`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key; `google` uses the Google Cloud sign-in (Vertex AI); `entra` sends a Microsoft Entra ID token, only to an Azure resource |
+| `entra` | object | unset | who signs with `auth: entra`: `identity` (`default`, `cli`, `managed`), `tenant_id`, and `client_id`, `object_id` or `resource_id` |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
@@ -343,6 +344,11 @@ runs (unless `shell_environment_policy` leaves it out). `freehand status` shows 
 of your own (a gateway, a proxy, a local server, any `openai-chat` service) no key is sent unless `api_key_env`
 names one, so a key is never handed to a service it was not issued for. To send the OpenAI key through a proxy of
 yours, say so: `"api_key_env": "OPENAI_API_KEY"`.
+
+**Redirects are not followed.** A call that carries a credential (a model call, the model list, a sign-in, an MCP
+server or the local daemon) fails with the redirect's status when the service answers with a redirect, instead of
+following it: the HTTP clients would send the key or the Entra ID token on to the address it points at. Set `api_base`
+to the address the service redirects to (for a gateway that redirects `http` to `https`, use the `https` address).
 
 ### Commands, trust and hooks
 
