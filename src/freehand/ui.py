@@ -675,7 +675,7 @@ class Renderer:
         if self._tail[0] != key:
             with open(path, "rb") as f:
                 f.seek(max(st.st_size - 16384, 0))
-                text = f.read().decode("utf-8", "replace")
+                text = export._trim_utf8_start(f.read(16384)).decode("utf-8", "replace")
             if st.st_size <= 16384 and self.tool:                  # the file starts with the "$ command" line
                 prefix = f"$ {self.tool[1].get('command', '')}\n"
                 text = text[len(prefix):] if text.startswith(prefix) else text
@@ -684,13 +684,12 @@ class Renderer:
         return self._tail[1][-limit:]
 
     def output_so_far(self) -> str:
-        """All the running command has written, for ctrl+o."""
+        """Bounded output the running command has written so far, for ctrl+o."""
         path = self.tool_file
-        try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
-        except OSError:
+        if not path:
             return ""
-        return text.split("\n", 1)[1] if text.startswith("$ ") and "\n" in text else text
+        cmd = self.tool[1].get("command") if self.tool and isinstance(self.tool[1], dict) else None
+        return export.read_output_file(Path(path), cmd if isinstance(cmd, str) else None, require_dollar=True)
 
     def set_theme(self, name: str) -> None:
         if getattr(self, "theme", None) == name:
