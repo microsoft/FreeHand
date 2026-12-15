@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from freehand import __version__, attachments, limits, session, workbench_state
 from freehand.runtime import auth
+from freehand.runtime.filelock import Busy, release as release_lock, take as take_lock
 from freehand.terminals import Terminal
 
 
@@ -48,6 +49,17 @@ def inside(root: Path, raw: str = ".", exists: bool = True) -> Path:
     require(path == root or root in path.parents, "That path is outside this working folder.", 403)
     require(not exists or path.exists(), "That path no longer exists.", 404)
     return path
+
+
+def open_in_file_manager(path: Path) -> None:
+    """Show a folder in the system's file manager: Finder on macOS, Explorer on Windows, the desktop elsewhere."""
+    if sys.platform == "darwin":
+        run(path, ["/usr/bin/open", str(path)])
+        return
+    if sys.platform == "win32":
+        os.startfile(str(path))
+        return
+    run(path, ["xdg-open", str(path)])
 
 
 def inventory(root: Path) -> tuple[int, int, bool]:
@@ -277,15 +289,15 @@ def validate_advanced(values: dict) -> None:
 
 
 def locked(path: Path) -> bool:
+    """Whether another Freehand holds this session's lock, which it holds while a turn runs in it."""
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
+        with (path / ".state" / "session.lock").open("a+") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
-            except BlockingIOError:
+                take_lock(stream, blocking=False)
+            except Busy:
                 return True
-    except (ImportError, OSError):
+            release_lock(stream)
+    except OSError:
         pass
     return False
 
@@ -621,7 +633,7 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            open_in_file_manager(cwd)
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
@@ -637,7 +649,8 @@ class Workbench:
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and (raw.startswith("~") or Path(raw).is_absolute()),
+                    "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)

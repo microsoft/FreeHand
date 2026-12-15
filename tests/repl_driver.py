@@ -23,6 +23,9 @@ def wait_until(cond, timeout=20.0, what="condition"):
 
 
 class Driver:
+    _live: list[Driver] = []
+    _closed = False
+
     def __init__(self, session_dir, cwd, width=120):
         self._pipe = create_pipe_input()
         self.inp = self._pipe.__enter__()
@@ -30,11 +33,15 @@ class Driver:
         self.app = ui.Interactive(session_dir, cwd, console=Console(file=self.buf, force_terminal=False, width=width),
                                   pt_input=self.inp, pt_output=DummyOutput())
         self.rc = None
+        self._closed = False
+        Driver._live.append(self)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         wait_until(lambda: self.app.prompt is not None and self.app.prompt.app.is_running, what="the prompt")
 
     def _run(self):
+        if self not in Driver._live:
+            Driver._live.append(self)
         self.rc = self.app.run()
 
     @property
@@ -56,7 +63,38 @@ class Driver:
         wait_until(lambda: self.app.prompt.app.is_running, timeout, "the prompt to return")
 
     def quit(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self in Driver._live:
+            Driver._live.remove(self)
         self.send("\x04")
         self.thread.join(20)
         self._pipe.__exit__(None, None, None)
         assert self.rc == 0, f"exit code {self.rc}"
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self in Driver._live:
+            Driver._live.remove(self)
+        from freehand import tui
+        apps = list(tui._questions)
+        if getattr(self.app, "prompt", None) is not None:
+            apps.append(self.app.prompt.app)
+        for app in apps:
+            try:
+                if app.is_running and app.loop is not None:
+                    app.loop.call_soon_threadsafe(lambda a=app: a.exit(exception=EOFError()))
+            except Exception:
+                pass
+        try:
+            self.send("\x04")
+        except Exception:
+            pass
+        self.thread.join(5)
+        try:
+            self._pipe.__exit__(None, None, None)
+        except Exception:
+            pass

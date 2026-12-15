@@ -232,7 +232,7 @@ def test_failed_reasoning_does_not_return_after_reloading_history(runner):
 
     script([cut, done])
     agent.call_model()
-    records = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text().splitlines()]
+    records = [json.loads(line) for line in (agent.log_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["text"] for r in records if r["kind"] == "reasoning"] == ["accepted thought"]
 
 
@@ -248,7 +248,7 @@ def test_retry_settings_validate_and_apply_to_new_sessions_only(tmp_path):
         before = (existing / "config.json").read_bytes()
         assert client.request("/api/workbench/advanced", {"values": values})[0] == 200
         new = session.create(client.hub.cwd, interactive=True)
-        config = json.loads((new / "config.json").read_text())
+        config = json.loads((new / "config.json").read_text(encoding="utf-8"))
         assert {k: config[k] for k in values} == values
         assert (existing / "config.json").read_bytes() == before
         for key, value in [("request_max_retries", -1), ("stream_max_retries", 101),

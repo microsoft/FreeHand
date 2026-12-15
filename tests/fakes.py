@@ -5,9 +5,12 @@ import base64
 import importlib.util
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -25,6 +28,7 @@ TEST_PRICING = {"input": 1e-5, "cached_input": 1e-6, "output": 5e-5}
 
 def load_runtime(session: Path):
     os.environ["FREEHAND_SESSION"] = str(session)
+    sys.modules.setdefault("shell", _runtime_shell())
     spec = importlib.util.spec_from_file_location("freehand_runtime_under_test", RUNTIME / "agent.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["freehand_runtime_under_test"] = mod
@@ -128,29 +132,136 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     shutil.copytree(RUNTIME, h / "src", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(PROMPT, h / "prompt.md")
-    (h / "task.md").write_text("Create hello.txt containing hello.\n")
+    (h / "task.md").write_text("Create hello.txt containing hello.\n", encoding="utf-8")
     cfg = {"api_base": url, "model": "fake", "workdir": str(work), "bash_timeout_s": 20,
            "api_key_env": None, "pricing_per_token": TEST_PRICING}
     cfg.update(config)
-    (h / "config.json").write_text(json.dumps(cfg))
+    (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     return h
 
 
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env={**os.environ, "FREEHAND_SESSION": str(h)},
-                          capture_output=True, text=True, timeout=timeout)
+    """The session runner, the way container mode starts it: run.sh under bash, or the agent script itself where
+    there is no bash that can run the session's own files (Windows)."""
+    env = {**os.environ, "FREEHAND_SESSION": str(h)}
+    if os.name != "nt":
+        return subprocess.run(["bash", str(h / "src" / "run.sh")], env=env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    return subprocess.run([sys.executable, str(h / "src" / "agent.py")], cwd=str(h), env=env,
+                          capture_output=True, text=True, timeout=timeout,
+                          encoding="utf-8", errors="replace")
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
-    return PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
+    return PROMPT.read_text(encoding="utf-8").replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
+
+
+_SHELL_MODULE = None
+
+
+def _runtime_shell():
+    """The runtime's shell module, so a helper can ask which shell will run a command.
+
+    Reuses ``freehand.runtime.shell`` so helpers and the package share one Windows shell choice per process.
+    """
+    global _SHELL_MODULE
+    if _SHELL_MODULE is None:
+        from freehand.runtime import shell
+        _SHELL_MODULE = shell
+    return _SHELL_MODULE
+
+
+def script_command(directory: Path, source: str, name: str = "edit_transcript.py") -> str:
+    """A command for the runtime's bash tool that runs a Python script, the same way on every platform.
+
+    The script is written to a file and run by path: a here-document is bash syntax, and the runtime's shell is
+    PowerShell on Windows. PowerShell runs a quoted path with the call operator; bash wants forward slashes.
+    """
+    path = Path(directory) / name
+    path.write_text(source, encoding="utf-8")
+    shell = _runtime_shell()
+    if shell.IS_WINDOWS and not shell.is_bash():
+        return '& "{}" "{}"'.format(sys.executable, path)
+    return '"{}" "{}"'.format(sys.executable, path.as_posix())
+
+
+def running_command(pid_file: str, marker: str, seconds: int, later: str) -> str:
+    """A command that records the process it runs in, prints a marker, waits, and then creates a file.
+
+    The shell decides the syntax: bash knows `$$` and `sleep`, PowerShell knows `$PID` and `Start-Sleep`.
+    """
+    shell = _runtime_shell()
+    if shell.is_bash():
+        return f"echo $$ > {pid_file}; printf {marker}; sleep {seconds}; touch {later}"
+    return (f"Set-Content -Path {pid_file} -Value $PID; [Console]::Out.Write('{marker}'); "
+            f"Start-Sleep -Seconds {seconds}; New-Item -ItemType File -Path {later}")
+
+
+def edit_files_command(workdir: Path, modifications: dict[str, str]) -> str:
+    """Generate a cross-platform command to modify files using Python.
+
+    Args:
+        workdir: The working directory where files will be modified.
+        modifications: A dict mapping relative file paths to their new content. 
+                       Use None to delete a file.
+
+    Returns:
+        A command string that works in both bash and PowerShell.
+    """
+    # Write a Python script that does the modifications
+    workdir_str = str(workdir)
+    script = [
+        "import sys, os",
+        f"os.chdir({workdir_str!r})",
+    ]
+    for path, content in modifications.items():
+        if content is None:
+            script.append(f"os.unlink({path!r})")
+        else:
+            script.append(f"open({path!r}, 'w', encoding='utf-8').write({content!r})")
+    script_source = "; ".join(script)
+    # Use script_command to run it cross-platform
+    return script_command(workdir, script_source, name="edit_files.py")
+
+
+def process_alive(pid: int) -> bool:
+    """Whether a process with this id is still running.
+
+    On Windows a process that has ended can still be opened by its id while a handle to it is open (the one the
+    test process keeps), so the exit code decides: a running process reports STILL_ACTIVE, a finished one its
+    own exit code.
+    """
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    kernel32.GetExitCodeProcess.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel32.OpenProcess(0x1000, False, pid)     # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259                           # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def transcript(h: Path):
-    return json.loads((h / "transcript.json").read_text())["items"]
+    return json.loads((h / "transcript.json").read_text(encoding="utf-8"))["items"]
 
 
 def meta(h: Path):
-    return json.loads((h / ".state" / "meta.json").read_text())
+    return json.loads((h / ".state" / "meta.json").read_text(encoding="utf-8"))
 
 
 def developer_texts(items):
@@ -235,11 +346,93 @@ class FakeAuth:
         self.httpd.server_close()
 
 
+def terminal_print(marker: str) -> str:
+    """A command that prints *marker* in the shell an interactive terminal runs.
+
+    A terminal runs bash on macOS and Linux and PowerShell on Windows, and each of them spells printing
+    differently. The marker is put together from parts, so the command line the terminal echoes back does not hold
+    the marker itself: a test that waits for the marker then sees the output of the command, not the typing of it.
+    """
+    parts = marker.split("-")
+    if os.name == "nt":
+        return "Write-Output (" + ' + "-" + '.join(f'"{part}"' for part in parts) + ")"
+    return "printf '" + "-".join("%s" for _ in parts) + "' " + " ".join(parts)
+
+def terminal_sleep(seconds: int) -> str:
+    """A command that waits, in the shell an interactive terminal runs."""
+    if os.name == "nt":
+        return f"Start-Sleep -Seconds {seconds}"
+    return f"sleep {seconds}"
+
+
 def signed_in_store(home: Path, *, access="access-0", expires_in=3600.0, client_id="oaiapp_test", plan=True):
     """Write an auth.json for an already signed-in account."""
     home.mkdir(parents=True, exist_ok=True)
     record = {"subject": "user-1", "email": "dev@example.com", "client_id": client_id, "access_token": access,
               "refresh_token": "refresh-0", "expires_at": time.time() + expires_in, "plan_usage": plan,
               "scopes": ["chatgpt.tokens.use.direct"] if plan else []}
-    (home / "auth.json").write_text(json.dumps({"active": "user-1", "accounts": {"user-1": record}}))
+    (home / "auth.json").write_text(json.dumps({"active": "user-1", "accounts": {"user-1": record}}), encoding="utf-8")
     return home / "auth.json"
+
+
+# The rights Windows spells out in an access control list, and the ones that say nothing about who may read what
+# is in the path: the right to look at the path's own permissions, its size, and to wait for it.
+_WINDOWS_RIGHTS = {
+    "FA": 0x001F01FF, "FR": 0x00120089, "FW": 0x00120116, "FX": 0x001200A0,
+    "KA": 0x001F01FF, "KR": 0x00120089, "KW": 0x00120116, "KX": 0x001200A0,
+    "GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000,
+    "RC": 0x00020000, "SD": 0x00010000, "WD": 0x00040000, "WO": 0x00080000, "S": 0x00100000,
+}
+_HARMLESS_RIGHTS = 0x00020000 | 0x00100000 | 0x00000020
+
+
+def _icacls_dacl(path: Path) -> str:
+    """The access control list Windows reports for *path*, in the form `icacls` writes it out."""
+    work = Path(tempfile.mkdtemp())
+    try:
+        save = work / "acl.txt"
+        result = subprocess.run(["icacls", str(path), "/save", str(save), "/c"], capture_output=True, text=True)
+        assert result.returncode == 0, f"icacls could not report {path}: {result.stdout} {result.stderr}"
+        text = save.read_text(encoding="utf-16-le", errors="replace")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for line in text.splitlines():
+        if line.startswith("D:"):
+            return line
+    return ""
+
+
+def _current_sid() -> str:
+    """This account's own identifier, the way Windows writes it."""
+    result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, encoding="utf-8")
+    match = re.search(r"S-1-\d+(?:-\d+)+", result.stdout or "")
+    return match.group(0) if match else ""
+
+
+def assert_private_to_owner(path: Path, *, directory: bool = False) -> None:
+    """Assert that only the owner of *path* may reach it.
+
+    On Linux and macOS that is the mode bits: the owner keeps everything, the group and the rest get nothing.
+    Windows has no mode bits to tighten, so the check reads the access control list `icacls` reports and holds it
+    to the same promise: nobody but the owner, the system and the administrators may reach the path, and the path
+    keeps those rules of its own instead of taking them from the directory around it.
+    """
+    if os.name != "nt":
+        mode = stat.S_IMODE(path.stat().st_mode)
+        assert mode == (0o700 if directory else 0o600), f"{path} is {oct(mode)}, not private to its owner"
+        return
+    dacl = _icacls_dacl(path)
+    assert dacl, f"{path} has no access control list of its own"
+    assert "P" in dacl.split("(")[0], f"{path} does not keep its own permissions: {dacl}"
+    allowed = {"SY", "BA", "OW", _current_sid()}
+    for ace in re.finditer(r"\(([^()]*)\)", dacl):
+        fields = ace.group(1).split(";")
+        if len(fields) < 6 or fields[0].upper() != "A":
+            continue                        # a denying entry takes access away, it does not hand it out
+        mask = 0
+        for token in fields[2].split(","):
+            token = token.strip()
+            mask |= int(token, 16) if token.lower().startswith("0x") else _WINDOWS_RIGHTS.get(token, -1)
+        assert mask >= 0, f"{path} hands out a right this check cannot read: {fields[2]}"
+        assert mask & ~_HARMLESS_RIGHTS, f"{path} hands out {fields[2]}"
+        assert fields[5].strip() in allowed, f"{path} lets {fields[5].strip()} in: {dacl}"

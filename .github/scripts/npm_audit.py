@@ -7,6 +7,7 @@ and expires so that it is looked at again. Standard library only.
 import datetime
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -19,6 +20,11 @@ ACCEPTED = {
     # API rules out overriding it with glob 14.
     'GHSA-c6wh-w8c3-cv3g': {'package': 'glob', 'versions': {'7.2.3'}, 'expires': '2027-02-28'},
 }
+
+
+def npm_command():
+    """Return the npm command that works on the current platform (npm.cmd on Windows)."""
+    return shutil.which("npm") or "npm"
 
 
 def advisories(report):
@@ -60,12 +66,13 @@ def problems(report, lock, today, level='moderate'):
 
 
 def main(cwd='.'):
-    run = subprocess.run(['npm', 'audit', '--json'], cwd=cwd, capture_output=True, text=True)
+    npm = npm_command()
+    run = subprocess.run([npm, 'audit', '--json'], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
     try:
         report = json.loads(run.stdout)
     except ValueError:
         report = {'error': run.stderr.strip() or run.stdout.strip()}
-    lock = json.loads((Path(cwd) / 'package-lock.json').read_text())
+    lock = json.loads((Path(cwd) / 'package-lock.json').read_text(encoding='utf-8'))
     found = problems(report, lock, datetime.date.today())
     for line in found:
         print('npm audit: ' + line, file=sys.stderr)

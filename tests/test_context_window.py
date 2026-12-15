@@ -35,18 +35,18 @@ def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
 
 def test_new_sessions_take_the_window_from_the_cache_then_the_table(tmp_path, monkeypatch):
     d = session.create(tmp_path, interactive=True, overrides={"model": "gpt-6-astra"})
-    assert json.loads((d / "config.json").read_text())["context_window"] == 272000
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["context_window"] == 272000
     fake = FakeAuth()
     try:
         session.refresh_models("t", fake.url + "/v1")           # the fake lists gpt-6.1-sol without a window
     finally:
         fake.close()
-    cache = json.loads((session.auth.home() / "models.json").read_text())
+    cache = json.loads((session.auth.home() / "models.json").read_text(encoding="utf-8"))
     assert "gpt-6.1-sol" in cache["models"] and cache["fetched"] > 0
     cache["models"]["gpt-6.1-sol"]["context_window"] = 123456
-    (session.auth.home() / "models.json").write_text(json.dumps(cache))
+    (session.auth.home() / "models.json").write_text(json.dumps(cache), encoding="utf-8")
     d2 = session.create(tmp_path, interactive=True, overrides={"model": "gpt-6.1-sol"})
-    assert json.loads((d2 / "config.json").read_text())["context_window"] == 123456
+    assert json.loads((d2 / "config.json").read_text(encoding="utf-8"))["context_window"] == 123456
     assert session.context_window("unknown-model") is None
 
 

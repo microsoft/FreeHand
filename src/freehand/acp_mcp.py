@@ -1,18 +1,17 @@
 """Private, lifetime-bound MCP connections supplied by an ACP client.
 
-Only names and a socket address are persisted. Connection details travel over private pipes, never argv or config.
+Only names and a socket address are persisted; on Windows, where there is no AF_UNIX, a private file also holds the
+token that the loopback port requires. Connection details travel over private pipes, never argv or config.
 A separate process group per server lets cancellation stop HTTP requests as well as stdio server descendants.
 """
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
-import os
 import queue
 import re
+import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -23,9 +22,14 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from freehand import mcp, session
+from freehand.runtime import privacy
+from freehand.runtime.filelock import Busy, take as take_lock
+from freehand.runtime.shell import kill_group
 
 MAX_BYTES = 16 * 1024 * 1024
 MARKER = ".state/acp-mcp.json"
+TOKEN = ".state/acp-mcp.token"
+LEASE = "acp.lock"
 
 
 def validate(raw: Any, cwd: Path) -> dict[str, dict[str, Any]]:
@@ -115,13 +119,31 @@ def binding(directory: Path, *, reconnect: bool = False) -> dict[str, Any] | Non
         raise mcp.McpError("The session MCP binding is unreadable; reconnect the ACP client.") from None
 
 
+def _write_token(directory: Path, token: str) -> None:
+    # The token is a secret: it lets its holder use the session's servers with the client's own credentials.
+    path = directory / TOKEN
+    path.write_text(token, encoding="utf-8")
+    with contextlib.suppress(OSError):
+        privacy.tighten_file(path)
+
+
+def _token(directory: Path) -> str:
+    try:
+        return (directory / TOKEN).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def servers(settings: dict[str, Any], directory: Path) -> dict[str, dict[str, Any]]:
     known = mcp.servers(settings)
     bound = binding(directory)
     if bound is not None:
+        # A loopback port is reachable by every local process, so those clients also need the session's token.
+        token = _token(directory) if bound["socket"].startswith("tcp://") else ""
         # Tombstones prevent removed client servers from silently becoming global servers on a later load.
         for name in set(bound["names"] + bound.get("removed", [])):
-            known[name] = {"_acp_socket": bound["socket"], "_acp_removed": name not in bound["names"]}
+            known[name] = {"_acp_socket": bound["socket"], "_acp_token": token,
+                           "_acp_removed": name not in bound["names"]}
     return known
 
 
@@ -139,9 +161,10 @@ class Remote:
         if self.spec.get("_acp_removed"):
             raise mcp.McpError("This MCP server is no longer supplied by the ACP client.")
         try:
-            return mcp._sock_call(Path(self.spec["_acp_socket"]),
-                                  {"name": self.name, "method": method, "timeout": self.timeout, **params},
-                                  self.timeout + 2)["result"]
+            return mcp._local_call(self.spec["_acp_socket"],
+                                   {"name": self.name, "method": method, "timeout": self.timeout,
+                                    "token": self.spec.get("_acp_token", ""), **params},
+                                   self.timeout + 2)["result"]
         except (OSError, ValueError, KeyError, mcp.McpError):
             raise mcp.McpError("Session MCP request failed or disconnected; reconnect the ACP client.") from None
 
@@ -166,8 +189,7 @@ class Slot:
             proc, self.proc = self.proc, None
             if proc:
                 # Killing the whole group also closes any browser/MCP descendants started by the server.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                kill_group(proc)
                 proc.wait()
                 proc.stdin.close()
                 proc.stdout.close()
@@ -224,10 +246,10 @@ class Broker:
         self.directory = directory
         state = directory / ".state"
         state.mkdir(exist_ok=True)
-        self.lease = (state / "acp.lock").open("a")
+        self.lease = (state / LEASE).open("a")
         try:
-            fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            take_lock(self.lease, blocking=False)
+        except Busy:
             self.lease.close()
             raise ValueError("This session is already connected to another ACP client.") from None
         self.closed = threading.Event()
@@ -236,32 +258,53 @@ class Broker:
         self.slots = {name: Slot(name, spec) for name, spec in specs.items()}
         self.root: Path | None = None
         self.sock: socket.socket | None = None
+        self.thread: threading.Thread | None = None
+        self.path: Path | None = None
+        self.address = ""
+        self.token = ""
         try:
             old = binding(directory, reconnect=True) or {}
-            self.root = Path(tempfile.mkdtemp(prefix="freehand-acp-", dir="/tmp"))
-            self.path = self.root / "mcp.sock"
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.bind(str(self.path))
-            self.sock.listen(16)
-            self.sock.settimeout(.1)
+            self.address, self.token = self._listen()
             removed = sorted(set(old.get("names", []) + old.get("removed", [])) - specs.keys())
             # Keep names outside transient state too: losing the socket marker must not enable global fallback.
             info = metadata(directory)
             info["acp_mcp_names"] = sorted(set(removed) | specs.keys())
             session._atomic_write_json(directory / "session.json", info)
-            session._atomic_write_json(directory / MARKER, {"socket": str(self.path), "names": list(specs),
+            session._atomic_write_json(directory / MARKER, {"socket": self.address, "names": list(specs),
                                                            "removed": removed})
+            if self.token:
+                _write_token(directory, self.token)
             self.thread = threading.Thread(target=self.serve, name="freehand-acp-mcp", daemon=True)
             self.thread.start()
         except Exception:
-            if self.sock:
-                self.sock.close()
-            if self.root:
-                shutil.rmtree(self.root)
-            self.lease.close()
+            self.close()
             raise
 
+    def _listen(self) -> tuple[str, str]:
+        """Open the private endpoint the session's clients call, and return its address and token.
+
+        A Unix socket inside a private directory cannot be reached by other users. Windows has no AF_UNIX, so a
+        loopback port is used there; any local process can reach that port, so it also needs a random token.
+        """
+        if hasattr(socket, "AF_UNIX"):
+            # The socket lives in the system's temporary directory: a Unix socket path is limited to about a hundred
+            # characters, so a short one is kept.
+            self.root = Path(tempfile.mkdtemp(prefix="freehand-acp-"))
+            self.path = self.root / "mcp.sock"
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.bind(str(self.path))
+            self.sock.listen(16)
+            self.sock.settimeout(.1)
+            return str(self.path), ""
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.sock.settimeout(.1)
+        return f"tcp://127.0.0.1:{self.sock.getsockname()[1]}", secrets.token_hex(16)
+
     def serve(self) -> None:
+        if self.sock is None:
+            return
         while not self.closed.is_set():
             try:
                 conn, _ = self.sock.accept()
@@ -283,6 +326,10 @@ class Broker:
                         msg = json.loads(stream.readline(MAX_BYTES + 1))
                     if self.closed.is_set():
                         return
+                    if self.token and msg.get("token") != self.token:
+                        raise PermissionError
+                    # The token is not forwarded: the server process must not learn it.
+                    msg.pop("token", None)
                     result = self.slots[msg["name"]].request(
                         msg, lambda: not self.closed.is_set() and self.epoch == epoch)
                     answer = {"result": result}
@@ -302,11 +349,15 @@ class Broker:
 
     def close(self) -> None:
         self.closed.set()
-        self.sock.close()
+        if self.sock is not None:
+            with contextlib.suppress(OSError):
+                self.sock.close()
         for slot in self.slots.values():
             slot.stop()
-        self.thread.join(1)
-        shutil.rmtree(self.root)
+        if self.thread is not None:
+            self.thread.join(1)
+        if self.root is not None:
+            shutil.rmtree(self.root, ignore_errors=True)
         self.lease.close()
 
 

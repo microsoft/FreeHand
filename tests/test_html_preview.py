@@ -31,7 +31,7 @@ def document(client):
     folder = client.hub.cwd / 'site'
     folder.mkdir()
     name = '页面 #1 & draft.HTML'
-    (folder / name).write_text('<!doctype html><h1>Document</h1><script>window.localOnly = true</script>')
+    (folder / name).write_text('<!doctype html><h1>Document</h1><script>window.localOnly = true</script>', encoding="utf-8")
     data = client.request(f'/api/sessions/{sid}/file-preview?path=' + quote('site/' + name))[1]
     return sid, folder, data
 
@@ -71,13 +71,13 @@ def test_assets_are_relative_bounded_and_do_not_serve_other_files(client, docume
         status, _, body = fetch(base + 'assets/' + name + '?v=2')
         assert status == 200 and body == b'local resource'
     for name in ('private.txt', '.env', 'auth.json', 'outside.css'):
-        (client.hub.cwd / name).write_text('must not be served')
+        (client.hub.cwd / name).write_text('must not be served', encoding="utf-8")
     (folder / 'secret.css').symlink_to(client.hub.cwd / 'outside.css')
     (folder / 'assets' / 'nested').symlink_to(client.hub.cwd, target_is_directory=True)
-    (folder / 'private.txt').write_text('must not be served')
-    (folder / '.hidden.json').write_text('{}')
+    (folder / 'private.txt').write_text('must not be served', encoding="utf-8")
+    (folder / '.hidden.json').write_text('{}', encoding="utf-8")
     (folder / '.hidden-dir').mkdir()
-    (folder / '.hidden-dir' / 'data.json').write_text('{}')
+    (folder / '.hidden-dir' / 'data.json').write_text('{}', encoding="utf-8")
     for path in ('../outside.css', '%2e%2e/outside.css', '%2fetc/hosts', 'secret.css', 'private.txt',
                  'assets/nested/outside.css', 'assets/%2e%2e/%2e%2e/auth.json', '%00.css', '..%5coutside.css',
                  '', 'assets/', '/etc/hosts', 'missing.css', '.hidden.json', '.hidden-dir/data.json'):

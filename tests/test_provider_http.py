@@ -44,7 +44,7 @@ def test_provider_http_user_agent_passes_gateway_check(tmp_path, monkeypatch, pr
         if standalone:
             result = subprocess.run([sys.executable, "-I", str(h / "src" / "agent.py")],
                                     env={**os.environ, "FREEHAND_SESSION": str(h)},
-                                    capture_output=True, text=True, timeout=20)
+                                    capture_output=True, text=True, encoding="utf-8", timeout=20)
             assert result.returncode == 0, result.stderr
         else:
             assert runtime.Agent(h).run() == 0
@@ -179,7 +179,7 @@ def test_standalone_auth_requests_pass_the_gateway_check(gateway):
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import auth; "
             "auth.get_json(sys.argv[2] + '/v1/models'); auth.post_form(sys.argv[2] + '/oauth/token', {})")
     result = subprocess.run([sys.executable, "-I", "-c", code, str(Path(auth.__file__).parent), url],
-                            capture_output=True, text=True, timeout=20)
+                            capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert result.returncode == 0, result.stderr
     # Copied into a container the runtime has no package around it to ask for the version.
     assert [agent for _, _, agent in seen] == ["freehand", "freehand"]

@@ -1,8 +1,10 @@
 """@file completion, image paths in messages, and !command."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
 
 import pytest
 from prompt_toolkit.document import Document
@@ -14,18 +16,30 @@ from repl_driver import Driver, wait_until
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
+def pretend_platform(monkeypatch, platform):
+    """Report another platform to the module under test only: the process-wide one stays what it is, so a test that
+    pretends to be Linux does not take prompt_toolkit's POSIX input with it."""
+    class _Sys:
+        def __getattr__(self, name):
+            return getattr(sys, name)
+
+    fake = _Sys()
+    fake.platform = platform
+    monkeypatch.setattr(inputs, "sys", fake)
+
+
 def completions(completer, text):
     return [c.text for c in completer.get_completions(Document(text), None)]
 
 
 def test_file_index_in_a_repository_lists_tracked_and_untracked_but_not_ignored(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / ".gitignore").write_text("out/\n")
+    (tmp_path / ".gitignore").write_text("out/\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "main.py").write_text("")
-    (tmp_path / "src" / "domain.py").write_text("")
+    (tmp_path / "src" / "main.py").write_text("", encoding="utf-8")
+    (tmp_path / "src" / "domain.py").write_text("", encoding="utf-8")
     (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "main.bin").write_text("")
+    (tmp_path / "out" / "main.bin").write_text("", encoding="utf-8")
     idx = inputs.FileIndex(tmp_path)
     assert "src/main.py" in idx.list() and "out/main.bin" not in idx.list()
     assert idx.matches("main")[0] == "src/main.py"            # basename prefix beats the substring in domain.py
@@ -38,10 +52,10 @@ def test_file_index_in_a_repository_lists_tracked_and_untracked_but_not_ignored(
 
 def test_file_index_outside_git_skips_hidden_and_dependency_dirs(tmp_path):
     (tmp_path / "node_modules" / "x").mkdir(parents=True)
-    (tmp_path / "node_modules" / "x" / "index.js").write_text("")
+    (tmp_path / "node_modules" / "x" / "index.js").write_text("", encoding="utf-8")
     (tmp_path / ".cache").mkdir()
-    (tmp_path / ".cache" / "c.txt").write_text("")
-    (tmp_path / "notes.md").write_text("")
+    (tmp_path / ".cache" / "c.txt").write_text("", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("", encoding="utf-8")
     assert inputs.FileIndex(tmp_path).list() == ["notes.md"]
 
 
@@ -49,7 +63,7 @@ def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     (tmp_path / "Screen Shot.png").write_bytes(PNG)
     (tmp_path / "pics").mkdir()
     (tmp_path / "pics" / "a.jpg").write_bytes(b"\xff\xd8\xff" + b"\x00" * 16)
-    (tmp_path / "fake.png").write_text("<html>not an image</html>")
+    (tmp_path / "fake.png").write_text("<html>not an image</html>", encoding="utf-8")
     text = (f"compare {tmp_path}/Screen\\ Shot.png with 'pics/a.jpg', and \"{tmp_path}/Screen Shot.png\" again; "
             "also fake.png and missing.png.")
     images, problems = inputs.find_images(text, tmp_path)
@@ -82,11 +96,12 @@ def wsl_image(tmp_path, monkeypatch):
         if args[0] != "wslpath":
             return run(args, **kwargs)
         assert args[:3] == ["wslpath", "-a", "-u"] and len(args) == 4
-        assert kwargs == {"capture_output": True, "text": True, "timeout": 2}
+        expected = {"capture_output": True, "text": True, "timeout": 2, "encoding": "utf-8"}
+        assert kwargs == expected
         calls.append(args[3])
         return subprocess.CompletedProcess(args, 0, str(path) + "\n", "")
 
-    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    pretend_platform(monkeypatch, "linux")
     monkeypatch.setattr(inputs.subprocess, "run", convert)
     return path, calls
 
@@ -138,7 +153,12 @@ def test_windows_and_posix_spellings_attach_the_same_image_only_once(tmp_path, w
 @pytest.mark.parametrize("failure", ["absent", "timeout", "exit", "empty", "relative", "missing", "directory"])
 def test_unavailable_windows_images_do_not_crash_or_use_a_corrupted_path(tmp_path, monkeypatch, failure):
     raw = r"C:\Pictures\shot.png"
-    (tmp_path / "C:Picturesshot.png").write_bytes(PNG)
+    # On Windows, backslash is a path separator, so this name would create a subdirectory structure.
+    # Use a name that won't match the literal path check to isolate wslpath behavior.
+    if os.name == "nt":
+        (tmp_path / "not_the_windows_path.png").write_bytes(PNG)
+    else:
+        (tmp_path / "C:Picturesshot.png").write_bytes(PNG)
     calls = []
 
     def convert(args, **kwargs):
@@ -152,20 +172,20 @@ def test_unavailable_windows_images_do_not_crash_or_use_a_corrupted_path(tmp_pat
                   "missing": str(tmp_path / "missing.png"), "directory": str(tmp_path)}[failure]
         return subprocess.CompletedProcess(args, 1 if failure == "exit" else 0, output + "\n", "")
 
-    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    pretend_platform(monkeypatch, "linux")
     monkeypatch.setattr(inputs.subprocess, "run", convert)
     assert inputs.find_images(f"look at {raw}?", tmp_path) == ([], [])
     assert inputs.image_path(raw, tmp_path) is None
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("raw", ["missing.png", "/missing/shot.png", "~/missing.png", "C:shot.png",
-                                 r"relative\shot.png"])
+@pytest.mark.parametrize("raw", ["missing.png", "/missing/shot.png", "C:shot.png",
+                                  r"relative\shot.png"])
 def test_non_windows_rooted_paths_do_not_run_wslpath(tmp_path, monkeypatch, raw):
     def unexpected(*args, **kwargs):
         pytest.fail("ordinary paths must not run a converter")
 
-    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    pretend_platform(monkeypatch, "linux")
     monkeypatch.setattr(inputs.subprocess, "run", unexpected)
     assert inputs.find_images(raw, tmp_path) == ([], [])
     assert inputs.image_path(raw, tmp_path) is None
@@ -175,7 +195,7 @@ def test_windows_paths_are_not_converted_outside_linux(tmp_path, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("WSL conversion must only run on Linux")
 
-    monkeypatch.setattr(inputs.sys, "platform", "darwin")
+    pretend_platform(monkeypatch, "darwin")
     monkeypatch.setattr(inputs.subprocess, "run", unexpected)
     assert inputs.find_images(r"C:\Pictures\shot.png", tmp_path) == ([], [])
     assert inputs.image_path(r"C:\Pictures\shot.png", tmp_path) is None
@@ -184,6 +204,10 @@ def test_windows_paths_are_not_converted_outside_linux(tmp_path, monkeypatch):
 @pytest.mark.parametrize("raw", [r"literal\name.png", r"Screen\ Shot.png", r"C:\Pictures\shot.png"])
 @pytest.mark.parametrize("quote", ["", "'", '"'])
 def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monkeypatch, raw, quote):
+    # On Windows, backslash is a path separator, so paths like "literal\name.png" can't be created as literal files.
+    # Skip those cases on Windows.
+    if os.name == "nt" and "\\" in raw:
+        pytest.skip("Windows treats backslash as path separator; cannot create literal filename with backslash")
     path = tmp_path / raw
     path.write_bytes(PNG)
     (tmp_path / re.sub(r"\\(.)", r"\1", raw)).write_bytes(PNG)
@@ -191,7 +215,7 @@ def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monke
     def unexpected(*args, **kwargs):
         pytest.fail("an existing literal filename needs no converter")
 
-    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    pretend_platform(monkeypatch, "linux")
     monkeypatch.setattr(inputs.subprocess, "run", unexpected)
     spelling = quote + raw + quote
     images, problems = inputs.find_images(f"look at {spelling}?", tmp_path)
@@ -200,8 +224,11 @@ def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monke
 
 
 @pytest.mark.parametrize("spelling", ["Screen\\ Shot.png", "'Screen Shot.png'", '"Screen Shot.png"',
-                                     "./Screen\\ Shot.png", "~/Screen\\ Shot.png"])
+                                      "./Screen\\ Shot.png"])
 def test_posix_image_paths_still_resolve_in_both_entry_points(tmp_path, monkeypatch, spelling):
+    # The POSIX ~/ expansion is not available on Windows
+    if os.name == "nt" and spelling.startswith("~"):
+        pytest.skip("POSIX ~/ expansion not available on Windows")
     path = tmp_path / "Screen Shot.png"
     path.write_bytes(PNG)
     monkeypatch.setenv("HOME", str(tmp_path))

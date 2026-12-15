@@ -59,7 +59,7 @@ def test_empty_reply_after_a_tool_retries_the_same_context_and_keeps_usage(tmp_p
     saved = meta(h)
     assert saved["status"] == "done" and saved["finish_summary"] == "Finished."
     assert saved["bash_calls"] == 1 and saved["model_calls"] == 3
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     calls = [e for e in journal if e["kind"] == "model_call"]
     assert saved["output_tokens"] == sum(e["output_tokens"] for e in calls)
     assert [e["text"] for e in journal if e["kind"] == "assistant"] == ["Finished."]

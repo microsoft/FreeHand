@@ -22,13 +22,9 @@ from typing import Any, Callable
 from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
+from freehand.runtime.filelock import Busy, release as release_lock, take as take_lock
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
-
-try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -369,23 +365,20 @@ class Controller:
 
     def locked_elsewhere(self) -> bool:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
-        with a shared lock let go at once, and only when there is reason to (see watch), since the other process
-        could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        with a lock let go at once, and only when there is reason to (see watch), since the other process could not
+        take the lock in the moment this one holds it."""
+        if self.busy:
             return False
         try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
+            with (self.agent.state_dir / "session.lock").open("a+") as f:
+                try:
+                    take_lock(f, blocking=False)
+                except Busy:
+                    return True
+                release_lock(f)
+                return False
         except OSError:
             return False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
-        finally:
-            os.close(fd)
 
     def mine(self) -> None:
         """What this process wrote to the journal is not another's work."""
@@ -664,7 +657,6 @@ class Controller:
         return None
 
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
-        self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
         snap: dict[str, Any] = {}
         self._turn_tools = 0
@@ -675,6 +667,7 @@ class Controller:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
+        self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)
         self._last_snap = ready
         self.agent.tools_gate = ready
@@ -832,7 +825,9 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        # On POSIX, interrupted processes return negative signal numbers; on Windows, positive exit codes.
+        # Use the cancel event to detect interruption reliably across platforms.
+        if box and box[0].returncode is not None and (box[0].returncode < 0 or cancel.is_set()):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"

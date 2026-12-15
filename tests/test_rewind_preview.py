@@ -35,15 +35,15 @@ def preview(client, c, n=0):
 
 def test_preview_lists_owned_files_and_counts_without_changing_anything(project):
     c = conversation(project)
-    (c.cwd / 'notes.md').write_text('keep\nold\n')
-    (c.cwd / 'removed.py').write_text('restore me\n')
-    (c.cwd / 'personal.txt').write_text('before\n')
+    (c.cwd / 'notes.md').write_text('keep\nold\n', encoding="utf-8")
+    (c.cwd / 'removed.py').write_text('restore me\n', encoding="utf-8")
+    (c.cwd / 'personal.txt').write_text('before\n', encoding="utf-8")
     commit = message(c, 'Revise the files')
-    (c.cwd / 'notes.md').write_text('keep\nnew\n')
+    (c.cwd / 'notes.md').write_text('keep\nnew\n', encoding="utf-8")
     (c.cwd / 'removed.py').unlink()
-    (c.cwd / 'new.py').write_text('created\n')
+    (c.cwd / 'new.py').write_text('created\n', encoding="utf-8")
     finish(c, commit)
-    (c.cwd / 'personal.txt').write_text('my later edit\n')
+    (c.cwd / 'personal.txt').write_text('my later edit\n', encoding="utf-8")
     before = {path.name: path.read_bytes() for path in c.cwd.iterdir() if path.is_file()}
     checkpoints, items = c.snaps.entries(), list(c.agent.items)
     data = preview(project, c)
@@ -55,19 +55,19 @@ def test_preview_lists_owned_files_and_counts_without_changing_anything(project)
     assert c.snaps.entries() == checkpoints and c.agent.items == items
     status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'both'})
     assert status == 200 and data['files'] == 3
-    assert (c.cwd / 'notes.md').read_text() == 'keep\nold\n'
-    assert (c.cwd / 'removed.py').read_text() == 'restore me\n'
+    assert (c.cwd / 'notes.md').read_text(encoding="utf-8") == 'keep\nold\n'
+    assert (c.cwd / 'removed.py').read_text(encoding="utf-8") == 'restore me\n'
     assert not (c.cwd / 'new.py').exists()
-    assert (c.cwd / 'personal.txt').read_text() == 'my later edit\n'
+    assert (c.cwd / 'personal.txt').read_text(encoding="utf-8") == 'my later edit\n'
 
 
 def test_preview_uses_the_selected_message_not_just_the_latest_turn(project):
     c = conversation(project)
     first = message(c, 'First')
-    (c.cwd / 'first.txt').write_text('first\n')
+    (c.cwd / 'first.txt').write_text('first\n', encoding="utf-8")
     finish(c, first)
     second = message(c, 'Second')
-    (c.cwd / 'second.txt').write_text('second\n')
+    (c.cwd / 'second.txt').write_text('second\n', encoding="utf-8")
     finish(c, second)
     assert {f['path'] for f in preview(project, c, 0)['files']} == {'first.txt', 'second.txt'}
     assert {f['path'] for f in preview(project, c, 1)['files']} == {'second.txt'}
@@ -77,42 +77,42 @@ def test_preview_uses_the_selected_message_not_just_the_latest_turn(project):
 def test_preview_conflict_still_allows_conversation_only(project):
     c = conversation(project)
     commit = message(c, 'Change a file')
-    (c.cwd / 'changed.txt').write_text('model edit\n')
+    (c.cwd / 'changed.txt').write_text('model edit\n', encoding="utf-8")
     finish(c, commit)
-    (c.cwd / 'changed.txt').write_text('my later edit\n')
+    (c.cwd / 'changed.txt').write_text('my later edit\n', encoding="utf-8")
     data = preview(project, c)
     assert [(f['path'], f['conflict']) for f in data['files']] == [('changed.txt', True)] and not data.get('off')
     status, _ = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'conversation'})
     assert status == 200
-    assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+    assert (c.cwd / 'changed.txt').read_text(encoding="utf-8") == 'my later edit\n'
 
 
 def test_a_conflict_stops_the_rewind_until_forced_and_the_change_can_be_put_back(project):
     c = conversation(project)
-    (c.cwd / 'changed.txt').write_text('start\n')
+    (c.cwd / 'changed.txt').write_text('start\n', encoding="utf-8")
     message(c, 'Before')
     commit = message(c, 'Change a file')
-    (c.cwd / 'changed.txt').write_text('model edit\n')
+    (c.cwd / 'changed.txt').write_text('model edit\n', encoding="utf-8")
     finish(c, commit)
-    (c.cwd / 'changed.txt').write_text('my later edit\n')
+    (c.cwd / 'changed.txt').write_text('my later edit\n', encoding="utf-8")
     at = f'/api/sessions/{c.dir.name}'
     status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code'})
     assert status == 409 and 'changed after the agent edited it' in data['error']
-    assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+    assert (c.cwd / 'changed.txt').read_text(encoding="utf-8") == 'my later edit\n'
     assert project.request(at + '/put-back', {})[0] == 409
     status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code', 'force': True})
     assert status == 200 and data['overwritten'] == ['changed.txt']
-    assert (c.cwd / 'changed.txt').read_text() == 'start\n'
+    assert (c.cwd / 'changed.txt').read_text(encoding="utf-8") == 'start\n'
     status, data = project.request(at + '/put-back', {})
     assert status == 200 and [f['path'] for f in data['files']] == ['changed.txt']
-    assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+    assert (c.cwd / 'changed.txt').read_text(encoding="utf-8") == 'my later edit\n'
     assert 'put back their own changes to these files: changed.txt' in c.agent.notes[-1]
 
 
 def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
     c = conversation(project)
     commit = message(c, 'Change a file')
-    (c.cwd / 'changed.txt').write_text('edit\n')
+    (c.cwd / 'changed.txt').write_text('edit\n', encoding="utf-8")
     assert 'no recorded turn end' in preview(project, c)['off']
     c._last_snap = threading.Event()
     assert 'still being saved' in preview(project, c)['off']

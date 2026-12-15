@@ -46,7 +46,7 @@ def test_undo_explains_the_block_and_individual_files_can_still_be_restored(proj
     click(page, "#dialog .row button:last-child")
     page.wait_for("!dialog.open && diffData.data.files.length === 1 && "
                   "diffData.data.files[0].path === 'tools/helper'")
-    assert (c.cwd / "homepage.html").read_text() == "<h1>Original homepage</h1>\n"
+    assert (c.cwd / "homepage.html").read_text(encoding="utf-8") == "<h1>Original homepage</h1>\n"
     assert contents(c.cwd / "tools") == {p.removeprefix("tools/"): v for p, v in before.items()
                                        if p.startswith("tools/")}
     assert c.snaps.entries() == entries and c.agent.meta["model_calls"] == 0

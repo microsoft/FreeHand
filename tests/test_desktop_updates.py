@@ -13,5 +13,5 @@ def test_desktop_update_chain(script):
     node = shutil.which("node")
     if not node or not (ROOT / "desktop/node_modules/electron-updater").exists():
         pytest.skip("Run npm ci in desktop to exercise the update chain")
-    result = subprocess.run([node, str(ROOT / "tests" / script)], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([node, str(ROOT / "tests" / script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

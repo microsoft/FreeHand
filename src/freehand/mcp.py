@@ -19,6 +19,7 @@ elicitation) are answered "not supported".
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, privacy
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -284,6 +285,8 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(OSError):
+        privacy.tighten_dir(root)
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
     path = root / f"{short}-{sig}.sock"
@@ -323,6 +326,51 @@ def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict
     return data
 
 
+def _local_call(address: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """Call a private MCP endpoint: a Unix socket path, or a loopback TCP address.
+
+    Windows has no AF_UNIX, so a session's private servers are reached over a loopback port there. The reply is one
+    line of JSON, exactly as it is over a Unix socket.
+    """
+    if isinstance(timeout, bool) or not (0 < timeout < float("inf")):
+        raise McpError("timeout must be a positive finite number")
+    body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    buf = bytearray()
+    try:
+        if address.startswith("tcp://"):
+            host, _, port = address[len("tcp://"):].rpartition(":")
+            with socket.create_connection((host, int(port)), timeout=timeout) as s:
+                s.settimeout(timeout)
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+        else:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(timeout)
+                s.connect(address)
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+    except TimeoutError:
+        raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+    except (OSError, ValueError) as exc:
+        raise McpError(f"the session MCP proxy could not be reached ({exc})") from None
+    raw = buf.decode("utf-8", "replace").strip()
+    if not raw:
+        raise McpError("the session MCP proxy closed without answering")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise McpError("the session MCP proxy returned an invalid reply") from None
+    if not isinstance(data, dict):
+        raise McpError("the session MCP proxy returned an invalid reply")
+    if data.get("error"):
+        raise McpError(str(data["error"]))
+    return data
+
+
 def _client_alive(client: Client) -> bool:
     return client.transport.alive() if isinstance(client.transport, Stdio) else True
 
@@ -354,6 +402,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
         srv.bind(str(sock_path))
         sock_id = _socket_id(sock_path)
         os.chmod(sock_path, 0o600)
+        if privacy.IS_WINDOWS:
+            # Windows has no mode bits to narrow a socket file with, so the access control list says who may reach it.
+            with contextlib.suppress(OSError):
+                privacy.seal_file(sock_path)
     finally:
         os.umask(old_umask)
     srv.listen(16)

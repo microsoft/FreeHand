@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from fake_providers import FakeAnthropic, text, thinking, tool_use
-from fakes import load_runtime, make_session, meta, transcript
+from fakes import load_runtime, make_session, meta, script_command, transcript
 from freehand.runtime import providers
 
 
@@ -145,10 +145,10 @@ def test_strict_gateway_accepts_snapshots_without_embedding_bytes_in_history(
     if readable:
         path.write_bytes(PNG)
     additions = messages({"type": "image", "path": str(path)}, nested)
-    edit = "\n".join([
-        "python3 - <<'PY'", "import json, os", "from pathlib import Path",
-        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'", "t = json.loads(p.read_text())",
-        f"t['items'].extend(json.loads({json.dumps(additions)!r}))", "p.write_text(json.dumps(t))", "PY"])
+    edit = script_command(tmp_path, "\n".join([
+        "import json, os", "from pathlib import Path",
+        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'", "t = json.loads(p.read_text(encoding='utf-8'))",
+        f"t['items'].extend(json.loads({json.dumps(additions)!r}))", "p.write_text(json.dumps(t), encoding='utf-8')"]))
     def strict(body):
         if any(b.get("type") == "image" and "source" not in b
                for b in blocks(body["messages"])):
@@ -211,7 +211,7 @@ def test_image_rejection_is_stripped_and_retried(tmp_path, monkeypatch, status, 
     assert not any(b["type"] == "image" for b in blocks(srv.requests[1]["messages"]))
     assert not any(b["type"] == "image" for b in blocks(transcript(h)))
     assert f"HTTP {status}" in json.dumps(srv.requests[1]["messages"])
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len([item for item in journal if item["kind"] == "image_strip"]) == 1
 
 
@@ -241,4 +241,4 @@ def test_recovery_does_not_loop_or_strip_images_for_unrelated_422(tmp_path, monk
 
 
 def test_providers_stay_python39_compatible():
-    ast.parse(Path(providers.__file__).read_text(), feature_version=(3, 9))
+    ast.parse(Path(providers.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))

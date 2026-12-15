@@ -52,7 +52,7 @@ def test_login_default_models_logout_without_copying_tokens(monkeypatch, capsys,
     assert cli.main(["logout", "copilot"]) == 0
     assert not copilot.ready()
     assert seen == ["login", "models", "logout"]
-    assert json.loads((isolated_home / "copilot-status.json").read_text()) == {
+    assert json.loads((isolated_home / "copilot-status.json").read_text(encoding="utf-8")) == {
         "authenticated": False, "login": "octocat"}
 
 
@@ -287,7 +287,7 @@ def test_provider_real_freehand_loop_executes_bash_and_sees_edited_transcript(tm
     h = make_session(tmp_path, providers.Copilot.api_base, provider="copilot", model="test")
     agent = Agent(h)
     assert agent.run() == 0
-    assert (tmp_path / "work" / "result.txt").read_text() == "done\n"
+    assert (tmp_path / "work" / "result.txt").read_text(encoding="utf-8") == "done\n"
     assert meta(h)["bash_calls"] == 1 and meta(h)["model_calls"] == 2
     assert agent.meta["auth"] == "copilot"
     assert transcript(h)[-2]["content"] == "done" or any(i.get("content") == "done" for i in transcript(h))
@@ -302,12 +302,19 @@ def test_copilot_transcripts_convert_to_other_providers():
 
 
 def fake_process(monkeypatch, script):
+    """Stand in for the bridge process. Only the bridge's own call is replaced, so nothing else in the process
+    (a shell that stops a task, say) is caught by it."""
     real = subprocess.Popen
     seen = []
+
     def start(args, **kwargs):
-        seen.append(kwargs["env"])
+        seen.append(kwargs.get("env"))
         return real([sys.executable, "-u", "-c", script], **kwargs)
-    monkeypatch.setattr(copilot.subprocess, "Popen", start)
+
+    shim = NS(Popen=start, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL,
+              TimeoutExpired=subprocess.TimeoutExpired,
+              CREATE_NEW_PROCESS_GROUP=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    monkeypatch.setattr(copilot, "subprocess", shim)
     return seen
 
 
@@ -348,7 +355,7 @@ def test_adapter_cancellation_kills_child(monkeypatch):
 
 def test_runtime_module_imports_on_python39_syntax():
     import ast
-    ast.parse(Path(copilot.__file__).read_text(), feature_version=(3, 9))
+    ast.parse(Path(copilot.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))
 
 
 def test_web_device_login_exposes_only_verification_fields(monkeypatch, tmp_path):

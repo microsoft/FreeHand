@@ -43,7 +43,7 @@ jobs:
       - run: uv sync --locked --extra dev --python 3.10
       - run: uv run --no-sync pyflakes src tests .github/scripts
       - name: Check JS syntax
-        run: for file in desktop/*.js src/freehand/web/*.js; do node --check "$file"; done
+        run: for file in desktop/*.js desktop/scripts/*.js src/freehand/web/*.js; do node --check "$file"; done
       - name: Validate workflow syntax and expressions
         working-directory: ${{ runner.temp }}
         run: |
@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -163,7 +163,14 @@ jobs:
     needs: [scope, quality]
     if: needs.scope.outputs.full == 'true'
     timeout-minutes: 10
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -173,11 +180,18 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
         working-directory: desktop
-      - run: python3 ../.github/scripts/npm_audit.py
+      - run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python ../.github/scripts/npm_audit.py
+          else
+            python3 ../.github/scripts/npm_audit.py
+          fi
         working-directory: desktop
       - run: npm run test:build-deps
         working-directory: desktop
       - run: npm run test:updates
+        working-directory: desktop
+      - run: npm run test:cli
         working-directory: desktop
 
   result:

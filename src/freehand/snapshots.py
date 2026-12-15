@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from freehand.runtime.filelock import Busy, release as release_lock, take as take_lock
+
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -102,6 +104,7 @@ class Snapshots:
         self._held = 0                               # how deep this process is inside the file lock
         self._flocked = False
         self._ignore_case: bool | None = None
+        self._alternate_objects: Path | None = None
         home = Path.home().resolve()
         if workdir.resolve() in (home, Path("/")):
             self.disabled = f"undo is off when working directly in {workdir}"
@@ -129,10 +132,9 @@ class Snapshots:
             with open(self.git_dir / "freehand.lock", "a+") as f:
                 flocked = False
                 try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
+                    take_lock(f)
                     flocked = True
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
+                except Busy:   # pragma: no cover  (no lock: the thread lock still holds)
                     pass
                 self._held = 1
                 self._flocked = flocked
@@ -143,9 +145,15 @@ class Snapshots:
                 finally:
                     self._held = 0
                     self._flocked = False
+                    if flocked:
+                        release_lock(f)
 
     def _git(self, *args: str, check: bool = True) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if self._alternate_objects is not None:
+            # Git for Windows does not reuse the objects of an alternate when it writes them: given through the
+            # environment as well, the project's objects are not stored a second time.
+            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = self._alternate_objects.as_posix()
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
         # not (a Windows drive in WSL), git must compare names as the work tree does: otherwise a case-only rename
         # looks like a new file beside the old one, and undo deletes the only copy. Given on every call, so
@@ -187,7 +195,7 @@ class Snapshots:
                 with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
                     f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
                 (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
-                self._borrow_objects()
+            self._borrow_objects()
             # A nested repository with no commit yet cannot be a gitlink, and `add -A` fails on it (which turned undo
             # off). It is skipped only until it has a commit, so the restore check still sees it then.
             unborn = [p for p in self._leave_out_large() if not self._has_commit(p)]
@@ -200,14 +208,18 @@ class Snapshots:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
-                                 text=True, timeout=TIMEOUT_S, env=env)
+                                 text=True, encoding="utf-8", timeout=TIMEOUT_S, env=env)
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
         objects = (self.workdir / common).resolve() / "objects" if common else None
         if objects and objects.is_dir() and objects.resolve() != (self.git_dir / "objects").resolve():
+            self._alternate_objects = objects
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
-            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
+            # Git reads one path per line: a carriage return (Windows' line ending) would be part of the path and the
+            # alternate would not be found at all.
+            with open(self.git_dir / "objects" / "info" / "alternates", "w", encoding="utf-8", newline="\n") as f:
+                f.write(str(objects) + "\n")
 
     def _has_commit(self, path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

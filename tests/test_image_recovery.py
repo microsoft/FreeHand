@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from fakes import call, load_runtime, make_session, meta, say, send_sse, stream_events, transcript
+from fakes import (call, load_runtime, make_session, meta, say, script_command, send_sse, stream_events, transcript)
 
 
 NORMALIZATION_ERROR = (
@@ -16,19 +16,18 @@ NORMALIZATION_ERROR = (
 )
 
 
-def append_image(url):
-    return "\n".join([
-        "python3 - <<'PY'",
+def append_image(url, directory):
+    source = "\n".join([
         "import json, os",
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
-        "t = json.loads(p.read_text())",
+        "t = json.loads(p.read_text(encoding='utf-8'))",
         "t['items'].append({'type': 'message', 'role': 'user', 'content': [",
         "    {'type': 'input_text', 'text': 'Keep the completed investigation.'},",
         "    {'type': 'input_image', 'image_url': " + repr(url) + "}]})",
-        "p.write_text(json.dumps(t))",
-        "PY",
+        "p.write_text(json.dumps(t), encoding='utf-8')",
     ])
+    return script_command(directory, source)
 
 
 def images(items):
@@ -61,9 +60,9 @@ def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, ev
             if parts:
                 output = [say("recovered")]
             elif len(requests) == 1:
-                output = [call("bash", 1, command=append_image(bad_url))]
+                output = [call("bash", 1, command=append_image(bad_url, tmp_path))]
             else:
-                output = [call("bash", 2, command=append_image(good_url))]
+                output = [call("bash", 2, command=append_image(good_url, tmp_path))]
             send_sse(self, stream_events({"id": "r", "status": "completed", "output": output,
                                          "usage": {"input_tokens": 10, "output_tokens": 1}}))
 
@@ -102,7 +101,7 @@ def test_streamed_image_rejection_allows_the_agent_to_fix_the_input(tmp_path, ev
     assert any(p["image_url"] == good_url for p in images(transcript(h)))
     assert meta(h)["status"] == "done" and meta(h)["finish_summary"] == "recovered"
     assert meta(h)["bash_calls"] == (2 if edited else 1)
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len([item for item in journal if item["kind"] == "image_strip"]) == 1
 
 
@@ -121,6 +120,6 @@ def test_image_recovery_stops_if_there_are_no_image_parts_to_remove(tmp_path, mo
     assert agent.run() == 1
     assert len(attempts) == 1 and not waits
     assert meta(h)["status"] == "error"
-    assert transcript(h)[0]["content"][0]["text"] == (h / "task.md").read_text()
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert transcript(h)[0]["content"][0]["text"] == (h / "task.md").read_text(encoding="utf-8")
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert not [item for item in journal if item["kind"] == "image_strip"]

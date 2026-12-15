@@ -26,8 +26,8 @@ def test_browser_failure_artifacts_keep_structure_without_field_values(chrome_pa
     images, states = list(tmp_path.glob("*.png")), list(tmp_path.glob("*.json"))
     assert len(images) == len(states) == 1
     assert images[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    state = json.loads(states[0].read_text())
+    state = json.loads(states[0].read_text(encoding="utf-8"))
     assert state["focus"] == ["INPUT", "fixture"]
     assert state["actions"] == [{"click": "#fixture"}]
-    assert "Unsent fixture text" not in states[0].read_text()
+    assert "Unsent fixture text" not in states[0].read_text(encoding="utf-8")
     assert "url" not in state

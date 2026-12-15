@@ -60,7 +60,7 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         assert c.text(a.items[0]["content"]) == c.PREFIX + "checkpoint" + c.SUFFIX
         archives = list(a.out_dir.glob("compaction-*.json"))
         assert len(archives) == 1
-        assert json.loads(archives[0].read_text())["items"] == original
+        assert json.loads(archives[0].read_text(encoding="utf-8"))["items"] == original
         assert a.meta["model_calls"] == 2
         assert a.meta["input_tokens"] >= 2000
         assert [x for x in events if x[0] == "compaction"]
@@ -68,7 +68,7 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         assert "checkpoint" not in streamed
         assert "finished" in streamed
         assert c.context_tokens(a) >= a.meta["last_context_tokens"]
-        records = [json.loads(line) for line in (a.log_dir / "journal.jsonl").read_text().splitlines()]
+        records = [json.loads(line) for line in (a.log_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
         assert len([r for r in records if r.get("purpose") == "compaction"]) == 1
     finally:
         server.close()
@@ -207,7 +207,7 @@ def test_concurrent_transcript_edit_wins(tmp_path):
     a, _ = agent(tmp_path)
     changed = [user("edit while the summary request runs")]
     def respond():
-        (a.h / "transcript.json").write_text(json.dumps({"items": changed}))
+        (a.h / "transcript.json").write_text(json.dumps({"items": changed}), encoding="utf-8")
         return {"status": "completed", "output": [say("checkpoint")]}
     a.call_model = respond
     assert not a.compact_context()
@@ -218,7 +218,7 @@ def test_concurrent_transcript_edit_wins(tmp_path):
 def test_runtime_stays_python39_compatible():
     for name in ("agent.py", "compaction.py"):
         path = Path(__file__).parents[1] / "src" / "freehand" / "runtime" / name
-        ast.parse(path.read_text(), feature_version=(3, 9))
+        ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 9))
 
 
 @pytest.mark.parametrize("error", ["maximum context length exceeded", "prompt is too long",
@@ -393,7 +393,7 @@ def test_with_summaries_off_a_fallback_waits_for_the_window_edge(tmp_path):
     a.cfg["context_window"] = before + 999
     assert a.compact_context() and seen == [True]
     assert c.text(a.items[0]["content"]).startswith(c.PREFIX)
-    event = [e for e in map(json.loads, (a.log_dir / "journal.jsonl").read_text().splitlines())
+    event = [e for e in map(json.loads, (a.log_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines())
              if e["kind"] == "compaction"][-1]
     assert event["reason"] == "fallback" and event["fallback"] is True
     from freehand import ui

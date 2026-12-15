@@ -76,7 +76,7 @@ def test_a_missing_or_failed_report_fails_closed(bad):
 
 
 def test_main_fails_when_npm_prints_no_json(tmp_path, monkeypatch, capsys):
-    (tmp_path / 'package-lock.json').write_text(json.dumps(lock()))
+    (tmp_path / 'package-lock.json').write_text(json.dumps(lock()), encoding="utf-8")
     monkeypatch.setattr(subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='', stderr='network down'))
     assert audit.main(str(tmp_path)) == 1
     assert 'network down' in capsys.readouterr().err
@@ -84,6 +84,6 @@ def test_main_fails_when_npm_prints_no_json(tmp_path, monkeypatch, capsys):
 
 def test_every_exception_matches_the_locked_versions():
     # A lockfile update that changes an accepted package must revisit its exception.
-    locked = json.loads((ROOT / 'desktop/package-lock.json').read_text())
+    locked = json.loads((ROOT / 'desktop/package-lock.json').read_text(encoding="utf-8"))
     for ident, rule in audit.ACCEPTED.items():
         assert audit.installed(locked, rule['package']) <= rule['versions'], ident

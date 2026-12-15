@@ -119,8 +119,8 @@ article{background:white;border:1px solid #dfe9e8;border-radius:12px;padding:16p
 strong{display:block;font-size:26px;color:#147d80}small{color:#5e7779}img{width:100%;border-radius:8px}
 h2{font-size:17px;margin-top:0}button{background:#167e83;color:white;border:0;border-radius:7px;padding:10px 16px}
 #status{font-size:12px;color:#4a7877;margin-top:16px}@media(max-width:480px){body{padding:18px}}
-''')
-    (folder / 'assets' / 'data.json').write_text('{"ready":true}')
+''', encoding="utf-8")
+    (folder / 'assets' / 'data.json').write_text('{"ready":true}', encoding="utf-8")
     (folder / 'assets' / 'app.mjs').write_text('''
 const data = await fetch('./assets/data.json').then(r => r.json());
 document.querySelector('#status').textContent = '本地 CSS、图片、ES 模块和 JSON 均已加载 · JavaScript 正常运行';
@@ -133,7 +133,7 @@ await new Promise(r => { const i = document.querySelector('img'); if (i.complete
 parent.postMessage({type:'file-preview-check', ready:data.ready, parentBlocked, cookieBlocked, apiBlocked,
   image:document.querySelector('img').naturalWidth,
   css:getComputedStyle(document.body).backgroundColor === 'rgb(243, 247, 247)'}, '*');
-'''.replace('APP_ORIGIN', json.dumps(app_origin)))
+'''.replace('APP_ORIGIN', json.dumps(app_origin)), encoding="utf-8")
     (folder / 'index.html').write_text('''<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Freehand 文件预览验收</title>
 <link rel="stylesheet" href="assets/style.css"><header>FREEHAND / FILE PREVIEW</header>
@@ -144,32 +144,32 @@ parent.postMessage({type:'file-preview-check', ready:data.ready, parentBlocked, 
 <article><h2>文件预览覆盖</h2><img src="chart.png" alt="示例覆盖图">
 <p>HTML、Markdown、图片、PDF 和表格直接查看；代码保留源码。</p>
 <button>测试页面交互</button><div id="status">正在加载本地资源…</div></article>
-<script type="module" src="assets/app.mjs"></script></html>''')
+<script type="module" src="assets/app.mjs"></script></html>''', encoding="utf-8")
     (folder / 'readme.md').write_text(
         '# 文件预览验收\n\n点击文件，看到它应该呈现的内容。\n\n'
         '## 已支持的预览\n\n| 类型 | 展示方式 |\n|---|---|\n'
         '| HTML | 渲染页面，可切换源码 |\n| Markdown | 排版文档，可切换源码 |\n'
         '| 图片 / PDF | 查看器 |\n| CSV / TSV | 表格 |\n\n'
         '## 操作\n\n- 在 Finder 中显示\n- 复制路径\n- 下载原始文件\n\n'
-        '```python\nfrom pathlib import Path\nprint(Path("index.html").name)\n```\n')
+        '```python\nfrom pathlib import Path\nprint(Path("index.html").name)\n```\n', encoding="utf-8")
     (folder / 'report.pdf').write_bytes(sample_pdf())
     for name, sep in (('budget.csv', ','), ('results.tsv', '\t')):
         rows = [('项目', '类型', '数量', '状态'), ('页面报告', 'HTML', '1', '通过'), ('设计图片', 'PNG', '3', '通过'),
                 ('说明文档', 'Markdown', '2', '通过'), ('数据表格', 'CSV / TSV', '2', '通过')]
-        (folder / name).write_text('\n'.join(sep.join(row) for row in rows))
+        (folder / name).write_text('\n'.join(sep.join(row) for row in rows), encoding="utf-8")
     (folder / 'example.py').write_text('''"""Generate a report without leaving the conversation."""\n
 from pathlib import Path\n\ndef report_title(path: Path) -> str:\n    return f"Review: {path.name}"\n\n
-if __name__ == "__main__":\n    print(report_title(Path("index.html")))\n''')
+if __name__ == "__main__":\n    print(report_title(Path("index.html")))\n''', encoding="utf-8")
     (folder / 'app.js').write_text('''// Previewing code must never execute it in Freehand.\n
 export const types = ["html", "markdown", "image", "pdf", "csv"];\n\n
-export function canPreview(type) {\n  return types.includes(type);\n}\n''')
+export function canPreview(type) {\n  return types.includes(type);\n}\n''', encoding="utf-8")
     (folder / 'config.json').write_text(json.dumps({'project': 'Freehand', 'preview': True,
                                                    'types': ['html', 'markdown', 'image', 'pdf', 'csv'],
-                                                   'nativeActions': ['browser', 'editor', 'finder']}, indent=2))
+                                                   'nativeActions': ['browser', 'editor', 'finder']}, indent=2), encoding="utf-8")
     (folder / 'run.log').write_text('10:00:00 INFO Starting local file preview checks\n'
-                                  '10:00:01 INFO HTML resources loaded\n10:00:02 INFO Sandbox checks passed\n')
+                                  '10:00:01 INFO HTML resources loaded\n10:00:02 INFO Sandbox checks passed\n', encoding="utf-8")
     (folder / 'notes.txt').write_text('文件预览测试笔记\n\n普通文本保持可读，不当成 HTML 执行。\n'
-                                    '所有文件都可复制路径、下载，并在 Finder 中显示。\n')
+                                    '所有文件都可复制路径、下载，并在 Finder 中显示。\n', encoding="utf-8")
     # Office containers are intentionally not interpreted by Freehand; no Office app is required for these checks.
     office_examples(folder)
     with ZipFile(folder / 'archive.zip', 'w') as archive:
@@ -295,7 +295,7 @@ def test_html_source_refresh_tabs_browser_actions_and_mobile(review, launches):
     page.wait_for("activeFile?.path === 'review/readme.md' && !activeFile.loading")
     click(page, selector)
     assert page.eval('activeFile.panel.querySelector("iframe") === originalFrame')
-    (folder / 'assets' / 'data.json').write_text('{"ready":false}')
+    (folder / 'assets' / 'data.json').write_text('{"ready":false}', encoding="utf-8")
     click(page, '.preview-tools [aria-label="Refresh"]')
     page.wait_for('previewChecks.length === 3')
     assert page.eval('previewChecks[2].ready') is False

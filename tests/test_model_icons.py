@@ -58,7 +58,7 @@ def test_without_a_catalog_a_brand_named_in_the_model_name_is_used():
 
 
 def test_the_bundled_icons_are_served_to_the_page_without_the_network(tmp_path, monkeypatch):
-    source = Path(modelicons.__file__).read_text()
+    source = Path(modelicons.__file__).read_text(encoding="utf-8")
     assert not re.search(r"urllib|http\.client|socket|https?://", source)      # nothing here can reach a server
     monkeypatch.setattr(modelicons, "_index", None)
     c = Client(tmp_path)
@@ -90,4 +90,4 @@ def test_every_icon_the_index_can_name_is_bundled_and_draws_nothing_but_shapes()
     for slug, body in data["svg"].items():
         assert body.startswith("<svg") and not re.search(r"<script|\son[a-z]+=|javascript:|<foreignObject", body,
                                                          re.I), slug
-    assert "MIT License" in (Path(modelicons.__file__).parent / "model-icons.LICENSE").read_text()
+    assert "MIT License" in (Path(modelicons.__file__).parent / "model-icons.LICENSE").read_text(encoding="utf-8")

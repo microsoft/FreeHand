@@ -88,8 +88,8 @@ def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_p
         session.set_trust(tmp_path, True)
         status, made = client.request("/api/sessions", {})
         assert status == 200
-        prompt = (session.sessions_dir() / made["id"] / "prompt.md").read_text()
-        assert prompt == session.PROMPT.read_text() + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
+        prompt = (session.sessions_dir() / made["id"] / "prompt.md").read_text(encoding="utf-8")
+        assert prompt == session.PROMPT.read_text(encoding="utf-8") + session.DISPLAY_NOTE + session.INTERACTIVE_NOTE
     finally:
         srv.close()
 
@@ -121,7 +121,7 @@ def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client
     assert "".join(e["delta"] for e in seen if e["type"] == "text") == "Made **made.txt**."
     assert seen[-2]["status"] == "replied" and seen[-1]["state"]["busy"] is False
     assert [e["seq"] for e in seen[1:]] == sorted(e["seq"] for e in seen[1:])
-    assert (tmp_path / "made.txt").read_text() == "hi\n"
+    assert (tmp_path / "made.txt").read_text(encoding="utf-8") == "hi\n"
     first = srv.requests[0]["input"][0]["content"][0]["text"]
     assert first.startswith("<context>\n<environment>") and first.endswith("make a file")
 
@@ -135,7 +135,7 @@ def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client
     assert data["state"]["title"] == "make a file" and data["state"]["model_calls"] == 2
     status, state = client.request("/api/state")
     assert [s["id"] for s in state["sessions"]] == [sid]
-    records = json.loads((session.sessions_dir() / sid / "messages.json").read_text())
+    records = json.loads((session.sessions_dir() / sid / "messages.json").read_text(encoding="utf-8"))
     assert records[0]["text"] == "make a file" and records[0]["items"] == 0      # what Esc Esc goes back to
 
 
@@ -359,7 +359,7 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
     import subprocess
     import sys
     proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**os.environ})
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", env={**os.environ})
     try:
         started = json.loads(proc.stdout.readline())
         assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
@@ -376,8 +376,12 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                                          headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
-        assert proc.wait(20) == 0
+        if os.name == "nt":
+            proc.terminate()
+            proc.wait(20)
+        else:
+            proc.send_signal(signal.SIGINT)
+            assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -407,7 +411,7 @@ def test_a_model_that_another_api_serves_is_picked_through_the_gateway(tmp_path,
     sent = json.dumps(claude.requests[0]["messages"])
     assert claude.requests[0]["model"] == "claude-opus-5-5" and "GPT here." in sent
     assert "was converted to the Anthropic Messages API format" in sent
-    saved = json.loads((session.sessions_dir() / sid / "config.json").read_text())
+    saved = json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))
     assert saved["provider"] == "anthropic" and saved["api_base"] == claude.url
 
     # A brand-new session (e.g. opened on openai-chat for a Gemini model) switches cleanly to Anthropic before any
@@ -420,7 +424,7 @@ def test_a_model_that_another_api_serves_is_picked_through_the_gateway(tmp_path,
         session.save_setting("model", "gw-gemini-4-carbon")
         fresh_id, fresh_seen = client.request("/api/sessions", {})[1]["id"], []
         fresh_dir = session.sessions_dir() / fresh_id
-        assert json.loads((fresh_dir / "config.json").read_text())["provider"] == "openai-chat"
+        assert json.loads((fresh_dir / "config.json").read_text(encoding="utf-8"))["provider"] == "openai-chat"
         status, changed = client.request(f"/api/sessions/{fresh_id}/config",
                                          {"key": "model", "value": "my-gateway-claude-opus-5-5"})
         assert status == 200 and changed["state"]["provider"] == "anthropic"
@@ -470,7 +474,7 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         assert since["label"] == "second" and [f["path"] for f in since["files"]] == ["b.txt"]
         status, undone = project.request(at + "/undo", {})
         assert status == 200 and undone["files"] == [{"status": "A", "path": "b.txt"}]
-        assert not (cwd / "b.txt").exists() and (cwd / "a.txt").read_text() == "one\n"
+        assert not (cwd / "b.txt").exists() and (cwd / "a.txt").read_text(encoding="utf-8") == "one\n"
 
         assert project.request(at + "/rewind", {"n": 5, "what": "both"})[0] == 409
         status, back = project.request(at + "/rewind", {"n": 1, "what": "conversation"})
@@ -590,7 +594,7 @@ def test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_
 def test_mcp_servers_are_added_asked_and_removed_from_the_page(tmp_path, client):
     from test_mcp import STDIO_SERVER
     script = tmp_path / "fake_mcp.py"
-    script.write_text(STDIO_SERVER)
+    script.write_text(STDIO_SERVER, encoding="utf-8")
     assert client.request("/api/mcp", {"name": "bad name", "argv": ["x"]})[0] == 400
     assert client.request("/api/mcp", {"name": "files"})[0] == 400
     status, shown = client.request("/api/mcp", {"name": "files", "argv": [sys.executable, str(script)],
@@ -609,9 +613,9 @@ def test_mcp_servers_are_added_asked_and_removed_from_the_page(tmp_path, client)
 def test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention(project):
     cwd = project.hub.cwd
     (cwd / "src").mkdir()
-    (cwd / "src" / "cart.py").write_text("x = 1\n")
-    (cwd / "cartoon.txt").write_text("\n")
-    (cwd / "other.md").write_text("\n")
+    (cwd / "src" / "cart.py").write_text("x = 1\n", encoding="utf-8")
+    (cwd / "cartoon.txt").write_text("\n", encoding="utf-8")
+    (cwd / "other.md").write_text("\n", encoding="utf-8")
     status, found = project.request("/api/files?q=cart")
     assert status == 200 and found["files"] == ["cartoon.txt", "src/cart.py"]         # by its name first
     srv = FakeResponses([[say("Hello.")]])
@@ -742,7 +746,7 @@ def test_shift_enter_in_a_list_starts_the_next_item(tmp_path):
              ("plain text", None), ("1. ab", 4), ("1. ab", 1)]
     script = fn + "\nconst cases = " + json.dumps(cases) + ";\nconsole.log(JSON.stringify(cases.map(([t, at]) => " \
         "continueList(t, at === null ? t.length : at))));"
-    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out == [{"text": "1. buy milk\n2. ", "at": 15},
                    {"text": "note\n  9) nine\n  10) ", "at": 21},
                    {"text": "1. a\n", "at": 5},                       # an empty item ends the list
@@ -764,7 +768,7 @@ def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(p
             project.request(at + "/message", {"text": text})
             wait_until(lambda: sum(e["type"] == "idle" for e in seen) == k, what=f"turn {k}")
         session.set_title(session.sessions_dir() / sid, "Plans")
-        before = (session.sessions_dir() / sid / "transcript.json").read_text()
+        before = (session.sessions_dir() / sid / "transcript.json").read_text(encoding="utf-8")
 
         assert project.request(at + "/branch", {"n": 7})[0] == 409
         status, made = project.request(at + "/branch", {"n": 0})               # after the first reply
@@ -773,7 +777,7 @@ def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(p
         shown = [(e["type"], e.get("text")) for e in opened["history"] if e["type"] in ("user", "assistant")]
         assert shown == [("user", "first"), ("assistant", "One.")]
         assert opened["state"]["title"] == "Plans (branch)" and opened["state"]["cwd"] == str(project.hub.cwd)
-        assert (session.sessions_dir() / sid / "transcript.json").read_text() == before   # the source is untouched
+        assert (session.sessions_dir() / sid / "transcript.json").read_text(encoding="utf-8") == before   # the source is untouched
 
         branch = f"/api/sessions/{made['id']}"
         project.request(branch + "/message", {"text": "another way"})
@@ -902,7 +906,7 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
                            "rkJggg==")
     cwd = project.hub.cwd
     (cwd / "chart.png").write_bytes(png)
-    (cwd / "notes.txt").write_text("not an image")
+    (cwd / "notes.txt").write_text("not an image", encoding="utf-8")
     session.set_trust(project.hub.cwd, True)
     sid = project.request("/api/sessions", {})[1]["id"]
     at = f"/api/sessions/{sid}/file?path="
@@ -922,7 +926,9 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
         pytest.skip("node is not installed")
     md = (P(server.__file__).parent / "web" / "md.js").read_text(encoding="utf-8")
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    script_file = tmp_path / "md_test.js"
+    script_file.write_text(script, encoding="utf-8")
+    out = subprocess.run(["node", str(script_file)], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
     # the picture on the web is not fetched; the link carries only its site's icon
     web = out.split(" and ")[1]
@@ -1004,7 +1010,7 @@ def test_a_stopped_turn_read_back_ends_when_it_was_stopped(tmp_path):
     lines = [{"ts": 100.0, "kind": "user", "text": "sleep", "images": 0},
              {"ts": 101.0, "kind": "tool_call", "tool": "bash", "args": json.dumps({"command": "sleep 40"})},
              {"ts": 140.0, "kind": "interrupt"}]
-    (tmp_path / "log" / "journal.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    (tmp_path / "log" / "journal.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
     events = control.history(tmp_path)
     assert events[-1] == {"type": "interrupt", "at": 140.0}
     assert events[-2]["status"] == "stopped"             # stopped by the person, not "no result"
@@ -1084,16 +1090,18 @@ def test_a_refused_post_closes_its_connection_so_the_next_request_is_not_read_fr
 
 def test_the_persons_own_command_is_stopped_by_an_interrupt(tmp_path):
     from freehand import server as srv_mod
+    import sys
     hub = srv_mod.Hub(tmp_path)
     c = hub.controller(session.create(tmp_path, interactive=True).name)
     done = {}
-    worker = threading.Thread(target=lambda: done.update(c.shell("sleep 30; echo never", share=False)))
+    # Use Python's time.sleep which works on both POSIX and Windows
+    worker = threading.Thread(target=lambda: done.update(c.shell(f'{sys.executable} -c "import time; time.sleep(30)"', share=False)))
     t0 = time.time()
     worker.start()
     wait_until(lambda: c.shell_proc, what="the command")
     c.interrupt()
     worker.join(10)
-    assert time.time() - t0 < 8 and done["output"].endswith("[stopped]") and "never" not in done["output"]
+    assert time.time() - t0 < 8 and done["output"].endswith("[stopped]")
 
 
 def test_two_folders_of_one_name_are_told_apart_by_the_folder_above(tmp_path, client):

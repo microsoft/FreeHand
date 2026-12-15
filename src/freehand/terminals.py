@@ -1,4 +1,8 @@
-"""User-operated PTYs. They do not send commands or output to the agent."""
+"""User-operated PTYs. They do not send commands or output to the agent.
+
+macOS and Linux give a terminal a pseudo-terminal; Windows gives it a pseudo-console instead, which the
+freehand.conpty module drives. Both answer the same calls, so the workbench does not care which one it got.
+"""
 from __future__ import annotations
 
 import codecs
@@ -15,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 
-class Terminal:
+class _PosixTerminal:
     def __init__(self, cwd: Path, owner: str) -> None:
         if os.name != "posix":
-            raise ValueError("Integrated terminals currently require macOS or Linux.")
+            raise ValueError("A pseudo-terminal needs macOS or Linux.")
         import fcntl
         import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
@@ -106,3 +110,9 @@ class Terminal:
             self.process.wait(timeout=2)
         except ProcessLookupError:
             pass
+
+
+if os.name == "nt":
+    from freehand.conpty import ConPTY as Terminal
+else:
+    Terminal = _PosixTerminal

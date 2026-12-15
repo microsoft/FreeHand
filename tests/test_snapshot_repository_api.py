@@ -10,10 +10,10 @@ project = project_fixture
 
 def nested_turn(client):
     c = conversation(client)
-    (c.cwd / "homepage.html").write_text("<h1>Original homepage</h1>\n")
+    (c.cwd / "homepage.html").write_text("<h1>Original homepage</h1>\n", encoding="utf-8")
     repository(c.cwd / "tools" / "helper")
     commit = message(c, "Update the homepage and commit changes in tools/helper")
-    (c.cwd / "homepage.html").write_text("<h1>Updated homepage</h1>\n")
+    (c.cwd / "homepage.html").write_text("<h1>Updated homepage</h1>\n", encoding="utf-8")
     advance(c.cwd / "tools" / "helper")
     changes = c.snaps.diff(commit, max_chars=0)
     c.snaps.finish(commit, changes["to"])
@@ -57,5 +57,5 @@ def test_selective_restore_still_works_after_a_blocked_undo(project):
     before, entries = contents(c.cwd / "tools"), c.snaps.entries()
     status, data = project.request(f"/api/sessions/{c.dir.name}/revert-files", {"paths": ["homepage.html"]})
     assert status == 200 and data["files"] == [{"status": "M", "path": "homepage.html"}]
-    assert (c.cwd / "homepage.html").read_text() == "<h1>Original homepage</h1>\n"
+    assert (c.cwd / "homepage.html").read_text(encoding="utf-8") == "<h1>Original homepage</h1>\n"
     assert contents(c.cwd / "tools") == before and c.snaps.entries() == entries

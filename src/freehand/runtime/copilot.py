@@ -6,12 +6,16 @@ import importlib.util
 import json
 import os
 import queue
-import signal
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable
+
+try:
+    from . import shell as _shell
+except ImportError:                    # run as a script (container mode): its own directory holds the siblings
+    import shell as _shell  # noqa: E402
 
 try:
     from . import auth
@@ -101,7 +105,9 @@ class Bridge:
         try:
             proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+                                    text=True, encoding="utf-8", env=env,
+                                    **({"start_new_session": True} if os.name != "nt"
+                                       else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}))
         except OSError:
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
         self.process = proc
@@ -187,10 +193,7 @@ class Bridge:
             return
         try:
             if proc.poll() is None:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                _shell.kill_group(proc)
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass

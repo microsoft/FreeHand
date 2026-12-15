@@ -33,7 +33,7 @@ def test_pinned_sdk_still_has_the_device_code_api_the_adapter_uses(tmp_path):
     # Sign-in passes the storage decision through an API the SDK keeps private (issue #344); a version bump that
     # moves it must fail here, not at somebody's sign-in. Needs the SDK but no runtime. It runs in its own
     # interpreter because other tests put src/freehand/runtime on sys.path, where `copilot` is Freehand's module.
-    done = subprocess.run([sys.executable, "-I", "-c", DEVICE_CODE_API], cwd=tmp_path, capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-I", "-c", DEVICE_CODE_API], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8",
                           timeout=120)
     if done.returncode == 77:
         pytest.skip("The optional Copilot SDK is not installed")

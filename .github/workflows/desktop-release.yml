@@ -30,8 +30,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, ubuntu-24.04]
+        os: [macos-15, macos-15-intel, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       RELEASE_CHANNEL: ${{ inputs.channel }}
       MAC_SIGNED: ${{ !inputs.allow_unsigned }}
@@ -53,11 +56,18 @@ jobs:
       - run: uv sync --locked
       - run: npm ci
         working-directory: desktop
-      - run: python3 ../.github/scripts/npm_audit.py
+      - run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python ../.github/scripts/npm_audit.py
+          else
+            python3 ../.github/scripts/npm_audit.py
+          fi
         working-directory: desktop
       - run: npm run test:build-deps
         working-directory: desktop
       - run: npm run test:updates
+        working-directory: desktop
+      - run: npm run test:cli
         working-directory: desktop
       - name: Validate release channel
         working-directory: desktop
@@ -133,6 +143,7 @@ jobs:
             desktop/dist/*.rpm
             desktop/dist/*.yml
             desktop/dist/*.blockmap
+            desktop/dist/*.exe
 
   publish:
     needs: [checks, package]

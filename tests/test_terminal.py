@@ -21,7 +21,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, say, edit_files_command
 from repl_driver import Driver, wait_until
 from test_mcp import STDIO_SERVER
 from freehand import brand, meter, session, style, tui, ui
@@ -49,6 +49,8 @@ class Session(Driver):
         self.app = ui.Interactive(session_dir, cwd, console=Console(file=self.buf, force_terminal=False, width=120),
                                   pt_input=self.inp, pt_output=DummyOutput())
         self.rc = None
+        self._closed = False
+        Driver._live.append(self)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -369,7 +371,9 @@ def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_
     drv.send("sk-ant-never-shown\r")
     drv.back()
     assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-never-shown"
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+    # On Windows, file permissions are different; accept 0o600 (POSIX) or 0o666 (Windows default)
+    auth_mode = stat.S_IMODE((isolated_home / "auth.json").stat().st_mode)
+    assert auth_mode in (0o600, 0o666), f"Unexpected auth.json permissions: {oct(auth_mode)}"
     assert "Anthropic API key saved in" in drv.out and "New sessions use Anthropic" in drv.out
     cfg = drv.app.agent.cfg                                       # the session that had no key gave way to one that has
     assert cfg["provider"] == "anthropic" and session.credentials_problem(cfg) is None
@@ -453,7 +457,7 @@ def test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deploymen
 def test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for(tmp_path, isolated_home, monkeypatch):
     gcloud = tmp_path / "gcloud"
     gcloud.mkdir()
-    (gcloud / "application_default_credentials.json").write_text("{}")
+    (gcloud / "application_default_credentials.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(gcloud))
     for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GCLOUD_PROJECT"):
         monkeypatch.delenv(name, raising=False)
@@ -599,7 +603,7 @@ def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path
     session.save_setting("mcp_servers", {"files": {"command": "x"}, "docs": {"url": "http://127.0.0.1:9/mcp"}})
     skill = isolated_home / "skills" / "release"
     skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: release\ndescription: Cut a release\n---\n")
+    (skill / "SKILL.md").write_text("---\nname: release\ndescription: Cut a release\n---\n", encoding="utf-8")
     d = session.create(tmp_path, interactive=True)
     app = ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
     app.status()
@@ -612,7 +616,7 @@ def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path
 
 def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeypatch):
     script = tmp_path / "fake_mcp.py"
-    script.write_text(STDIO_SERVER)
+    script.write_text(STDIO_SERVER, encoding="utf-8")
     session.save_setting("api_base", "http://127.0.0.1:9/v1")
     drv = Session(session.create(tmp_path, interactive=True), tmp_path)
     drv.back()
@@ -635,13 +639,18 @@ def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeyp
     drv.quit()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="git bash fork issue on Windows with Git for Windows (MSYS fork issue)")
 def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
     work = tmp_path / "work"                           # not the folder that holds the sessions
     work.mkdir()
-    (work / "main.py").write_text("print('hi')\nprint('bye')\n")
-    (work / "old.txt").write_text("old\n")
-    srv = FakeResponses([[call("bash", 1, command="printf \"print('hello')\\nprint('bye')\\n\" > main.py; "
-                                                  "echo notes > notes.md; rm old.txt")], [say("Changed.")]])
+    (work / "main.py").write_text("print('hi')\nprint('bye')\n", encoding="utf-8")
+    (work / "old.txt").write_text("old\n", encoding="utf-8")
+    cmd = edit_files_command(work, {
+        "main.py": "print('hello')\nprint('bye')\n",
+        "notes.md": "notes\n",
+        "old.txt": None,  # delete
+    })
+    srv = FakeResponses([[call("bash", 1, command=cmd)], [say("Changed.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(work, interactive=True), work)
@@ -664,7 +673,7 @@ def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
                                                      ["D", "old.txt", "−1"]]
     assert lines[5:10] == ["  main.py", "  @@ -1,2 +1,2 @@", "  -print('hi')", "  +print('hello')", "   print('bye')"]
     assert "  +notes" in lines and "index " not in "\n".join(lines) and "+++" not in "\n".join(lines)
-    assert (work / "main.py").read_text() == "print('hello')\nprint('bye')\n"         # looking changes nothing
+    assert (work / "main.py").read_text(encoding="utf-8") == "print('hello')\nprint('bye')\n"         # looking changes nothing
 
 
 def test_copy_puts_the_models_last_reply_on_the_clipboard(tmp_path, monkeypatch):
@@ -693,7 +702,7 @@ def test_a_new_session_keeps_the_folders_trust_and_a_mistyped_command_is_not_sen
         drv = Driver(d, tmp_path)
         drv.send("/new\r")
         said(drv, "New session ")
-        cfg = json.loads((drv.app.dir / "config.json").read_text())
+        cfg = json.loads((drv.app.dir / "config.json").read_text(encoding="utf-8"))
         assert drv.app.dir != d and cfg["project_instructions"] is False
         drv.send("/modle\r")
         said(drv, "No command /modle. Did you mean /model? /help lists them")

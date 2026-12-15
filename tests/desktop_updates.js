@@ -1,12 +1,13 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { EventEmitter } = require("node:events");
-const { createUpdates, publishedReleases, latestRelease, installerURL, prepareMacInstall }
+const { createUpdates, publishedReleases, latestRelease, installerURL, prepareMacInstall, installerNames }
   = require("../desktop/updates");
 const base = "https://github.com/microsoft/FreeHand/releases";
 function release(version = "0.2.0", changes = {}) {
   const names = [`Freehand-${version}-arm64.dmg`, `Freehand-${version}.dmg`, `Freehand-${version}.AppImage`,
-    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`];
+    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`,
+    `Freehand-Setup-${version}.exe`, `Freehand-${version}-win.zip`];
   return { tag_name: `v${version}`, draft: false, prerelease: true,
     assets: names.map((name) => ({ name, browser_download_url: `${base}/download/v${version}/${name}` })), ...changes };
 }
@@ -19,9 +20,24 @@ function fixture(options = {}) {
   engine.setFeedURL = (feed) => calls.push(["feed", feed]);
   engine.checkForUpdates = async () => {
     calls.push(["check"]);
+    const platform = options.platform || "darwin";
+    const arch = options.arch || "arm64";
+    const packageType = options.packageType || "deb";
+    let files = [];
+    if (platform === "darwin") {
+      if (arch === "arm64") files.push("Freehand-0.2.0-arm64-mac.zip");
+      else files.push("Freehand-0.2.0-mac.zip");
+    } else if (platform === "linux") {
+      if (packageType === "deb") files.push("freehand-desktop_0.2.0_amd64.deb");
+      else if (packageType === "rpm") files.push("freehand-desktop-0.2.0.x86_64.rpm");
+      else files.push("Freehand-0.2.0.AppImage");
+    } else if (platform === "win32") {
+      // The Windows manifest lists the NSIS installer only.
+      if (packageType === "zip") files.push("Freehand-0.2.0-win.zip");
+      else files.push("Freehand-Setup-0.2.0.exe");
+    }
     return { updateInfo: { version: "0.2.0", freehandMacSigned: true,
-      files: ["Freehand-0.2.0-arm64-mac.zip", "Freehand-0.2.0-mac.zip", "Freehand-0.2.0.AppImage",
-        "freehand-desktop_0.2.0_amd64.deb"].map((url) => ({ url, sha512: "fixture-hash" })) } };
+      files: files.map((url) => ({ url, sha512: "fixture-hash" })) } };
   };
   engine.downloadUpdate = async () => { calls.push(["download"]); };
   engine.quitAndInstall = (...args) => { calls.push(["quit", ...args]); };
@@ -267,4 +283,41 @@ test("RPM updates offer a manual RPM download, never native installation or anot
     assert.equal(f.calls.find(([name]) => name === "open")[1], missing ? `${base}/tag/v0.2.0`
       : `${base}/download/v0.2.0/freehand-desktop-0.2.0.x86_64.rpm`);
   }
+});
+
+test("Windows installerNames returns NSIS exe first, then zip", () => {
+  const names = installerNames("0.2.0", "win32", "x64", "nsis");
+  assert.deepStrictEqual(names, ["Freehand-Setup-0.2.0.exe", "Freehand-0.2.0-win.zip"]);
+  const namesZip = installerNames("0.2.0", "win32", "x64", "zip");
+  assert.deepStrictEqual(namesZip, ["Freehand-0.2.0-win.zip"]);
+});
+
+test("Windows NSIS builds use native NSIS updater; zip builds offer manual download", async () => {
+  for (const packageType of ["nsis", "zip"]) {
+    const f = fixture({ platform: "win32", arch: "x64", packageType, channel: "stable",
+      releases: async () => [release("0.2.0", { prerelease: false })] });
+    f.answers.push(0, 0);
+    await f.check();
+    if (packageType === "nsis") {
+      assert.equal(f.count("quit"), 1);
+      assert.equal(f.engine.allowPrerelease, false);
+    } else {
+      assert.equal(f.count("updater"), 0);
+      assert.equal(f.calls.find(([name]) => name === "open")[1],
+        `${base}/download/v0.2.0/Freehand-0.2.0-win.zip`);
+    }
+  }
+});
+
+test("Windows manual links select the exact installer", () => {
+  const r = release();
+  assert.ok(installerURL(r, "win32", "x64", "exe").endsWith("Freehand-Setup-0.2.0.exe"));
+  assert.ok(installerURL(r, "win32", "x64", "zip").endsWith("Freehand-0.2.0-win.zip"));
+});
+
+test("Windows unsupported architecture offers release page", async () => {
+  const f = fixture({ platform: "win32", arch: "arm64" }); f.answers.push(0);
+  await f.check();
+  assert.equal(f.calls.find(([name]) => name === "open")[1], `${base}/tag/v0.2.0`);
+  assert.equal(f.count("updater"), 0);
 });

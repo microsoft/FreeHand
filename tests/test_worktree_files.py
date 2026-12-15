@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -270,6 +271,7 @@ def test_worktree_markdown_preview_and_context_actions(project, tmp_path, chrome
 
 
 @pytest.mark.parametrize("mode", ["truncated", "prunable", "bare"])
+@pytest.mark.skipif(sys.platform == "win32", reason="git worktree add fails on Windows with Git for Windows (MSYS fork issue)")
 def test_incomplete_or_inactive_worktree_listings_do_not_grant_access(project, tmp_path, monkeypatch, mode):
     client, sid = project
     notes = add_worktree(client, tmp_path / 'release "quoted" 中文')

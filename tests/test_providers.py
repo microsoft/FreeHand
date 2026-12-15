@@ -73,7 +73,7 @@ def test_rejected_effort_preserves_the_selection_and_earlier_thinking(tmp_path, 
         srv.close()
     assert len(srv.requests) == 2
     assert all(body["output_config"]["effort"] == "xhigh" for body in srv.requests)
-    assert json.loads((h / "config.json").read_text())["reasoning_effort"] == "xhigh"
+    assert json.loads((h / "config.json").read_text(encoding="utf-8"))["reasoning_effort"] == "xhigh"
     blocks = [b for item in transcript(h) if item.get("role") == "assistant" for b in item["content"]]
     assert thinking("Keep this reasoning.", "valid-sig") in blocks
     assert message in meta(h)["finish_summary"]
@@ -376,11 +376,11 @@ def test_chat_transcript_helpers():
 def test_sessions_take_defaults_from_their_provider(tmp_path):
     session.save_setting("model", "gpt-6.1-sol")                  # set for the default provider
     session.save_setting("reasoning_effort", "medium")
-    cfg = json.loads((session.create(tmp_path, interactive=True, overrides={"provider": "anthropic"}) / "config.json").read_text())
+    cfg = json.loads((session.create(tmp_path, interactive=True, overrides={"provider": "anthropic"}) / "config.json").read_text(encoding="utf-8"))
     assert cfg["provider"] == "anthropic" and cfg["model"] == "claude-opus-5-5"
     assert cfg["api_base"] == "https://api.anthropic.com" and cfg["api_key_env"] == "ANTHROPIC_API_KEY"
     assert cfg["context_window"] == 1000000 and cfg["reasoning_effort"] == "medium"
-    plain = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    plain = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert plain["provider"] == "openai-responses" and plain["model"] == "gpt-6.1-sol"
 
 
@@ -538,7 +538,7 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO("ds-secret-key\n"))
     assert cli.main(["login", "deepseek"]) == 0
     assert "New sessions use DeepSeek" in capsys.readouterr().out
-    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.deepseek.com/v1"
     assert cfg["api_key_env"] == "DEEPSEEK_API_KEY" and cfg["model"] == "deepseek-v4-pro"
     assert cfg["context_window"] == 1048576
@@ -628,20 +628,20 @@ def _glm_stub(api_base, model, effort):
 def test_the_gateway_setting_picks_the_api_from_the_model_name(tmp_path):
     session.save_setting("gateway", {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GW_KEY"})
     session.save_setting("model", "gw-gpt-6-astra")
-    gpt = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    gpt = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert (gpt["provider"], gpt["api_base"], gpt["api_key_env"], gpt["auth"]) == (
         "openai-responses", "http://127.0.0.1:4000/v1", "GW_KEY", "api_key")
     claude = json.loads((session.create(tmp_path, interactive=True, overrides={
-        "model": "my-gateway-claude-opus-5-5"}) / "config.json").read_text())
+        "model": "my-gateway-claude-opus-5-5"}) / "config.json").read_text(encoding="utf-8"))
     assert (claude["provider"], claude["api_base"], claude["model"]) == (
         "anthropic", "http://127.0.0.1:4000", "my-gateway-claude-opus-5-5")
     assert claude["context_window"] == 1000000                    # found under the name without the gateway prefix
     gemini = json.loads((session.create(tmp_path, interactive=True, overrides={
-        "model": "gw-gemini-4-carbon"}) / "config.json").read_text())
+        "model": "gw-gemini-4-carbon"}) / "config.json").read_text(encoding="utf-8"))
     assert (gemini["provider"], gemini["api_base"]) == ("openai-chat", "http://127.0.0.1:4000/v1")
     session.save_setting("gateway", {"api_base": "http://127.0.0.1:4000/v1", "api_key_env": "GW_KEY",
                                      "accounts": {"gw-": "team-a"}})
-    pinned = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    pinned = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert pinned["model"] == "gw-gpt-6-astra" and pinned["accounts"] == {"gw-": "team-a"}
 
 
@@ -680,7 +680,7 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
     assert "add it as an input_image part to" in back["instructions"]
     assert any(i.get("type") == "function_call" and i["call_id"] == "call_bash_1" for i in back["input"])
     assert "Claude here." in json.dumps(back["input"]) and "converted to the OpenAI Responses API format" in json.dumps(back["input"])
-    assert json.loads((d / "config.json").read_text())["provider"] == "openai-responses"
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["provider"] == "openai-responses"
     assert session.load_settings()["model"] == "gpt-6-astra" and "Claude here." in drv.out
 
 
@@ -789,8 +789,8 @@ def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
         (d / "config.json").write_text(json.dumps({
             "model": "gpt-6-astra", "provider": "openai-responses", "api_base": f"http://127.0.0.1:{port}/v1",
             "auth": "api_key", "workdir": str(tmp_path), "mid_turn_steering": "on",
-        }))
-        (d / "prompt.md").write_text("You are a test agent.\n")
+        }), encoding="utf-8")
+        (d / "prompt.md").write_text("You are a test agent.\n", encoding="utf-8")
         mod = load_runtime(d)
         ag = mod.Agent(d)
         ag.steerable = True

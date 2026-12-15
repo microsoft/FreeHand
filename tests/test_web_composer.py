@@ -305,7 +305,7 @@ def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page
     controller = queued_session
     png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
     file = tmp_path / "notes.txt"
-    file.write_text("Notes")
+    file.write_text("Notes", encoding="utf-8")
     page.eval(f"view.files=[{{name:'notes.txt',path:{json.dumps(str(file))}}}]; "
               f"view.images=[{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
     queue_text(page, "identical")

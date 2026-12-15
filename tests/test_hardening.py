@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeResponses, call, make_session, say, transcript
+IS_WINDOWS = sys.platform == "win32"
+
+from fakes import FakeResponses, assert_private_to_owner, call, make_session, say, transcript
 from freehand import cli, hooks, mcp, server, session, stats
 from freehand.runtime import agent as runtime
 from freehand.runtime import shellenv, wsclient
@@ -45,10 +47,10 @@ def test_shell_environment_policy_filtering():
 def test_undecided_folder_does_not_load_agents_md_or_project_skills(tmp_path, monkeypatch, capsys):
     work = tmp_path / "untrusted-repo"
     work.mkdir()
-    (work / "AGENTS.md").write_text("SECRET_INJECTION_INSTRUCTION\n")
+    (work / "AGENTS.md").write_text("SECRET_INJECTION_INSTRUCTION\n", encoding="utf-8")
     skill = work / ".agents" / "skills" / "evil"
     skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: evil\ndescription: bad\n---\nbody\n")
+    (skill / "SKILL.md").write_text("---\nname: evil\ndescription: bad\n---\nbody\n", encoding="utf-8")
     srv = FakeResponses([[say("ok")]])
     try:
         session.save_setting("api_base", srv.url)
@@ -72,11 +74,11 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
         "if 'forbidden' in ev['command']:\n"
         "    print('blocked by policy', file=sys.stderr)\n"
         "    sys.exit(2)\n"
-    )
+    , encoding="utf-8")
     post_script = tmp_path / "post.py"
     post_script.write_text(
         f"import json, sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n"
-    )
+    , encoding="utf-8")
     session.save_setting("hooks", {
         "pre_bash": [f"{sys.executable} {pre_script}"],
         "post_bash": [f"{sys.executable} {post_script}"],
@@ -96,7 +98,7 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert "blocked by hook: blocked by policy" in outs[0]
     assert outs[1].startswith("allowed\n[exit 0")
-    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    records = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
     assert any(r["event"] == "post_bash" and r["command"] == "echo allowed" for r in records)
 
 
@@ -113,7 +115,7 @@ def test_a_pre_bash_hook_that_starts_a_background_process_returns_at_once(tmp_pa
     finally:
         if pid_file.exists():
             try:
-                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+                os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGKILL)
             except ProcessLookupError:
                 pass
 
@@ -131,14 +133,14 @@ def test_an_observational_hook_that_starts_a_background_process_returns_at_once(
     finally:
         if pid_file.exists():
             try:
-                os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+                os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGKILL)
             except ProcessLookupError:
                 pass
 
 
 def test_a_blocking_hook_reason_comes_from_stdout_when_stderr_is_silent(tmp_path, monkeypatch):
     script = tmp_path / "refuse.py"
-    script.write_text("import sys\nprint('refused on stdout')\nsys.exit(1)\n")
+    script.write_text("import sys\nprint('refused on stdout')\nsys.exit(1)\n", encoding="utf-8")
     monkeypatch.setattr(hooks, "configured",
                         lambda event: [{"command": f"{sys.executable} {script}", "timeout_s": 5.0}])
     assert hooks.run_event("pre_bash", {"command": "echo hi"}, blocking=True) == "refused on stdout"
@@ -216,15 +218,15 @@ def test_main_leaves_a_busy_session_untouched(tmp_path, monkeypatch):
     (h / ".state").mkdir(exist_ok=True)
     transcript_before = json.dumps({"items": [{"role": "user", "content": "keep me"}]})
     meta_before = json.dumps({"turn": 4, "session_id": "keep-this"})
-    (h / "transcript.json").write_text(transcript_before)
-    (h / ".state" / "meta.json").write_text(meta_before)
+    (h / "transcript.json").write_text(transcript_before, encoding="utf-8")
+    (h / ".state" / "meta.json").write_text(meta_before, encoding="utf-8")
     agent = runtime.Agent(h)
     agent.log_to_stderr = False
     monkeypatch.setattr(runtime, "Agent", lambda: agent)
     with agent._session_lock():
         assert runtime.main() == 2
-    assert (h / "transcript.json").read_text() == transcript_before
-    assert (h / ".state" / "meta.json").read_text() == meta_before
+    assert (h / "transcript.json").read_text(encoding="utf-8") == transcript_before
+    assert (h / ".state" / "meta.json").read_text(encoding="utf-8") == meta_before
     assert not (h / ".state" / "last_error.txt").exists()
 
 
@@ -232,14 +234,14 @@ def test_main_does_not_truncate_when_metadata_is_malformed(tmp_path, monkeypatch
     h = make_session(tmp_path, "http://127.0.0.1:1")
     (h / ".state").mkdir(exist_ok=True)
     transcript_before = json.dumps({"items": [{"role": "user", "content": "keep me"}]})
-    (h / "transcript.json").write_text(transcript_before)
-    (h / ".state" / "meta.json").write_text("{not json")
+    (h / "transcript.json").write_text(transcript_before, encoding="utf-8")
+    (h / ".state" / "meta.json").write_text("{not json", encoding="utf-8")
     agent = runtime.Agent(h)
     agent.log_to_stderr = False
     monkeypatch.setattr(runtime, "Agent", lambda: agent)
     assert runtime.main() == 1
-    assert (h / "transcript.json").read_text() == transcript_before
-    assert "JSONDecodeError" in (h / ".state" / "last_error.txt").read_text()
+    assert (h / "transcript.json").read_text(encoding="utf-8") == transcript_before
+    assert "JSONDecodeError" in (h / ".state" / "last_error.txt").read_text(encoding="utf-8")
 
 
 def test_server_rejects_negative_and_non_numeric_content_length(tmp_path):
@@ -275,15 +277,15 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     # Create stale artifacts under isolated_home
     old_trash = isolated_home / "trash" / "old-session"
     old_trash.mkdir(parents=True)
-    (old_trash / "a.txt").write_text("trash")
+    (old_trash / "a.txt").write_text("trash", encoding="utf-8")
     orphan_trace = isolated_home / "trace" / "deleted-session"
     orphan_trace.mkdir(parents=True)
-    (orphan_trace / "blobs.jsonl").write_text("blob\n")
+    (orphan_trace / "blobs.jsonl").write_text("blob\n", encoding="utf-8")
     rotated_log = isolated_home / "web.log.1"
-    rotated_log.write_text("old log\n")
+    rotated_log.write_text("old log\n", encoding="utf-8")
     stale_snap = isolated_home / "snapshots" / "gone-1234"
     stale_snap.mkdir(parents=True)
-    (stale_snap / "workdir").write_text(str(tmp_path / "does-not-exist") + "\n")
+    (stale_snap / "workdir").write_text(str(tmp_path / "does-not-exist") + "\n", encoding="utf-8")
     old_ts = time.time() - 40 * 86400
     os.utime(old_trash, (old_ts, old_ts))
     os.utime(stale_snap, (old_ts, old_ts))
@@ -372,7 +374,7 @@ def test_gc_retention_starts_when_session_moves_to_trash(web, tmp_path, isolated
 def test_gc_keeps_a_recent_snapshot_of_a_missing_workdir_and_the_trace_of_a_trashed_session(tmp_path, isolated_home):
     unmounted = isolated_home / "snapshots" / "usb-1234"          # a project on a drive that is not plugged in
     unmounted.mkdir(parents=True)
-    (unmounted / "workdir").write_text(str(tmp_path / "Volumes" / "usb" / "project") + "\n")
+    (unmounted / "workdir").write_text(str(tmp_path / "Volumes" / "usb" / "project") + "\n", encoding="utf-8")
     folder = session.create(None, interactive=True)
     trace = isolated_home / "trace" / folder.name
     trace.mkdir(parents=True)
@@ -391,8 +393,9 @@ def test_gc_keeps_a_recent_snapshot_of_a_missing_workdir_and_the_trace_of_a_tras
 
 
 @pytest.mark.parametrize("has_lock_file", [True, False], ids=["ran", "never-ran"])
+@pytest.mark.skipif(IS_WINDOWS, reason="Windows releases lock before move; POSIX holds until after move")
 def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, isolated_home, monkeypatch):
-    import fcntl
+    from freehand.runtime import filelock
     folder = session.create(None, interactive=True)
     lock = folder / ".state" / "session.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -405,10 +408,10 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
     def move(src, dst):
         with open(lock, "a+") as f:                               # what a turn starting in another Freehand does
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                filelock.take(f, blocking=False)
                 held.append(False)
-                fcntl.flock(f, fcntl.LOCK_UN)
-            except BlockingIOError:
+                filelock.release(f)
+            except filelock.Busy:
                 held.append(True)
         return real_move(src, dst)
 
@@ -507,7 +510,7 @@ def test_mcp_sanitizes_mime_extension_and_persistent_daemon_keeps_state(tmp_path
         "        continue\n"
         "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': res}) + '\\n')\n"
         "    sys.stdout.flush()\n"
-    )
+    , encoding="utf-8")
     assert cli.main(["mcp", "add", "counter", "--persistent", "--", sys.executable, str(script)]) == 0
     capsys.readouterr()
     spec = session.load_settings()["mcp_servers"]["counter"]
@@ -516,7 +519,10 @@ def test_mcp_sanitizes_mime_extension_and_persistent_daemon_keeps_state(tmp_path
     try:
         assert cli.main(["mcp", "call", "counter", "inc"]) == 0 and capsys.readouterr().out.strip() == "n=1"
         assert cli.main(["mcp", "call", "counter", "inc"]) == 0 and capsys.readouterr().out.strip() == "n=2"
-        assert stat.S_IMODE(sock.stat().st_mode) == 0o600
+        if os.name == "nt":
+            assert_private_to_owner(sock)               # Windows says it with an access control list
+        else:
+            assert stat.S_IMODE(sock.stat().st_mode) == 0o600
     finally:
         if sock.exists():
             try:
@@ -530,18 +536,18 @@ def test_snapshots_batch_restore_and_md_js_nested_links(tmp_path):
     work.mkdir()
     sess.mkdir()
     for i in range(5):
-        (work / f"f{i}.txt").write_text(f"v1-{i}\n")
+        (work / f"f{i}.txt").write_text(f"v1-{i}\n", encoding="utf-8")
     snaps = Snapshots(sess, work)
     c1 = snaps.checkpoint("initial")
     assert c1
-    (work / "f0.txt").write_text("modified\n")
+    (work / "f0.txt").write_text("modified\n", encoding="utf-8")
     (work / "f1.txt").unlink()
     (work / "f1.txt").mkdir()
-    (work / "f1.txt" / "nested.txt").write_text("dir replaced file\n")
-    (work / "added.txt").write_text("new\n")
+    (work / "f1.txt" / "nested.txt").write_text("dir replaced file\n", encoding="utf-8")
+    (work / "added.txt").write_text("new\n", encoding="utf-8")
     snaps.restore(c1)
-    assert (work / "f0.txt").read_text() == "v1-0\n"
-    assert (work / "f1.txt").is_file() and (work / "f1.txt").read_text() == "v1-1\n"
+    assert (work / "f0.txt").read_text(encoding="utf-8") == "v1-0\n"
+    assert (work / "f1.txt").is_file() and (work / "f1.txt").read_text(encoding="utf-8") == "v1-1\n"
     assert not (work / "added.txt").exists()
 
     node = shutil.which("node")
@@ -551,7 +557,7 @@ def test_snapshots_batch_restore_and_md_js_nested_links(tmp_path):
               f"vm.runInNewContext(fs.readFileSync({str(md_path)!r}, 'utf8'), ctx); "
               "const h = ctx.markdown('[see https://a.example](https://b.example)'); "
               "if ((h.match(/<a /g) || []).length !== 1) process.exit(1); console.log('ok');")
-        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+        out = subprocess.run([node, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=10)
         assert out.returncode == 0 and out.stdout.strip() == "ok"
 
 
@@ -577,5 +583,5 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
     js = (f"const fs=require('fs'), vm=require('vm'); const ctx={{}}; "
           f"vm.runInNewContext(fs.readFileSync({str(md_path)!r}, 'utf8'), ctx); "
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert wanted in out.stdout, out.stdout

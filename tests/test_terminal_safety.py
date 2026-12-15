@@ -1,7 +1,7 @@
 """Terminal control sequences from the model or a command are shown as text, never acted on."""
 from __future__ import annotations
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, say, script_command
 from repl_driver import Driver, wait_until
 from freehand import session, ui
 
@@ -16,8 +16,11 @@ def test_clean_keeps_text_newlines_and_tabs_but_no_terminal_sequences():
 
 
 def test_escapes_in_a_reply_and_a_command_are_shown_as_text(tmp_path):
+    payload = "\x1b[2J\x1b]52;c;cGFzdGVk\x1b\\" + "\n"
+    # The command writes the sequences for real, so they arrive as output on every platform.
+    noisy = script_command(tmp_path, "import sys\nsys.stdout.write({!r})\n".format(payload))
     srv = FakeResponses([
-        [call("bash", 1, command="printf '\\033[2J\\033]52;c;cGFzdGVk\\033\\\\\\n'")],
+        [call("bash", 1, command=noisy)],
         [say(f"A {CLEAR}reply {HYPERLINK}link")],
     ])
     try:

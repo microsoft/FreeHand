@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -78,7 +79,7 @@ def test_real_git_diff_includes_deleted_sources_when_renamed_into_docs(tmp_path,
     monkeypatch.setenv('GIT_COMMITTER_NAME', 'CI fixture')
     monkeypatch.setenv('GIT_AUTHOR_EMAIL', 'fixture@example.invalid')
     monkeypatch.setenv('GIT_COMMITTER_EMAIL', 'fixture@example.invalid')
-    (tmp_path / 'source.py').write_text('pass\n')
+    (tmp_path / 'source.py').write_text('pass\n', encoding="utf-8")
     git('add', '.')
     git('commit', '-m', 'Initial source')
     base = git('rev-parse', 'HEAD')
@@ -135,7 +136,7 @@ def test_result_gate_rejects_missing_or_unaccounted_checks():
 
 def test_gate_and_workflow_account_for_the_same_jobs():
     import re
-    source = (ROOT / '.github/workflows/ci.yml').read_text().split('jobs:', 1)[1]
+    source = (ROOT / '.github/workflows/ci.yml').read_text(encoding="utf-8").split('jobs:', 1)[1]
     assert set(re.findall(r'^  ([\w-]+):$', source, re.MULTILINE)) == {*ci.CHECKS, 'result'}
 
 
@@ -151,7 +152,7 @@ def test_shard_numbers_are_one_based():
 
 
 def test_core_and_browser_jobs_dump_thread_stacks_when_a_test_stalls():
-    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding="utf-8")
     for job, next_job in [('core', 'browser'), ('browser', 'runtime-python39')]:
         section = workflow.split(f'\n  {job}:', 1)[1].split(f'\n  {next_job}:', 1)[0]
         assert '-o faulthandler_timeout=120' in section
@@ -159,7 +160,7 @@ def test_core_and_browser_jobs_dump_thread_stacks_when_a_test_stalls():
 
 def test_browser_factories_use_the_shared_binary_dependency():
     for path in (ROOT / 'tests').glob('test_*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         for function in (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)):
             factories = [node for node in ast.walk(function) if isinstance(node, ast.Call) and (
                 isinstance(node.func, ast.Name) and node.func.id == 'CDPPage' or
@@ -171,13 +172,13 @@ def test_browser_factories_use_the_shared_binary_dependency():
 
 
 def test_aliased_and_nested_browser_fixtures_are_selected_without_starting_chrome(tmp_path):
-    (tmp_path / 'conftest.py').write_text((ROOT / 'tests/conftest.py').read_text())
-    (tmp_path / 'pytest.ini').write_text('[pytest]\nmarkers = browser: needs Chrome\n')
+    (tmp_path / 'conftest.py').write_text((ROOT / 'tests/conftest.py').read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / 'pytest.ini').write_text('[pytest]\nmarkers = browser: needs Chrome\n', encoding="utf-8")
     (tmp_path / 'helpers.py').write_text(
         'import pytest\n'
         '@pytest.fixture\n'
         'def exported(chrome_binary):\n'
-        '    raise AssertionError("Collection must not start Chrome")\n')
+        '    raise AssertionError("Collection must not start Chrome")\n', encoding="utf-8")
     (tmp_path / 'test_aliases.py').write_text(
         'import pytest\n'
         'from helpers import exported as renamed\n'
@@ -189,11 +190,11 @@ def test_aliased_and_nested_browser_fixtures_are_selected_without_starting_chrom
         'def test_nested(nested): pass\n'
         'def test_core(page): pass\n'
         '@pytest.mark.browser\n'
-        'def test_explicit(): pass\n')
+        'def test_explicit(): pass\n', encoding="utf-8")
     for suite, expected in [('browser', {'test_imported', 'test_nested', 'test_explicit'}),
                             ('core', {'test_core'})]:
         result = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', f'--suite={suite}'],
-                                cwd=tmp_path, capture_output=True, text=True, timeout=30)
+                                cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         actual = {line.split('::')[1] for line in result.stdout.splitlines() if line.startswith('test_aliases.py::')}
         assert actual == expected
@@ -214,7 +215,7 @@ def test_real_collection_partitions_every_test_once_including_custom_browser_fix
     def collect(*args):
         result = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', *args],
                                 cwd=ROOT, env={**os.environ, 'PYTHONHASHSEED': 'random'},
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert result.returncode == 0, result.stderr
         return {line for line in result.stdout.splitlines() if line.startswith('tests/') and '::' in line}
     all_tests = collect()
@@ -247,22 +248,22 @@ def test_parallel_shard_runner_passes_all_shards_and_reports_failures(tmp_path):
         'print(f"ran {shard}")\n'
         'if "--fail-on" in sys.argv and shard == sys.argv[sys.argv.index("--fail-on") + 1]:\n'
         '    raise SystemExit(1)\n'
-    )
+    , encoding="utf-8")
     junit_dir = tmp_path / 'results'
     junit_pattern = f'--junitxml={junit_dir}/core-shard-{{shard}}.xml'
     ok = subprocess.run(
         [sys.executable, str(ROOT / '.github/scripts/ci.py'), 'parallel', '--shards', '3',
          '--', sys.executable, str(script), junit_pattern],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
     )
     assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert {p.name: p.read_text() for p in junit_dir.glob('*.xml')} == {
+    assert {p.name: p.read_text(encoding="utf-8") for p in junit_dir.glob('*.xml')} == {
         'core-shard-1.xml': '1/3', 'core-shard-2.xml': '2/3', 'core-shard-3.xml': '3/3',
     }
     fail = subprocess.run(
         [sys.executable, str(ROOT / '.github/scripts/ci.py'), 'parallel', '--shards', '3',
          '--', sys.executable, str(script), junit_pattern, '--fail-on', '2/3'],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
     )
     assert fail.returncode == 1
     assert 'Shard 1/3 (exit 0)' in fail.stdout and 'Shard 2/3 (exit 1)' in fail.stdout
@@ -270,7 +271,7 @@ def test_parallel_shard_runner_passes_all_shards_and_reports_failures(tmp_path):
 
 
 def test_core_job_uses_in_runner_parallel_shards():
-    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding="utf-8")
     section = workflow.split('\n  core:', 1)[1].split('\n  browser:', 1)[0]
     assert 'ci.py parallel --shards 3 --' in section
 
@@ -284,9 +285,9 @@ def test_result_entrypoint_sets_exit_status_and_writes_the_job_summary(tmp_path,
     monkeypatch.setenv('CI_NEEDS', json.dumps(needs))
     monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
     result = subprocess.run([sys.executable, str(ROOT / '.github/scripts/ci.py'), 'result'],
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert result.returncode == int(failed), result.stderr
-    assert '| browser | ' + ('failure' if failed else 'success') + ' |' in summary.read_text()
+    assert '| browser | ' + ('failure' if failed else 'success') + ' |' in summary.read_text(encoding="utf-8")
     assert 'All required checks passed.' in result.stdout if not failed else 'browser: failure' in result.stdout
 
 
@@ -294,11 +295,11 @@ def chrome_bundle(tmp_path, name='arm64'):
     bundle = tmp_path / name
     binary = bundle / 'Contents/MacOS/Google Chrome for Testing'
     binary.parent.mkdir(parents=True)
-    binary.write_text('fake executable')
+    binary.write_text('fake executable', encoding="utf-8")
     binary.chmod(0o755)
     resources = bundle / 'Contents/Resources'
     resources.mkdir()
-    (resources / 'version').write_text('test version')
+    (resources / 'version').write_text('test version', encoding="utf-8")
     (resources / 'current').symlink_to('version')
     return binary
 
@@ -307,10 +308,10 @@ def test_prepare_chrome_restores_app_bundle_and_preserves_resources_and_source(t
     binary = chrome_bundle(tmp_path)
     prepared = ci.prepare_chrome(binary, 'macOS', tmp_path / 'runner')
     assert prepared.parents[2].name == 'Chrome for Testing.app'
-    assert prepared.read_text() == binary.read_text() == 'fake executable'
+    assert prepared.read_text(encoding="utf-8") == binary.read_text(encoding="utf-8") == 'fake executable'
     assert os.access(prepared, os.X_OK)
     resource = prepared.parents[1] / 'Resources/current'
-    assert resource.is_symlink() and resource.read_text() == 'test version'
+    assert resource.is_symlink() and resource.read_text(encoding="utf-8") == 'test version'
 
 
 @pytest.mark.parametrize('platform,bundle', [('Linux', 'chrome-linux'), ('macOS', 'Chrome.app')])
@@ -338,10 +339,36 @@ def test_chrome_entrypoint_exports_prepared_path_before_browser_health_check(tmp
     monkeypatch.setenv('RUNNER_TEMP', str(tmp_path / 'runner'))
     monkeypatch.setenv('GITHUB_ENV', str(output))
     result = subprocess.run([sys.executable, str(ROOT / '.github/scripts/ci.py'), 'chrome'],
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert result.returncode == 0, result.stderr
     prepared = tmp_path / 'runner/Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
-    assert output.read_text() == f'FREEHAND_CHROME={prepared}\n'
-    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    assert output.read_text(encoding="utf-8") == f'FREEHAND_CHROME={prepared}\n'
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding="utf-8")
     assert workflow.index('ci.py chrome') < workflow.index('-k browser_connects') < workflow.index('--suite=browser')
     assert 'FREEHAND_CHROME: ${{ steps.chrome.outputs.chrome-path }}' not in workflow
+
+
+def test_npm_audit_resolves_npm_command_cross_platform(tmp_path, monkeypatch):
+    """npm must be resolved to a runnable command: Windows has npm.cmd, not npm."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('npm_audit', ROOT / '.github/scripts/npm_audit.py')
+    npm_audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(npm_audit)
+
+    (tmp_path / 'package-lock.json').write_text('{"lockfileVersion": 2}', encoding='utf-8')
+
+    calls = []
+
+    def mock_run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout='{"vulnerabilities": {}}', stderr='')
+
+    monkeypatch.setattr(subprocess, 'run', mock_run)
+    monkeypatch.setattr(sys, 'argv', ['npm_audit.py'])
+    monkeypatch.chdir(tmp_path)
+
+    npm_audit.main(tmp_path)
+
+    assert calls, 'npm audit should have been called'
+    assert calls[0][0] == (shutil.which('npm') or 'npm')
+    assert shutil.which(calls[0][0]) is not None, f"Resolved npm command '{calls[0][0]}' is not runnable"

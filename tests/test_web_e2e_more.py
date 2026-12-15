@@ -413,7 +413,7 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("read it")]])
     notes = tmp_path / "notes.py"
-    notes.write_text("print('```')\n")
+    notes.write_text("print('```')\n", encoding="utf-8")
     pdf = tmp_path / "paper.pdf"
     pdf.write_bytes(b"%PDF-1.4 binary")
     httpd, hub = serve(tmp_path, srv.url, page)
@@ -452,7 +452,7 @@ def test_older_desktop_bridges_show_file_cards_without_native_previews(tmp_path,
 
 def _listed(d, title, asked):
     session.set_title(d, title)
-    (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
+    (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]), encoding="utf-8")
 
 
 def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(tmp_path, isolated_home, page):
@@ -528,7 +528,7 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
     srv = FakeResponses([[say("hello sent")]])
     mine = isolated_home / "commands"
     mine.mkdir(parents=True)
-    (mine / "hello.md").write_text("---\ndescription: say hello\n---\nSay hello to $ARGUMENTS.\n")
+    (mine / "hello.md").write_text("---\ndescription: say hello\n---\nSay hello to $ARGUMENTS.\n", encoding="utf-8")
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         page.wait_for("view.commands.some(c => c.name === 'hello')")

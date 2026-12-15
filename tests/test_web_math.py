@@ -7,6 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,11 @@ def markdown(source: str) -> str:
           f"vm.runInNewContext(fs.readFileSync({str(ICONS)!r}, 'utf8') + ';\\n' "
           f"+ fs.readFileSync({str(MD)!r}, 'utf8'), ctx); "
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+    # the script goes into a file: on Windows a command line this long does not fit
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "md.js"
+        script.write_text(js, encoding="utf-8")
+        out = subprocess.run([node, str(script)], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     assert out.returncode == 0, out.stderr
     return out.stdout
 

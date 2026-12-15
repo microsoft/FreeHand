@@ -7,6 +7,7 @@ kept (and used) while it is working, so an update never cuts a running turn.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import json
@@ -20,7 +21,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import auth
+from freehand.runtime import auth, privacy
+from freehand.runtime.shell import detached_kwargs
 
 # a server with nothing running and no page open this long ends (FREEHAND_WEB_IDLE_S: for tests)
 IDLE_S = float(os.environ.get("FREEHAND_WEB_IDLE_S") or 600)
@@ -106,10 +108,12 @@ def ensure(cwd: Path) -> dict[str, Any]:
     except OSError:
         pass
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with contextlib.suppress(OSError):
+        privacy.tighten_file(log_path)
     with os.fdopen(log_fd, "ab") as log:
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
         subprocess.Popen([*prefix, "web", "--daemon"], cwd=str(cwd), stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+                         stdout=log, stderr=log, **detached_kwargs())   # its own group: it outlives the app
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()
@@ -143,7 +147,7 @@ def serve(cwd: Path) -> int:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
-    os.chmod(path, 0o600)
+    privacy.tighten_file(path)
 
     def watch() -> None:
         while True:
@@ -153,8 +157,9 @@ def serve(cwd: Path) -> int:
                 return
     threading.Thread(target=watch, name="freehand-idle", daemon=True).start()
     hub.on_shutdown = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
-    import signal
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    if os.name != "nt":        # Windows delivers no SIGTERM; the server ends through /api/shutdown instead
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     try:
         httpd.serve_forever()
     finally:

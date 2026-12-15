@@ -87,7 +87,8 @@ def run_parallel(shards, command):
             if arg.startswith('--junitxml='):
                 Path(arg.split('=', 1)[1]).parent.mkdir(parents=True, exist_ok=True)
         cmd.append(f'--shard={index}/{shards}')
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace")
         return index, proc.returncode, proc.stdout
 
     with ThreadPoolExecutor(max_workers=shards) as pool:
@@ -120,7 +121,7 @@ def main():
         return run_parallel(shards, command)
     if sys.argv[1:] == ['chrome']:
         binary = prepare_chrome(os.environ['CHROME_BINARY'], os.environ['RUNNER_OS'], os.environ['RUNNER_TEMP'])
-        with open(os.environ['GITHUB_ENV'], 'a') as output:
+        with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
             output.write(f'FREEHAND_CHROME={binary}\n')
         print(f'Test browser: {binary}')
         return 0
@@ -128,7 +129,7 @@ def main():
         event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
         full = full_checks(os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'], os.environ['GITHUB_WORKFLOW'],
                            event, changed_files)
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             output.write(f'full={str(full).lower()}\n')
         print('Full checks required' if full else 'Documentation-only: quick checks are sufficient')
         return 0
@@ -143,7 +144,7 @@ def main():
         summary = '\n'.join(rows) + '\n'
         print(summary)
         if os.environ.get('GITHUB_STEP_SUMMARY'):
-            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
                 output.write(summary)
         return int(bool(errors))
     raise SystemExit('Usage: ci.py scope|result|chrome|parallel')

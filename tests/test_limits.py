@@ -103,7 +103,7 @@ def test_install_runs_the_fixed_npm_command_only_when_confirmed(client, tmp_path
     assert post(client, "limits-install", service="chatgpt; rm -rf ~", confirm=True)[1]["ok"] is False
     assert not log.exists()
     assert post(client, "limits-install", service="chatgpt", confirm=True)[1]["ok"] is True
-    assert log.read_text() == "install -g @openai/codex"
+    assert log.read_text(encoding="utf-8") == "install -g @openai/codex"
     assert limits.find_codex() == str(bin_dir / "codex") and "chatgpt" not in limits._cache
 
 

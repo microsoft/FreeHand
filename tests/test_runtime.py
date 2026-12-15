@@ -15,7 +15,7 @@ import pytest
 
 import freehand
 from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
-                   say, send_sse, transcript)
+                   say, script_command, send_sse, transcript)
 
 
 def serve(handler_cls):
@@ -56,7 +56,7 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
     finally:
         srv.close()
     assert rc == 0
-    assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
+    assert (tmp_path / "work" / "hello.txt").read_text(encoding="utf-8") == "hello\n"
     assert srv.paths == ["/v1/responses", "/v1/responses"]
     items = transcript(h)
     kinds = [(i.get("type"), i.get("role")) for i in items]
@@ -174,8 +174,8 @@ def test_api_key_is_sent_only_from_the_configured_variable(tmp_path, monkeypatch
     finally:
         srv.close()
     assert srv.headers[0].get("Authorization") == "Bearer test-key-123"
-    assert "test-key-123" not in (h / "config.json").read_text()
-    assert "test-key-123" not in (h / "transcript.json").read_text()
+    assert "test-key-123" not in (h / "config.json").read_text(encoding="utf-8")
+    assert "test-key-123" not in (h / "transcript.json").read_text(encoding="utf-8")
 
     srv = FakeResponses([[say("ok")]])
     try:
@@ -211,24 +211,22 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
     def compact_and_try_self_edit(body):
         # Keep the complete first stage; replace only the second stage with a summary.
         keep = len(srv.requests[1]["input"])
-        command = "\n".join([
-            "python3 - <<'PY'",
+        command = script_command(tmp_path, "\n".join([
             "import json, os",
             "from pathlib import Path",
             "h = Path(os.environ['FREEHAND_SESSION'])",
             "p = h / 'transcript.json'",
-            "t = json.loads(p.read_text())",
+            "t = json.loads(p.read_text(encoding='utf-8'))",
             "summary = {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Stage two complete; hello.txt verified.'}]}",
             f"t['items'] = t['items'][:{keep}] + [summary]",
-            "p.write_text(json.dumps(t))",
-            "(h / 'prompt.md').write_text('REPLACEMENT PROMPT')",
+            "p.write_text(json.dumps(t), encoding='utf-8')",
+            "(h / 'prompt.md').write_text('REPLACEMENT PROMPT', encoding='utf-8')",
             "p = h / 'config.json'",
-            "c = json.loads(p.read_text())",
+            "c = json.loads(p.read_text(encoding='utf-8'))",
             "c.update(model='replacement-model', reasoning_effort='low', max_turns=1, api_base='http://127.0.0.1:1')",
-            "p.write_text(json.dumps(c))",
+            "p.write_text(json.dumps(c), encoding='utf-8')",
             "with (h / 'src' / 'agent.py').open('a') as f: f.write('\\ndef broken(:\\n')",
-            "PY",
-        ])
+        ]))
         return [call("bash", 3, command=command)]
 
     srv = FakeResponses([
@@ -264,14 +262,19 @@ def test_context_suffix_edit_preserves_prefix_without_reloading_framework(tmp_pa
     assert m["transcript_edits"] == 1 and m["model_calls"] == 4
     assert m["cached_tokens"] == 3600 and m["cost_usd"] > 0
     assert m["restarts"] == m["crashes"] == m["prompt_reloads"] == m["config_reloads"] == 0
-    assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
-    assert (h / "log" / "outputs" / "t002_c1.txt").read_text().count("dispensable-stage-two-detail") >= 1
-    assert "def broken(:" in (h / "src" / "agent.py").read_text()
+    assert (tmp_path / "work" / "hello.txt").read_text(encoding="utf-8") == "hello\n"
+    assert (h / "log" / "outputs" / "t002_c1.txt").read_text(encoding="utf-8").count("dispensable-stage-two-detail") >= 1
+    assert "def broken(:" in (h / "src" / "agent.py").read_text(encoding="utf-8")
 
 
 def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
+    corrupt = script_command(tmp_path, "\n".join([
+        "import os",
+        "from pathlib import Path",
+        "Path(os.environ['FREEHAND_SESSION'], 'transcript.json').write_text('not json', encoding='utf-8')",
+    ]))
     srv = FakeResponses([
-        [call("bash", 1, command="echo 'not json' > \"$FREEHAND_SESSION/transcript.json\"")],
+        [call("bash", 1, command=corrupt)],
         [say("ok")],
     ])
     try:
@@ -290,16 +293,14 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
 @pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
 def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
     requests = []
-    edit = "\n".join([
-        "python3 - <<'PY'",
+    edit = script_command(tmp_path, "\n".join([
         "import json, os",
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
-        "t = json.loads(p.read_text())",
+        "t = json.loads(p.read_text(encoding='utf-8'))",
         "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
-        "p.write_text(json.dumps(t))",
-        "PY",
-    ])
+        "p.write_text(json.dumps(t), encoding='utf-8')",
+    ]))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -329,11 +330,11 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         if resume:
             assert run_runner(h).returncode == 0
             assert meta(h)["transcript_edit_pending"] is True
-            good = json.loads((h / ".state" / "transcript.last_good.json").read_text())["items"]
+            good = json.loads((h / ".state" / "transcript.last_good.json").read_text(encoding="utf-8"))["items"]
             assert good == requests[0]["input"]
-            config = json.loads((h / "config.json").read_text())
+            config = json.loads((h / "config.json").read_text(encoding="utf-8"))
             config["max_turns"] = 4
-            (h / "config.json").write_text(json.dumps(config))
+            (h / "config.json").write_text(json.dumps(config), encoding="utf-8")
         result = run_runner(h)
     finally:
         server.shutdown()
@@ -345,9 +346,9 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
     assert meta(h)["bash_calls"] == 1 and meta(h)["transcript_edit_pending"] is False
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len([item for item in journal if item["kind"] == "transcript_revert"]) == 1
-    assert "; retrying in " not in (h / "log" / "harness.log").read_text()
+    assert "; retrying in " not in (h / "log" / "harness.log").read_text(encoding="utf-8")
 
 
 # ---- runner and failure handling ------------------------------------------------------------------------------------- #
@@ -358,36 +359,38 @@ def test_runner_propagates_failure_without_restart(tmp_path, exit_code):
         "from pathlib import Path\n"
         "with Path('invocations').open('a') as f: f.write('started\\n')\n"
         f"raise SystemExit({exit_code})\n"
-    )
+    , encoding="utf-8")
     result = run_runner(h, timeout=10)
     assert result.returncode == exit_code
-    assert (h / "invocations").read_text() == "started\n"
+    assert (h / "invocations").read_text(encoding="utf-8") == "started\n"
 
 
 def test_unhandled_runtime_error_is_recorded_as_stopped(tmp_path):
     h = make_session(tmp_path, "http://127.0.0.1:1")
-    config = json.loads((h / "config.json").read_text())
+    config = json.loads((h / "config.json").read_text(encoding="utf-8"))
     config["max_turns"] = {"invalid": "type"}
-    (h / "config.json").write_text(json.dumps(config))
+    (h / "config.json").write_text(json.dumps(config), encoding="utf-8")
     result = run_runner(h, timeout=10)
     assert result.returncode == 1
     assert meta(h)["status"] == "error" and meta(h)["crashes"] == 1
-    assert "TypeError" in (h / ".state" / "last_error.txt").read_text()
+    assert "TypeError" in (h / ".state" / "last_error.txt").read_text(encoding="utf-8")
 
 
 # ---- tools ----------------------------------------------------------------------------------------------------------- #
-IMAGE_INTO_TRANSCRIPT = "\n".join([
-    "python3 - <<'PY'",
+IMAGE_INTO_TRANSCRIPT_SOURCE = "\n".join([
     "import base64, json, os",
     "from pathlib import Path",
     "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
-    "t = json.loads(p.read_text())",
+    "t = json.loads(p.read_text(encoding='utf-8'))",
     "data = base64.b64encode(Path('img.png').read_bytes()).decode()",
     "t['items'].append({'type': 'message', 'role': 'user', 'content': [",
     "    {'type': 'input_image', 'image_url': 'data:image/png;base64,' + data}]})",
-    "p.write_text(json.dumps(t))",
-    "PY",
+    "p.write_text(json.dumps(t), encoding='utf-8')",
 ])
+
+
+def image_into_transcript(directory):
+    return script_command(directory, IMAGE_INTO_TRANSCRIPT_SOURCE, name="image_into_transcript.py")
 
 
 def test_bash_timeout_kills_process_group(tmp_path):
@@ -403,7 +406,7 @@ def test_bash_timeout_kills_process_group(tmp_path):
 
 def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):
     """No view_image tool: the model adds the image to transcript.json and the next request carries it."""
-    srv = FakeResponses([[call("bash", 1, command=IMAGE_INTO_TRANSCRIPT)], [say("seen")]])
+    srv = FakeResponses([[call("bash", 1, command=image_into_transcript(tmp_path))], [say("seen")]])
     try:
         h = make_session(tmp_path, srv.url)
         (tmp_path / "work" / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
@@ -413,7 +416,7 @@ def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):
     parts = [c for i in srv.requests[1]["input"] if isinstance(i.get("content"), list) for c in i["content"]]
     assert any(c.get("type") == "input_image" and c["image_url"].startswith("data:image/png;base64,") for c in parts)
     assert meta(h)["transcript_edits"] == 1 and meta(h)["status"] == "done"
-    edits = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text().splitlines() if '"transcript_edit"' in ln]
+    edits = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines() if '"transcript_edit"' in ln]
     assert [e["viewed"] for e in edits] == [[{"kb": 0, "w": 0, "h": 0}]]     # an image viewed, not a context edit
 
 
@@ -422,10 +425,10 @@ def test_a_tool_that_raises_answers_the_model_instead_of_crashing(tmp_path):
                          [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
-        (tmp_path / "file").write_text("x")
-        cfg = json.loads((h / "config.json").read_text())
+        (tmp_path / "file").write_text("x", encoding="utf-8")
+        cfg = json.loads((h / "config.json").read_text(encoding="utf-8"))
         cfg["workdir"] = str(tmp_path / "file" / "sub")            # mkdir fails: the tool raises
-        (h / "config.json").write_text(json.dumps(cfg))
+        (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
@@ -523,7 +526,7 @@ def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_pat
                                             "code": "invalid_value"}})
                 return
             out = ([{"type": "function_call", "id": "fc1", "call_id": "c1", "name": "bash",
-                     "arguments": json.dumps({"command": IMAGE_INTO_TRANSCRIPT})}] if "asked" not in state else
+                     "arguments": json.dumps({"command": image_into_transcript(tmp_path)})}] if "asked" not in state else
                    [say("recovered")])
             state["asked"] = True
             reply(self, 200, {"id": "r", "status": "completed", "model": "fake", "output": out,
@@ -581,7 +584,7 @@ def test_a_second_edit_before_the_next_request_starts_from_the_first_edits_estim
     seen = []
     agent.observer = lambda kind, data: seen.append(data) if kind == "transcript_edit" else None
     for items in ([text, image, image], [text]):                     # add two images, then take them out again
-        (h / "transcript.json").write_text(json.dumps({"items": items}))
+        (h / "transcript.json").write_text(json.dumps({"items": items}), encoding="utf-8")
         agent.load_transcript_if_edited()
         agent.save_transcript()
     first, second = seen
@@ -613,3 +616,84 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+def test_windows_shell_cache_roundtrip_and_invalidation(tmp_path, isolated_home, monkeypatch):
+    import sys
+    from freehand.runtime import shell as rt_shell
+
+    fake_bash = tmp_path / "bash.exe"
+    fake_bash.write_text("bash-v1", encoding="utf-8")
+    key_v1 = rt_shell._cache_key(str(fake_bash))
+    assert len(key_v1) == 3 and key_v1[0] == str(fake_bash)
+
+    monkeypatch.setattr(rt_shell, "_windows_note", "bash could not start a child process")
+    rt_shell._remember(key_v1, (sys.executable, ["-NoProfile", "-Command"]))
+    cache_file = isolated_home / "shell.json"
+    assert cache_file.exists()
+    assert not list(isolated_home.glob("*.tmp"))
+
+    monkeypatch.setattr(rt_shell, "_windows_note", None)
+    assert rt_shell._cached(key_v1) == (sys.executable, ["-NoProfile", "-Command"])
+    assert rt_shell._windows_note == "bash could not start a child process"
+
+    fake_bash.write_text("bash-v2-longer", encoding="utf-8")
+    key_v2 = rt_shell._cache_key(str(fake_bash))
+    assert key_v2 != key_v1
+    assert rt_shell._cached(key_v2) is None
+
+
+def test_windows_shell_probe_skips_second_bash_after_fork_error(tmp_path, isolated_home, monkeypatch):
+    from freehand.runtime import shell as rt_shell
+
+    fake_bash = tmp_path / "bash.exe"
+    fake_bash.write_text("bash", encoding="utf-8")
+    fake_pwsh = tmp_path / "pwsh.exe"
+    fake_pwsh.write_text("pwsh", encoding="utf-8")
+
+    monkeypatch.setattr(rt_shell, "find", lambda name: str(fake_bash) if name == "bash" else None)
+    monkeypatch.setattr(rt_shell, "_powershell", lambda: str(fake_pwsh))
+
+    probed: list[tuple[str, tuple[str, ...]]] = []
+
+    def fake_probe_fork(shell, prefix, command, expected):
+        probed.append((shell, tuple(prefix)))
+        return (shell == str(fake_pwsh), shell == str(fake_bash))
+
+    monkeypatch.setattr(rt_shell, "_probe", fake_probe_fork)
+    monkeypatch.setattr(rt_shell, "_windows_note", None)
+    assert rt_shell._choose_windows_shell() == (str(fake_pwsh), ["-NoProfile", "-NonInteractive", "-Command"])
+    assert probed == [(str(fake_bash), ("-lc",)), (str(fake_pwsh), ("-NoProfile", "-NonInteractive", "-Command"))]
+    assert rt_shell._windows_note == "bash could not start a child process"
+
+    (isolated_home / "shell.json").unlink()
+    probed.clear()
+
+    def fake_probe_login_only(shell, prefix, command, expected):
+        probed.append((shell, tuple(prefix)))
+        return (prefix == ["-c"], False)
+
+    monkeypatch.setattr(rt_shell, "_probe", fake_probe_login_only)
+    monkeypatch.setattr(rt_shell, "_windows_note", None)
+    assert rt_shell._choose_windows_shell() == (str(fake_bash), ["-c"])
+    assert probed == [(str(fake_bash), ("-lc",)), (str(fake_bash), ("-c",))]
+    assert rt_shell._windows_note == "bash could not start a child process"
+
+
+def test_windows_find_falls_back_to_git_bash_when_path_hits_wsl_launcher(tmp_path, monkeypatch):
+    import os
+    import shutil
+    from pathlib import Path
+    from freehand.runtime import shell as rt_shell
+
+    git_bash = tmp_path / "Git" / "bin" / "bash.exe"
+    git_bash.parent.mkdir(parents=True)
+    git_bash.write_text("bash", encoding="utf-8")
+
+    monkeypatch.setattr(rt_shell, "IS_WINDOWS", True)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    monkeypatch.setattr(shutil, "which", lambda _name: r"C:\Windows\System32\bash.exe")
+    monkeypatch.setattr(rt_shell, "_wsl_launcher", lambda p: "System32" in str(p))
+    monkeypatch.setattr(os.path, "isfile", lambda p: Path(p) == git_bash)
+    assert rt_shell.find("bash") == str(git_bash)

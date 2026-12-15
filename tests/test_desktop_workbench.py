@@ -14,7 +14,7 @@ def test_desktop_source_ui_and_cli_selection():
     if not node:
         pytest.skip("Node is not installed")
     result = subprocess.run([node, str(Path(__file__).with_name("desktop_development.js"))], capture_output=True,
-                            text=True, timeout=15)
+                            text=True, encoding="utf-8", timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "ok\n"
 
@@ -25,12 +25,12 @@ def test_desktop_service_recovery(script):
     if not node:
         pytest.skip("Node is not installed")
     result = subprocess.run([node, str(Path(__file__).with_name(script))], capture_output=True,
-      text=True, timeout=15)
+      text=True, encoding="utf-8", timeout=15)
     assert result.returncode == 0, result.stderr
 
 
 def test_packaging_includes_cli_and_signed_release_configuration():
-    data = json.loads((ROOT / "desktop" / "package.json").read_text())
+    data = json.loads((ROOT / "desktop" / "package.json").read_text(encoding="utf-8"))
     assert data["build"]["extraResources"][0]["to"] == "freehand"
     # released under Microsoft's name: installed copies update in place only while this stays the same
     assert data["build"]["appId"] == "com.microsoft.freehand"
@@ -38,19 +38,30 @@ def test_packaging_includes_cli_and_signed_release_configuration():
     assert data["build"]["mac"].get("identity") != "-"
     assert data["dependencies"]["electron-updater"]
     assert "bundle:cli" in data["scripts"]["dist"]
-    source = (ROOT / "desktop" / "main.js").read_text()
-    assert source.index('"freehand", "freehand"') < source.index('const dirs =')
-    updates = (ROOT / "desktop" / "updates.js").read_text()
+    source = (ROOT / "desktop" / "main.js").read_text(encoding="utf-8")
+    cli = (ROOT / "desktop" / "cli.js").read_text(encoding="utf-8")
+    assert 'require("./cli")' in source
+    # the CLI the app runs: an explicit path first, then the one it was told to use, then the bundled copy, then PATH
+    order = [
+        "candidates.push(platformFreehandBinEnv)",
+        "candidates.push(platformStateBin)",
+        "candidates.push(developmentBinPath)",
+        "candidates.push(bundledPath(",
+        "const pathDirs",
+    ]
+    positions = [cli.index(marker) for marker in order]
+    assert positions == sorted(positions)
+    updates = (ROOT / "desktop" / "updates.js").read_text(encoding="utf-8")
     assert "updates.js" in data["build"]["files"]
     assert 'autoUpdater.autoDownload = false' in updates
     assert 'autoUpdater.autoInstallOnAppQuit = false' in updates
     assert 'event.sender === win?.webContents' in source
     assert 'if (DEVELOPMENT) return' in source
-    assert 'extraMetadata.freehandDevelopment=true' in (ROOT / "desktop/scripts/dev-app.js").read_text()
+    assert 'extraMetadata.freehandDevelopment=true' in (ROOT / "desktop/scripts/dev-app.js").read_text(encoding="utf-8")
 
 
 def test_the_window_appears_with_its_first_frame_not_as_an_empty_window_before_it():
-    main = (ROOT / "desktop/main.js").read_text()
+    main = (ROOT / "desktop/main.js").read_text(encoding="utf-8")
     assert "show: false" in main and 'win.once("ready-to-show", reveal)' in main
     assert 'once("did-fail-load", reveal)' in main               # a page that failed still gets its window
     assert "nativeTheme?.shouldUseDarkColors" in main            # and its colour until then is the system's
