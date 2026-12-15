@@ -87,6 +87,22 @@ def excerpt(value, cap, path, ref, partial=False):
     )
 
 
+def trim_echoes(command, text, ref):
+    # Only abbreviate successful batch labels that repeat text already in this exact request.
+    if "=== [" not in text or "ms · " not in text or " jobs" not in text or ISSUE.search(text):
+        return text
+
+    def short(m):
+        cmd = m[2]
+        if cmd not in command:
+            return m[0]
+        return f"{m[1]}{cmd[:24]}… ==="
+
+    new = re.sub(r"^(=== \[\d+\] )([^\r\n]{64,}) ===$", short, text, flags=re.M)
+    note = f"\n[Batch command echoes shortened; original: freehand output {ref} START:END]"
+    return new + note if len(new) + len(note) < len(text) else text
+
+
 def render(a, command, text, path, k, rc, killed, partial, cap, policy):
     failed = killed or rc != 0
     bound = limit(a, cap, command, text, failed)
@@ -117,6 +133,10 @@ def render(a, command, text, path, k, rc, killed, partial, cap, policy):
                 # Only number diagnostics in original coordinates, never in folded lines.
                 if bound <= 0 or len(compact) <= bound:
                     value = compact
+            if value is text:
+                trimmed = trim_echoes(command, text, ref)
+                if bound <= 0 or len(trimmed) <= bound:
+                    value = trimmed
     shown = excerpt(value, bound, path, ref, partial)
     prev, spent = getattr(a, "_preview_spent", (None, 0))
     a._preview_spent = (a.meta["turn"], (spent if prev == a.meta["turn"] else 0) + len(shown))

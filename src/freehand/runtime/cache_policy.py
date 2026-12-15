@@ -20,6 +20,20 @@ def enabled(a):
     return a.cfg.get("provider") == "openai-responses" and a.cfg.get("cache_optimization") is True
 
 
+def lean_tools(specs):
+    props = specs[0]["parameters"]["properties"]
+    props["description"]["description"] = (
+        "Required: describe the action in the person's language, active voice, usually 4–8 words. "
+        "Keep necessary context. No command text, flags, paths, 'complex' or 'risk'."
+    )
+    props["command"]["description"] = (
+        "Prefer short, scoped commands. Batch independent reads. Reuse saved helpers instead of "
+        "repeating scripts or schemas. Request only needed fields and line ranges."
+    )
+    props["timeout_s"]["description"] = "Seconds. Omit for configured default."
+    return specs
+
+
 def configure(a, explicit):
     if not enabled(a):
         return

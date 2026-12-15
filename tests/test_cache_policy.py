@@ -448,6 +448,45 @@ class Adaptive(unittest.TestCase):
         self.a.start()
         self.a.meta["turn"] = 1
 
+    def test_short_tool_descriptions_preserve_contract_and_defaults(self):
+        a = self.a
+        stock = agent.tool_specs(a.user)
+        size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode())
+        self.assertLess(size(a.tools), size(stock))
+        self.assertIs(a.tools, a.tools)
+        lean = json.loads(json.dumps(a.tools))
+        for specs in (stock, lean):
+            for prop in specs[0]["parameters"]["properties"].values():
+                prop.pop("description", None)
+        self.assertEqual(lean, stock)
+        a.cfg["cache_optimization"] = False
+        self.assertEqual(a.tools, agent.tool_specs(a.user))
+        a.cfg.update(provider="anthropic", cache_optimization=True)
+        self.assertEqual(a.tools, agent.tool_specs(a.user))
+
+    def test_batch_echo_keeps_unicode_body_and_full_log(self):
+        label = "read " + "module_" * 24
+        body = f"=== [1] {label} ===\nαβ✓\n=== [2] short ===\nsecond\n[21ms · 2 jobs]\n"
+        cmd = f"cat <<'END'\n{body}END"
+        result = self.a.tool_bash({"command": cmd}, 1)
+        self.assertIn("αβ✓\n=== [2] short ===\nsecond", result)
+        self.assertNotIn(label, result)
+        self.assertIn("freehand output 1:1 START:END", result)
+        self.assertTrue(self.a.out_path(1).read_bytes().endswith(body.encode()))
+        self.assertEqual(b"".join(preview.output(self.root, "1:1", "1:5")), body.encode())
+
+    def test_batch_echo_keeps_unmatched_labels_and_failures(self):
+        label = "read " + "module_" * 24
+        x = f"=== [1] {label} ===\nunchanged\n[21ms · 2 jobs]"
+        for rc, killed, partial in [(1, False, False), (0, True, False), (0, False, True)]:
+            shown = preview.render(self.a, label, x, "some.log", 1, rc, killed, partial, 16000, policy)
+            self.assertEqual(shown, x)
+        self.assertEqual(preview.trim_echoes("other", x, "1:1"), x)
+        for text in (x + "\n[1 failed]", x + "\nerror C1234", x.replace(" jobs", " lines")):
+            self.assertEqual(preview.trim_echoes(label, text, "1:1"), text)
+        small = x.replace(label, label[:65])
+        self.assertEqual(preview.trim_echoes(label, small, "1:1"), small)
+
     def test_range(self):
         a = self.a
         cmd = "printf 'noise\\n'\nseq 1 15000"

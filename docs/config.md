@@ -53,6 +53,9 @@ The default is `false`. No extra requests are sent to warm a cache. Provider reu
 
 - New sessions use append-only guidance for the built-in prompt. On signed-in GPT-6.3 Astra requests the
   fixed guidance goes into a leading developer message. Custom prompts are not split or replaced.
+- Bash uses shorter tool descriptions with the same fields, defaults and required arguments. Long batch
+  labels that repeat a submitted command may be shortened in successful previews. The full command and
+  result stay in the session log; the preview includes a line-range retrieval hint.
 - The turn status stays in logs rather than the model's input unless you explicitly set `status_line`.
   The context block puts the changing environment last. MCP listings from the session use stable ordering.
 - Mid-turn transcript edits can append messages, including images, but cannot replace accepted history under

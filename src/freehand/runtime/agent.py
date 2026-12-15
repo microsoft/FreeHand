@@ -779,7 +779,8 @@ class Agent:
         if not _cache.enabled(self):
             return tool_specs(self.user)
         if getattr(self, "_schema_user", None) != self.user:
-            self._schema_user, self._schema = self.user, _trace.freeze(tool_specs(self.user))
+            specs = _cache.lean_tools(tool_specs(self.user))
+            self._schema_user, self._schema = self.user, _trace.freeze(specs)
         return self._schema
 
     # ---- files -------------------------------------------------------------------------------------------------- #
