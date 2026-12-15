@@ -345,6 +345,11 @@ of your own (a gateway, a proxy, a local server, any `openai-chat` service) no k
 names one, so a key is never handed to a service it was not issued for. To send the OpenAI key through a proxy of
 yours, say so: `"api_key_env": "OPENAI_API_KEY"`.
 
+**Redirects are not followed.** A call that carries a credential (a model call, the model list, a sign-in, an MCP
+server or the local daemon) fails with the redirect's status when the service answers with a redirect, instead of
+following it: the HTTP clients would send the key or the Entra ID token on to the address it points at. Set `api_base`
+to the address the service redirects to (for a gateway that redirects `http` to `https`, use the `https` address).
+
 ### Commands, trust and hooks
 
 Freehand has no sandbox: commands run with your account's permissions. See the
