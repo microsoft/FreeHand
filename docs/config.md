@@ -35,6 +35,7 @@ replaced by defaults and never written over.
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
+| `max_turns` | a number or `null` | `1000` | headless (`-p`) sessions only: model calls per run or message before it stops; `null` = no cap. Interactive sessions have no cap |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
@@ -385,8 +386,9 @@ created. Its keys, with one line each, are under `_doc` in `DEFAULT_CONFIG`
 one session only.
 
 `max_turns` limits agent loop iterations per run or user message, not across the whole session. Headless sessions
-(default `1000`) get a fresh budget on each resume; interactive sessions default to `null` (no cap). Session turn
-numbers and usage totals remain cumulative. `max_cost_usd` still limits the total cost of the session.
+(default `1000`, or `max_turns` from the settings above) get a fresh budget on each resume; interactive sessions
+default to `null` (no cap). Session turn numbers and usage totals remain cumulative. `max_cost_usd` still limits the
+total cost of the session.
 
 ## Environment variables
 
