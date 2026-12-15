@@ -1,6 +1,7 @@
 """Persistent reasoning on the Responses API, with a scripted clock and real local tool calls."""
 from __future__ import annotations
 
+import base64
 import threading
 
 import pytest
@@ -10,6 +11,7 @@ from fake_ws import FakeResponsesWS
 from fakes import FakeResponses, call, load_runtime, make_session, meta, say, send_json, send_sse, transcript
 from freehand import cli, session
 from freehand.runtime import providers
+from test_anthropic_images import PNG
 from test_steering import run_and_steer, steerable_agent
 
 ASTRA = "gpt-6.3-astra"
@@ -76,6 +78,30 @@ def test_clock_and_phase_survive_a_tool_round_trip_and_resume(tmp_path, stream):
         req = srv.requests[-1]
         assert req["reasoning"] == {"effort": "max"} and req["tools"] == agent.tools
         assert not any(it["type"] in providers.Responses.TIMING for it in req["input"])
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("clock", ["hosted", "local"])
+def test_persistent_tool_continuation_replays_the_original_image(tmp_path, clock):
+    def inspect(body):
+        image.unlink()
+        return ([DEADLINE] if clock == "hosted" else []) + [call("bash", 1, command="echo checked")]
+
+    srv = FakeResponses([inspect, [say("Done")]])
+    try:
+        h = make_session(tmp_path, srv.url, model=ASTRA, reasoning_effort="persistent", persistent_clock=clock)
+        image = tmp_path / "work" / "plot.png"
+        image.write_bytes(PNG)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("Inspect", [{"type": "input_image", "image_url": image.name}]) == ("replied", "Done")
+        first, followup = srv.requests
+        expected = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        for req in (first, followup):
+            assert req["input"][0]["content"][1]["image_url"] == expected
+        assert (DEADLINE in followup["input"]) == (clock == "hosted")
+        assert transcript(h)[0]["content"][1]["image_url"].startswith("freehand-image:")
     finally:
         srv.close()
 
