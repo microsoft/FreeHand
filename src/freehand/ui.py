@@ -42,7 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
                       style, tui, usercommands)
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, goals, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -54,6 +54,7 @@ COMMAND_GROUPS = [
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
+        "/goal": "set or view an ongoing objective (edit, pause, resume, clear, help)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
@@ -890,6 +891,9 @@ class Renderer:
             self.tool_start(data["name"], data["args"])
         elif kind == "tool_end":
             self.tool_end(data["name"], data["args"], str(data["result"]))
+        elif kind == "goal":
+            self.settle()
+            self.notice(data["note"], "warn" if data["status"] in ("blocked", "paused") else "dim")
         elif kind == "compaction_start":
             self.spinner.start("compacting context")
         elif kind in ("compaction", "compaction_failed"):
@@ -981,10 +985,13 @@ class Renderer:
         self.gap("notice", aside=True)
         self.c.print(self.threaded(Text(clean(text), style=style_)))
 
-    def interrupted(self) -> None:
+    def interrupted(self, *, goal: bool = False) -> None:
         if self.group and self.group.calls and self.group.calls[-1]["result"] is None:
             self.group.calls[-1]["result"] = STOPPED      # its run reads "Ran …", not "Running …", from here on
         self.settle(finished=False)
+        if goal:
+            self.close_turn(Text("Goal paused · /goal resume to continue", style="warn"))
+            return
         t = Text("Interrupted", style="err")
         t.append(" · tell the model what to do instead", style="dim")
         self.close_turn(t)
@@ -1230,6 +1237,11 @@ class Renderer:
                     "images_before": entry.get("images_before"), "images_after": entry.get("images_after"),
                     "viewed": entry.get("viewed")}
             self.images_viewed(data) if data["viewed"] else self.context_edit(data)
+        elif k == "goal":
+            if entry["status"] in ("paused", "blocked", "budget_limited", "usage_limited") and self.in_turn:
+                self.close_turn(Text(clean(entry["note"]), style="warn"))
+            else:
+                self("goal", entry)
         elif k in ("compaction", "compaction_failed"):
             self.notice(compaction_note(entry), "warn" if entry.get("error") else "dim")
         elif k == "interrupt":
@@ -1478,6 +1490,11 @@ class Interactive:
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
+        run = self.agent.active_goal
+        if run:
+            tokens = run.snapshot()["tokens_used"]
+            budget = run.state.get("token_budget")
+            head += f" · goal {kfmt(tokens)}" + (f"/{kfmt(budget)}" if budget else "")
         return head, self.context_level(), tail
 
     def interrupt(self) -> None:
@@ -1786,7 +1803,20 @@ class Interactive:
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
-        if stripped.startswith("/") and cmd in COMMANDS:
+        goal = goals.argument(self.expand_pastes(stripped)) if cmd == "/goal" else None
+        if goal is not None:
+            try:
+                if goal == "edit" and not self.busy and (saved := self.agent.read_goal()):
+                    self.prefill = "/goal edit " + saved["objective"]
+                    return None
+                response = self.agent.goal_command(goal, self.busy, self.interrupt)
+            except OSError as exc:
+                response = f"/goal failed: {exc}"
+            if response is not None:
+                self.renderer.command(stripped)
+                self.say(response)
+                return None
+        elif stripped.startswith("/") and cmd in COMMANDS:
             self.renderer.command(stripped)
             if self.busy and cmd not in self.BUSY_OK:
                 # it cannot run mid-turn; back in the input, Enter runs it once the model is done
@@ -1803,8 +1833,8 @@ class Interactive:
                 where = f": {exc.filename}" if exc.filename else ""
                 self.say(f"{cmd} failed, {exc.strerror or exc}{where}", "err")
                 return None
-        model_text: str | None = None
-        if re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
+        model_text: str | None = stripped if goal is not None else None
+        if model_text is None and re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
             # a command of your own, a skill by name, /init or /review: its text is the message
             model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=COMMANDS)
         if model_text is None and re.fullmatch(r"/[a-z0-9_-]+", cmd):
@@ -1834,7 +1864,7 @@ class Interactive:
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
-        self.start_turn(model_text, images)
+        self.start_turn(model_text, images, goal=goal)
         return None
 
     def shell(self, text: str) -> None:
@@ -1892,7 +1922,8 @@ class Interactive:
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
         return {**COMMANDS, **mine}
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
+    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None, *,
+                   goal: str | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
         self.turns_started += 1
@@ -1902,11 +1933,11 @@ class Interactive:
         def work() -> None:
             try:
                 message: str | None = text
-                attached = images or []
+                attached, objective = images or [], goal
                 while message:
-                    if not self.send(message, attached):
+                    if not self.send(message, attached, goal=objective):
                         break
-                    attached = []
+                    attached, objective = [], None
                     with self.queue_lock:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
                         if leftovers:
@@ -1987,7 +2018,7 @@ class Interactive:
             app.invalidate()
         tui.redraw_questions()                    # a picker open over the log draws it too, as it grows
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, *, goal: str | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
@@ -2025,12 +2056,13 @@ class Interactive:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                on_cancel=stopped, goal=goal)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
             self._said = ""
             self.wait_stage(cut=True)
-            self.renderer.interrupted()
+            self.renderer.interrupted(goal=bool(goal) and self.agent.read_goal().get("status") == "paused")
             self.return_pending()
             return False
         except SessionBusy as exc:
@@ -2063,6 +2095,8 @@ class Interactive:
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
                                           "fresh session, /model can switch to a model with a larger window.", style="err"))
+        elif goal and status.startswith("stopped_"):
+            self.renderer.close_turn(Text(clean(summary), style="warn"))
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
@@ -2394,6 +2428,8 @@ class Interactive:
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
                                f"{skills} skill{'s' * (skills != 1)} (/skills)")
+        if self.agent.read_goal():
+            grid.add_row("Goal", Text(clean(self.agent.goal_status())))
         grid.add_row("Session", short_path(self.dir))
         self.renderer.info(grid)
 

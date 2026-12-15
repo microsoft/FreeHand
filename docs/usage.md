@@ -93,6 +93,7 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/goal` | show the session goal; `/goal <objective>` starts one and checks completion ([details](#session-goals)) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
@@ -117,6 +118,39 @@ A word after `/` that is no command is not sent to the model: Freehand says so a
 
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
 `"off"` in `~/.freehand/config.json`.
+
+## Session goals
+
+In the terminal or browser, try `/goal Fix the failing tests and run the suite to verify the fix`. A new objective
+starts immediately, with the same permissions as a normal turn. Clear or edit an unfinished goal before replacing it.
+
+- `/goal` or `/goal status` shows the objective, progress, and the latest check or blocker. `/goal help` lists the
+  controls. None of these calls the model.
+- `/goal edit` puts the current objective in the input. Revise it and press Enter to save without starting work.
+- `/goal pause` or Esc stops the current goal. `/goal resume` continues a paused or blocked goal, including after
+  you reopen the session with `freehand -c`. Opening a session or sending an ordinary message never restarts it.
+- `/goal clear` removes the saved goal when idle. It does not roll back files or delete conversation history.
+  New sessions and forks do not inherit the goal.
+
+Only while pursuing a goal, the worker has `get_goal` and `update_goal`. A plain reply leaves the goal active and
+starts another turn. The worker checks current evidence against the full objective before marking it complete.
+There is no separate reviewer. The worker is instructed to mark a blocker only after the same impasse for three
+consecutive goal turns. Resuming starts a fresh audit. Freehand also pauses on three identical non-actions or
+unchanged failed tool results; successful polling can continue. Refusals and usage limits stop work immediately.
+
+**There is no default goal step, continuation or token cap.** Continuing uses additional model calls. Existing
+session cost and turn limits still apply. Optional budgets can be combined:
+
+```text
+/goal --tokens 50000 --steps 300 Fix the failing tests and verify the fix
+/goal resume --tokens 80000
+/goal resume --steps unlimited
+```
+
+`--tokens` sets a total for this goal across runs, counting uncached input plus output. It is checked between
+model calls, so the last response can exceed it. `--steps` caps worker iterations per start or resume. Omitted
+options retain the previous budgets on resume; `unlimited` explicitly removes a budget. `/goal` shows usage and
+active time, excluding idle time and other turns. No background service keeps working after you quit.
 
 ## What the model is given
 

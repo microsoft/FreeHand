@@ -120,6 +120,8 @@ def history(d: Path) -> list[dict[str, Any]]:
         elif k == "edit":
             keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
+        elif k == "goal":
+            out.append({"type": "goal", "note": e["note"], "status": e["status"]})
         elif k in ("compaction", "compaction_failed"):
             out.append({"type": "compaction", "note": ui.compaction_note(e)})
         elif k == "interrupt":
@@ -449,6 +451,8 @@ class Controller:
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
+        elif kind == "goal":
+            self.emit({"type": "goal", **data})
         elif kind == "compaction_start":
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
@@ -514,7 +518,8 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer", *,
+             goal: str | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -525,6 +530,8 @@ class Controller:
         text = text or "(see the image)"
         with self.lock:
             if self.busy:
+                if goal:
+                    raise ControlError("Stop the current turn before starting another goal.")
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
                                for name, data in images or []]
@@ -549,7 +556,8 @@ class Controller:
             self.busy = True
             self.asked_at = time.time()
         self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
-        self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
+        self.worker = threading.Thread(target=self.work, args=(text, images or []),
+                                       kwargs={"goal": goal} if goal else {}, name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
 
@@ -603,12 +611,13 @@ class Controller:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
-    def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+    def work(self, text: str, images: list[tuple[str, bytes]], *, goal: str | None = None) -> None:
         try:
             message: str | None = text
             while message:
-                if not self.turn(message, images):
+                if not self.turn(message, images, **({"goal": goal} if goal else {})):
                     break
+                goal = None
                 with self.lock:
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
@@ -662,7 +671,7 @@ class Controller:
                 return str(exc)
         return None
 
-    def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+    def turn(self, text: str, images: list[tuple[str, bytes]], *, goal: str | None = None) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
         snap: dict[str, Any] = {}
@@ -708,7 +717,8 @@ class Controller:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                on_cancel=stopped, **({"goal": goal} if goal else {}))
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()
@@ -722,7 +732,9 @@ class Controller:
             if ready.is_set() and self._turn_tools > 0:
                 self.report_changes(snap.get("commit"))
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
-            self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
+            paused = goal and self.agent.read_goal().get("status") == "paused"
+            summary = "Goal paused · /goal resume to continue" if paused else ""
+            self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": summary,
                                        "not_sent": dropped, "give_back": list(self.queued),
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False

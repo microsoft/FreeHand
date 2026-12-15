@@ -142,6 +142,8 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),
                    "tokens_after_est": ev.get("tokens_after_est"), "images_before": ev.get("images_before"),
                    "images_after": ev.get("images_after"), "viewed": ev.get("viewed")}
+        elif kind == "goal":
+            yield {"kind": "goal", "status": ev.get("status"), "note": str(ev.get("note", "")), "ts": ev.get("ts")}
         elif kind in ("compaction", "compaction_failed"):
             yield {"kind": kind, **{k: ev.get(k) for k in ("tokens_before", "estimated_tokens_after", "error", "archive")}}
         elif kind == "interrupt":
