@@ -621,7 +621,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
-        (d / "task.md").write_text(session.context_block(cwd, project=trusted)
+        (d / "task.md").write_text(session.context_block(cwd, project=trusted, cache_optimized=agent.cache_optimized)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
@@ -748,6 +748,20 @@ def cmd_sessions(args: argparse.Namespace) -> int:
               f"{(r.get('title') or '(untitled)')[:60]}{where}")
     if not rows:
         print("No sessions here yet." if not args.all else "No sessions yet.")
+    return 0
+
+
+def cmd_output(args: argparse.Namespace) -> int:
+    from freehand.runtime.preview import output
+    try:
+        root = os.environ.get("FREEHAND_SESSION")
+        if not root:
+            raise ValueError("Run this command inside a Freehand session")
+        for line in output(root, args.ref, args.lines):
+            sys.stdout.buffer.write(line)
+    except (OSError, ValueError) as e:
+        print(f"Output unavailable: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -902,8 +916,17 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 print(mcp.result_text(result))
                 return 1 if result.get("isError") else 0
             tools = client.tools()
+            compact = os.environ.get("FREEHAND_COMPACT_MCP") == "1"
+            if compact:
+                tools = mcp.ordered_tools(tools)
+
+            def describe(data):
+                if compact:
+                    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                return json.dumps(data, ensure_ascii=False, indent=1)
+
             if args.json:
-                print(json.dumps(tools, ensure_ascii=False, indent=1))
+                print(describe(tools))
             elif args.tool:
                 tool = next((t for t in tools if t["name"] == args.tool), None)
                 if tool is None:
@@ -911,7 +934,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                           file=sys.stderr)
                     return 1
                 print(f"{tool['name']}\n{str(tool.get('description') or '').strip()}\n\nInput schema:\n"
-                      + json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False, indent=1))
+                      + describe(tool.get("inputSchema") or {}))
             else:
                 for t in tools:
                     first = (str(t.get("description") or "").strip().splitlines() or [""])[0]
@@ -1267,6 +1290,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--html", action="store_true", help="export: a self-contained web page instead of Markdown")
     p.add_argument("-y", "--yes", action="store_true", help="rm: do not ask")
     p.set_defaults(func=cmd_sessions)
+    p = sub.add_parser("output", help="read a range of lines from a saved tool result in this session")
+    p.add_argument("ref", metavar="TURN:CALL")
+    p.add_argument("lines", metavar="START:END")
+    p.set_defaults(func=cmd_output)
     p = sub.add_parser("trace", help="what each model call of a session was sent and got back")
     p.add_argument("id", nargs="?", help="session ID (a unique prefix; default: the latest session here)")
     p.add_argument("--request", type=int, help="print request N exactly as it was sent (JSON)")

@@ -529,8 +529,16 @@ def result_text(result: dict[str, Any], save_dir: Path | None = None) -> str:
         else:
             out.append(json.dumps(part, ensure_ascii=False))
     if not out and result.get("structuredContent") is not None:
-        out.append(json.dumps(result["structuredContent"], ensure_ascii=False, indent=1))
+        if os.environ.get("FREEHAND_COMPACT_MCP") == "1":
+            out.append(json.dumps(result["structuredContent"], ensure_ascii=False, separators=(",", ":")))
+        else:
+            out.append(json.dumps(result["structuredContent"], ensure_ascii=False, indent=1))
     return "\n".join(out)
+
+
+def ordered_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep descriptions and semantic schema arrays verbatim."""
+    return sorted(tools, key=lambda t: (t["name"], json.dumps(t, sort_keys=True)))
 
 
 def note(names: list[str], command: str) -> str:

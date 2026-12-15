@@ -65,12 +65,88 @@ def mark_cache_points(items: list[Any], points: list[int] | None) -> list[Any]:
     return out
 
 
+def _immutable(*args, **kwargs):
+    raise TypeError("committed history is immutable")
+
+
+class FrozenArray(list):
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = append = extend = clear = _immutable
+    insert = pop = remove = reverse = sort = _immutable
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class FrozenItem(dict):
+    __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _immutable
+    _digest = None
+    _projection = None
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def digest(self):
+        if self._digest is None:
+            self._digest = _sha(_json(self))
+        return self._digest
+
+    def without_id(self):
+        if self._projection is None:
+            self._projection = FrozenItem((k, v) for k, v in self.items() if k != "id")
+        return self._projection
+
+
+def freeze(v):
+    if isinstance(v, (FrozenItem, FrozenArray)):
+        return v
+    if isinstance(v, dict):
+        return FrozenItem((k, freeze(x)) for k, x in v.items())
+    if isinstance(v, list):
+        return FrozenArray(freeze(x) for x in v)
+    return v
+
+
+def commit(trace, items, turn):
+    """Append content-addressed deltas of the native history, before transport filtering.
+    A compacted view or intentional rewind starts a new branch. Prior versions survive.
+    """
+    hs = []
+    for i, it in enumerate(items):
+        items[i] = freeze(it)
+        hs.append(trace.put(items[i]))
+    prev = trace.history
+    if prev == hs:
+        return
+    keep = 0
+    while keep < min(len(hs), len(prev)) and prev[keep] == hs[keep]:
+        keep += 1
+    rec = dict(turn=turn, keep=keep, add=hs[keep:], kind="append" if keep == len(prev) else "branch")
+    with open(trace.history_path, "a", encoding="utf-8") as f:
+        f.write(_json(rec) + "\n")
+    trace.history = hs
+
+
+def history_versions(directory):
+    """Yield independent snapshots that retain the native output IDs and full result objects."""
+    blobs = {x["h"]: x["v"] for x in _lines(Path(directory) / "blobs.jsonl")}
+    ids = []
+    for ev in _lines(Path(directory) / "history.jsonl"):
+        ids = ids[:ev["keep"]] + ev["add"]
+        yield tuple(freeze(blobs[h]) for h in ids)
+
+
 class Trace:
     def __init__(self, directory: Path) -> None:
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.blobs, self.requests = self.dir / "blobs.jsonl", self.dir / "requests.jsonl"
         self.seen: set[str] = set()
+        self.history_path = self.dir / "history.jsonl"
+        self.history = []
+        for ev in _lines(self.history_path):
+            self.history = self.history[:ev["keep"]] + ev["add"]
+        self.reuse_bytes = False
+        self.raw_request = None
         self.n, self.last = 0, []                       # the last request's number and item hashes
         if self.blobs.exists():
             with open(self.blobs, encoding="utf-8") as f:
@@ -82,6 +158,8 @@ class Trace:
                 self.n, self.last = rec["n"], self.last[:rec["keep"]] + rec["add"]
 
     def put(self, value: Any) -> str:
+        if isinstance(value, FrozenItem) and value.digest() in self.seen:
+            return value.digest()
         text = _json(value)
         h = _sha(text)
         if h not in self.seen:
@@ -100,14 +178,17 @@ class Trace:
         sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
         raw = json.dumps(sent).encode("utf-8")
         self.n += 1
+        frame = self.put({k: HOLE if k == key else v for k, v in body.items()})
+        self.raw_request = (body, raw) if self.reuse_bytes and key == "input" and not cache_points else None
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
-                     "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
+                     "frame": frame, "key": key,
                      "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw),
                      **({"cache_points": list(cache_points)} if cache_points else {})})
         self.last = hs
         return self.n
 
     def response(self, n: int, ok: bool, **fields: Any) -> None:
+        self.raw_request = None
         if isinstance(fields.get("output"), list):
             fields["output"] = [self.put(it) for it in fields["output"]]
         self._write({"n": n, "kind": "response", "ts": round(time.time(), 3), "ok": ok, **fields})

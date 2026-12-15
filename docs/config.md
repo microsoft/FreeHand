@@ -46,6 +46,30 @@ replaced by defaults and never written over.
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
 
+### Opt-in Responses cache optimization
+
+Set `"cache_optimization": true` in `~/.freehand/config.json` for new `openai-responses` sessions.
+The default is `false`. No extra requests are sent to warm a cache. Provider reuse is not guaranteed.
+
+- New sessions use append-only guidance for the built-in prompt. On signed-in GPT-6.3 Astra requests the
+  fixed guidance goes into a leading developer message. Custom prompts are not split or replaced.
+- The turn status stays in logs rather than the model's input unless you explicitly set `status_line`.
+  The context block puts the changing environment last. MCP listings from the session use stable ordering.
+- Mid-turn transcript edits can append messages, including images, but cannot replace accepted history under
+  the new built-in guidance. You can still edit the transcript between turns. The local trace retains previous
+  versions even after an edit or summary; treat it as private.
+- This does not enable compaction. With compaction enabled, short initial instructions can survive a summary.
+  For windows of at least 100,000 tokens, unspecified reserve and recent budgets become 24,576 and 24,000.
+- Commands still run. Only new results are shortened. Normal previews use at most 16,000, 12,000 or 8,000
+  characters as the window fills. Logs get smaller previews; failures retain selected diagnostics when possible.
+  `tool_output_max_chars` remains a ceiling on preview content. Repeated successful output can refer back to
+  earlier results. Recheck changed files as usual.
+
+The full output remains in `log/outputs/`. From a Bash command **inside the session**, use e.g.
+`freehand output 7:1 20:30` for lines 20 through 30 of the first command in turn 7. Line numbers are one-based,
+exclude the command header, and allow up to 500 lines at a time. This works for results saved with this setting
+on. Existing files without an offset can still be read directly.
+
 ### Models settings (web and desktop)
 
 **Settings → Models** manages named connections, each with its own protocol, endpoint, authentication,

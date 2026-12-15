@@ -129,6 +129,9 @@ def estimate(value: Any) -> int:
 
 
 def fingerprint(value: Any) -> str:
+    # Only frozen, content-addressed messages are eligible. Mutable and legacy inputs use full JSON.
+    if isinstance(value, list) and value and all(hasattr(x, "digest") for x in value):
+        return "items:" + hashlib.sha256("".join(x.digest() for x in value).encode("ascii")).hexdigest()
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 

@@ -56,6 +56,8 @@ try:                                   # imported as freehand.runtime.agent
     from . import compaction as _compaction
     from . import progress as _progress
     from . import shellenv as _shellenv
+    from . import cache_policy as _cache
+    from . import preview as _preview
     from . import calltrace as _trace
     from . import imagefiles as _images
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -65,6 +67,8 @@ except ImportError:                    # run as a script (container mode): its o
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
+    import cache_policy as _cache
+    import preview as _preview
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -200,6 +204,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "api_key_env": "OPENAI_API_KEY",
     "auth": "auto",
     "stream": True,
+    "cache_optimization": False,
     "prompt_cache_key": True,
     "reasoning_effort": "high",
     "reasoning_summary": None,
@@ -236,6 +241,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
                 "access token from the Google Cloud sign-in (Vertex AI)",
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
+        "cache_optimization": "opt in to stable Responses input and shorter tool previews",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
@@ -765,8 +771,16 @@ class Agent:
         self.provider: Any = _providers.get(None)
 
     @property
+    def cache_optimized(self) -> bool:
+        return _cache.enabled(self)
+
+    @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        if not _cache.enabled(self):
+            return tool_specs(self.user)
+        if getattr(self, "_schema_user", None) != self.user:
+            self._schema_user, self._schema = self.user, _trace.freeze(tool_specs(self.user))
+        return self._schema
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -904,6 +918,8 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
+            if "cache_optimization" in data and type(data["cache_optimization"]) is not bool:
+                raise ValueError("cache_optimization must be true or false")
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
         except Exception as exc:  # noqa: BLE001
@@ -915,6 +931,7 @@ class Agent:
             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
             cfg["api_key_env"] = None
         self.cfg = cfg
+        _cache.configure(self, data)
 
     def load_prompt(self) -> None:
         p = self.h / "prompt.md"
@@ -925,10 +942,16 @@ class Agent:
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
         # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        original = raw.decode("utf-8")
+        template = _cache.system(self, original)
+        self.prompt = (template.replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
+        self._framework = None
+        if template != original and self.prompt.startswith("You are a coding agent. "):
+            identity, guidance = self.prompt.split(". ", 1)
+            self._framework = (self.prompt, identity + ".", _trace.freeze(self.provider.note(guidance)))
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
@@ -1005,9 +1028,13 @@ class Agent:
         if hasattr(self, "provider"):
             self.items = _images.capture(self)
         self.meta["transcript_edit_pending"] = self.edited_pending
+        if _cache.enabled(self):
+            _trace.commit(self.trace, self.items, self.meta["turn"])
         raw = write_json(self.h / "transcript.json", {"items": self.items})
         self.saved_bytes = len(raw)
         self.transcript_sha = sha(raw)
+        if _cache.enabled(self):
+            self._saved_stat = _cache.stamp(self.h / "transcript.json")
         self.saved_len = len(self.items)
         self.meta["transcript_sha"] = self.transcript_sha
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
@@ -1019,6 +1046,9 @@ class Agent:
         results, when the edit happened mid-turn through bash) are kept after the edited items."""
         p = self.h / "transcript.json"
         try:
+            previous = getattr(self, "_saved_stat", None)
+            if _cache.enabled(self) and previous is not None and previous == _cache.stamp(p):
+                return
             raw = p.read_bytes()
         except FileNotFoundError:
             return
@@ -1036,6 +1066,17 @@ class Agent:
             return
         before = self.saved_len
         old = self.items[:before]
+        if _cache.enabled(self) and items == old:
+            self.transcript_sha = sha(raw)
+            return
+        if _cache.enabled(self) and items[:before] == old:
+            items = old + items[before:]
+        elif _cache.enabled(self) and getattr(self, "_framework", None) and when == "mid-turn":
+            # The model may append images, but cannot rewrite already accepted tool results.
+            self.journal("history_rewrite_ignored", before=before, proposed=len(items))
+            self.notes.append("[harness] Kept prior history intact. Append new images or corrections. "
+                              "Use the configured compaction policy.")
+            return
         self.trace.edit(self.meta["turn"], when, old, items)
         self.items = items + tail
         self.transcript_sha = sha(raw)
@@ -1071,6 +1112,8 @@ class Agent:
         except FileNotFoundError:
             return False
         self.load_state()
+        if _cache.enabled(self):
+            self.trace = _trace.Trace(_trace.trace_dir(self.h))
         self.context_est = None
         return True
 
@@ -1096,6 +1139,7 @@ class Agent:
                 self.items = json.loads(good.read_text(encoding="utf-8"))["items"]
                 self.transcript_sha = ""
             self.saved_len = len(self.items)
+            self._saved_stat = None
         return True
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
@@ -1354,6 +1398,7 @@ class Agent:
     def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
+        self.trace.reuse_bytes = _cache.enabled(self)
         self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
@@ -1414,7 +1459,9 @@ class Agent:
         limit = _compaction.threshold(self.cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         if not force and (limit is None or before <= limit):
             return False
-        prepared = _compaction.prepare(self.items, opts["keep_recent_tokens"])
+        if not force and _cache.enabled(self) and before < getattr(self, "_compact_retry_at", 0):
+            return False
+        prepared = _cache.prepare_compaction(self, _compaction, opts["keep_recent_tokens"], force)
         if prepared is None:
             return False
         self._check_cancel()
@@ -1422,6 +1469,10 @@ class Agent:
         last_context, context_est = self.meta["last_context_tokens"], self.context_est
         original_sha = self.transcript_sha
         reason = "overflow" if force else "threshold" if opts["enabled"] else "fallback"
+        if _cache.enabled(self):
+            # Back off on an unavailable or unhelpful summary. A real overflow always bypasses this.
+            self._compact_retry_at = before + min(8192, max(512, opts["reserve_tokens"] // 3))
+            _trace.commit(self.trace, self.items, self.meta["turn"])
         self.observe("compaction_start", tokens_before=before, reason=reason)
         summary = ""
         try:
@@ -1435,6 +1486,9 @@ class Agent:
                 if not messages and not previous:
                     continue
                 content = _compaction.prompt(messages, self.provider, previous, split)
+                if prepared["pinned"]:
+                    content = ("<retained-task>\n" + _compaction.serialize(prepared["pinned"], self.provider)
+                               + "\n</retained-task>\nThe retained task above is for context.\n" + content)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
                 window = original_cfg.get("context_window")
@@ -1475,7 +1529,7 @@ class Agent:
             self.meta["last_context_tokens"], self.context_est = last_context, context_est
             self.save_meta()
         self._check_cancel()
-        replacement = [self.provider.user([{"type": "input_text", "text":
+        replacement = [*prepared["pinned"], self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *prepared["kept"]]
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
@@ -1489,6 +1543,8 @@ class Agent:
         write_json(archive, {"items": original})
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
+        if _cache.enabled(self):
+            self._compact_retry_at = 0
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
         self.context_est = _compaction.context_tokens(self)
@@ -1522,6 +1578,8 @@ class Agent:
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
+        if _cache.enabled(self):
+            env["FREEHAND_COMPACT_MCP"] = "1"
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
@@ -1531,6 +1589,8 @@ class Agent:
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
+            if _cache.enabled(self):
+                _preview.offset(f, outfile)
             argv = [shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -1582,7 +1642,11 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+        limit = int(self.cfg.get("tool_output_max_chars") or 40000)
+        if _cache.enabled(self):
+            shown = _preview.render(self, cmd, text, outfile, k, rc, killed, size > 4_000_000, limit, _cache)
+        else:
+            shown = truncate_middle(text, limit, str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
@@ -1630,6 +1694,8 @@ class Agent:
         resumed = self.load_state()
         self.state_loaded = True
         self.load_config()
+        if not resumed and _cache.enabled(self):
+            self.meta["cache_policy"] = _cache.VERSION
         previous = getattr(self, "provider", None)
         if hasattr(previous, "close"):
             previous.close()
@@ -1639,6 +1705,12 @@ class Agent:
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
+            if _cache.enabled(self) and self.items:
+                _trace.commit(self.trace, self.items, self.meta["turn"])
+                if (not self.meta.get("cache_policy") and not self.meta.get("cache_legacy_note")
+                        and "Your editable context is stored in" in self.prompt):
+                    self.notes.append("[harness] Keep prior messages intact. Append new image messages as needed.")
+                    self.meta["cache_legacy_note"] = True
             self.repair_tool_pairs()
         return resumed
 
@@ -1751,6 +1823,8 @@ class Agent:
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
             self.observe("model_call", turn=m["turn"])
+            if _cache.enabled(self):
+                _trace.commit(self.trace, self.items, m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
                 resp = self.call_model()

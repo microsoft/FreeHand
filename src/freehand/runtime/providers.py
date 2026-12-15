@@ -271,7 +271,7 @@ class Responses:
 
     def strip_images(self, items: list[dict[str, Any]]) -> int:
         removed = 0
-        for it in items:
+        for idx, it in enumerate(items):
             content = it.get("content")
             if not isinstance(content, list):
                 continue
@@ -282,7 +282,8 @@ class Responses:
                     kept.append({"type": "input_text", "text": IMAGE_REMOVED})
                 else:
                     kept.append(part)
-            it["content"] = kept
+            if kept != content:
+                items[idx] = {**it, "content": kept}
         return removed
 
     def strip_reasoning(self, items: list[dict[str, Any]]) -> int:
@@ -305,7 +306,8 @@ class Responses:
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
+        items = [(it.without_id() if hasattr(it, "without_id") else {k: v for k, v in it.items() if k != "id"})
+                 if it.get("type") in self.UNSENT_ID and "id" in it else it
                  for it in self.sendable(imagefiles.outgoing(agent, self.name))]
         effort = cfg.get("reasoning_effort") or "medium"
         body: dict[str, Any] = {
@@ -319,6 +321,13 @@ class Responses:
             body["service_tier"] = cfg["service_tier"]
         if cfg.get("reasoning_summary"):
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
+        # On the signed-in Astra route, the instructions field is reprocessed each time.
+        # Preserve the system identity and put built-in developer guidance in the cached input prefix.
+        framework = getattr(agent, "_framework", None)
+        if (plan and cfg.get("model") == "gpt-6.3-astra" and cfg.get("cache_optimization") is True
+                and framework and agent.prompt == framework[0]):
+            body["instructions"] = framework[1]
+            body["input"] = [framework[2], *items]
         if cfg.get("prompt_cache_key", True):
             body["prompt_cache_key"] = agent.meta["session_id"]
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
@@ -691,7 +700,9 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
 
 def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
+    cached = getattr(getattr(agent, "trace", None), "raw_request", None)
+    data = cached[1] if cached and cached[0] is body else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST", headers=headers)
     if not req.has_header("User-agent"):
         req.add_header("User-Agent", agent.user_agent)
     try:

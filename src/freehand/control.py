@@ -684,7 +684,8 @@ class Controller:
             parts.append(image_part(data))
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names,
+                                         cache_optimized=self.agent.cache_optimized) + text
             self.fresh = False
         elif self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text

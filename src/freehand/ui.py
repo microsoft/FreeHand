@@ -2006,7 +2006,8 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = session.context_block(self.cwd, project=self.trusted(),
+                                         cache_optimized=self.agent.cache_optimized) + text
             self.fresh = False
         t0 = time.time()
 
