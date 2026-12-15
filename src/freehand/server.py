@@ -606,7 +606,7 @@ class Hub:
     def sign_in_copilot(self, allow_plaintext: bool = False) -> dict[str, Any]:
         from freehand.runtime import copilot
         if not copilot.available():
-            raise ApiError(400, copilot.INSTALL)
+            raise ApiError(400, copilot.install_hint())
         if not allow_plaintext:
             # Nothing is started: the page asks first, so that no device code is issued for a sign-in that the
             # runtime, its keychain turned off, could then only keep in a file the person never agreed to.
