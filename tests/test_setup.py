@@ -272,6 +272,24 @@ def test_print_mode_resume_gets_a_full_max_turns_budget(tmp_path, monkeypatch, c
                for i in srv.requests[previous_calls]["input"])
 
 
+def test_max_turns_in_the_settings_caps_a_headless_run_and_not_an_interactive_session(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 4)] + [[say("never reached")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("max_turns", 2)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "loop", "--json"]) == 0                  # a cap is a normal end, not an error
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    d = session.find(events[0]["id"])
+    assert d is not None and json.loads((d / "config.json").read_text())["max_turns"] == 2
+    assert events[-1]["status"] == "stopped_max_turns" and events[-1]["summary"] == "max_turns=2 reached"
+    assert len(srv.requests) == 2
+    # Someone watching an interactive session can stop it at any time, so a cap meant for scripts stays out of it.
+    assert session.new_config(tmp_path, interactive=True)["max_turns"] is None
+
+
 def test_print_mode_reads_the_task_from_standard_input(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[say("read it")]])
     try:
