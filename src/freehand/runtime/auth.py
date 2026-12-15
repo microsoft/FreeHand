@@ -113,11 +113,24 @@ def error_code(body: str) -> str | None:
     return err if isinstance(err, str) else data.get("code")
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib keeps the Authorization header when it follows a redirect to another address, so a call that carries a
+    credential must not follow one: the 3xx answer is raised as the HTTPError it is."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def urlopen(req: urllib.request.Request, timeout: float) -> Any:
+    """urllib.request.urlopen, without following redirects."""
+    return urllib.request.build_opener(NoRedirect()).open(req, timeout=timeout)
+
+
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:
     req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST", headers={
         "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
         "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urlopen(req, timeout) as resp:
         raw = resp.read()
     return json.loads(raw) if raw.strip() else {}
 
@@ -126,7 +139,7 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+    with urlopen(urllib.request.Request(url, headers=headers), timeout) as resp:
         return json.loads(resp.read())
 
 

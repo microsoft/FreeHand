@@ -1247,9 +1247,11 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     *bearer*: *api_key* is an Entra ID token, which Azure takes as `Authorization: Bearer` and not as `x-api-key`."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
+    # No redirects: httpx drops Authorization when it follows one to another origin, but not x-api-key.
+    client_args: dict[str, Any] = {"follow_redirects": False}
     if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
-        kwargs["http_client"] = anthropic.DefaultHttpxClient(
-            mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
+        client_args["mounts"] = {"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None}
+    kwargs["http_client"] = anthropic.DefaultHttpxClient(**client_args)
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
