@@ -74,6 +74,11 @@ def test_the_bundled_snapshot_has_the_levels_the_services_document():
     ("low", ["none", "high"], "high"),                              # never off in place of a level
     ("none", ["low", "high", "max"], "low"),
     ("max", ["none", "low", "medium", "high", "xhigh"], "xhigh"),
+    ("low", ["standard", "high", "max"], "standard"),               # Copilot Fusion's standard sits at medium
+    ("medium", ["standard", "high", "max"], "standard"),
+    ("xhigh", ["standard", "high", "max"], "max"),
+    ("standard", ["low", "medium", "high", "max"], "medium"),
+    ("standard", ["low", "high", "max"], "high"),
     ("high", ["low", "high"], "high"),
     ("high", [], "high")])                                          # cannot be set: left as it is
 def test_an_effort_a_model_does_not_take_becomes_the_nearest_it_does(effort, offered, fitted):

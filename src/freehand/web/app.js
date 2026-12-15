@@ -402,13 +402,14 @@ const effortName = (effort, offered) => (effort === "none" ? "Off"
 // The levels in order, as the server has them (session.fit_effort): the nearest offered one, a higher one on a tie,
 // and thinking is never turned off in place of a level.
 const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+const effortRank = (effort) => LEVELS.indexOf(effort === "standard" ? "medium" : effort);
 function fitEffort(effort, offered) {
   if (!offered?.length || offered.includes(effort)) return effort;
-  const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
+  const rank = effortRank(effort), at = rank >= 0 ? rank : LEVELS.indexOf("high");
   const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
-  const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
+  const far = (e) => Math.abs(effortRank(e) - at);
   return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
-    && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
+    && effortRank(e) > effortRank(best)) ? e : best));
 }
 
 function applyTheme(theme = "dark") {
@@ -5625,8 +5626,8 @@ function brandTile(names, initial) {
 // the brand of a service as the icon catalog names it: ChatGPT is OpenAI's, Anthropic shows Claude's spark (what
 // people know it by), a mainland endpoint its maker's
 // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
-const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
-  vertex: "vertexai" })[id]
+const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", copilot: "githubcopilot",
+  kimi: "moonshot", "kimi-cn": "moonshot", vertex: "vertexai" })[id]
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
 function serviceTile(id, initial) {

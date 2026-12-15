@@ -90,6 +90,8 @@ def _brand(word: str, icons: set[str], loose: bool = False) -> str:
     word = norm(word)
     tries = [word, re.sub(r"\d+$", "", word), word.replace("-", ""), word.split("-")[0]]
     tries += [t[:-2] for t in tries if t.endswith("ai") and len(t) > 4]
+    if "copilot" in tries:
+        tries.append("githubcopilot")
     for t in dict.fromkeys(t for t in tries if t):
         if t + "-color" in icons:
             return t + "-color"
@@ -114,6 +116,10 @@ def icon_for(model: str, data: dict[str, Any] | None = None) -> str:
     family_of = data.get("family_of") or {}
     hints = [norm(p) for p in str(model).split("/")[:-1]]
     words = base(model).split("-")
+    if words == ["copilot", "fusion"]:
+        return _brand("copilot", icons)
+    if words == ["auto"] and "morph" not in hints:
+        return ""
     found_at, maker, family = -1, "", ""
     for i in range(len(words)):
         name = "-".join(words[i:])

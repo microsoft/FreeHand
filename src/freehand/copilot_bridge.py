@@ -13,7 +13,9 @@ import sys
 from typing import Any, Callable
 
 from freehand.runtime import auth
-from freehand.runtime.copilot import CopilotError, INSTALL, storage
+from freehand.runtime.copilot import (
+    CopilotError, FUSION_EFFORTS, FUSION_MODEL, FUSION_NAME, INSTALL, resolve_model, storage,
+)
 
 
 def history(items: list[dict]) -> list[dict]:
@@ -64,6 +66,20 @@ def check_policy(snapshot: Any) -> None:
                            "Copilot client instead.", 403)
 
 
+def _usage(data: dict, cached_key: str = "cacheReadTokens") -> dict:
+    return {"input_tokens": data.get("inputTokens") or 0,
+            "output_tokens": data.get("outputTokens") or 0,
+            "input_tokens_details": {"cached_tokens": data.get(cached_key) or 0,
+                                     "cache_write_tokens": data.get("cacheWriteTokens") or 0}}
+
+
+def _chunks_complete(messages: list[dict]) -> bool:
+    if not messages:
+        return False
+    last = messages[-1]
+    return (last.get("chunkIndex") or 0) + 1 >= (last.get("chunkCount") or 1)
+
+
 class Turn:
     def __init__(self, emit: Callable[[dict], Any]):
         self.emit = emit
@@ -74,41 +90,79 @@ class Turn:
         self.finish = ""
         self.refusal = False
         self.reasoning = False
+        self.streamed_text = False
+        self.started = False
         self.active = False
+        self.staged_fusion = False
+        self.fusion_done = False
         self.complete = False
+
+    def _reset_output(self) -> None:
+        self.messages = []
+        self.usage = None
+        self.finish = ""
+        self.refusal = False
 
     def event(self, event: Any) -> None:
         event = event if isinstance(event, dict) else event.to_dict()
-        kind, data = event.get("type"), event.get("data") or {}
+        kind, data = event.get("type") or "", event.get("data") or {}
         if event.get("agentId") or data.get("agentId"):
             return
-        if kind == "assistant.turn_start":
-            self.active = True
         if kind == "session.managed_settings_resolved":
             try:
                 check_policy(data)
             except CopilotError as exc:
                 self.error = exc
                 self.done.set()
-        if not self.active and kind != "session.error":
+        fusion = data.get("fusion")
+        in_fusion = isinstance(fusion, dict)
+        root_fusion = in_fusion and fusion.get("conversationScope") == "root"
+        if ".fusion_" in kind:
+            self.started = True
+        if (root_fusion or kind in ("assistant.fusion_phase_started", "session.fusion_commit_started")
+                or (kind == "session.fusion_resolved" and data.get("pattern") not in (None, "single"))):
+            self.staged_fusion = True
+        if in_fusion and not root_fusion:
             return
-        if kind == "assistant.message_delta":
-            self.emit({"event": "response.output_text.delta", "data": {"delta": data.get("deltaContent", "")}})
-        elif kind == "assistant.reasoning_delta":
+        if kind == "assistant.turn_start":
+            self.started = True
+            self.active = True
+            if self.staged_fusion and not self.complete:
+                self._reset_output()
+            return
+        if kind == "assistant.fusion_phase_started":
+            if data.get("conversationScope") == "root" and not self.complete:
+                self._reset_output()
+            return
+        if kind == "assistant.message_delta" and self.active and not in_fusion:
+            delta = data.get("deltaContent", "")
+            if delta:
+                self.streamed_text = True
+            self.emit({"event": "response.output_text.delta", "data": {"delta": delta}})
+        elif kind == "assistant.reasoning_delta" and self.active and not in_fusion:
             if not self.reasoning:
                 self.emit({"event": "response.reasoning_summary_part.added", "data": {}})
                 self.reasoning = True
             self.emit({"event": "response.reasoning_summary_text.delta",
                        "data": {"delta": data.get("deltaContent", "")}})
-        elif kind == "assistant.message":
+        elif kind == "assistant.message" and (self.active or root_fusion) and not self.complete:
             self.messages.append(data)
-        elif kind == "assistant.usage":
-            self.usage = {"input_tokens": data.get("inputTokens") or 0,
-                          "output_tokens": data.get("outputTokens") or 0,
-                          "input_tokens_details": {"cached_tokens": data.get("cacheReadTokens") or 0,
-                                                   "cache_write_tokens": data.get("cacheWriteTokens") or 0}}
+        elif kind == "assistant.usage" and (self.active or root_fusion) and not self.complete:
+            if not self.fusion_done:
+                self.usage = _usage(data)
             self.finish = data.get("finishReason") or ""
             self.refusal = bool(data.get("contentFilterTriggered")) or self.finish == "content_filter"
+        elif kind == "session.fusion_completed" and data.get("outcome") not in ("failed", "cancelled"):
+            self.fusion_done = True
+            self.usage = _usage(data, "cachedTokens")
+            if self.refusal and not self.messages:
+                self.done.set()
+        elif (kind == "external_tool.requested" and (self.active or self.staged_fusion) and not self.complete
+              and any(m.get("toolRequests") for m in self.messages)
+              and _chunks_complete(self.messages)):
+            self.usage = self.usage or {}
+            self.complete = True
+            self.done.set()
         elif kind == "session.error":
             # The deliberate one-turn SDK limit is the handoff to Freehand, not a failed model response.
             if data.get("errorType") == "max_tool_turns" and self.complete:
@@ -118,13 +172,12 @@ class Turn:
             self.error = CopilotError("Copilot could not complete the request. Check the selected model, "
                                       "subscription, organization policies and network.", status)
             self.done.set()
-        elif kind == "session.idle":
+        elif kind == "session.idle" and self.started:
             self.done.set()
-        if self.messages and self.usage is not None:
-            last = self.messages[-1]
-            if (last.get("chunkIndex") or 0) + 1 >= (last.get("chunkCount") or 1):
-                self.complete = True
-                self.done.set()
+        if (not self.complete and (not self.staged_fusion or self.fusion_done)
+                and self.messages and self.usage is not None and _chunks_complete(self.messages)):
+            self.complete = True
+            self.done.set()
 
     def result(self, model: str) -> dict:
         if self.error:
@@ -146,12 +199,40 @@ class Turn:
             output["tool_calls"] = calls
         if self.reasoning:
             self.emit({"event": "response.reasoning_summary_part.done", "data": {}})
+        if output["content"] and not self.streamed_text:
+            self.emit({"event": "response.output_text.delta", "data": {"delta": output["content"]}})
         self.emit({"event": "response.output_item.done", "data": {}})
         self.emit({"event": "response.completed", "data": {}})
         return {"output": output, "usage": self.usage or {}, "model": model,
                 "status": "incomplete" if self.finish in ("length", "max_tokens") else "completed",
                 "incomplete_details": {"reason": "max_output_tokens"} if self.finish in ("length", "max_tokens")
                 else None}
+
+
+async def list_models(client: Any, sdk: Any) -> list[dict[str, Any]]:
+    await client.start()
+    catalog = await client.rpc.models.list(sdk.ModelsListRequest())
+    efforts: list[str] = []
+    for tier in (catalog.auto.tiers if catalog.auto is not None else ()):
+        tier_status = getattr(tier, "status", None)
+        if (tier.fusion_tier in FUSION_EFFORTS and tier.fusion_tier not in efforts
+                and tier_status is not None and tier_status.enabled and tier_status.picker_visible is not False):
+            efforts.append(tier.fusion_tier)
+    if not efforts:
+        return [{"slug": model.id, "name": model.name} for model in catalog.models]
+    fusion = {"slug": FUSION_MODEL, "name": FUSION_NAME, "efforts": efforts}
+    models: list[dict[str, Any]] = []
+    placed = False
+    for model in catalog.models:
+        if model.id in ("auto", FUSION_MODEL):
+            if not placed:
+                models.append(fusion)
+                placed = True
+            continue
+        models.append({"slug": model.id, "name": model.name})
+    if not placed:
+        models.insert(0, fusion)
+    return models
 
 
 def options() -> dict:
@@ -168,14 +249,21 @@ def options() -> dict:
 async def call(client: Any, sdk: Any, request: dict, emit: Callable[[dict], Any]) -> dict:
     from copilot.tools import Tool
     turn = Turn(emit)
+    model_id, fusion_tier = resolve_model(request["model"], request.get("effort"))
+    auto_route = model_id == "auto"
     params = options()
-    params.update(model=request["model"], system_message={"mode": "replace", "content": request["prompt"]},
+    if auto_route:
+        params["execution"].pop("max_tool_turns", None)
+    params.update(model=model_id, system_message={"mode": "replace", "content": request["prompt"]},
                   tools={"definitions": [Tool(name=t["name"], description=t["description"],
-                         parameters=t["parameters"], handler=None, defer="never", overrides_built_in_tool=True)
+                         parameters=t["parameters"], handler=None, skip_permission=True,
+                         defer="never", overrides_built_in_tool=True)
                          for t in request["tools"]],
                          "available_tools": [f"custom:{t['name']}" for t in request["tools"]]})
-    if request.get("effort"):
-        model = next((m for m in await client.list_models() if m.id == request["model"]), None)
+    if fusion_tier is not None:
+        params.setdefault("github", {}).setdefault("capi", {})["fusion_tier"] = fusion_tier
+    if request.get("effort") and not auto_route:
+        model = next((m for m in await client.list_models() if m.id == model_id), None)
         supports = model.capabilities.supports if model is not None else None
         if supports is not None and supports.reasoning_effort:
             params.setdefault("inference", {})["reasoning_effort"] = request["effort"]
@@ -185,7 +273,9 @@ async def call(client: Any, sdk: Any, request: dict, emit: Callable[[dict], Any]
         check_policy(await session.rpc.managed_settings.get())
         imported = sdk.SessionHistoryImportConversationRequest.from_dict({"events": history(request["items"])})
         await session.rpc.history.import_conversation(imported)
-        await session.rpc.send_messages(sdk.SendMessagesRequest(messages=[], max_tool_turns=1))
+        send_req = (sdk.SendMessagesRequest(messages=[]) if auto_route
+                    else sdk.SendMessagesRequest(messages=[], max_tool_turns=1))
+        await session.rpc.send_messages(send_req)
         await turn.done.wait()
         check_policy(await session.rpc.managed_settings.get())
         return turn.result(request["model"])
@@ -291,8 +381,7 @@ async def serve(emit: Callable[[dict], Any]) -> None:
                     if not info["authenticated"]:
                         raise CopilotError("Not signed in with GitHub Copilot. Run `freehand login copilot`.", 401)
                     if operation == "models":
-                        result = {"status": info, "models": [{"slug": m.id, "name": m.name}
-                                                             for m in await client.list_models()]}
+                        result = {"status": info, "models": await list_models(client, sdk)}
                     elif operation == "call":
                         result = await call(client, sdk, request, emit)
                     else:

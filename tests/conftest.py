@@ -92,4 +92,5 @@ def isolated_home(tmp_path, monkeypatch):
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
+    monkeypatch.setattr("freehand.runtime.copilot._fusion_efforts", None)
     return home

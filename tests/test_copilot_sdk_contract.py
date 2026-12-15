@@ -26,6 +26,20 @@ assert sdk.AccountDeviceCodeLoginAdvanceRequest(flow_id="f", allow_plaintext=Tru
     "flowId": "f", "allowPlaintext": True}
 assert sdk.AccountDeviceCodeLoginBeginRequest(host="https://github.com").to_dict() == {"host": "https://github.com"}
 assert sdk.AccountDeviceCodeLoginRequest(flow_id="f").to_dict() == {"flowId": "f"}
+assert sdk.ModelsListRequest().to_dict() == {}
+auto_meta = sdk.AutoTierMetadata.from_dict({"defaultTier": "high", "tiers": [
+    {"id": "high", "type": "fusion", "displayName": "High", "description": "High",
+     "fusionTier": "high", "status": {"enabled": True}}]})
+assert auto_meta.tiers[0].display_name == "High" and auto_meta.tiers[0].fusion_tier == "high"
+assert auto_meta.tiers[0].status.enabled is True and auto_meta.tiers[0].status.picker_visible is None
+from copilot.client import _capi_session_options_to_wire, _tools_to_wire_definitions
+from copilot.tools import Tool
+assert _capi_session_options_to_wire({"fusion_tier": "high"}) == {"fusionTier": "high"}
+assert sdk.SendMessagesRequest(messages=[]).to_dict() == {"messages": []}
+wire_tool = _tools_to_wire_definitions([Tool(name="bash", description="run", handler=None, skip_permission=True,
+                                             defer="never", overrides_built_in_tool=True)])[0].to_dict()
+assert wire_tool["hasHandler"] is False and wire_tool["skipPermission"] is True
+assert wire_tool["defer"] == "never" and wire_tool["overridesBuiltInTool"] is True
 """
 
 
