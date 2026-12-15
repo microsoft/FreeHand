@@ -1162,3 +1162,53 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_web_e2e_goal_menu_completion_and_local_status(tmp_path, chrome_page):
+    srv = FakeResponses([[call("update_goal", 1, status="complete", reason="Output verified.")],
+                         [say("Finished.")]])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        chrome_page.wait_for("view.commands.some(c => c.name === 'goal')")
+        _type(chrome_page, "/goa")
+        chrome_page.wait_for("view.popupItems.some(item => item.key === '/goal')")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("input.value === '/goal '")
+        _type(chrome_page, "check the output")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("log.textContent.includes('Goal complete') && !view.state.busy")
+        _type(chrome_page, "/goal")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("$('notice').textContent.includes('check the output') && !view.sending")
+        assert len(srv.requests) == 2 and not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_web_e2e_goal_budget_pauses_once_then_edits_and_resumes(tmp_path, chrome_page):
+    srv = FakeResponses([[say("Partial")], [call("update_goal", 2, status="complete")], [say("Finished.")]])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    try:
+        chrome_page.wait_for("view.commands.some(c => c.name === 'goal')")
+        _type(chrome_page, "/goal --steps 1 check output")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("log.textContent.includes('Step budget reached') && !view.state.busy")
+        assert chrome_page.eval("log.textContent.split('Step budget reached').length") == 2
+        assert not chrome_page.eval("log.textContent.includes('stopped_goal_limit')")
+        _type(chrome_page, "/goal edit")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("input.value === '/goal edit check output'")
+        _type(chrome_page, " again")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("$('notice').textContent.includes('Goal edited') && !view.sending")
+        _type(chrome_page, "/goal resume --steps unlimited")
+        _press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("log.textContent.includes('Goal complete') && !view.state.busy")
+        assert "check output again" in str(srv.requests[1]["input"][-1])
+        assert len(srv.requests) == 3 and not chrome_page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

@@ -39,7 +39,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, goals, providers
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -72,7 +72,7 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive")
+                 "skills", "login", "settings", "help", "pin", "archive", "goal")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -715,8 +715,9 @@ class Hub:
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
-        return [{k: cmd[k] for k in ("name", "description", "kind")}
-                for cmd in usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)]
+        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
+        commands.append({"name": "goal", "description": ui.COMMANDS["/goal"], "kind": "builtin"})
+        return [{k: cmd[k] for k in ("name", "description", "kind")} for cmd in commands]
 
     def expand(self, c: Controller, text: str) -> str:
         """A message that starts with the name of a command (`/review this`): the text it stands for. Anything else
@@ -1212,8 +1213,16 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images[:IMAGES_MAX], mode=mode)}
+                text = str(data.get("text") or "")
+                goal = goals.argument(text) if not data.get("literal") else None
+                if goal is not None:
+                    if goal == "edit" and not c.busy and (saved := c.agent.read_goal()):
+                        return {"result": "edit_goal", "objective": saved["objective"]}
+                    response = c.agent.goal_command(goal, c.busy, c.interrupt)
+                    if response is not None:
+                        return {"result": "notice", "note": response}
+                    return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, goal=goal)}
+                return {"result": c.send(hub.expand(c, text), images[:IMAGES_MAX], mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":
