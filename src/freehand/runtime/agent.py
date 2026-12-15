@@ -829,14 +829,14 @@ class Agent:
         if self._cancel.wait(seconds):
             raise Cancelled()
 
-    def queue_message(self, text: str, images: list[dict[str, Any]] | None = None) -> None:
-        """Keep a whole message for the next call. Only text-only messages use the live steering transport."""
+    def queue_message(self, text: str, images: list[dict[str, Any]] | None = None, *, steer: bool = True) -> None:
+        """Keep the whole message for the next call. Only user text can redirect an in-flight response."""
         with self._inbox_lock:
             self._inbox.append((text, list(images or [])))
             # Do not let a later text steer overtake an image waiting for the next call.
-            steer = self._steer if not any(parts for _, parts in self._inbox) else None
-        if steer is not None:
-            steer(text)
+            send = self._steer if steer and not any(parts for _, parts in self._inbox) else None
+        if send is not None:
+            send(text)
 
     def steered(self, texts: list[str]) -> None:
         """Messages the running response took in mid-turn: out of the inbox, into the journal where they went in."""

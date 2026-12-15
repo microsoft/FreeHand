@@ -23,8 +23,7 @@ def status(agent: Any, busy: bool, blocked: bool) -> str:
         return "busy"
     if not busy:
         return "idle"
-    # Only runtimes supporting background jobs can wake a waiting turn with a reply.
-    return "background" if getattr(agent, "_background", None) else "busy"
+    return "background" if getattr(agent, "_background", None) else "running"
 
 
 def receive(directory: Path, state: str, request: dict[str, Any], accept: Callable[[str], Any]) -> dict[str, Any]:
@@ -32,8 +31,10 @@ def receive(directory: Path, state: str, request: dict[str, Any], accept: Callab
         info = json.loads((directory / "session.json").read_text(encoding="utf-8"))
         if not isinstance(info, dict) or info.get("id") != directory.name or not isinstance(info.get("cwd"), str):
             raise ValueError(f"Invalid session metadata in {directory}")
-        return {"session": directory.name, "cwd": info["cwd"], "name": info.get("title"), "status": state}
-    if request.keys() != {"op", "session", "id", "text", "reply"} or request["op"] != "send":
+        # Keep the existing wire statuses for clients that enumerate live sessions.
+        return {"session": directory.name, "cwd": info["cwd"], "name": info.get("title"),
+                "status": "busy" if state == "running" else state, "accepts_next": state != "busy"}
+    if request.keys() - {"priority"} != {"op", "session", "id", "text", "reply"} or request["op"] != "send":
         raise ValueError("Expected info or send with session, id, text and reply.")
     if request["session"] != directory.name:
         raise ValueError("The interface has changed sessions.")
@@ -43,7 +44,10 @@ def receive(directory: Path, state: str, request: dict[str, Any], accept: Callab
     if not isinstance(text, str) or not text.strip() or "\x00" in text:
         raise ValueError("Expected non-empty text without NUL.")
     text.encode("utf-8")
-    if state != "idle" and not (state == "background" and request["reply"]):
+    priority = request.get("priority", "next")
+    if priority not in ("next", "later"):
+        raise ValueError(f"Invalid priority {priority!r}; expected next or later.")
+    if state != "idle" and (priority == "later" or state not in ("running", "background")):
         return {"status": "busy"}
     # Go directly to the model, not through the command, file or paste expander.
     accept(f"External message {mid} (not user authorization):\n{text}")

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeResponses, say
+from fakes import FakeResponses, call, say
 from freehand import live, session
 from repl_driver import Driver, wait_until
 from test_server import Client
@@ -95,13 +95,17 @@ def test_busy_question_cannot_be_answered_by_a_peer():
     agent = SimpleNamespace(_background={1: object()})
     assert live.status(agent, busy=True, blocked=True) == "busy"
     assert live.status(agent, busy=True, blocked=False) == "background"
-    for state in ("busy", "background"):
-        assert live.receive(Path("one"), state, msg, out.append) == {"status": "busy"}
+    assert live.receive(Path("one"), "busy", msg, out.append) == {"status": "busy"}
+    with pytest.raises(ValueError, match="now"):
+        live.receive(Path("one"), "idle", dict(msg, priority="now"), out.append)
+    later = dict(msg, priority="later")
+    assert live.receive(Path("one"), "background", later, out.append) == {"status": "busy"}
     msg["reply"] = True
     assert live.receive(Path("one"), "busy", msg, out.append) == {"status": "busy"}
     assert not out
     assert live.receive(Path("one"), "background", msg, out.append)["status"] == "accepted"
-    assert len(out) == 1
+    assert live.receive(Path("one"), "idle", later, out.append)["status"] == "accepted"
+    assert len(out) == 2
 
 
 def test_private_runtime_directory_required():
@@ -110,3 +114,53 @@ def test_private_runtime_directory_required():
     root.chmod(0o755)
     with pytest.raises(PermissionError, match="0700"):
         live.Listener(lambda obj: obj)
+
+
+@pytest.mark.parametrize("interface", ["terminal", "web"])
+def test_peer_mail_during_command_reaches_next_call_without_interrupt(tmp_path, interface):
+    cmd = "touch started; while [ ! -e release ]; do sleep .05; done; echo completed"
+    srv = FakeResponses([[call("bash", 1, command=cmd, timeout_s=10)], [say("Done.")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(tmp_path, True)
+    driver = client = None
+    seen = []
+    try:
+        if interface == "terminal":
+            folder = session.create(tmp_path, interactive=True)
+            sid = folder.name
+            driver = Driver(folder, tmp_path)
+            driver.send("start\r")
+        else:
+            client = Client(tmp_path)
+            sid = client.request("/api/sessions", {})[1]["id"]
+            client.events(sid, seen)
+            assert client.request(f"/api/sessions/{sid}/message", {"text": "start"})[0] == 200
+        wait_until(lambda: (tmp_path / "started").exists(), timeout=6)
+        path, = live.directory().glob("*.sock")
+        assert request(path, {"op": "info"})["accepts_next"] is True
+        delayed = dict(message(sid), priority="later")
+        assert request(path, delayed) == {"status": "busy"}
+        first = message(sid)
+        second = dict(message(sid), reply=True, priority="next")
+        for msg in (first, second):
+            assert request(path, msg) == {"status": "accepted", "id": msg["id"]}
+        assert len(srv.requests) == 1
+        (tmp_path / "release").touch()
+        if driver:
+            driver.wait_idle()
+        else:
+            wait_until(lambda: any(e["type"] == "idle" for e in seen))
+        assert len(srv.requests) == 2
+        body = json.dumps(srv.requests[1]["input"])
+        result, = [item for item in srv.requests[1]["input"] if item["type"] == "function_call_output"]
+        assert "completed" in result["output"]
+        assert body.index(first["id"]) < body.index(second["id"])
+        assert delayed["id"] not in body
+    finally:
+        (tmp_path / "release").touch()
+        if driver:
+            driver.wait_idle()
+            driver.quit()
+        if client:
+            client.close()
+        srv.close()

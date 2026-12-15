@@ -228,7 +228,12 @@ JSON line per connection, including the newline within 262144 bytes. `{"op":"inf
 `cwd`, `name` and `status`. To submit text, send `op` set to `send`, the exact `session`, a canonical UUID `id`,
 a boolean `reply` and `text`. A response with `status` set to `accepted` echoes the ID and indicates admission,
 not completion. Clients own queueing and deduplication. Wait on `busy`, stop on `closed` or `error`, and never
-repeat a send with an uncertain outcome. During background work only replies may enter the running turn.
+repeat a send with an uncertain outcome.
+
+`info` also returns `accepts_next`. When true, a new message or reply with optional `priority` set to `next`
+(the default) can join the running turn at the next model call, without interrupting a command or response.
+Use `later` for a separate turn: clients keep the message until
+`idle`, and the listener returns `busy` if a turn started meanwhile. Neither mode answers a question for the user.
 
 ## Development
 

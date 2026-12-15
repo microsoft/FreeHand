@@ -1307,6 +1307,7 @@ class Interactive:
         self.worker: threading.Thread | None = None
         self.busy = False
         self.stopping = False
+        self._finishing_turn = False
         self.quit_requested = False
         self.turns_started = 0
         self.turn_t0 = 0.0
@@ -1704,7 +1705,7 @@ class Interactive:
 
         def state() -> str:
             blocked = (app.loop is not loop or not app.is_running or app.is_done or self.asking is not None
-                       or self.stopping or bool(self.renderer.tool))
+                       or self.stopping or self._finishing_turn)
             return live.status(self.agent, self.busy, blocked)
 
         if request == {"op": "info"}:
@@ -1716,7 +1717,7 @@ class Interactive:
         def accept(text: str) -> None:
             if self.busy:
                 self.queued.append(text)
-                self.agent.queue_message(text)
+                self.agent.queue_message(text, steer=False)
             else:
                 problem = session.credentials_problem(self.agent.cfg)
                 if problem:
@@ -1962,6 +1963,9 @@ class Interactive:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
                         if leftovers:
                             self.queued.clear()
+                        else:
+                            # Close admission before releasing the lock for final cleanup.
+                            self._finishing_turn = True
                     message = "\n\n".join(leftovers) if leftovers else None
                     if message:
                         self.renderer.user(message)
@@ -1971,6 +1975,7 @@ class Interactive:
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
+                    self._finishing_turn = False
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)

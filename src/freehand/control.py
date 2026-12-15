@@ -210,6 +210,7 @@ class Controller:
         self.lock = threading.RLock()
         self.busy = False
         self.stopping = False
+        self._finishing_turn = False
         self._interrupted_event: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
@@ -516,7 +517,8 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, live_steer: bool = True) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -535,7 +537,7 @@ class Controller:
                 if mode == "queue":
                     self.deferred.append((text, list(images or [])))
                 else:
-                    self.agent.queue_message(text, [p for p in parts if p])
+                    self.agent.queue_message(text, [p for p in parts if p], steer=live_steer)
                 self.emit({"type": "queue_changed", "state": self.state()})
                 return "queued"
             if self.locked_elsewhere():
@@ -559,10 +561,11 @@ class Controller:
         with self.lock:
             if self.closed or not self.listeners:
                 return {"status": "closed"}
-            blocked = self.stopping or self.elsewhere or getattr(self, "question", None) is not None
+            blocked = (self.stopping or self._finishing_turn or self.elsewhere
+                       or getattr(self, "question", None) is not None)
             state = live.status(self.agent, self.busy, blocked)
             try:
-                return live.receive(self.dir, state, request, self.send)
+                return live.receive(self.dir, state, request, lambda text: self.send(text, live_steer=False))
             except ControlError as exc:
                 return {"error": str(exc)}
 
@@ -646,6 +649,8 @@ class Controller:
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
                     else:
+                        # A peer must retry if it arrives between the last drain and idle.
+                        self._finishing_turn = True
                         break
         finally:
             if self.tail:
@@ -654,6 +659,7 @@ class Controller:
                 self.mine()
                 self.busy = False
                 self.stopping = False
+                self._finishing_turn = False
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
                     self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
