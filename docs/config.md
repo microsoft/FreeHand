@@ -38,6 +38,8 @@ replaced by defaults and never written over.
 | `prompt_cache_key` | boolean | `true` | Responses: send the session ID as a cache key and `session_id` header |
 | `status_line` | boolean | `true` | append a status note to the model's context after each turn |
 | `tool_output_max_chars` | characters | `40000` | shorten long command results; keep full output in `log/outputs/` |
+| `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
+| `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
