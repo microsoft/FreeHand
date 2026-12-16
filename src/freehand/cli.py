@@ -702,6 +702,8 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
             return 0
         d = session.create(cwd, interactive=True, overrides=overrides)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
+    if getattr(args, "live_usage", None) is not None:
+        app.live_usage = args.live_usage
     if resumed:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
         if bound:                                    # the transcript is in the session's provider format
@@ -1162,6 +1164,36 @@ def cmd_gc(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history(args: argparse.Namespace) -> int:
+    from freehand import history
+    return history.run(args)
+
+
+def cmd_usage(args: argparse.Namespace) -> int:
+    from freehand import session, usage
+    if args.id:
+        d = session.find(args.id)
+    else:
+        rows = session.for_cwd(Path.cwd(), interactive_only=False)
+        d = rows[0]["path"] if rows else None
+    if d is None:
+        print("No single session found. See freehand sessions --all.", file=sys.stderr)
+        return 2
+    try:
+        m = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+        c = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        data = usage.report(m, c)
+    except (OSError, ValueError, TypeError, AttributeError):
+        print("Session counters unavailable.", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False))
+    else:
+        for line in usage.lines(data):
+            print(line)
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     from freehand import stats
     by = stats.collect(args.days)
@@ -1213,6 +1245,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
+    parser.add_argument("--live-usage", action=argparse.BooleanOptionalAction, default=None,
+                        help="show session tokens and current context while working (this run only)")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")
     parser.add_argument("-p", "--print", dest="task", metavar="TASK", help="run TASK without the interactive UI; "
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
@@ -1322,6 +1356,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print the address as one JSON line and open nothing "
                    "(what the desktop app uses)")
     p.set_defaults(func=cmd_web)
+    p = sub.add_parser("ai-history", help="AI History totals for FreeHand, Codex and Claude Code")
+    p.add_argument("--provider", dest="history_provider", choices=("openai", "anthropic"))
+    p.add_argument("--source", dest="history_source", choices=("freehand", "codex", "claude"))
+    p.add_argument("--model", dest="history_model", metavar="MODEL", help="model substring")
+    p.add_argument("--session", dest="history_session", metavar="ID", help="session ID prefix")
+    p.add_argument("--days", dest="history_days", type=float, metavar="N", help="whole logs active in last N days")
+    p.add_argument("--json", action="store_true", help="print usage counters as JSON")
+    p.set_defaults(func=cmd_history)
+    p = sub.add_parser("usage", help="session provider metrics and context, without sending a request")
+    p.add_argument("id", nargs="?", help="session ID or prefix (default: latest in this directory)")
+    p.add_argument("--json", action="store_true", help="print counters without message text")
+    p.set_defaults(func=cmd_usage)
     p = sub.add_parser("stats", help="token use: Freehand, and Codex and Claude Code from their local logs")
     p.add_argument("--days", type=float, default=7, help="period in days (default 7)")
     p.add_argument("--by-model", action="store_true", help="one row per tool and model")
@@ -1347,6 +1393,8 @@ def main(argv: list[str] | None = None) -> int:
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
     args.first = first
+    if args.live_usage is not None and (args.task is not None or args.command):
+        parser.error("--live-usage and --no-live-usage require interactive mode")
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
     from freehand import session

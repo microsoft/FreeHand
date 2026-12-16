@@ -119,3 +119,12 @@ def test_a_task_after_freehand_is_the_first_message(tmp_path, isolated_home):
 def test_the_first_word_that_is_no_command_is_the_message(argv, rest, first):
     from freehand import cli
     assert cli.first_message(argv, {"sessions", "login", "web"}) == (rest, first)
+
+
+def test_usage_row_in_the_terminal(started):
+    started.wait_for("Ask anything")
+    started.send("/usage on\r")
+    started.wait_for("ctx 0")
+    started.wait_for("0 tokens")
+    started.send("/usage off\r")
+    started.wait_for("context row off")

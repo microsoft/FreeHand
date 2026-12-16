@@ -1086,10 +1086,15 @@ class Chat:
         written = int(details.get("cache_write_tokens") or 0)
         out: dict[str, Any] = {
             "input_tokens": int(u.get("prompt_tokens") or 0),
-            "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
+            "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written,
+                                     **{k: details[k] for k in ("image_tokens", "audio_tokens", "text_tokens",
+                                                                "video_tokens") if type(details.get(k)) is int}},
             "output_tokens": int(u.get("completion_tokens") or 0),
             "output_tokens_details": {"reasoning_tokens": int(
-                (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
+                (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0),
+                **{k: v for k, v in (u.get("completion_tokens_details") or {}).items() if type(v) is int and k in (
+                    "accepted_prediction_tokens", "rejected_prediction_tokens", "audio_tokens", "text_tokens",
+                    "image_tokens", "video_tokens")}},
         }
         if isinstance(u.get("cost"), (int, float)):
             out["cost_usd"] = float(u["cost"])
@@ -1566,7 +1571,10 @@ class Anthropic:
             raise StreamInterrupted("the stream ended before message_stop (no stop_reason)")
         agent.request_ends = (agent.request_ends + [len(params["messages"])])[-3:]
         u = data.get("usage") or {}
-        read, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
+        c = u.get("cache_creation") or {}
+        read = int(u.get("cache_read_input_tokens") or 0)
+        written = int(u.get("cache_creation_input_tokens") or sum(
+            int(c.get(k) or 0) for k in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")))
         stop = data.get("stop_reason")
         details = {"reason": stop, **({"stop_details": data["stop_details"]} if data.get("stop_details") else {})}
         return {"output": data.get("content") or [], "model": data.get("model"), "stop_reason": stop,
@@ -1578,7 +1586,11 @@ class Anthropic:
                 "usage": {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
                           "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
                           "output_tokens": int(u.get("output_tokens") or 0),
-                          "output_tokens_details": {"reasoning_tokens": 0}}}
+                          "output_tokens_details": {"reasoning_tokens": int(
+                              (u.get("output_tokens_details") or {}).get("thinking_tokens") or 0)},
+                          **({"iterations": len(u["iterations"])} if isinstance(u.get("iterations"), list) else {}),
+                          **{k: u[k] for k in ("cache_creation", "server_tool_use", "service_tier", "speed", "cost_usd")
+                             if u.get(k) is not None}}}
 
     @staticmethod
     def relay(agent: Any, event: Any, kinds: dict[int, str]) -> None:

@@ -22,6 +22,9 @@ freehand acp              # ACP v1 over stdio for editors and other clients (see
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
+freehand usage [ID]       # session counters and current context; add --json for machine-readable output
+freehand ai-history       # Freehand, Codex and Claude Code, grouped by provider and model
+freehand --live-usage     # show the token and context row for this terminal only
 freehand stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 freehand doctor           # offline environment and security self-check (no API calls)
 freehand gc               # reclaim disk space under ~/.freehand (--days 30, --dry-run)
@@ -33,6 +36,22 @@ Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the 
 ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
 until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
 list back at any time.
+
+### Token and context display
+
+`/usage` shows the current session's input, cache reads and writes, output, reasoning, context and cost.
+`/usage on` adds a live row and saves the preference. `/usage off` hides it (the default).
+`--live-usage` and `--no-live-usage` override the preference for one launch. The row updates after a response;
+`ctx` is current context, not cumulative use. A `~` marks estimated context after an edit. These commands do not
+send a model request.
+
+`freehand ai-history` reads local usage records only. Filter with `--provider openai|anthropic`,
+`--source freehand|codex|claude`, `--model NAME`, `--session PREFIX` or `--days N` (whole recently updated logs).
+`--json` includes per-model details. For other log locations set `CODEX_HOME` and `CLAUDE_CONFIG_DIR`.
+History shows recorded snapshots of limits, not current account balances. Prices are API estimates unless a
+provider charge is recorded, not subscription invoices. Older logs may lack the detailed counters. Here fresh
+input excludes both reads and writes; the per-request trace's `fresh_tokens` includes writes. Reasoning is
+already part of output. Repeated snapshots and cache lifetimes do not add to the total.
 
 ## Providers
 

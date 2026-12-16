@@ -103,6 +103,7 @@ def _per_million(inp: float, cached: float, write: float, out: float) -> dict[st
 # in a session's config.json overrides this table.
 LONG_CONTEXT_ABOVE = 272_000
 PRICING: dict[str, dict[str, Any]] = {
+    "gpt-6.3-astra": {**_per_million(8, 0.40, 10, 40), "long": _per_million(16, 0.80, 20, 60), "long_above": 271_999},
     "gpt-6.2-astra": {**_per_million(8, 0.40, 10, 40), "long": _per_million(16, 0.80, 20, 60)},
     "gpt-6.2-sol": {**_per_million(2, 0.10, 2.50, 10), "long": _per_million(4, 0.20, 5, 15)},
     "gpt-6.1-sol": {**_per_million(2, 0.10, 2.50, 10), "long": _per_million(4, 0.20, 5, 15)},
@@ -164,6 +165,57 @@ PRICING: dict[str, dict[str, Any]] = {
 }
 
 
+USAGE_FIELDS = {"ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens", "web_search_requests", "web_fetch_requests",
+                "code_execution_requests", "iterations", "output_accepted_prediction_tokens",
+                "output_rejected_prediction_tokens"}
+USAGE_FIELDS.update(f"{side}_{kind}_tokens" for side in ("input", "output")
+                    for kind in ("text", "image", "audio", "video"))
+USAGE_FIELDS.update(f"{side}_{kind}_tokens" for side in ("tools", "instructions") for kind in ("input", "cached"))
+
+
+def _usage_detail(u: dict[str, Any]) -> dict[str, int]:
+    """Provider subcounts are subsets, never extra input/output. Persist numeric fields only."""
+    a = {}
+    for k, fields in (
+        ("input_tokens_details", ("audio_tokens", "text_tokens", "image_tokens", "video_tokens")),
+        ("output_tokens_details", ("audio_tokens", "text_tokens", "image_tokens", "video_tokens",
+                                   "accepted_prediction_tokens", "rejected_prediction_tokens")),
+        ("server_tool_use", ("web_search_requests", "web_fetch_requests", "code_execution_requests")),
+        ("cache_creation", ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")),
+    ):
+        d = u.get(k)
+        if isinstance(d, dict):
+            for f in fields:
+                if type(d.get(f)) is int and d[f] >= 0:
+                    a[(k.split("_")[0] + "_" if k.endswith("_details") else "") + f] = d[f]
+    if type(u.get("iterations")) is int and u["iterations"] >= 0:
+        a["iterations"] = u["iterations"]
+    f = (u.get("attribution") or {}).get("request_fields") if isinstance(u.get("attribution"), dict) else None
+    if isinstance(f, dict):
+        for k in ("tools", "instructions"):
+            if isinstance(f.get(k), dict):
+                for n in ("input_tokens", "cached_tokens"):
+                    v = f[k].get(n)
+                    if type(v) is int and v >= 0:
+                        a[k + "_" + n] = v
+    return a
+
+
+def usage_cost(model, prices, inp, cached, written, out, details, tier=None, custom=False):
+    """Apply long-context rates per call. A one-hour write is a subset of writes, not extra input."""
+    long = prices.get("long")
+    rate = long if long and inp > int(prices.get("long_above") or LONG_CONTEXT_ABOVE) else prices
+    name = base_model(model)
+    base = float(rate.get("input", 0))
+    write = float(rate.get("cache_write", base))
+    hourly = float(rate.get("cache_write_1h", 2 * base if not custom and name in PRICING
+                            and name.startswith("claude-") else write))
+    hour = min(written, details.get("ephemeral_1h_input_tokens", 0))
+    cost = (max(inp - cached - written, 0) * base + cached * float(rate.get("cached_input", 0))
+            + (written - hour) * write + hour * hourly + out * float(rate.get("output", 0)))
+    return 2 * cost if not custom and name == "gpt-6.3-astra" and tier in ("priority", "fast") else cost
+
+
 def cached_pricing(model: str) -> dict[str, Any] | None:
     """Per-token pricing from models.json (populated by `freehand models --sync`), when not in PRICING."""
     try:
@@ -187,6 +239,8 @@ def base_model(model: Any) -> str:
     name = str(model or "").split("@", 1)[0]
     slug = name.rsplit("/", 1)[-1].split(":", 1)[0]
     low = slug.lower()
+    if low == "gpt-6.3-astra-20261211":
+        return "gpt-6.3-astra"
     if low in PRICING:
         return low
     for fam in ("claude-", "gemini-", "deepseek-", "kimi-", "qwen", "glm-", "minimax-", "grok-"):
@@ -1393,19 +1447,17 @@ class Agent:
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
         pr = self._cache_rates()
+        detail = _usage_detail(u)
+        tier = resp.get("service_tier") or u.get("service_tier") or self.cfg.get("service_tier")
         m = self.meta
         reported_cost = u.get("cost_usd")
-        if self.cfg.get("provider") == _providers.RESPONSES and type(reported_cost) in (int, float):
+        reported = type(reported_cost) in (int, float) and (self.cfg.get("provider") == _providers.RESPONSES or not pr)
+        if reported:
             cost = float(reported_cost)
             has_cost = True
         elif pr:
-            rate = pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
-            plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
-            cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
-                    + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
-            has_cost = True
-        elif isinstance(reported_cost, (int, float)):
-            cost = float(reported_cost)
+            cost = usage_cost(priced, pr, inp, cached, written, out, detail, tier,
+                              custom=bool(self.cfg.get("pricing_per_token")))
             has_cost = True
         else:
             cost = 0.0
@@ -1422,7 +1474,36 @@ class Agent:
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
-        self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
+        ms = m.setdefault("usage_details", {})
+        for k, v in detail.items():
+            ms[k] = ms.get(k, 0) + v
+        ms["requests"] = ms.get("requests", 0) + 1
+        ms["cache_hits"] = ms.get("cache_hits", 0) + int(cached > 0)
+        ms["peak_input"] = max(ms.get("peak_input", 0), inp)
+        if self._compacting:
+            for k, v in (("compactions", 1), ("compaction_input", inp), ("compaction_output", out)):
+                ms[k] = ms.get(k, 0) + v
+        source = "reported" if reported else "estimated" if has_cost else "unpriced"
+        ms[source + "_calls"] = ms.get(source + "_calls", 0) + 1
+        if has_cost:
+            ms[source + "_usd"] = round(ms.get(source + "_usd", 0) + cost, 8)
+        info: dict[str, Any] = {"provider": self.cfg.get("provider"), "cost_source": source}
+        if type(self.cfg.get("context_window")) is int:
+            info["context_window"] = self.cfg["context_window"]
+        if tier in ("auto", "default", "standard", "priority", "fast", "flex", "batch", "scale"):
+            info["service_tier"] = tier
+        if detail:
+            info["usage_details"] = detail
+            if any(k.startswith("ephemeral_") for k in detail):
+                info["cache_creation"] = {k: v for k, v in detail.items() if k.startswith("ephemeral_")}
+        if u.get("speed") in ("standard", "fast"):
+            info["speed"] = u["speed"]
+            k = u["speed"] + "_calls"
+            ms[k] = ms.get(k, 0) + 1
+        m["last_usage"] = {**info, "input_tokens": inp, "cached_tokens": cached, "cache_write_tokens": written,
+                           "output_tokens": out, "reasoning_tokens": reasoning, "compaction": bool(self._compacting),
+                           "cost_usd": round(cost, 8) if has_cost else None}
+        self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced, **info,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,

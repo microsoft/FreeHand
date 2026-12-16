@@ -108,6 +108,7 @@ class Host(Protocol):
 
     def activity(self) -> Fragments: ...
     def footer_parts(self) -> tuple[str, float | None, str]: ...
+    def usage_line(self, width: int) -> str: ...
     def interrupt(self) -> None: ...
     def on_paste(self, data: str) -> str: ...
     def paste_image(self) -> str | None: ...
@@ -1290,6 +1291,9 @@ class InputArea:
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
+            ConditionalContainer(Window(FormattedTextControl(self._usage), height=1),
+                                 filter=Condition(lambda: bool(getattr(self.host, "live_usage", False))
+                                                  and not self.menu_visible() and not self.help)),
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
                                  filter=Condition(lambda: not self.menu_visible() and not self.help)),
         ])
@@ -1366,6 +1370,10 @@ class InputArea:
         if self.host.busy:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
+
+    def _usage(self) -> Fragments:
+        w = max(1, self._width() - 4)
+        return [("class:accent", "  " + self.host.usage_line(w))]
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first

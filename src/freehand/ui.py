@@ -41,7 +41,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
+                      style, tui, usage, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -69,7 +69,7 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
-        "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
+        "/usage": "session token, cache, context and cost details · /usage on or off for a live row",
     }),
     ("Setup", {
         "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
@@ -1295,6 +1295,7 @@ class Interactive:
         settings = session.load_settings()
         self.renderer = Renderer(self.c, thinking=str(settings.get("show_thinking", "titles")), draw_spinner=False,
                                  live=True, workdir=cwd, theme=settings.get("theme"))
+        self.live_usage = settings.get("live_usage") is True
         self.theme_setting = str(settings.get("theme") or "auto")
         self.terminal_theme: TerminalTheme | None = None
         tui.mouse_capture[0] = settings.get("mouse", True) is not False
@@ -1470,6 +1471,15 @@ class Interactive:
     @property
     def palette(self) -> dict[str, str]:
         return self.renderer.p
+
+    def estimated_context(self) -> int | None:
+        c = self.agent.cfg.get("context_window")
+        if c and self.context_estimate and self.context_estimate[1] == self.agent.meta.get("last_context_tokens"):
+            return round(c * self.context_estimate[0])
+        return None
+
+    def usage_line(self, width: int) -> str:
+        return usage.live(self.agent.meta, self.agent.cfg, width, kfmt, self.estimated_context())
 
     def context_level(self) -> float | None:
         if self.context_estimate and self.context_estimate[1] == self.agent.meta.get("last_context_tokens"):
@@ -2578,14 +2588,19 @@ class Interactive:
             link.append(short_path(target), style=f"accent link file://{target.resolve()}")
             self.renderer.info(link)
         elif cmd == "/usage":
-            m = self.agent.meta
-            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
-            cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
-            calls = m["model_calls"]
-            self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
-                     f"out {m['output_tokens']:,}{cost}")
-            if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
-                self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
+            if arg in ("on", "off"):
+                session.save_setting("live_usage", arg == "on")
+                self.live_usage = arg == "on"
+                self.say(f"Live token and context row {arg} · saved as your default")
+                self.refresh()
+            elif arg:
+                self.say("/usage for details · /usage on or /usage off for the live row")
+            else:
+                for line in usage.lines(usage.report(self.agent.meta, self.agent.cfg, self.estimated_context())):
+                    self.say(line)
+                self.say(f"Live row {'on' if self.live_usage else 'off'} · /usage on or /usage off", "dim")
+                if self.agent.meta.get("auth") == "chatgpt":
+                    self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
         elif cmd == "/login":
             self.login()
         elif cmd == "/logout":
