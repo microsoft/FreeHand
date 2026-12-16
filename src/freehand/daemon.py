@@ -108,8 +108,9 @@ def ensure(cwd: Path) -> dict[str, Any]:
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(log_fd, "ab") as log:
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "web", "--daemon"], cwd=str(cwd), stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+        proc = subprocess.Popen([*prefix, "web", "--daemon"], cwd=str(cwd), stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, start_new_session=True)   # its own session: outlives the app
+        threading.Thread(target=proc.wait, name="freehand-web-reap", daemon=True).start()
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()
@@ -145,24 +146,27 @@ def serve(cwd: Path) -> int:
     os.replace(tmp, path)
     os.chmod(path, 0o600)
 
+    stopping = [False]
+
+    def request_stop(*_args: Any) -> None:
+        if not stopping[0]:
+            stopping[0] = True
+            threading.Thread(target=httpd.shutdown, daemon=True).start()
+
     def watch() -> None:
-        while True:
+        while not stopping[0]:
             time.sleep(min(30.0, IDLE_S / 4))
             if hub.idle_for() >= IDLE_S:
-                httpd.shutdown()
+                request_stop()
                 return
     threading.Thread(target=watch, name="freehand-idle", daemon=True).start()
-    hub.on_shutdown = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
+    hub.on_shutdown = request_stop
     import signal
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    signal.signal(signal.SIGTERM, request_stop)
     try:
         httpd.serve_forever()
     finally:
-        for c in list(hub.controllers.values()):         # stop what is running so every transcript is left closed
-            c.interrupt()
-        for c in list(hub.controllers.values()):
-            if c.worker:
-                c.worker.join(15)
+        stopping[0] = True
         httpd.server_close()
         current = read_state()
         if current and current.get("pid") == os.getpid():

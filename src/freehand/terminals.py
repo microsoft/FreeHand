@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import os
 import select
 import signal
@@ -15,6 +16,42 @@ from pathlib import Path
 from typing import Any
 
 
+def _pgrp_dead(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+
+def _session_pgids(sid: int, master_fd: int | None = None) -> set[int]:
+    """Every process group belonging to PTY session *sid* (interactive job control puts each job in its own pgrp)."""
+    excluded = {0, 1, os.getpgrp(), os.getsid(0)}
+    pgids = {sid} - excluded if sid > 0 else set()
+    if master_fd is not None and master_fd >= 0:
+        with contextlib.suppress(OSError):
+            fg = os.tcgetpgrp(master_fd)
+            if fg > 0 and fg not in excluded:
+                pgids.add(fg)
+    pids: list[int] = []
+    if Path("/proc").is_dir():
+        with contextlib.suppress(OSError):
+            pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    else:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            raw = subprocess.run(["/bin/ps", "-ax", "-o", "pid="], capture_output=True, text=True, timeout=2).stdout
+            pids = [int(tok) for tok in raw.split() if tok.isdigit()]
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            if os.getsid(pid) == sid:
+                pg = os.getpgid(pid)
+                if pg > 0 and pg not in excluded:
+                    pgids.add(pg)
+    return pgids
+
+
 class Terminal:
     def __init__(self, cwd: Path, owner: str) -> None:
         if os.name != "posix":
@@ -23,6 +60,8 @@ class Terminal:
         import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
+        self._fd_lock = threading.Lock()
+        self._session_dead = False
         self.output, self.offset = "", 0
         self.started = time.time()
         self.fd, slave = os.openpty()
@@ -37,6 +76,7 @@ class Terminal:
                                             start_new_session=True, env=env)
         except BaseException:
             os.close(self.fd)
+            self.fd = -1
             raise
         finally:
             os.close(slave)
@@ -46,9 +86,13 @@ class Terminal:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         try:
             while True:
-                select.select([self.fd], [], [])
+                with self._fd_lock:
+                    fd = self.fd
+                if fd < 0:
+                    break
+                select.select([fd], [], [])
                 try:
-                    data = os.read(self.fd, 16384)
+                    data = os.read(fd, 16384)
                 except BlockingIOError:
                     continue
                 if not data:
@@ -62,7 +106,13 @@ class Terminal:
             pass
         finally:
             self.process.wait()
-            os.close(self.fd)
+            with self._fd_lock:
+                fd, self.fd = self.fd, -1
+                if fd >= 0:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+            if all(_pgrp_dead(pg) for pg in _session_pgids(self.process.pid, None)):
+                self._session_dead = True
 
     def read(self, after: int = 0) -> dict[str, Any]:
         with self.lock:
@@ -71,7 +121,7 @@ class Terminal:
                     "cursor": self.offset + len(self.output), "exit": self.process.poll()}
 
     def write(self, text: str) -> None:
-        if self.process.poll() is not None:
+        if self.process.poll() is not None or self.fd < 0:
             raise ValueError("This terminal has exited. Start a new terminal.")
         data = text.encode()
         if len(data) > 65536:
@@ -81,9 +131,17 @@ class Terminal:
             if time.monotonic() >= deadline:
                 raise ValueError("Terminal input is blocked; only part of the paste may have been accepted.")
             try:
-                data = data[os.write(self.fd, data):]
+                with self._fd_lock:
+                    if self.fd < 0:
+                        raise OSError("closed")
+                    written = os.write(self.fd, data)
+                data = data[written:]
             except BlockingIOError:
-                select.select([], [self.fd], [], 0.1)
+                with self._fd_lock:
+                    fd = self.fd
+                if fd < 0:
+                    raise ValueError("This terminal has closed.") from None
+                select.select([], [fd], [], 0.1)
             except OSError:
                 raise ValueError("This terminal has closed.") from None
 
@@ -91,18 +149,57 @@ class Terminal:
         import fcntl
         import termios
         if self.process.poll() is None:
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
-                        struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
-            os.killpg(self.process.pid, signal.SIGWINCH)
+            with self._fd_lock:
+                if self.fd < 0:
+                    return
+                with contextlib.suppress(OSError):
+                    fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
+                                struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
+            with contextlib.suppress(ProcessLookupError, OSError):
+                os.killpg(self.process.pid, signal.SIGWINCH)
+
+    def _current_pgids(self) -> set[int]:
+        if self._session_dead:
+            return set()
+        fg = 0
+        # Query tcgetpgrp under _fd_lock so _read() cannot close and allow reuse of self.fd mid-query.
+        with self._fd_lock:
+            if self.fd >= 0:
+                with contextlib.suppress(OSError):
+                    fg = os.tcgetpgrp(self.fd)
+        pgids = _session_pgids(self.process.pid, None)
+        if fg > 0 and fg not in {1, os.getpgrp(), os.getsid(0)}:
+            pgids.add(fg)
+        return pgids
 
     def close(self) -> None:
-        if self.process.poll() is not None:
+        if self._session_dead:
             return
-        try:
-            os.killpg(self.process.pid, signal.SIGHUP)
+        pgids = self._current_pgids()
+        if self.process.poll() is not None and all(_pgrp_dead(pg) for pg in pgids):
+            self._session_dead = True
+            return
+        for pg in pgids:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(pg, signal.SIGHUP)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None and all(_pgrp_dead(pg) for pg in pgids):
+                pgids |= self._current_pgids()
+                if all(_pgrp_dead(pg) for pg in pgids):
+                    self._session_dead = True
+                    return
+                for pg in pgids:
+                    if not _pgrp_dead(pg):
+                        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                            os.killpg(pg, signal.SIGHUP)
+            time.sleep(0.05)
+        pgids |= self._current_pgids()
+        for pg in pgids:
+            if not _pgrp_dead(pg):
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(pg, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
             self.process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.process.pid, signal.SIGKILL)
-            self.process.wait(timeout=2)
-        except ProcessLookupError:
-            pass
+        if self.process.poll() is not None and all(_pgrp_dead(pg) for pg in self._current_pgids()):
+            self._session_dead = True
