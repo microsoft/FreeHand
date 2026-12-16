@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 from prompt_toolkit.document import Document
@@ -111,6 +112,20 @@ def test_windows_image_paths_are_converted_without_losing_separators(tmp_path, w
     assert images[0][1] == PNG
     assert inputs.image_path("  " + spelling + " \n", tmp_path) == path
     assert calls == [raw, raw]
+
+
+def test_unavailable_network_image_paths_are_ignored(tmp_path, monkeypatch):
+    is_file = Path.is_file
+
+    def unavailable(path):
+        if str(path).lower().startswith(r"\\offline\share"):
+            raise OSError("network share is unavailable")
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", unavailable)
+    raw = r"\\offline\share\missing.png"
+    assert inputs.find_images(f"look at {raw}", tmp_path) == ([], [])
+    assert inputs.image_path(raw, tmp_path) is None
 
 
 @pytest.mark.parametrize("raw", [
