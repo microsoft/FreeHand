@@ -178,7 +178,6 @@ def response_timeout(agent: Any) -> float:
 # sends nothing but pings until the block is signed, and a long tool argument is held back until it is whole. So a
 # connection with keep-alives gets several times the silent one's limit, enough for any reply, but not forever.
 KEEPALIVE_GRACE = 4
-KEEPALIVE_TIMEOUT_S = 60.0     # a prompt-cache keep-alive asks for no reply: it answers at once or not at all
 
 
 def stall_timeout(agent: Any) -> float:
@@ -1526,6 +1525,7 @@ class Anthropic:
         try:
             with _SocketTracker(agent) as tracker:
                 _hook_httpx_sockets(client, tracker)
+                started = time.monotonic()  # generation time counts against the cache lifetime
                 with client.beta.messages.stream(**wire) as stream:
                     agent._response_started = True
                     agent._resp = stream
@@ -1566,67 +1566,40 @@ class Anthropic:
             agent._check_cancel()
             raise StreamInterrupted("the stream ended before message_stop (no stop_reason)")
         agent.request_ends = (agent.request_ends + [len(params["messages"])])[-3:]
-        # What the cache now holds: a keep-alive sends exactly this again. A copy, because the transcript's own
-        # messages go on changing (a note joins the last system message) and one changed block would miss the cache.
-        agent._last_wire = copy.deepcopy(wire)
-        u = data.get("usage") or {}
-        read, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
-        agent._last_cache_tokens = read + written      # 0: a prompt too short to cache, nothing to keep warm
+        u = self.usage(data)
         stop = data.get("stop_reason")
+        agent._last_wire = None
+        if stop == "tool_use" and agent.cfg.get("cache_keepalive_s") and not agent._keepalive_off:
+            tokens = u["input_tokens_details"]
+            agent._last_cache_tokens = tokens["cached_tokens"] + tokens["cache_write_tokens"]
+            if agent._last_cache_tokens:
+                # The transcript can change after the call. A different prefix would pay for a new write.
+                agent._last_wire = copy.deepcopy(wire)
+                agent._cache_t0 = started
         details = {"reason": stop, **({"stop_details": data["stop_details"]} if data.get("stop_details") else {})}
         return {"output": data.get("content") or [], "model": data.get("model"), "stop_reason": stop,
                 "status": "incomplete" if stop in ("max_tokens", "model_context_window_exceeded") else "completed",
                 "incomplete_details": details if stop in ("max_tokens", "refusal", "model_context_window_exceeded")
                 else None,
                 "refusal": (data.get("stop_details") or {"type": "refusal"}) if stop == "refusal" else None,
-                "input_transformations": data.get("input_transformations"),
-                "usage": {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
-                          "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
-                          "output_tokens": int(u.get("output_tokens") or 0),
-                          "output_tokens_details": {"reasoning_tokens": 0}}}
+                "input_transformations": data.get("input_transformations"), "usage": u}
 
-    def keepalive(self, agent: Any, token: str | None) -> dict[str, Any] | None:
-        """Restart the prompt cache's lifetime while a command runs, by sending the last request again and asking for
-        no reply: a cache read restarts the five minutes, at the cache-read price. Returns the usage, or None when
-        there is nothing to send. Everything but max_tokens goes out as it was cached, because any other difference
-        (tools, thinking, effort) would miss the cache and write the context again instead.
-
-        The API takes max_tokens 0 only without streaming, and not with every thinking setting; where it refuses,
-        the request is streamed with max_tokens 1 and the one token thrown away."""
-        wire = getattr(agent, "_last_wire", None)
-        if not wire or not token:
-            return None
-        import anthropic
-        client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=min(response_timeout(agent), KEEPALIVE_TIMEOUT_S),
-                                  google=agent.cfg.get("auth") == "google")
-        chosen = getattr(agent, "_keepalive_mode", None)
-        try:
-            for mode in ([chosen] if chosen else ["empty", "token"]):
-                try:
-                    if mode == "empty":
-                        msg = client.beta.messages.create(**{**wire, "max_tokens": 0})
-                    else:
-                        with client.beta.messages.stream(**{**wire, "max_tokens": 1}) as stream:
-                            for _event in stream:
-                                pass
-                            msg = stream.get_final_message()
-                except anthropic.BadRequestError:
-                    if mode == "empty" and not chosen:
-                        continue
-                    raise
-                agent._keepalive_mode = mode
-                break
-        finally:
-            try:
-                client.close()
-            except Exception:  # noqa: BLE001
-                pass
-        u = msg.to_dict().get("usage") or {}
+    @staticmethod
+    def usage(data: dict[str, Any]) -> dict[str, Any]:
+        u = data.get("usage") or {}
         read, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
         return {"input_tokens": int(u.get("input_tokens") or 0) + read + written,
                 "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
-                "output_tokens": int(u.get("output_tokens") or 0)}
+                "output_tokens": int(u.get("output_tokens") or 0), "output_tokens_details": {"reasoning_tokens": 0}}
+
+    def keepalive(self, agent: Any, token: str, wire: dict[str, Any], tracker: _SocketTracker) -> dict[str, Any]:
+        # The zero-output Messages API is non-streaming. Never fall back to generating a reply.
+        url = str(agent.cfg.get("api_base") or self.api_base)
+        google = agent.cfg.get("auth") == "google"
+        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google) as client:
+            _hook_httpx_sockets(client, tracker)
+            msg = client.beta.messages.create(**{**wire, "max_tokens": 0})
+            return self.usage(msg.to_dict())
 
     @staticmethod
     def relay(agent: Any, event: Any, kinds: dict[int, str]) -> None:

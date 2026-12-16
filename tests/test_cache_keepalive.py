@@ -3,6 +3,8 @@ write the whole context a second time."""
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -14,9 +16,8 @@ PRICES = {"input": 1e-5, "cached_input": 1e-6, "cache_write": 1.25e-5, "output":
 
 def claude(tmp_path, url, monkeypatch, **cfg):
     monkeypatch.setenv("FH_ANTHROPIC_KEY", "sk-ant-test")
-    cfg = {"cache_keepalive_s": 0.3, **cfg}
-    return make_session(tmp_path, url, provider="anthropic", api_key_env="FH_ANTHROPIC_KEY", model="claude-opus-5-5",
-                        pricing_per_token=PRICES, **cfg)
+    cfg = {"model": "claude-opus-5-5", "pricing_per_token": PRICES, "cache_keepalive_s": 0.3, **cfg}
+    return make_session(tmp_path, url, provider="anthropic", api_key_env="FH_ANTHROPIC_KEY", **cfg)
 
 
 def journal(h, kind):
@@ -69,6 +70,8 @@ def test_a_prompt_too_short_to_be_cached_is_not_refreshed_and_not_counted_as_a_m
                          [text("done")]],
                         usage={"input_tokens": 900, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0})
 
+    srv.keepalive_usage["cache_read_input_tokens"] = 4000
+
     def grown(_body):                         # the second request is long enough: from here on there is a cache
         srv.usage = {"input_tokens": 100, "cache_creation_input_tokens": 4000, "cache_read_input_tokens": 0}
         return [tool_use("bash", 2, command="sleep 0.8")]
@@ -93,32 +96,41 @@ def test_a_provider_without_explicit_cache_lifetimes_is_left_alone(tmp_path):
     assert len(srv.requests) == 2 and not journal(h, "cache_keepalive")
 
 
-def test_where_the_api_refuses_an_empty_reply_one_token_is_streamed_instead(tmp_path, monkeypatch):
-    srv = FakeAnthropic([[tool_use("bash", 1, command="sleep 1.2")], [text("done")]])
+def test_refusal_disables_refresh_without_generating_a_token(tmp_path, monkeypatch):
+    srv = FakeAnthropic([[tool_use("bash", n, command="sleep 0.7")] for n in (1, 2)] + [[text("done")]])
     srv.refuse_empty = True
     try:
         h = claude(tmp_path, srv.url, monkeypatch)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    sizes = [(k["max_tokens"], bool(k.get("stream"))) for k in srv.keepalives]
-    assert sizes[:2] == [(0, False), (1, True)] and len(sizes) >= 3
-    assert all(size == (1, True) for size in sizes[1:])                  # the refusal is asked for only once
-    sent = journal(h, "cache_keepalive")
-    assert len(sent) == len(sizes) - 1 and all(e["ok"] and e["output_tokens"] == 1 for e in sent)
+    assert [ping["max_tokens"] for ping in srv.keepalives] == [0]
+    assert len(srv.requests) == 3 and all(r["max_tokens"] > 1 for r in srv.requests)
+    assert journal(h, "cache_keepalive")[0]["status"] == 400
 
 
-def test_two_misses_in_a_row_end_the_keepalives_instead_of_paying_for_writes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("read", [0, 510])
+def test_a_miss_or_partial_rewrite_stops_refreshing(tmp_path, monkeypatch, read):
     srv = FakeAnthropic([[tool_use("bash", 1, command="sleep 1.6")], [text("done")]])
-    srv.keepalive_usage = {"input_tokens": 0, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 0}
+    srv.keepalive_usage = {"input_tokens": 0, "cache_creation_input_tokens": 1000 - read,
+                           "cache_read_input_tokens": read}
     try:
         h = claude(tmp_path, srv.url, monkeypatch)
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    assert len(srv.keepalives) == 2
-    assert [e["hit"] for e in journal(h, "cache_keepalive")] == [False, False]
-    assert meta(h)["cache_keepalive_cost_usd"] == pytest.approx(2 * 1000 * 1.25e-5)
+    assert len(srv.keepalives) == 1
+    assert not journal(h, "cache_keepalive")[0]["hit"]
+    assert meta(h)["cache_keepalive_cost_usd"] == pytest.approx((1000 - read) * 1.25e-5 + read * 1e-6)
+
+
+def test_stop_when_another_read_would_cost_more_than_the_savings(tmp_path, monkeypatch):
+    # 900 cached tokens save $0.0018 on a write. One refresh costs $0.001045; a second would lose money.
+    prices = {**PRICES, "cache_write": 3e-6}
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.1")], [text("done")]],
+                 pricing_per_token=prices)
+    assert len(srv.keepalives) == 1
+    assert meta(h)["cache_keepalive_cost_usd"] == pytest.approx(0.001045)
 
 
 def test_a_failed_keepalive_never_fails_the_command(tmp_path, monkeypatch):
@@ -130,7 +142,7 @@ def test_a_failed_keepalive_never_fails_the_command(tmp_path, monkeypatch):
     finally:
         srv.close()
     failed = journal(h, "cache_keepalive")
-    assert len(srv.keepalives) == 1 and len(failed) == 1         # tried again only after a pause, not in a loop
+    assert len(srv.keepalives) == len(failed) == 1
     assert failed[0]["ok"] is False and failed[0]["status"] == 529
     assert "fine" in json.dumps(transcript(h)) and "cache_keepalives" not in meta(h)
 
@@ -142,22 +154,82 @@ def test_the_timeout_still_kills_a_command_that_is_being_kept_warm(tmp_path, mon
     assert len(srv.keepalives) == 1                              # cache_keepalive_max
 
 
-def test_the_lifetime_runs_from_the_start_of_the_last_request_and_the_limit_from_the_prices(tmp_path):
-    h = make_session(tmp_path, "http://127.0.0.1:1", provider="anthropic", cache_keepalive_s=240)
+@pytest.mark.parametrize("age, expected", [(239.9, 1), (301, 0)])
+def test_default_interval_counts_generation_time(tmp_path, monkeypatch, age, expected):
+    srv = FakeAnthropic([[tool_use("bash", 1, command="sleep 0.6")], [text("done")]])
+    try:
+        monkeypatch.setenv("FH_ANTHROPIC_KEY", "sk-ant-test")
+        h = make_session(tmp_path, srv.url, provider="anthropic", api_key_env="FH_ANTHROPIC_KEY",
+                         model="claude-fable-5-2", pricing_per_token=None)
+        a = load_runtime(h).Agent(h)
+
+        def age_request(kind, data):
+            if kind == "tool_start":
+                a._cache_t0 -= age
+
+        a.observer = age_request
+        assert a.run() == 0
+        assert a.cfg["cache_keepalive_s"] == 240
+        assert len(srv.keepalives) == expected
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("cfg", [{"model": "unknown-model", "pricing_per_token": None},
+                                 {"max_cost_usd": 0.004}, {"max_cost_usd": 0.005}, {"cache_keepalive_max": 0}])
+def test_no_refresh_when_price_unknown_or_limit_reached(tmp_path, monkeypatch, cfg):
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 0.7")], [text("done")]], **cfg)
+    assert not srv.keepalives
+
+
+def test_stop_refreshing_as_soon_as_cost_limit_reached(tmp_path, monkeypatch):
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.2")]], max_cost_usd=0.00552)
+    assert len(srv.keepalives) == 1
+    assert meta(h)["status"] == "stopped_max_cost"
+
+
+@pytest.mark.parametrize("end", ["timeout", "cancel", "exit"])
+def test_stalled_refresh_does_not_hold_up_command(tmp_path, monkeypatch, end):
+    cmd = "sleep 0.7" if end == "exit" else "sleep 1.5; echo late"
+    srv = FakeAnthropic([[tool_use("bash", 1, command=cmd, timeout_s=1)], [text("done")]])
+    h = claude(tmp_path, srv.url, monkeypatch, cache_keepalive_s=0.15)
     mod = load_runtime(h)
-    a = mod.Agent(h)
-    a.log_to_stderr = False
-    a.start()
-    assert a._keepalive_due() is None                            # nothing has been cached yet
-    a._cache_t0 = mod.now() - 100
-    assert a._keepalive_due() is None                            # the last request cached nothing
-    a._last_cache_tokens = 5000
-    assert 139 < a._keepalive_due() <= 140
-    a._cache_t0 = mod.now() - 500
-    assert a._keepalive_due() == 0                               # overdue: at once
-    assert a._keepalive_limit() == 9                             # 1e-5 to write, 1e-6 to read: a tenth refresh loses
-    a.cfg.update(pricing_per_token=None, model="claude-fable-5-2")
-    assert a._keepalive_limit() == 49                            # $10 to write, $0.20 to read
-    a.cfg["cache_keepalive_max"] = 3
-    a._keepalives = 3
-    assert a._keepalive_due() is None
+    agent = mod.Agent(h)
+    disconnected = threading.Event()
+
+    def stall(handler, body):
+        if end == "cancel":
+            agent.cancel()
+        handler.connection.settimeout(5)
+        try:
+            if not handler.connection.recv(1):
+                disconnected.set()
+        except ConnectionResetError:
+            disconnected.set()
+        except TimeoutError:
+            pass
+
+    srv.answer_keepalive = stall
+    try:
+        start = time.monotonic()
+        if end == "cancel":
+            with pytest.raises(mod.Cancelled):
+                agent.run()
+        else:
+            assert agent.run() == 0
+            expected = "killed after 1s timeout" if end == "timeout" else "exit 0"
+            assert expected in json.dumps(transcript(h))
+        assert time.monotonic() - start < 3
+        assert len(srv.keepalives) == 1 and disconnected.wait(1)
+    finally:
+        srv.close()
+
+
+def test_user_can_disable_keepalives_for_new_sessions(tmp_path, monkeypatch):
+    from freehand import session
+
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    settings = {"provider": "anthropic", "cache_keepalive_s": 0, "cache_keepalive_max": 3}
+    (tmp_path / "config.json").write_text(json.dumps(settings))
+    config = session.new_config(tmp_path, interactive=True)
+    assert config["cache_keepalive_s"] == 0 and config["cache_keepalive_max"] == 3

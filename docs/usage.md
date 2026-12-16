@@ -353,17 +353,15 @@ is off when the working directory is your home directory.
 
 ## Long commands and the prompt cache
 
-Claude's prompt cache lives five minutes from the start of the request that last used it. A command that runs longer
-(a slow test suite, a `sleep` the model chose) would make the next model call write the whole conversation to the
-cache again, at 50 times the price of reading it on Fable 5.2. So while a command runs, Freehand reads the cache again
-every `cache_keepalive_s` seconds (240): the last request once more, unchanged but for asking for no reply
-(`max_tokens: 0`, or one streamed token where the API refuses that). Nothing the model sees changes. Each refresh costs
-one cache read of the context, is counted in the session's cost, and is logged as `cache_keepalive` in
-`log/journal.jsonl`; the totals are `cache_keepalives` and `cache_keepalive_cost_usd` in `.state/meta.json`.
-Refreshing stops after two that miss the cache, after an error the API will not get over, and once another refresh
-would cost more than letting the cache go. Set `cache_keepalive_s` to `0` to turn it off.
+While a command runs, Freehand can refresh the Anthropic prompt cache rather than pay to rewrite the conversation
+when its five-minute lifetime ends. By default it repeats the last cached request every 240 seconds from request
+start, with `max_tokens: 0`. It never generates a reply or sends refreshes while waiting for you.
 
-Other providers manage cache lifetimes themselves and get no keep-alive.
+Each refresh is a paid request. Reported usage counts toward the session total and is logged as `cache_keepalive`
+in `log/journal.jsonl`. Freehand skips refreshes when prices are unknown or the cache has already expired, and
+stops refreshing that request on a miss or error. It also stops if the next read would use up the savings or exceed
+`max_cost_usd`. Set `cache_keepalive_s` to `0` or `null` to turn it off, or `cache_keepalive_max` to limit refreshes
+per command.
 
 ## Prices
 
