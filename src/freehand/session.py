@@ -47,7 +47,8 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning", "image_max_bytes",
-                 "context_window", "max_output_tokens", "model_options", "service_tier", "persistent_clock")
+                 "context_window", "max_output_tokens", "model_options", "service_tier", "persistent_clock",
+                 "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier", "persistent_clock")
@@ -59,6 +60,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "aimlapi": {"label": "AI/ML API", "provider": providers.CHAT, "api_key_env": "AIMLAPI_API_KEY",
+                "api_base": "https://api.aimlapi.com/v1", "model": "anthropic/claude-opus-5.5"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
