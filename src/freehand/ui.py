@@ -40,6 +40,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from freehand import drafts
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
                       style, tui, usercommands)
 from freehand.runtime import auth, providers
@@ -57,7 +58,8 @@ COMMAND_GROUPS = [
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
-        "/queue": "queue Enter while busy · /queue PROMPT for one turn · --off, --list or --clear",
+        "/queue": "queue Enter while busy · Alt+Q manages waiting turns · --list, --clear, --off",
+        "/drafts": "restore an unsent draft for this session",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
     ("Session", {
@@ -1314,6 +1316,8 @@ class Interactive:
         self.followups: list[tuple[str, str, list[tuple[str, bytes]], list[str]]] = []
         self.queue_mode = False
         self.queue_lock = threading.RLock()
+        self.queue_ready = threading.Condition(self.queue_lock)
+        self.editing: Any = None
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
@@ -1333,10 +1337,22 @@ class Interactive:
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
         self.first = None if self.setup_due else first
         if first and self.setup_due:
+            self.draft = drafts.Draft(self.dir)
             self.prefill = first
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        self.save_drafts = session.load_settings().get("save_drafts", True) is not False
+        self.draft = drafts.Draft(session_dir)
+        self.draft_error = False
+        self.prefill = ""
+        if self.save_drafts:
+            for _, path in drafts.saved(session_dir):
+                try:
+                    self.prefill = self.draft.load(path)
+                    break
+                except (ValueError, OSError):
+                    continue
         self.queue_mode = False
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1465,7 +1481,8 @@ class Interactive:
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         with self.queue_lock:
             pending = [(t, "at the next step") for t in self.queued]
-            pending.extend((t, "separate turn") for t, *_ in self.followups)
+            pending.extend((f"{i}. {x[0]}", "editing" if self.editing is x else "Alt+Q")
+                           for i, x in enumerate(self.followups, 1))
         for n, (text, when) in enumerate(pending):
             first = text.splitlines()[0] if text else ""
             note = f" · {when}"
@@ -1490,7 +1507,9 @@ class Interactive:
 
     def interrupt(self) -> None:
         if self.busy:
-            self.stopping = True
+            with self.queue_ready:
+                self.stopping = True
+                self.queue_ready.notify_all()
             self.refresh()
             self.agent.cancel()
 
@@ -1520,7 +1539,113 @@ class Interactive:
         text = self.expand_pastes(text)
         for n, path in self.image_paths.items():
             text = text.replace(f"[Image #{n}]", shlex.quote(path))
-        return re.sub(r"\[Image #\d+\] ?", "", text)
+        return "" if drafts.private(text) else re.sub(r"\[Image #\d+\] ?", "", text)
+
+    def save_draft(self, t: str, d: drafts.Draft | None = None) -> None:
+        if not self.save_drafts:
+            return
+        # This callback belongs only to the conversation buffer (never to a login or secret prompt).
+        try:
+            (d or self.draft).save(self.for_history(t))
+        except (OSError, UnicodeError):
+            if not self.draft_error:
+                self.draft_error = True
+                self.flash("Could not save this draft · keep a copy before closing")
+
+    def choose_draft(self) -> None:
+        if not self.save_drafts:
+            self.say("Saving drafts is disabled in your settings.")
+            return
+        a = drafts.saved(self.dir)
+        if not a:
+            self.say("No other drafts for this session. Use /resume for another session.")
+            return
+        try:
+            rows = [(clean(p.read_text(encoding="utf-8").splitlines()[0][:100]), tui.ago(t)) for t, p in a]
+            i = self.select("Unsent drafts", rows, keys="enter restore · never sends")
+            if i is not None:
+                self.prefill = self.draft.load(a[i][1])
+        except (OSError, ValueError, IndexError):
+            self.say("This draft changed or could not be read. Try /drafts again.", "warn")
+
+    def manage_queue(self, op: str = "", n: int = 0, t: str = "") -> None:
+        with self.queue_lock:
+            a = list(self.followups)
+        if not a:
+            self.say("No queued turns. Use /queue PROMPT while busy.")
+            return
+        if not op:
+            rows = [(f"{i}. {clean(x[0].splitlines()[0])}", "separate turn")
+                    for i, x in enumerate(a, 1)]
+            pick = self.select("Queued turns", rows, actions={"c-d": "delete", "c-u": "next"},
+                               keys="enter edit · ctrl+d delete · ctrl+u move first")
+            if pick is None:
+                return
+            op, i = pick if isinstance(pick, tuple) else ("edit", pick)
+            if i is None:
+                return
+            n = i + 1
+        if not 1 <= n <= len(a):
+            self.say("No such turn · /queue --list shows the numbers", "warn")
+            return
+        row = a[n - 1]
+        # Re-check identity after the picker; equal messages and advancing numbers are not interchangeable.
+        with self.queue_lock:
+            at = next((i for i, x in enumerate(self.followups) if x is row), None)
+            if at is None:
+                self.say("This turn already left the queue.", "warn")
+                return
+            if op == "delete":
+                self.followups.pop(at)
+                self.say(f"Removed turn {n} · {len(self.followups)} waiting")
+            elif op == "next":
+                self.followups.insert(0, self.followups.pop(at))
+                self.say(f"Turn {n} is next in the queue")
+            else:
+                self.editing = row
+        if op != "edit":
+            self.refresh()
+            return
+        d = drafts.Draft(self.dir)
+        try:
+            if not t:
+                t = self.ask(f"Edit turn {n}", "Keeps its place · empty cancels", row[0],
+                             on_edit=lambda s: self.save_draft(self.queue_draft(s) if s else "", d))
+            if not t or t == row[0]:
+                self.save_draft("", d)
+                return
+            try:
+                m, im, ls, bad = self.compose(t)
+            except OSError:
+                self.save_draft(self.queue_draft(t), d)
+                self.say("Could not read attachment · original kept · check /drafts", "warn")
+                return
+            if bad:
+                self.save_draft(self.queue_draft(t), d)
+                self.say("Original kept: " + "; ".join(bad), "warn")
+                return
+            with self.queue_lock:
+                for i, x in enumerate(self.followups):
+                    if x is row:
+                        self.followups[i] = t, m, im, ls
+                        # A modal edit does not go through InputArea._submit. Keep it available to Ctrl-R too.
+                        if self.prompt:
+                            v = self.for_history(self.queue_draft(t))
+                            if v:
+                                try:
+                                    self.prompt.buffer.history.append_string(v)
+                                except OSError:
+                                    self.say("Updated the queue but could not write input history", "warn")
+                        self.save_draft("", d)
+                        self.say(f"Updated turn {i + 1}")
+                        return
+            self.save_draft(self.queue_draft(t), d)
+            self.say("Queue stopped · recover the edit with /drafts", "warn")
+        finally:
+            with self.queue_ready:
+                self.editing = None
+                self.queue_ready.notify_all()
+            self.refresh()
 
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
@@ -1668,6 +1793,8 @@ class Interactive:
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
+        if self.draft.text:
+            self.flash("Unsent draft restored · review before sending · /drafts for other edits")
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
@@ -1718,7 +1845,9 @@ class Interactive:
                     self.setup_due = False
                     self.login()
                     continue
-                prefill, self.prefill = self.prefill, ""
+                prefill = self.prefill
+                if not self.first:
+                    self.prefill = ""
                 try:
                     self.prompt.commands = self.menu_commands()
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
@@ -1735,6 +1864,10 @@ class Interactive:
                 if text == tui.HISTORY:
                     self.search_history()
                     continue
+                if text == tui.QUEUE:
+                    self.prefill = self.prompt.left
+                    self.manage_queue()
+                    continue
                 if text == tui.MODEL:                   # Alt-P
                     self.prefill = self.prompt.left
                     self.handle("/model")
@@ -1742,8 +1875,14 @@ class Interactive:
                 if not text.strip():
                     continue
                 try:
+                    d = self.draft
                     if self.handle(text) == "quit":
+                        self.save_draft("", d)
                         break
+                    if self.draft is not d:
+                        self.save_draft("", d)
+                    else:
+                        self.save_draft(self.prefill)
                 except KeyboardInterrupt:
                     continue
             if self.busy:
@@ -1791,12 +1930,30 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
+        if cmd == "/drafts":
+            self.save_draft("")
+            self.choose_draft()
+            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
         later = cmd == "/queue"
         if later:
             arg = stripped[len(cmd):].strip()
+            if arg == "--manage":
+                self.manage_queue()
+                return None
+            if re.match(r"--(?:edit|delete|next)(?:\s|$)", arg):
+                a = arg.split(maxsplit=2)
+                if len(a) < 2 or not re.fullmatch(r"[1-9][0-9]{0,7}", a[1]) or (len(a) == 3 and a[0] != "--edit"):
+                    self.say("Use /queue --edit N [TEXT], --delete N or --next N · Alt+Q opens the list", "warn")
+                    return None
+                self.manage_queue(a[0][2:], int(a[1]), a[2] if len(a) == 3 else "")
+                return None
+            if (arg.startswith("--") and arg not in ("--list", "--clear", "--on", "--off")
+                    and not arg.startswith("-- ")):
+                self.say("Unknown queue option · Alt+Q manages turns · /queue -- TEXT sends literal text", "warn")
+                return None
             if arg in ("", "--list", "--clear", "--on", "--off"):
                 with self.queue_lock:
                     if arg == "--clear":
@@ -1805,7 +1962,7 @@ class Interactive:
                         self.queue_mode = arg != "--off"
                     state = "on" if self.queue_mode else "off"
                     hint = "Type a prompt · /queue --off to stop queuing" if self.queue_mode else "/queue to enable"
-                    self.say(f"Queue mode {state} · {len(self.followups)} waiting · {hint}")
+                    self.say(f"Queue mode {state} · {len(self.followups)} waiting · Alt+Q manage · {hint}")
                     if arg == "--list":
                         for i, (t, *_) in enumerate(self.followups, 1):
                             self.say(f"{i}. {t.splitlines()[0][:100]}", "dim")
@@ -1814,6 +1971,8 @@ class Interactive:
             # The argument is prompt text, never a shell or slash command.
             if arg.startswith("-- "):
                 arg = arg[3:].lstrip()
+                if not arg:
+                    return None
             text, stripped, cmd = arg, arg, ""
         if stripped.startswith("/") and cmd in COMMANDS:
             self.renderer.command(stripped)
@@ -1953,6 +2112,10 @@ class Interactive:
                             shown = message = "\n\n".join(leftovers)
                             attached, labels = [], []
                         elif self.followups:
+                            self.queue_ready.wait_for(lambda: not self.followups or self.stopping
+                                                      or self.editing is not self.followups[0])
+                            if self.stopping or not self.followups:
+                                break
                             shown, message, attached, labels = self.followups.pop(0)
                         else:
                             self.renderer.close_line()
@@ -1996,6 +2159,7 @@ class Interactive:
                 else:
                     # A picker has closed read(); its next read resets the buffer from prefill.
                     self.prefill = "\n\n".join([*restored, *([self.prefill] if self.prefill else [])])
+                    self.save_draft(self.prefill)
 
     def search_history(self) -> None:
         """Ctrl-R: what was sent, newest first, filtered by typing; the pick goes in the input, else what was there."""
@@ -2009,7 +2173,9 @@ class Interactive:
         rows = [(t.splitlines()[0][:200], f"+{len(t.splitlines()) - 1} lines" if "\n" in t else "") for t in sent]
         pick = self.select("Search what you sent", rows, subtitle="Type to filter · Enter puts it in the input")
         if pick is not None and left.strip() and left != sent[pick]:
-            self.prompt.buffer.history.append_string(left)        # replaced, not lost: ↑ brings it back
+            t = self.for_history(left)
+            if t:
+                self.prompt.buffer.history.append_string(t)
         self.prefill = sent[pick] if pick is not None else left
 
     @staticmethod
@@ -2179,11 +2345,11 @@ class Interactive:
         finally:
             self.asking = None
 
-    def ask(self, title: str, subtitle: str = "", default: str = "") -> str | None:
+    def ask(self, title: str, subtitle: str = "", default: str = "", **kw: Any) -> str | None:
         self.asking = title
         try:
             return tui.ask(title, style=self.style, subtitle=subtitle, default=default, input=self.pt_input,
-                           output=self.pt_output, log=self.log)
+                           output=self.pt_output, log=self.log, **kw)
         finally:
             self.asking = None
 
@@ -3326,6 +3492,8 @@ def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tup
             cost = f" · {'≈' if m.get('auth') == 'chatgpt' else ''}${float(m.get('cost_usd') or 0):.2f}"
         calls = f"{s['turns']} call{'s' * (s['turns'] != 1)}"
         title = s["title"] or "(no title)"
+        if s.get("draft_at"):
+            title = "[draft] " + title
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart

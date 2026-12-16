@@ -194,3 +194,86 @@ def test_enter_queues_while_busy_and_up_withdraws(tmp_path):
             d.quit()
     finally:
         srv.close()
+
+
+def test_manage_turns_by_position_keeps_literal_text_and_steering(tmp_path):
+    a = make(tmp_path)
+    a.busy = True
+    a.handle('steer')
+    for text in ['first', 'second', 'third']:
+        a.handle('/queue ' + text)
+    a.handle('/queue --edit 2 /quit')
+    a.handle('/queue --delete 1')
+    a.handle('/queue --next 2')
+    for invalid in ['--edit', '--delete 0', '--next 9', '--delete 2 more']:
+        a.handle('/queue ' + invalid)
+    assert [row[:2] for row in a.followups] == [('third', 'third'), ('/quit', '/quit')]
+    assert a.agent.take_inbox() == ['steer']
+
+
+def test_picker_cannot_delete_an_identical_successor(tmp_path):
+    a = make(tmp_path)
+    a.busy = True
+    a.handle('/queue same')
+    a.handle('/queue same')
+    second = a.followups[1]
+
+    def pick(*args, **kwargs):
+        a.followups.pop(0)
+        return 'delete', 0
+
+    with patch.object(a, 'select', pick):
+        a.handle('/queue --manage')
+    assert len(a.followups) == 1 and a.followups[0] is second
+
+
+def test_queue_turn_waits_during_edit(tmp_path):
+    a = make(tmp_path)
+    release = threading.Event()
+    sent = []
+
+    def send(text, images):
+        sent.append(text)
+        if len(sent) == 1:
+            assert release.wait(5)
+        return True
+
+    def editing(*args, **kwargs):
+        release.set()
+        assert a.editing is a.followups[0]
+        return 'changed\nsecond line'
+
+    with patch.object(a, 'send', send), patch.object(a, 'ask', editing):
+        a.handle('first')
+        a.handle('/queue original')
+        a.handle('/queue last')
+        a.handle('/queue --edit 1')
+        a.worker.join(5)
+    assert not a.busy and sent == ['first', 'changed\nsecond line', 'last']
+
+
+def test_alt_q_keeps_composer_and_edits_in_place(tmp_path):
+    srv = FakeResponses([])
+    try:
+        session.save_setting('api_base', srv.url)
+        d = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        try:
+            d.app.followups = [(s, s, [], []) for s in ('first', 'last')]
+            d.send('other text\x1bq')
+            wait_until(lambda: d.app.asking == 'Queued turns', timeout=5, what='queue picker')
+            d.send('\r')
+            wait_until(lambda: d.app.asking == 'Edit turn 1', timeout=5, what='edit dialog')
+            d.send(' edited\r')
+            wait_until(lambda: d.app.followups[0][0] == 'first edited', timeout=5, what='edited turn')
+            wait_until(lambda: d.app.prompt.app.is_running, timeout=5, what='input after edit')
+            assert d.app.prompt.buffer.text == 'other text'
+            d.send('\x1bq')
+            wait_until(lambda: d.app.asking == 'Queued turns', timeout=5, what='reopen queue')
+            d.send('\x04')
+            wait_until(lambda: len(d.app.followups) == 1, timeout=5, what='delete')
+            assert d.app.followups[0][0] == 'last' and not srv.requests
+        finally:
+            d.send('\x03')
+            d.quit()
+    finally:
+        srv.close()

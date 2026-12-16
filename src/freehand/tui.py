@@ -64,6 +64,7 @@ BAR_MIN = 8                                           # cells: a context bar sho
 SPIN = "◜◠◝◞◡◟"                                       # a pen going round, for something being waited for
 REWIND = "\x00rewind"                                 # what read() returns for Esc Esc on an empty input
 HISTORY = "\x00history"                               # for Ctrl-R: search what was sent (self.left holds the input)
+QUEUE = "\x00queue"
 MODEL = "\x00model"                                   # Alt-P: open the model picker
 # what pasted text and images stand for in the input until it is sent: removed whole, never in part
 PLACEHOLDER = re.compile(r"\[Pasted text #\d+ \+\d+ lines\]|\[Image #\d+\]")
@@ -897,8 +898,11 @@ class InputArea:
 
     def clear_input(self) -> None:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
-        self.buffer.history.append_string(self.buffer.text)
+        t = getattr(self.host, "for_history", str)(self.buffer.text)
+        if t:
+            self.buffer.history.append_string(t)
         self.buffer.reset()
+        self._text_changed()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:
@@ -922,6 +926,9 @@ class InputArea:
         return self.buffer.text.startswith("!")
 
     def _text_changed(self) -> None:
+        fn = getattr(self.host, "save_draft", None)
+        if fn:
+            fn(self.buffer.text)
         self.menu_closed = False
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
@@ -958,7 +965,11 @@ class InputArea:
             kept = keep(text) if keep else text
             strings = self.buffer.history.get_strings()
             if kept.strip() and (not strings or strings[-1] != kept):
-                self.buffer.history.append_string(kept)
+                try:
+                    self.buffer.history.append_string(kept)
+                except OSError:
+                    self.flash("Could not write input history · keep a copy before sending")
+                    return
         self.app.exit(result=text)
 
     def _placeholder(self, before: bool) -> tuple[int, int] | None:
@@ -1125,6 +1136,12 @@ class InputArea:
             # also while the model works: looking through what was sent changes nothing it is doing
             self.left = self.buffer.text
             self.app.exit(result=HISTORY)
+
+        @kb.add("escape", "q", filter=typing)
+        @kb.add("escape", "Q", filter=typing)
+        def _(event: Any) -> None:
+            self.left = self.buffer.text
+            self.app.exit(result=QUEUE)
 
         @kb.add("escape", "p", filter=typing)
         @kb.add("escape", "P", filter=typing)
@@ -1364,6 +1381,8 @@ class InputArea:
         if self.shell_mode():
             return [("class:prompt.shell", "! shell"),
                     ("class:dim", " · the model sees the output · !! keeps it private")]
+        if getattr(self.host, "followups", None):
+            return [("class:dim", f"{len(self.host.followups)} queued · Alt+Q manage")]
         if getattr(self.host, "queue_mode", False):
             return [("class:dim", "Queue on · Enter queues while busy · /queue --off")]
         if self.host.busy:
@@ -1637,10 +1656,13 @@ def secret(title: str, *, style: Any, subtitle: str = "", input: Any = None, out
 
 
 def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input: Any = None, output: Any = None,
-        log: ScreenLog | None = None, hidden: bool = False) -> str | None:
+        log: ScreenLog | None = None, hidden: bool = False, on_edit: Any = None) -> str | None:
     """A line to type (*hidden*: shown as dots, its spaces dropped, as a key's are): Enter returns it, Esc gives it
     up (None)."""
-    buffer = Buffer(multiline=False, document=Document(default, len(default)))
+    multi = on_edit is not None and not hidden
+    buffer = Buffer(multiline=multi, document=Document(default, len(default)))
+    if multi:
+        buffer.on_text_changed += lambda b: on_edit(b.text)
 
     def head() -> Fragments:
         out: Fragments = [("class:title", f" {title}\n")]
@@ -1649,6 +1671,8 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
         return out
 
     def foot() -> Fragments:
+        if multi:
+            return [("class:dim", "\n enter save · ctrl+j new line · esc cancel")]
         count = f"{len(buffer.text)} characters · " if buffer.text and hidden else ""
         return [("class:dim", f"\n {count}enter {'save' if hidden else 'done'} · esc cancel")]
 
@@ -1659,7 +1683,11 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
         text = "".join(buffer.text.split()) if hidden else buffer.text.strip()
         event.app.exit(result=text or None)
 
-    # eager: the line editor's Alt bindings made a lone Esc wait a second for the key after it
+    if multi:
+        @kb.add("c-j")
+        def _(event: Any) -> None:
+            buffer.insert_text("\n")
+
     @kb.add("escape", eager=True)
     @kb.add("c-c")
     @kb.add("c-d")
@@ -1669,10 +1697,14 @@ def ask(title: str, *, style: Any, subtitle: str = "", default: str = "", input:
     @kb.add(Keys.BracketedPaste)
     def _(event: Any) -> None:
         # a copied key often brings a line break along
-        buffer.insert_text("".join(event.data.split()) if hidden else " ".join(event.data.split()))
+        if multi:
+            buffer.insert_text(event.data.replace("\r\n", "\n").replace("\r", "\n"))
+        else:
+            buffer.insert_text("".join(event.data.split()) if hidden else " ".join(event.data.split()))
 
     field = Window(BufferControl(buffer=buffer, input_processors=[PasswordProcessor(char="•")] if hidden else []),
-                   height=1, get_line_prefix=lambda line, wrap_count: [("class:accent.bold", " › ")])
+                   height=Dimension(min=1, max=6) if multi else 1,
+                   get_line_prefix=lambda line, wrap_count: [("class:accent.bold", " › ")])
     app = _modal([Window(FormattedTextControl(head), dont_extend_height=True), field,
                   Window(FormattedTextControl(foot), dont_extend_height=True)], kb, style=style, input=input,
                  output=output, log=log, focus=field)

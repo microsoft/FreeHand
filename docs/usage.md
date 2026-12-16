@@ -110,6 +110,9 @@ sharing.
 | `/queue` or `/queue --on` | Enter queues separate turns while busy; `/queue --off` restores the default |
 | `/queue PROMPT` | queue just this prompt without changing the mode; if idle, start it now |
 | `/queue --list`, `/queue --clear` | show or discard waiting separate turns without changing the mode |
+| Alt+Q or `/queue --manage` | select a waiting turn; Enter edits, Ctrl+D removes, Ctrl+U moves it first |
+| `/queue --edit N [TEXT]`, `/queue --delete N`, `/queue --next N` | change a waiting turn by number, starting at 1 |
+| `/drafts` | choose among unsent drafts for this session |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
@@ -122,7 +125,14 @@ Type `/queue`, press Enter, then type your prompt. The footer shows **Queue on**
 follow-ups run in order after the current turn. Each gets its own undo point. Press ↑ in an empty input to take
 back the last pending prompt. Use `/queue -- TEXT` for literal text starting with an option. Turning the mode
 off does not discard waiting prompts. If a turn fails or is stopped, unsent prompts return to the input for
-review. The mode is local to the current terminal session, not saved to disk.
+review. The mode is local to the current terminal session, not saved to disk. While editing a queued prompt,
+Ctrl+J inserts a new line, Enter saves and Esc cancels. The turn keeps its position and cannot start mid-edit.
+
+Freehand saves unsent terminal text locally in the session's `.state/drafts/` directory. `freehand -c` or
+`--resume` restores it for review, even before a first message. Concurrent edits are kept separately. No draft
+is sent automatically; clipboard images must be pasted again. This does not restart a queue in another process.
+Drafts are plain text, not encrypted. Password prompts are separate, and likely credentials are skipped, but
+avoid typing secrets here. Set `"save_drafts": false` in `~/.freehand/config.json` to disable draft recovery.
 
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
 `"off"` in `~/.freehand/config.json`.

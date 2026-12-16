@@ -21,7 +21,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from freehand import modelmetadata
+from freehand import drafts, modelmetadata
 from freehand.runtime import auth, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
@@ -634,6 +634,9 @@ def info(d: Path) -> dict[str, Any]:
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
+    a = drafts.saved(d) if data.get("interactive") else []
+    if a:
+        data["draft_at"] = a[0][0]
     data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
     data["meta"] = meta
@@ -681,14 +684,13 @@ def clip_title(line: str, limit: int = 80) -> str:
 
 
 def all_sessions() -> list[dict[str, Any]]:
-    """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
-    first."""
+    """Sessions with messages, calls or an unsent draft, newest first."""
     root = sessions_dir()
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
-                  reverse=True)
+    return sorted((s for s in found if s.get("turns") or s.get("has_messages") or s.get("draft_at")),
+                  key=lambda s: max(s["asked"], s.get("draft_at", 0)), reverse=True)
 
 
 def find(prefix: str) -> Path | None:
@@ -929,8 +931,14 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
-                   and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
+
+    def draft(s):
+        return s.get("draft_at", 0) if interactive_only else 0
+
+    return sorted((s for s in found if s.get("cwd") == str(cwd)
+                   and (s.get("turns") or s.get("has_messages") or draft(s))
+                   and (s.get("interactive") or not interactive_only)),
+                  key=lambda s: max(s["asked"], draft(s)), reverse=True)
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #
