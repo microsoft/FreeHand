@@ -1810,6 +1810,7 @@ class Agent:
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             if waiting:
+                self.observe("background_wait")
                 with self._inbox_lock:
                     self._inbox_lock.wait_for(lambda: self._finished or self._inbox or self._cancel.is_set())
                 waiting = False
