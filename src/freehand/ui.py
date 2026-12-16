@@ -1561,7 +1561,8 @@ class Interactive:
         settings = session.load_settings()
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
-                             needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
+                             needs_arg=NEEDS_ARG, skills=self.menu_skills(), input=self.pt_input,
+                             output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
@@ -1713,8 +1714,10 @@ class Interactive:
                 prefill, self.prefill = self.prefill, ""
                 try:
                     self.prompt.commands = self.menu_commands()
+                    self.prompt.skills = self.menu_skills()
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
+                    self.prompt.skills = set()
                 try:
                     text, self.first = (self.first, None) if self.first else (self.prompt.read(prefill), None)
                 except KeyboardInterrupt:
@@ -1819,6 +1822,8 @@ class Interactive:
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
+        if model_text is None and not literal:
+            model_text = usercommands.expand_skills(self.cwd, text, project=self.trusted(), taken=COMMANDS)
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
@@ -1891,6 +1896,11 @@ class Interactive:
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
         return {**COMMANDS, **mine}
+
+    def menu_skills(self) -> set[str]:
+        """The skills a `/NAME` after the prompt's start may name (the `/` menu lists only these there)."""
+        return {"/" + c["name"] for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+                if c["kind"] == "skill"}
 
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()

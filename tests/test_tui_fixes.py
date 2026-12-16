@@ -789,6 +789,21 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     assert len(srv.requests) == 2
 
 
+def test_a_skill_named_after_the_start_of_a_message_reaches_the_model(tmp_path):
+    (tmp_path / ".agents" / "skills" / "arch-review").mkdir(parents=True)
+    (tmp_path / ".agents" / "skills" / "arch-review" / "SKILL.md").write_text(
+        "---\nname: arch-review\ndescription: review a design\n---\nsteps")
+    session.set_trust(tmp_path, True)
+    srv, drv = started(tmp_path, [[say("ok")]])
+    try:
+        drv.turn("review this design with /arch-review and /usr/lib")
+        drv.quit()
+    finally:
+        srv.close()
+    sent = json.dumps(srv.requests[0]["input"])
+    assert "the `arch-review` skill (read " in sent and "/usr/lib" in sent
+
+
 def test_copy_takes_an_earlier_reply_or_a_code_block(tmp_path, monkeypatch):
     copied = []
     monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))

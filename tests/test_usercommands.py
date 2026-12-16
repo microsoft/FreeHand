@@ -51,3 +51,15 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
     assert rc == 0 and summary == "ok"
     assert seen["hook_cwd"] == project
     assert seen["submitted"] == "Say hello to world"
+
+
+def test_a_skill_named_after_the_start_of_a_message_expands_like_a_leading_one(tmp_path, isolated_home):
+    project = tmp_path / "proj"
+    (project / ".agents" / "skills" / "arch-review").mkdir(parents=True)
+    (project / ".agents" / "skills" / "arch-review" / "SKILL.md").write_text(
+        "---\nname: arch-review\ndescription: review a design\n---\nsteps")
+    text = "review this design with /arch-review before /usr/lib and /nope"
+    expanded = usercommands.expand_skills(project, text, project=True)
+    assert "the `arch-review` skill (read " in expanded and expanded.endswith("SKILL.md first and follow it) "
+                                                                      "before /usr/lib and /nope")
+    assert usercommands.expand_skills(project, text, project=False) == text   # an untrusted folder's skills stay out

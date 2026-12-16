@@ -290,6 +290,26 @@ def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():
     assert selected == ["class:suggest.selected"]
 
 
+def test_a_slash_after_the_prompt_start_completes_skills_only():
+    from prompt_toolkit.document import Document
+    commands = {**ui.COMMANDS, "/arch-review": "review a design (skill)", "/arch-plan": "plan a design (skill)"}
+    area = input_area(120, ("m", None, ""), commands=commands)
+    area.skills = {"/arch-review", "/arch-plan"}
+
+    def menu(text: str) -> list[str]:
+        area.buffer.set_document(Document(text, len(text)))
+        return [row[0].strip() for row in area._suggest(text)]
+
+    assert menu("review this design with /arc") == ["/arch-plan", "/arch-review"]
+    assert menu("review this design with /mod") == []                # commands stay at the start
+    assert menu("the path is /usr/lib") == []                        # nothing matches: the menu stays closed
+    assert menu("use /arch-review and then /arc") == ["/arch-plan"]  # not a skill already in the prompt
+
+    area.buffer.set_document(Document("review this design with /arc", 28))
+    assert area._accept_menu() == "/arch-plan "
+    assert area.buffer.text == "review this design with /arch-plan "      # the words before it stay
+
+
 def test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about():
     rows = [("Yes, proceed", "install them in this project"),
             ("Yes, and don't ask again for this command in this session", ""),

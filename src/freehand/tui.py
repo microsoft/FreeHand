@@ -738,9 +738,10 @@ class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
-                 needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
-                 log: "ScreenLog | None" = None, vim: bool = False) -> None:
+                 needs_arg: set[str] = frozenset(), skills: set[str] = frozenset(), input: Any = None,
+                 output: Any = None, log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.skills = skills                    # the `/NAME` entries the prompt may name after its start
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
@@ -932,11 +933,27 @@ class InputArea:
             inside = [c for c in self.commands if before[1:] and before[1:] in c[1:] and c not in starts]
             return [(c, c, self.commands[c]) for c in starts + inside]
         word = before.split()[-1] if before and not before[-1].isspace() else ""
+        if word.startswith("/"):
+            return self._skill_menu(word)
         if word.startswith("@") and self.files is not None:
             # a folder goes in without the space after it, and the menu stays open on what is inside it
             return [("@" + p + ("" if p.endswith("/") else " "), p, "folder" if p.endswith("/") else "")
                     for p in self.files.matches(word[1:], 30)]
         return []
+
+    def _skill_menu(self, word: str) -> list[tuple[str, str, str]]:
+        """A `/NAME` after the prompt's start completes skills only: commands still run only at its start."""
+        used = self._skills_in_prompt(word)
+        names = [s for s in sorted(self.skills) if s not in used]
+        starts = [s for s in names if s.startswith(word)]
+        inside = [s for s in names if word != "/" and word[1:] in s[1:] and s not in starts]
+        return [(s + " ", s, self.commands.get(s, "skill")) for s in starts + inside]
+
+    def _skills_in_prompt(self, word: str) -> set[str]:
+        """The skills already named in the prompt, other than the *word* being typed."""
+        doc = self.buffer.document
+        cut = doc.text[:doc.cursor_position - len(word)] + doc.text[doc.cursor_position:]
+        return {"/" + m.group(1) for m in re.finditer(r"(?<!\S)/([a-z0-9][a-z0-9_-]*)", cut)}
 
     def menu_visible(self) -> bool:
         return bool(self.menu) and not self.menu_closed
@@ -944,7 +961,7 @@ class InputArea:
     def _accept_menu(self) -> str:
         insert = self.menu[self.menu_at][0]
         before = self.buffer.document.text_before_cursor
-        token = before if insert.startswith("/") else before.split()[-1]
+        token = re.search(r"\S*$", before).group(0)
         self.buffer.delete_before_cursor(len(token))
         self.buffer.insert_text(insert)
         self.menu_closed = not insert.endswith("/")
@@ -1024,7 +1041,8 @@ class InputArea:
         @kb.add("enter", filter=menu & typing)
         def _(event: Any) -> None:
             insert = self.menu[self.menu_at][0]
-            if insert.startswith("/"):
+            leading = self.buffer.document.text_before_cursor.startswith("/")     # a command still runs only here
+            if insert.startswith("/") and leading:
                 if insert in self.needs_arg:
                     self._accept_menu()
                     self.buffer.insert_text(" ")

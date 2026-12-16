@@ -90,6 +90,25 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
     return body.strip()
 
 
+SKILL_REF = re.compile(r"(?<!\S)/([a-z0-9][a-z0-9_-]{0,39})(?![\w-])")
+
+
+def expand_skills(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str:
+    """Each `/name` after the start of the message that names a skill asks the model to use that skill, as a
+    leading `/name` does. Anything else is left as written."""
+    skills = {c["name"]: c for c in available(cwd, project, taken) if c["kind"] == "skill"}
+    if not skills:
+        return text
+
+    def mention(m: re.Match[str]) -> str:
+        skill = skills.get(m.group(1))
+        if skill is None or m.start() == 0:
+            return m.group(0)
+        return f"the `{skill['name']}` skill (read {skill['path']} first and follow it)"
+
+    return SKILL_REF.sub(mention, text)
+
+
 def _without_front_matter(text: str) -> str:
     lines = text.splitlines()
     if lines and lines[0].strip() == "---":
