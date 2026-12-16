@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import stat
+import time
 import urllib.parse
 
 import pytest
@@ -27,6 +28,8 @@ class FakeGateway(FakeAnthropic):
         self.refresh_status = None            # e.g. 400 to end the sign-in on the next refresh
         self.rotate = True                    # whether a refresh hands out a new refresh token
         self.discovery = None                 # a discovery document to serve instead of the gateway's own
+        self.device: dict = {}                # fields that replace those of the device authorization response
+        self.expires_in = 3600                # what a token response says about its lifetime
         self.forms: list[tuple[str, dict]] = []
         self.model_headers: list[dict] = []
         self.issued = 0
@@ -59,7 +62,7 @@ class FakeGateway(FakeAnthropic):
                     send_json(self, 200, {"device_code": "device-1", "user_code": "ABCD-EFGH",
                                           "verification_uri": gw.url + "/device",
                                           "verification_uri_complete": gw.url + "/device?user_code=ABCD-EFGH",
-                                          "interval": 1, "expires_in": 600})
+                                          "interval": 1, "expires_in": 600, **gw.device})
                 elif form.get("grant_type") == auth.DEVICE_GRANT:
                     if gw.deny:
                         send_json(self, 400, {"error": gw.deny})
@@ -80,7 +83,7 @@ class FakeGateway(FakeAnthropic):
                 gw.issued += 1
                 send_json(self, 200, {"access_token": fake_jwt({"email": "dev@example.com", "sub": "user-1",
                                                                 "n": gw.issued}),
-                                      "token_type": "Bearer", "expires_in": 3600,
+                                      "token_type": "Bearer", "expires_in": gw.expires_in,
                                       **({"refresh_token": f"refresh-{gw.issued}"} if rotate else {})})
 
         self.httpd.RequestHandlerClass = Handler
@@ -97,8 +100,8 @@ def gw():
 
 
 def sign_in(gw, **kw):
-    return auth.oauth_login(auth.Store(), gw.url, open_browser=lambda url: None, notify=lambda msg: None,
-                            sleep=lambda s: None, **kw)
+    kw = {"open_browser": lambda url: None, "notify": lambda msg: None, "sleep": lambda s: None, **kw}
+    return auth.oauth_login(auth.Store(), gw.url, **kw)
 
 
 def test_the_device_sign_in_keeps_the_tokens_under_the_gateways_own_address(gw):
@@ -125,7 +128,29 @@ def test_a_refused_sign_in_or_one_whose_endpoints_are_elsewhere_saves_nothing(gw
                     "token_endpoint": "https://elsewhere.example.com/oauth/token"}
     with pytest.raises(auth.AuthError, match="another address"):
         sign_in(gw)
+    gw.discovery = {"issuer": "https://elsewhere.example.com",
+                    "device_authorization_endpoint": gw.url + "/oauth/device_authorization",
+                    "token_endpoint": gw.url + "/oauth/token"}
+    with pytest.raises(auth.AuthError, match="another issuer"):
+        sign_in(gw)
     assert gw.forms == [] and auth.Store().oauth(gw.url) is None
+
+
+@pytest.mark.parametrize("link", ["file:///etc/passwd", "javascript:alert(1)", "http://phish.example.com/device"])
+def test_a_sign_in_link_that_is_not_https_is_neither_shown_nor_opened(gw, link):
+    gw.device = {"verification_uri": link, "verification_uri_complete": link}
+    opened, said = [], []
+    with pytest.raises(auth.AuthError, match="not an https address"):
+        sign_in(gw, open_browser=opened.append, notify=said.append)
+    assert opened == [] and said == [] and auth.Store().oauth(gw.url) is None
+    assert [path for path, _ in gw.forms] == ["/oauth/device_authorization"]
+
+
+def test_durations_that_are_not_numbers_fall_back_to_the_defaults(gw):
+    gw.device, gw.expires_in = {"interval": "soon", "expires_in": None}, "an hour"
+    rec = sign_in(gw)
+    assert rec["access_token"] == gw.access(1)
+    assert rec["expires_at"] - time.time() == pytest.approx(auth.OAUTH_DEFAULT_LIFETIME_S, abs=60)
 
 
 def test_a_token_is_sent_only_over_https_or_to_this_machine():

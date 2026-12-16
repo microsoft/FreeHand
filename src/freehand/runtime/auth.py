@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import secrets
 import threading
@@ -528,6 +529,11 @@ def oauth_discover(issuer: str, timeout: float = 30) -> dict[str, str]:
         raise AuthError(f"{issuer} offers no OAuth sign-in (HTTP {exc.code} for its discovery document)") from None
     except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
         raise AuthError(f"could not reach {issuer} ({exc.__class__.__name__})") from None
+    named = doc.get("issuer") if isinstance(doc, dict) else None
+    # RFC 8414 section 3.3: a document that names another issuer is not this server's. One that names none is still
+    # used: both endpoints must be on this origin anyway.
+    if named is not None and str(named).rstrip("/") != issuer:
+        raise AuthError(f"{issuer}'s discovery document names another issuer; not used")
     found: dict[str, str] = {}
     for key in ("device_authorization_endpoint", "token_endpoint"):
         url = doc.get(key) if isinstance(doc, dict) else None
@@ -550,12 +556,21 @@ def _oauth_error(exc: urllib.error.HTTPError) -> str | None:
         return None
 
 
+def _seconds(value: Any, default: float) -> float:
+    """A duration a server sent (expires_in, interval), or *default* if it is missing, not a number or not positive."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    return n if math.isfinite(n) and n > 0 else default
+
+
 def _apply_oauth_token(rec: dict[str, Any], token: dict[str, Any]) -> None:
     """Replace the access token and its expiry, and the refresh token when the server rotated it."""
     if not isinstance(token, dict) or not token.get("access_token"):
         raise AuthError("the token response has no access token")
     rec.update(access_token=token["access_token"],
-               expires_at=time.time() + float(token.get("expires_in") or OAUTH_DEFAULT_LIFETIME_S),
+               expires_at=time.time() + _seconds(token.get("expires_in"), OAUTH_DEFAULT_LIFETIME_S),
                saved_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     if token.get("refresh_token"):
         rec["refresh_token"] = token["refresh_token"]
@@ -590,6 +605,10 @@ def oauth_login(store: Store, api_base: str, *, open_browser: Callable[[str], An
                                                                           "verification_uri")):
         raise AuthError(f"{issuer} answered the sign-in request without a device code and a link")
     url = device.get("verification_uri_complete") or device["verification_uri"]
+    try:
+        oauth_issuer(url)           # the page may be the identity provider's, but never file:, javascript: or http
+    except AuthError:
+        raise AuthError(f"{issuer} sent a sign-in link that is not an https address; not opened") from None
     notify(f"Sign in to {issuer} in your browser. If it does not open, visit:\n{url}\n"
            f"and confirm the code {device['user_code']}.")
     if open_browser is None:
@@ -598,8 +617,8 @@ def oauth_login(store: Store, api_base: str, *, open_browser: Callable[[str], An
     with contextlib.suppress(Exception):
         open_browser(url)
     sleep = sleep or time.sleep
-    interval = max(1.0, float(device.get("interval") or 5))
-    deadline = time.monotonic() + min(timeout, float(device.get("expires_in") or 600))
+    interval = max(1.0, _seconds(device.get("interval"), 5))
+    deadline = time.monotonic() + min(timeout, _seconds(device.get("expires_in"), 600))
     token = None
     while time.monotonic() < deadline:
         sleep(interval)
