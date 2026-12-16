@@ -103,6 +103,7 @@ def timeline(d: Path) -> Iterator[dict[str, Any]]:
 
 def _timeline(d: Path) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
+    background: dict[str, dict[str, Any]] = {}
     known = _known_calls(d)
     for ev in journal(d):
         kind = ev.get("kind")
@@ -132,8 +133,17 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                        "ts": ev.get("ts")}
             else:
                 pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                if ev.get("background_id"):
+                    # timeline() collects all entries before yielding them, so a later exit can fill its own row.
+                    background[ev["background_id"]] = pending
+                    yield pending
+                    pending = None
         elif kind == "tool_result":
-            if pending and pending["kind"] == ev.get("tool"):
+            if ev.get("background_id"):
+                entry = background.pop(ev["background_id"], None)
+                if entry is not None:
+                    entry["result"] = ev
+            elif pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev
                 yield pending
                 pending = None
