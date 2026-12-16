@@ -329,3 +329,88 @@ def test_enter_completes_an_inline_skill_without_sending_the_message(tmp_path, i
         drv.quit()
     finally:
         srv.close()
+
+
+HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"
+
+
+@pytest.mark.parametrize("suffix", [".HEIC", ".heic", ".heif"])
+def test_heic_paths_are_matched_and_rejected_when_undecodable(tmp_path, monkeypatch, suffix):
+    from freehand import attachments
+
+    path = tmp_path / f"IMG_1253{suffix}"
+    path.write_bytes(HEIC)
+    monkeypatch.setattr(attachments.sys, "platform", "linux")
+    assert inputs.image_path(path.name, tmp_path) == path
+    images, problems = inputs.find_images(f"look at {path.name} please", tmp_path)
+    assert images == []
+    assert len(problems) == 1 and f"{path} was not attached (HEIC images cannot be attached" in problems[0]
+
+
+def test_fake_heic_file_reports_invalid_image(tmp_path):
+    bad = tmp_path / "fake.heic"
+    bad.write_text("<html>not an image</html>", encoding="utf-8")
+    images, problems = inputs.find_images("check fake.heic", tmp_path)
+    assert images == [] and problems == [f"{bad} was not attached (not a valid image)"]
+
+
+def test_heic_transcodes_to_jpeg_via_macos_sips_and_respects_budget(tmp_path, monkeypatch):
+    import random
+    from io import BytesIO
+    from PIL import Image
+    from freehand import attachments
+    from freehand.runtime.agent import image_mime
+
+    heic = tmp_path / "IMG_1253.HEIC"
+    heic.write_bytes(HEIC)
+    out = BytesIO()
+    Image.frombytes("RGB", (320, 240), random.Random(7).randbytes(320 * 240 * 3)).save(out, "JPEG", quality=95)
+    jpeg_bytes = out.getvalue()
+    assert len(jpeg_bytes) > 12_000
+
+    def fake_sips(args, **kwargs):
+        assert args[:4] == ["sips", "-s", "format", "jpeg"]
+        out_idx = args.index("--out") + 1
+        with open(args[out_idx], "wb") as f:
+            f.write(jpeg_bytes)
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(attachments.sys, "platform", "darwin")
+    monkeypatch.setattr(attachments.subprocess, "run", fake_sips)
+
+    images, problems = inputs.find_images(f'check "{heic.name}"', tmp_path, max_bytes=10_000)
+    assert problems == []
+    assert len(images) == 1 and images[0][0] == heic
+    assert image_mime(images[0][1]) == "image/jpeg"
+    assert len(images[0][1]) <= 10_000
+
+
+def test_heic_sips_failure_reports_error(tmp_path, monkeypatch):
+    from freehand import attachments
+
+    heic = tmp_path / "broken.heic"
+    heic.write_bytes(HEIC)
+    monkeypatch.setattr(attachments.sys, "platform", "darwin")
+    monkeypatch.setattr(attachments.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, b"", b""))
+    images, problems = inputs.find_images(heic.name, tmp_path)
+    assert images == [] and problems == [f"{heic} was not attached (could not read this image)"]
+
+
+def test_heic_transcodes_to_jpeg_via_pillow_decoder(tmp_path, monkeypatch):
+    from PIL import Image
+    from freehand import attachments
+    from freehand.runtime.agent import image_mime
+
+    heic = tmp_path / "photo.heif"
+    heic.write_bytes(HEIC)
+    monkeypatch.setattr(attachments.sys, "platform", "linux")
+    monkeypatch.setattr(
+        Image,
+        "open",
+        lambda *_args, **_kwargs: Image.new("RGB", (32, 24), (10, 20, 30)),
+    )
+
+    images, problems = inputs.find_images(heic.name, tmp_path)
+    assert problems == []
+    assert len(images) == 1 and images[0][0] == heic
+    assert image_mime(images[0][1]) == "image/jpeg"
