@@ -1975,6 +1975,7 @@ class Agent:
             if reason := self._budget_stop():
                 return "stopped_max_cost", reason
             if waiting:
+                self.observe("background_wait")
                 with self._inbox_lock:
                     self._inbox_lock.wait_for(lambda: self._finished or self._inbox or self._cancel.is_set())
                 waiting = False

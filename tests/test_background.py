@@ -223,6 +223,41 @@ def test_stop_reaches_timeout_in_its_own_process_group(tmp_path):
         srv.close()
 
 
+def test_terminal_wait_gives_way_to_model_activity(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="until test -f ready; do sleep 0.05; done", background=True)],
+                         [say("Started")], [say("Still running")], [say("Finished")]])
+    session.save_setting("api_base", srv.url)
+    work = tmp_path / "project"
+    work.mkdir()
+    driver = Driver(session.create(work, interactive=True), work)
+    waiting = "Waiting for background commands"
+    statuses = []
+
+    def observe(kind, data):
+        driver.app.observe(kind, data)
+        status = driver.app.renderer.doing()
+        if not statuses or statuses[-1] != status:
+            statuses.append(status)
+
+    try:
+        driver.app.agent.observer = observe
+        driver.send("start\r")
+        wait_until(lambda: waiting in statuses, timeout=4, what="background wait")
+        driver.send("status?\r")
+        wait_until(lambda: statuses.count(waiting) == 2, timeout=4, what="back to waiting")
+        assert statuses[-4:] == [waiting, "Thinking", "Writing", waiting]
+        (work / "ready").touch()
+        driver.wait_idle(5)
+        assert statuses[-2:] == ["Thinking", "Writing"]
+        assert "Finished" in driver.out
+    finally:
+        (work / "ready").touch()
+        driver.app.agent.cancel()
+        driver.wait_idle(5)
+        driver.quit()
+        srv.close()
+
+
 def test_terminal_timer_outlives_the_foreground_timeout(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="sleep 1.2", background=True)],
                          [say("Timer started.")], [say("Timer finished.")]])

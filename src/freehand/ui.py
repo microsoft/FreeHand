@@ -628,7 +628,7 @@ class Renderer:
         self.printed = False                 # anything on screen yet (items are separated by a line)
         self.in_turn = False                 # inside a turn: items hang off the thread, gaps are " │"
         self.last_kind: str | None = None
-        self.phase: str | None = None        # thinking | writing | tool, for the live activity line
+        self.phase: str | None = None        # thinking | writing | tool | background, for the live activity line
         self.phase_t0 = 0.0
         self.tool: tuple[str, dict[str, Any]] | None = None
         self.title: str | None = None        # the reasoning step under way, shown in the activity line until it ends
@@ -865,6 +865,8 @@ class Renderer:
             self.call_state = (self.logc.mark() if self.logc is not None else 0, self.printed, self.last_kind,
                                self.in_reply, self.stream_chars)
             self.spinner.start("thinking")
+        elif kind == "background_wait":
+            self.phase = "background"
         elif kind == "retry":
             self.retry(data)
         elif kind == "transport_fallback":
