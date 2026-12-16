@@ -250,6 +250,59 @@ class Store:
             self.save(data)
             return acct["access_token"]
 
+    def oauth(self, api_base: str) -> dict[str, Any] | None:
+        """The gateway sign-in kept for *api_base*'s origin (`freehand login oauth`), if there is one."""
+        try:
+            signins = self.load().get("oauth")
+            rec = signins.get(oauth_issuer(api_base)) if isinstance(signins, dict) else None
+        except (AuthError, OSError, ValueError):
+            return None
+        return rec if isinstance(rec, dict) and rec.get("access_token") else None
+
+    def oauth_token(self, api_base: str, force_refresh: bool = False, timeout: float = 60) -> str:
+        """A valid access token for the gateway at *api_base*, refreshed near expiry (or when forced). NeedLogin
+        when there is no sign-in or the gateway has ended it; AuthError when it could not be reached."""
+        try:
+            issuer = oauth_issuer(api_base)
+        except AuthError as exc:
+            raise NeedLogin(str(exc)) from None
+        hint = OAUTH_LOGIN.format(issuer=issuer, api_base=api_base)
+        rec = self.oauth(api_base)
+        if not rec:
+            raise NeedLogin(hint)
+        if not force_refresh and float(rec.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time():
+            return rec["access_token"]
+        seen = rec.get("access_token")
+        with self._locked():
+            data = self.load()                  # another process may have refreshed while we waited
+            signins = data.get("oauth") if isinstance(data.get("oauth"), dict) else {}
+            rec = signins.get(issuer)
+            if not isinstance(rec, dict) or not rec.get("access_token"):
+                raise NeedLogin(hint)
+            fresh = float(rec.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time()
+            if fresh and (not force_refresh or rec["access_token"] != seen):
+                return rec["access_token"]
+            if not rec.get("refresh_token"):
+                raise NeedLogin(hint)
+            endpoints = oauth_discover(issuer, timeout=timeout)
+            try:
+                token = post_form(endpoints["token_endpoint"], {"grant_type": "refresh_token",
+                                                                "refresh_token": rec["refresh_token"]},
+                                  timeout=timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 401):      # RFC 6749: an expired, revoked or unknown refresh token
+                    signins.pop(issuer)
+                    data["oauth"] = signins
+                    self.save(data)
+                    raise NeedLogin(f"The sign-in to {issuer} has ended ({_oauth_error(exc) or f'HTTP {exc.code}'})."
+                                    f" Run `freehand login oauth --api-base {api_base}`.") from None
+                raise AuthError(f"token refresh at {issuer} failed (HTTP {exc.code})") from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
+                raise AuthError(f"token refresh at {issuer} failed ({exc.__class__.__name__})") from None
+            _apply_oauth_token(rec, token)
+            self.save(data)
+            return rec["access_token"]
+
 
 def _clear_tokens(acct: dict[str, Any]) -> None:
     for key in ("access_token", "refresh_token", "id_token", "expires_at"):
@@ -437,6 +490,161 @@ def logout(store: Store) -> bool:
     _clear_tokens(acct)
     store.save(data)
     return revoked
+
+
+# ---- OAuth device sign-in to a gateway ----------------------------------------------------------------------------- #
+# An organisation's gateway (Anthropic's Claude apps gateway, for one) can sign people in with its own identity provider
+# through the OAuth device flow (RFC 8628) and then take the access token as a Bearer. Its endpoints are found at the
+# gateway's own origin (RFC 8414); its tokens are kept in auth.json under that origin and only ever sent back to it.
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+OAUTH_LOGIN = "Not signed in to {issuer}. Run `freehand login oauth --api-base {api_base}`."
+OAUTH_DEFAULT_LIFETIME_S = 3600     # for a token response without expires_in; a 401 still forces a refresh
+_LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def oauth_issuer(api_base: str) -> str:
+    """The origin of *api_base* (scheme://host[:port]): where its sign-in is discovered and the key it is kept under.
+    Plain http is accepted only for this machine, so a token never crosses a network unencrypted."""
+    parts = urllib.parse.urlsplit(str(api_base or "").strip())
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+        parts = parts._replace(netloc="")
+    host = parts.hostname or ""
+    if parts.scheme not in ("https", "http") or not host:
+        raise AuthError(f"{api_base!r} is not an http(s) address")
+    if parts.scheme == "http" and host not in _LOOPBACK:
+        raise AuthError(f"{api_base} is not https; an OAuth sign-in is sent only over https (or to this machine)")
+    return f"{parts.scheme}://{f'[{host}]' if ':' in host else host}{f':{port}' if port else ''}"
+
+
+def oauth_discover(issuer: str, timeout: float = 30) -> dict[str, str]:
+    """The issuer's device-authorization and token endpoints. Both must be on the issuer's own origin, so that neither
+    a device code nor a refresh token is ever posted anywhere else."""
+    try:
+        doc = get_json(f"{issuer}/.well-known/oauth-authorization-server", timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        raise AuthError(f"{issuer} offers no OAuth sign-in (HTTP {exc.code} for its discovery document)") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
+        raise AuthError(f"could not reach {issuer} ({exc.__class__.__name__})") from None
+    found: dict[str, str] = {}
+    for key in ("device_authorization_endpoint", "token_endpoint"):
+        url = doc.get(key) if isinstance(doc, dict) else None
+        if not isinstance(url, str) or not url:
+            raise AuthError(f"{issuer} does not offer the device sign-in ({key} is missing)")
+        try:
+            same = oauth_issuer(url) == issuer
+        except AuthError:
+            same = False
+        if not same:
+            raise AuthError(f"{issuer} names its {key} at another address; not used")
+        found[key] = url
+    return found
+
+
+def _oauth_error(exc: urllib.error.HTTPError) -> str | None:
+    try:
+        return error_code(exc.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001  (a body that cannot be read says no more than the status)
+        return None
+
+
+def _apply_oauth_token(rec: dict[str, Any], token: dict[str, Any]) -> None:
+    """Replace the access token and its expiry, and the refresh token when the server rotated it."""
+    if not isinstance(token, dict) or not token.get("access_token"):
+        raise AuthError("the token response has no access token")
+    rec.update(access_token=token["access_token"],
+               expires_at=time.time() + float(token.get("expires_in") or OAUTH_DEFAULT_LIFETIME_S),
+               saved_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if token.get("refresh_token"):
+        rec["refresh_token"] = token["refresh_token"]
+
+
+def _token_email(token: dict[str, Any]) -> str | None:
+    """Whom a sign-in is for, when its ID or access token is a JWT that says so: only to tell the person."""
+    for field in ("id_token", "access_token"):
+        try:
+            email = jwt_claims(str(token.get(field) or "")).get("email")
+        except (AuthError, AttributeError):
+            continue
+        if isinstance(email, str) and email:
+            return email
+    return None
+
+
+def oauth_login(store: Store, api_base: str, *, open_browser: Callable[[str], Any] | None = None,
+                notify: Callable[[str], Any] = print, timeout: float = 900,
+                sleep: Callable[[float], Any] | None = None) -> dict[str, Any]:
+    """Sign in to the gateway at *api_base* with the device flow and keep its tokens. Returns the saved record."""
+    issuer = oauth_issuer(api_base)
+    endpoints = oauth_discover(issuer)
+    try:
+        device = post_form(endpoints["device_authorization_endpoint"], {})
+    except urllib.error.HTTPError as exc:
+        raise AuthError(f"{issuer} did not start a sign-in (HTTP {exc.code}, {_oauth_error(exc) or 'no error code'})"
+                        ) from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
+        raise AuthError(f"could not start a sign-in at {issuer} ({exc.__class__.__name__})") from None
+    if not all(isinstance(device.get(k), str) and device.get(k) for k in ("device_code", "user_code",
+                                                                          "verification_uri")):
+        raise AuthError(f"{issuer} answered the sign-in request without a device code and a link")
+    url = device.get("verification_uri_complete") or device["verification_uri"]
+    notify(f"Sign in to {issuer} in your browser. If it does not open, visit:\n{url}\n"
+           f"and confirm the code {device['user_code']}.")
+    if open_browser is None:
+        import webbrowser
+        open_browser = webbrowser.open
+    with contextlib.suppress(Exception):
+        open_browser(url)
+    sleep = sleep or time.sleep
+    interval = max(1.0, float(device.get("interval") or 5))
+    deadline = time.monotonic() + min(timeout, float(device.get("expires_in") or 600))
+    token = None
+    while time.monotonic() < deadline:
+        sleep(interval)
+        try:
+            token = post_form(endpoints["token_endpoint"], {"grant_type": DEVICE_GRANT,
+                                                            "device_code": device["device_code"]})
+            break
+        except urllib.error.HTTPError as exc:
+            code = _oauth_error(exc)
+            if code == "authorization_pending":
+                continue
+            if code == "slow_down":
+                interval += 5
+                continue
+            raise AuthError(f"the sign-in at {issuer} was not completed ({code or f'HTTP {exc.code}'})") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            continue                        # one dropped poll; the code is still good until the deadline
+        except ValueError:
+            raise AuthError(f"{issuer} answered the sign-in with something other than JSON") from None
+    if token is None:
+        raise AuthError("the sign-in code expired before it was approved; run the sign-in again")
+    rec: dict[str, Any] = {}
+    _apply_oauth_token(rec, token)
+    rec["email"] = _token_email(token)
+    with store._locked():
+        data = store.load()
+        signins = data.get("oauth") if isinstance(data.get("oauth"), dict) else {}
+        signins[issuer] = rec
+        data["oauth"] = signins
+        store.save(data)
+    return rec
+
+
+def oauth_logout(store: Store, api_base: str) -> bool:
+    """Forget the sign-in kept for *api_base*'s origin. Returns whether there was one."""
+    issuer = oauth_issuer(api_base)
+    with store._locked():
+        data = store.load()
+        signins = data.get("oauth") if isinstance(data.get("oauth"), dict) else {}
+        if issuer not in signins:
+            return False
+        signins.pop(issuer)
+        data["oauth"] = signins
+        store.save(data)
+        return True
 
 
 def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> list[dict[str, Any]]:

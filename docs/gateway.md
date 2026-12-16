@@ -23,3 +23,20 @@ A gateway prefix such as `gw-` is ignored when looking up built-in prices and co
 LiteLLM's deployment names: `gw-gpt-6-astra` goes out as `gw/gpt-6-astra@team-a`. This keeps the prompt cache on one
 account instead of a random one per request. The session still shows and prices the model under its own name; other
 models are not affected.
+
+## A gateway with its own sign-in
+
+A gateway that signs people in with its own identity provider through the OAuth device flow, and takes the access
+token as a Bearer (for example Anthropic's
+[Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway)), needs no key:
+
+```bash
+freehand login oauth --api-base https://gateway.example.com --default
+```
+
+The gateway's endpoints are read from `/.well-known/oauth-authorization-server` at its address and must be on the same
+origin. The tokens are kept in `~/.freehand/auth.json` under that origin, refreshed automatically, and sent nowhere
+else (never your `ANTHROPIC_API_KEY`). `--provider` picks the API the gateway serves (default `anthropic`), and
+`--model` the model of new sessions. In `config.json` this is `"auth": "oauth"` with the gateway as `api_base`.
+`freehand logout oauth --api-base <address>` forgets the sign-in. The device flow sends nothing back to this machine,
+so it also works over SSH and in a container.

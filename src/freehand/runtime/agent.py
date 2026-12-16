@@ -1112,12 +1112,15 @@ class Agent:
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
     def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
+        """The secret for the next call and which credential it is: "chatgpt", "google", "oauth", "api_key" or
+        "none"."""
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
         mode = str(self.cfg.get("auth") or "auto")
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
+        if mode == "oauth":                 # a gateway's own sign-in, kept for and sent only to its address
+            return _auth.Store().oauth_token(str(self.cfg.get("api_base") or ""), force_refresh), "oauth"
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
@@ -1243,6 +1246,9 @@ class Agent:
             return f"No answer from {host}{retried}: {detail}"
         if status == 401 and self.provider.name == _providers.COPILOT:
             return "GitHub Copilot sign-in was not accepted. Run `freehand login copilot` to sign in again."
+        if status == 401 and self.meta.get("auth") == "oauth":
+            return (f"{host} did not accept the sign-in (HTTP 401): {detail} Run `freehand login oauth --api-base "
+                    f"{self.cfg.get('api_base')}` to sign in again.")
         if status == 401:
             if not chatgpt and not env:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
@@ -1302,7 +1308,7 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
+                if exc.status == 401 and kind in ("chatgpt", "google", "oauth") and not refreshed:
                     refreshed = force_refresh = True
                     continue
                 if last.code in NON_RETRYABLE_CODES:
