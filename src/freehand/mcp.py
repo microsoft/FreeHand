@@ -459,9 +459,8 @@ class PersistentClient:
                 _unlink_socket(self.sock, sock_id)
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        proc = subprocess.Popen([*prefix, "mcp", "_daemon", self.name], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():
@@ -470,6 +469,9 @@ class PersistentClient:
                     return
                 except (OSError, McpError, ValueError):
                     pass
+            code = proc.poll()
+            if code is not None:
+                raise McpError(f"the persistent server process exited during startup (status {code})")
             time.sleep(0.05)
         raise McpError("the persistent server did not start in time")
 

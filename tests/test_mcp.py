@@ -103,6 +103,18 @@ def test_a_server_that_does_not_start_or_dies_says_why(tmp_path, capsys):
     assert "dies: the server stopped" in err and "missing API key" in err
 
 
+def test_persistent_startup_failure_is_not_a_timeout(tmp_path, capsys):
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("Unix sockets required")
+    assert cli.main(["mcp", "add", "gone", "--persistent", "--", str(tmp_path / "missing")]) == 0
+    capsys.readouterr()
+    assert cli.main(["mcp", "tools", "gone", "--timeout", "5"]) == 1
+    error = capsys.readouterr().err
+    assert "gone: the persistent server process exited during startup" in error
+    assert "did not start in time" not in error
+    assert str(tmp_path) not in error
+
+
 def test_tools_are_listed_and_called_over_http_with_json_and_event_stream_answers(capsys, monkeypatch):
     seen: list[dict] = []
 

@@ -2850,7 +2850,7 @@ class Interactive:
         if not done:
             return
         head = Text(arg, style="title")
-        head.append(f" · {mcp.describe(spec)} · {len(tools)} tool{'s' * (len(tools) != 1)}", style="dim")
+        head.append(f" · {len(tools)} tool{'s' * (len(tools) != 1)} · {mcp.describe(spec)}", style="dim")
         grid = Table.grid(padding=(0, 2))
         grid.add_column(style="accent", no_wrap=True)
         grid.add_column(style="dim", no_wrap=True, overflow="ellipsis")
