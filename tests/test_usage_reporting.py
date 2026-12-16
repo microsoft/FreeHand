@@ -9,7 +9,7 @@ import pytest
 from rich.console import Console
 
 from fakes import FakeResponses, say
-from freehand import cli, session, ui, usage
+from freehand import cli, history, session, ui, usage
 from freehand.runtime import providers
 from freehand.runtime.agent import Agent, PRICING, usage_cost
 from repl_driver import Driver, wait_until
@@ -120,3 +120,17 @@ def test_long_context_and_priority_apply_to_one_call_only():
     assert usage_cost(model, pr, 271999, 0, 0, 0, {}) == pytest.approx(271999 * 8e-6)
     assert usage_cost(model, pr, 272000, 0, 0, 0, {}, "priority") == pytest.approx(272000 * 32e-6)
     assert usage_cost(model, pr, 272000, 0, 0, 0, {}, "priority", True) == pytest.approx(272000 * 16e-6)
+
+
+def test_history_counts_paid_refreshes_and_skips_failed_attempts(tmp_path):
+    log = tmp_path / "log" / "journal.jsonl"
+    log.parent.mkdir()
+    rows = [dict(kind="model_call", model="claude-test", input_tokens=80),
+            dict(kind="cache_keepalive", ok=True, cached_tokens=70, input_tokens=75, cost_usd=0.02),
+            dict(kind="cache_keepalive", ok=False)]
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    calls = list(history._records("freehand", log, {}))
+    assert len(calls) == 2 and calls[1] == ("claude-test", rows[1], False)
+    counts, details = history._tokens(calls[1][1], "freehand")
+    assert counts["input_tokens"] == 75 and counts["cached_tokens"] == 70
+    assert details["cache_keepalives"] == 1

@@ -63,6 +63,8 @@ def _tokens(u, source):
         details.update({k: _count(v) for k, v in extra.items() if k in agent.USAGE_FIELDS})
     if isinstance(u.get("iterations"), list):
         details["iterations"] = len(u["iterations"])
+    if u.get("kind") == "cache_keepalive":
+        details["cache_keepalives"] = 1
     if u.get("purpose") == "compaction":
         details.update(compactions=1, compaction_input=inp, compaction_output=out)
     for key in ("service_tier", "speed"):
@@ -167,8 +169,13 @@ def _records(source, path, limits):
         if not isinstance(row, dict):
             continue
         if source == "freehand":
-            if row.get("kind") == "model_call" and (not row.get("ts") or _time(row["ts"]) >= since):
-                yield _model(row.get("model") or row.get("request_model")), row, False
+            if row.get("ts") and _time(row["ts"]) < since:
+                continue
+            if row.get("kind") == "model_call":
+                model = _model(row.get("model") or row.get("request_model"))
+                yield model, row, False
+            elif row.get("kind") == "cache_keepalive" and row.get("ok"):
+                yield _model(row.get("model") or model), row, False
             continue
         p = row.get("payload" if source == "codex" else "message") or {}
         if not isinstance(p, dict):
