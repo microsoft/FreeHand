@@ -1324,7 +1324,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
-        self.footer_cmd = hooks.FooterCommand(self.footer_payload, cwd, on_update=self.refresh)
+        self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
+                                                   idle=lambda: not self.busy)
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1347,7 +1348,7 @@ class Interactive:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
-        self.footer_cmd.trigger()
+        self.status_cmd.trigger()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1482,23 +1483,30 @@ class Interactive:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
 
-    def footer_payload(self) -> dict[str, Any]:
-        """Session metadata passed on stdin to footer_command."""
+    def status_payload(self) -> dict[str, Any]:
+        """What the status-line command gets on stdin: what the session already knows about itself (issue #697)."""
         agent = self.agent
         cfg, meta = agent.cfg, agent.meta
+        t0 = meta.get("t0")
+        elapsed = round(max(0.0, time.time() - float(t0)), 1) if isinstance(t0, (int, float)) else None
         return {
             "session": self.dir.name,
             "cwd": str(self.cwd),
             "model": cfg.get("model"),
-            "reasoning_effort": cfg.get("reasoning_effort"),
+            "provider": cfg.get("provider"),
+            "effort": cfg.get("reasoning_effort"),
             "last_context_tokens": meta.get("last_context_tokens", 0),
             "context_window": cfg.get("context_window"),
+            "input_tokens": meta.get("input_tokens", 0),
+            "output_tokens": meta.get("output_tokens", 0),
             "cost_usd": meta.get("cost_usd", 0.0),
+            "elapsed_s": elapsed,
+            "status": meta.get("status"),
         }
 
-    def footer_lines(self) -> list[str]:
-        """Latest lines produced by footer_command to show above the footer."""
-        return self.footer_cmd.lines()
+    def status_line_text(self) -> str | None:
+        """The latest line the user's status-line command printed, shown above the footer."""
+        return self.status_cmd.line()
 
     def interrupt(self) -> None:
         if self.busy:
@@ -1692,7 +1700,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
-            self.footer_cmd.close()
+            self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -2080,7 +2088,7 @@ class Interactive:
         elapsed = time.time() - t0
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
-        self.footer_cmd.trigger()
+        self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
@@ -2484,7 +2492,7 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
-            self.footer_cmd.trigger()
+            self.status_cmd.trigger()
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -2504,7 +2512,7 @@ class Interactive:
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
-            self.footer_cmd.trigger()
+            self.status_cmd.trigger()
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:

@@ -377,11 +377,15 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
-| `footer_command` | `{"command": "...", "timeout_s": 5, "refresh_s": 60}` | none | user-only shell command whose stdout lines are shown (with ANSI colors, clipped to terminal width) above the footer; runs in the background at session start, after each turn, and every `refresh_s` seconds |
+| `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
-`footer_command` receives a JSON object on stdin (`session`, `cwd`, `model`, `reasoning_effort`,
-`last_context_tokens`, `context_window`, `cost_usd`). If the command fails or times out, the rows keep their last
-output; the model never sees its output.
+The command receives a JSON object on stdin: `session`, `cwd`, `model`, `provider`, `effort`,
+`last_context_tokens`, `context_window`, `input_tokens`, `output_tokens`, `cost_usd`, `elapsed_s` and
+`status` (the session's turn status). It is close to the status-line input of Claude Code and Copilot CLI,
+so their status-line commands work with a small adapter. A non-zero exit, a timeout or empty output shows
+nothing and never fails a turn. Like `hooks`, it is read from your own `config.json` only, never from a
+repository, and the model never sees its output. The boolean `status_line` of a session's own `config.json`
+(the note the model sees after every turn) is a different setting and is left unchanged.
 
 ## A session's own `config.json`
 

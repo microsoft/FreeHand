@@ -11,6 +11,9 @@ Hooks let the person wire notifications, audit logs or policy checks without cha
 Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash` blocks the command and returns its
 stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
+
+The status-line command (`status_line` or `footer_command` in the same file) prints one line shown above the
+terminal footer; the model never sees it.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import json
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -59,9 +63,8 @@ def configured(event: str) -> list[dict[str, Any]]:
     return out
 
 
-def footer_command() -> dict[str, Any] | None:
-    """User footer_command spec from config.json: {"command": str, "timeout_s": float, "refresh_s": float | None}."""
-    raw = session.load_settings().get("footer_command")
+def _command_spec(raw: Any) -> dict[str, Any] | None:
+    """One user status-line command: {"command": str, "timeout_s": float, "refresh_s": float | None}."""
     if isinstance(raw, str) and raw.strip():
         return {"command": raw.strip(), "timeout_s": DEFAULT_FOOTER_TIMEOUT_S, "refresh_s": None}
     if not isinstance(raw, dict):
@@ -79,6 +82,18 @@ def footer_command() -> dict[str, Any] | None:
         except (TypeError, ValueError):
             refresh_s = None
     return {"command": command.strip(), "timeout_s": timeout_s, "refresh_s": refresh_s}
+
+
+def status_line_command() -> dict[str, Any] | None:
+    """User status-line command from config.json: the `status_line` object (issue #697), or `footer_command` (#27).
+
+    `status_line` also has an older boolean meaning (the model-visible status note in a session's own config.json),
+    which this ignores: only a string or an object with a `command` names a command."""
+    raw = session.load_settings()
+    spec = _command_spec(raw.get("status_line"))
+    if spec is None:
+        spec = _command_spec(raw.get("footer_command"))
+    return spec
 
 
 def _read_stream(stream: Any, *, strip: bool = True) -> str:
@@ -141,54 +156,55 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
     return None
 
 
-def run_footer_command(spec: dict[str, Any], payload: dict[str, Any], cwd: Path | None = None) -> list[str] | None:
-    """Run footer_command once and return its stdout lines on exit 0, or None on error/timeout."""
+def run_status_line_command(spec: dict[str, Any], payload: dict[str, Any], cwd: Path | None = None) -> str | None:
+    """Run the status-line command once and return its first stdout line on exit 0, else None.
+
+    A non-zero exit, a timeout or empty output shows nothing and never fails a turn (issue #697)."""
     try:
         returncode, out, _ = _run_shell_json(spec["command"], payload, spec["timeout_s"], cwd=cwd)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if returncode != 0:
         return None
-    trimmed = out.rstrip("\r\n")
-    return trimmed.splitlines() if trimmed else []
+    # The first line only, as Claude Code and Copilot CLI status-line commands show it.
+    first = out.replace("\r", "").split("\n", 1)[0]
+    return first if first.strip() else None
 
 
-class FooterCommand:
-    """Run user-configured footer_command asynchronously without blocking typing, keeping last output on failure."""
+class StatusLineCommand:
+    """Run the user's status-line command asynchronously: never blocks typing, clears on failure, refreshes idle."""
 
     def __init__(self, payload_fn: Callable[[], dict[str, Any]], cwd: Path | None = None,
-                 on_update: Callable[[], None] = lambda: None) -> None:
+                 on_update: Callable[[], None] = lambda: None,
+                 idle: Callable[[], bool] = lambda: True) -> None:
         self._payload_fn = payload_fn
         self._cwd = cwd
         self._on_update = on_update
+        self._idle = idle
         self._lock = threading.Lock()
         self._cond = threading.Condition()
-        self._lines: list[str] = []
+        self._line: str | None = None
         self._pending = False
         self._closed = False
         self._thread: threading.Thread | None = None
 
-    def lines(self) -> list[str]:
-        """Latest lines produced by footer_command (safe to call while drawing)."""
+    def line(self) -> str | None:
+        """Latest line produced by the command (safe to call while drawing)."""
         with self._lock:
-            return list(self._lines)
+            return self._line
 
     def trigger(self) -> None:
-        """Schedule a background run (or wake the refresh worker) if footer_command is configured."""
-        spec = footer_command()
+        """Schedule a background run (or wake the refresh worker) if a status-line command is configured."""
+        spec = status_line_command()
         if spec is None:
-            with self._lock:
-                had = bool(self._lines)
-                self._lines = []
-            if had:
-                self._on_update()
+            self._set(None)
             return
         with self._cond:
             if self._closed:
                 return
             self._pending = True
             if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(target=self._run, name="freehand-footer", daemon=True)
+                self._thread = threading.Thread(target=self._run, name="freehand-status-line", daemon=True)
                 self._thread.start()
             else:
                 self._cond.notify_all()
@@ -199,6 +215,13 @@ class FooterCommand:
             self._closed = True
             self._cond.notify_all()
 
+    def _set(self, line: str | None) -> None:
+        with self._lock:
+            changed = line != self._line
+            self._line = line
+        if changed:
+            self._on_update()
+
     def _run(self) -> None:
         while True:
             with self._cond:
@@ -206,40 +229,47 @@ class FooterCommand:
                     self._thread = None
                     return
                 self._pending = False
-            spec = footer_command()
+            spec = status_line_command()
             if spec is None:
-                with self._lock:
-                    had = bool(self._lines)
-                    self._lines = []
-                if had:
-                    self._on_update()
+                self._set(None)
                 with self._cond:
                     if self._pending and not self._closed:
                         continue
                     self._thread = None
                     return
-            payload = self._payload_fn()
-            result = run_footer_command(spec, payload, cwd=self._cwd)
-            if result is not None:
-                with self._lock:
-                    changed = result != self._lines
-                    self._lines = result
-                if changed:
-                    self._on_update()
+            try:
+                payload = self._payload_fn()
+            except Exception:  # noqa: BLE001 - a broken payload never fails a turn
+                payload = {}
+            self._set(run_status_line_command(spec, payload, cwd=self._cwd))
+            if not self._wait_next(spec):
+                return
+
+    def _wait_next(self, spec: dict[str, Any]) -> bool:
+        """Wait for the next trigger or refresh tick; True when a run should follow, False to stop the worker."""
+        refresh_s = spec.get("refresh_s")
+        deadline: float | None = None
+        while True:
             with self._cond:
                 if self._closed:
                     self._thread = None
-                    return
+                    return False
                 if self._pending:
-                    continue
-                refresh_s = spec.get("refresh_s")
+                    return True
                 if refresh_s is None:
-                    self._thread = None
-                    return
-                self._cond.wait(timeout=refresh_s)
-                if self._closed:
-                    self._thread = None
-                    return
+                    self._cond.wait()
+                    continue
+                now = time.monotonic()
+                if deadline is None:
+                    deadline = now + refresh_s
+                remaining = deadline - now
+                if remaining <= 0:
+                    if self._idle():
+                        return True
+                    # a turn is running: the refresh tick waits for the session to be idle again
+                    self._cond.wait(timeout=0.5)
+                    continue
+                self._cond.wait(timeout=min(remaining, 0.5))
 
 
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
