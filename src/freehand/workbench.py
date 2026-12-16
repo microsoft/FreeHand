@@ -225,19 +225,27 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_base":
             endpoint(value)
         elif key == "gateway":
-            require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+            allowed = {"api_base", "api_key_env", "api_key_command", "accounts", "anthropic_api_base", "anthropic_auth"}
+            require(isinstance(value, dict) and set(value) <= allowed,
+                    "Gateway uses api_base, api_key_env, api_key_command, accounts, anthropic_auth "
+                    "and optional anthropic_api_base.")
             endpoint(value.get("api_base"))
-            if "anthropic_api_base" in value:
+            if value.get("anthropic_api_base") is not None:
                 endpoint(value["anthropic_api_base"])
+            if value.get("api_key_command") is not None:
+                require(auth.valid_command(value["api_key_command"]),
+                        "api_key_command must be a nonempty list of command arguments.")
+            if value.get("anthropic_auth") is not None:
+                require(value["anthropic_auth"] in ("api_key", "bearer"),
+                        "anthropic_auth must be 'api_key' or 'bearer'.")
             accounts = value.get("accounts", {})
             require(isinstance(accounts, dict) and len(accounts) <= 100
                     and all(isinstance(k, str) and isinstance(v, str) for k, v in accounts.items()),
                     "Gateway accounts must map model prefixes to account names.")
-            key_env = value.get("api_key_env", "OPENAI_API_KEY")
-            require(isinstance(key_env, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env),
-                    "Choose the environment variable containing the gateway key.")
+            if value.get("api_key_env") is not None:
+                require(isinstance(value["api_key_env"], str)
+                        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value["api_key_env"]),
+                        "Choose the environment variable containing the gateway key.")
         elif key == "provider":
             from freehand.runtime import providers
             require(value in providers.PROVIDERS, "Unknown provider.")

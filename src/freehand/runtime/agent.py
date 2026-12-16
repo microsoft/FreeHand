@@ -1109,6 +1109,8 @@ class Agent:
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
+            if self.cfg.get("api_key_command"):
+                return _auth.command_token(self.cfg["api_key_command"], force_refresh), "command"
             key = _providers.api_key(_providers.key_env(self.cfg, self.provider))
             if key:
                 return key, "api_key"
@@ -1232,6 +1234,9 @@ class Agent:
         if status == 401 and self.provider.name == _providers.COPILOT:
             return "GitHub Copilot sign-in was not accepted. Run `freehand login copilot` to sign in again."
         if status == 401:
+            if self.meta.get("auth") == "command" or self.cfg.get("api_key_command"):
+                return (f"{host} did not accept the token from api_key_command (HTTP 401): {detail} "
+                        "Check api_key_command or sign in again.")
             if not chatgpt and not env:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
                 return (f"{host} asked for an API key and none was sent (HTTP 401): {detail} Name the variable that "
@@ -1290,7 +1295,7 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
+                if exc.status == 401 and kind in ("chatgpt", "google", "command") and not refreshed:
                     refreshed = force_refresh = True
                     continue
                 if last.code in NON_RETRYABLE_CODES:
