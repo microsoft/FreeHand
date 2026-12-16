@@ -1105,8 +1105,8 @@ function settle(change) {
 // *end*: when the turn's last event happened.
 function foldTurn(end = view.clock) {
   const stick = nearBottom();
-  const anchor = view.replaying ? null : log.lastElementChild;
-  const top = anchor ? anchor.getBoundingClientRect().top : 0;
+  // What the person is reading, not the log's last line: that line is the turn's own, and it moves to the turn's head.
+  const reading = view.replaying || stick ? null : readingPosition();
   const finished = end;
   let nodes = [];
   let last = null;                                    // the nodes after the turn's last message from the person
@@ -1131,8 +1131,8 @@ function foldTurn(end = view.clock) {
       answer.querySelector(":scope > .foot").before(changed);
     }
   }
-  if (stick) toBottom();                              // else what the person is reading stays where it is
-  else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+  if (stick) toBottom();
+  else restoreReading(reading);                       // what the person is reading stays where it is on the screen
 }
 
 function setWorking(on) {

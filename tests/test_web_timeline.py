@@ -194,6 +194,31 @@ def test_live_output_does_not_drag_reader_back_to_bottom(page):
     assert page.eval("document.querySelector('.turn > .body').clientHeight") <= 320
 
 
+@pytest.mark.parametrize("reading", ["Answer 3", "Final 3"])
+def test_a_turn_that_ends_leaves_the_reader_where_they_were(page, reading):
+    draw(page, history(3))
+    page.eval("""view.state = {...view.state, busy: true}; view.turnStart = Date.now();
+      show({type: 'user', n: 3, text: 'question 4'}); show({type: 'model_call'});
+      for (let i = 0; i < 6; i++) {
+        show({type: 'assistant', text: 'On the way ' + i + ': ' + 'word '.repeat(80)});
+        show({type: 'tool', name: 'bash', args: {command: 'ls ' + i}, ok: true, output: 'fine', status: '0.1s'});
+      }
+      show({type: 'assistant', text: Array.from({length: 12}, (_, i) => `Final ${i}: ${'word '.repeat(40)}`)
+        .join('\\n\\n')}); true""")
+    # the person scrolls up, to an earlier answer or into this one, while the turn is still running
+    find = f"[...log.querySelectorAll('p')].find(p => p.textContent.includes({json.dumps(reading)}))"
+    page.eval(f"""window.reading = {find};
+      log.scrollTop += reading.getBoundingClientRect().top - log.getBoundingClientRect().top - 100""")
+    page.wait_for("view.stuck === false")
+    top = page.eval("reading.getBoundingClientRect().top")
+    # Folding moves the turn's line from the foot of the log to the head of the turn. It used to be the anchor, so
+    # the page scrolled up by the height of the answer and of the words folded away.
+    page.eval("view.state = {...view.state, busy: false}; show({type: 'turn_end', status: 'done'})")
+    page.wait_for("document.querySelector('#log .turn:not(.live)') !== null")
+    assert abs(page.eval("reading.getBoundingClientRect().top") - top) < 1
+    assert page.eval("view.stuck") is False
+
+
 def test_find_reveals_matches_inside_both_scroll_areas(page):
     draw(page, work_history())
     page.eval("openFind(); $('findtext').value = 'output line 149'; findMatches()")
