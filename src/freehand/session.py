@@ -52,6 +52,8 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+MODEL_DEFAULT_KEYS = ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
+                      "request_extra", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -285,8 +287,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         changed: dict[str, Any] = {"context_window": window or (None if routed else context_window(model))}
     else:
         defaults = config.get("model_defaults") or {}
-        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
-                                                "request_extra", "service_tier")}
+        changed = {k: defaults.get(k) for k in MODEL_DEFAULT_KEYS}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
         if not routed and not changed.get("context_window"):
@@ -307,21 +308,105 @@ def save_setting(key: str, value: Any) -> None:
         write_settings(data)
 
 
+def _current_connection(config: dict[str, Any], data: dict[str, Any]) -> bool:
+    """A choice in an older connection must not overwrite a different new-session default."""
+    if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
+        return False
+    if config.get("gateway") != data.get("gateway"):
+        return False
+    if config.get("gateway"):
+        return True
+    from freehand.connections import identity
+    return identity(config) == identity(data)
+
+
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
-    """A model selected in an older connection must not overwrite a different new-session default."""
     with _settings_lock():
         data = read_settings()
-        if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
+        if not _current_connection(config, data):
             return
-        if config.get("gateway") != data.get("gateway"):
-            return
-        if not config.get("gateway"):
-            from freehand.connections import identity
-            if identity(config) != identity(data):
-                return
         data[key] = value
         sync_connection(data)
         write_settings(data)
+
+
+def speed_tier(config: dict[str, Any]) -> str | None:
+    """Read the field this provider will actually send."""
+    if config.get("provider") == providers.CHAT:
+        fields = config.get("request_extra")
+    elif config.get("provider") == providers.RESPONSES:
+        fields = config
+    else:
+        return None
+    tier = fields.get("service_tier") if isinstance(fields, dict) else None
+    return tier if isinstance(tier, str) else None
+
+
+def _speed_options(data: dict[str, Any], model: str, chat: bool, tier: str | None) -> dict[str, Any]:
+    options = dict(data.get("model_options") or {})
+    row = dict(options.get(model) or {})
+    if chat:
+        # Chat's per-model extra parameters replace the entire object. Keep its other fields intact.
+        defaults = (data.get("model_defaults") or data).get("request_extra") or {}
+        extra = dict(row["request_extra"] if row.get("request_extra") is not None else defaults)
+        if tier is None:
+            extra.pop("service_tier", None)
+            if "service_tier" in defaults:
+                extra["service_tier"] = defaults["service_tier"]
+        else:
+            extra["service_tier"] = tier
+        if tier is None and extra == defaults:
+            row.pop("request_extra", None)
+        else:
+            row["request_extra"] = extra
+    elif tier is None:
+        row.pop("service_tier", None)
+    else:
+        row["service_tier"] = tier
+    if row:
+        options[model] = row
+    else:
+        options.pop(model, None)
+    return options
+
+
+def set_speed(directory: Path, config: dict[str, Any], tier: str | None) -> bool:
+    """Update the session snapshot and, if still current, just this model in the latest profile."""
+    model = config["model"]
+    chat = config["provider"] == providers.CHAT
+    key = "request_extra" if chat else "service_tier"
+    # Legacy sessions without a snapshot need one before the first override replaces the original value.
+    defaults = config.get("model_defaults") or {k: config.get(k) for k in MODEL_DEFAULT_KEYS}
+    options = _speed_options(config, model, chat, tier)
+    value = options.get(model, {}).get(key, defaults.get(key))
+    path = directory / "config.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved.update(model_defaults=defaults, model_options=options)
+    if saved.get("model") == model:  # --resume --model can temporarily select a different model
+        saved[key] = value
+    _atomic_write_json(path, saved)
+    config.update(model_defaults=defaults, model_options=options)
+    config[key] = value
+    with _settings_lock():
+        data = read_settings()
+        if not _current_connection(config, data):
+            return False
+        options = _speed_options(data, model, chat, tier)
+        if options:
+            data["model_options"] = options
+        else:
+            data.pop("model_options", None)
+        sync_connection(data)
+        write_settings(data)
+    return True
+
+
+def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """A temporary --model on resume must not carry over another model's paid tier."""
+    model = overrides.get("model")
+    if model and model != config.get("model") and config.get("model_options"):
+        config.update(model_changes(config, model))
+    config.update(overrides)
 
 
 def service_places(service: str) -> dict[str, str]:
@@ -563,9 +648,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.setdefault("progress_updates", True)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
-    config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
-                                ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
-                                 "request_extra", "service_tier")}
+    config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in MODEL_DEFAULT_KEYS}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})

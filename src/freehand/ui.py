@@ -69,6 +69,8 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
+        "/fast": "toggle Fast for this model (can cost more), or /fast status",
+        "/speed": "choose a processing speed for this model or reset it to the connection default",
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
     ("Setup", {
@@ -209,13 +211,22 @@ def context_share(agent: Agent) -> float | None:
     return min(1.0, used / window) if window and used else None
 
 
+def speed_label(tier: str | None) -> str:
+    if not tier:
+        return "Server default"
+    return {"default": "Standard", "priority": "Fast", "fast": "Fast",
+            "ultrafast": "Ultrafast"}.get(tier, clean(tier))
+
+
 def footer_parts(agent: Agent) -> tuple[str, str]:
     """The footer around its context bar: model and effort before it, cost after."""
     m, cfg = agent.meta, agent.cfg
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
-    return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
+    head = f"{cfg.get('model')} · {cfg.get('reasoning_effort')}"
+    tier = session.speed_tier(cfg)
+    return head + (f" · {speed_label(tier)}" if tier else ""), " · ".join(after)
 
 
 def key_text(env: str) -> str:
@@ -2373,6 +2384,43 @@ class Interactive:
                 found.append(f"{name} saved{used}")
         return found
 
+    def speed(self, cmd: str, arg: str) -> None:
+        cfg = self.agent.cfg
+        model = cfg.get("model")
+        if cfg.get("provider") not in (providers.RESPONSES, providers.CHAT) or not model:
+            self.say("Speed selection requires a Responses or Chat Completions model.", "dim")
+            return
+        current = session.speed_tier(cfg)
+        if arg == "status":
+            self.say(f"Requested speed for {model} · {speed_label(current)}")
+            return
+        tiers = {"reset": None, "standard": "default", "fast": "priority", "ultrafast": "ultrafast"}
+        if cmd == "/fast":
+            if not arg:
+                arg = "off" if current in ("priority", "fast") else "on"
+            arg = {"on": "fast", "off": "standard"}.get(arg, arg)
+        elif not arg:
+            details = {"reset": "use the connection default", "standard": "normal processing"}
+            rows = [(name.title(), details.get(name, "may cost more")) for name in tiers]
+            selected = "priority" if current == "fast" else current
+            values = list(tiers.values())
+            pick = self.select(f"Speed for {model}", rows, initial=values.index(selected) if selected in values else 0,
+                               subtitle=f"Requested now · {speed_label(current)}. Availability depends on the service.",
+                               filterable=False)
+            if pick is None:
+                return
+            arg = list(tiers)[pick]
+        if arg not in tiers:
+            self.say("Use /fast [on|off|status] or /speed [standard|fast|ultrafast|reset|status].", "err")
+            return
+        saved = session.set_speed(self.dir, cfg, tiers[arg])
+        tier = session.speed_tier(cfg)
+        scope = "this session and new ones" if saved else "this session only"
+        self.say(f"Requested speed for {model} · {speed_label(tier)} ({scope})")
+        if tier in ("priority", "fast", "ultrafast"):
+            self.say("The service may charge more or reject this speed. Use /speed reset for the connection default.",
+                     "warn")
+
     def status(self) -> None:
         from freehand import mcp
         m, cfg = self.agent.meta, self.agent.cfg
@@ -2383,6 +2431,8 @@ class Interactive:
         used = m["last_context_tokens"]
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
+        if cfg.get("provider") in (providers.RESPONSES, providers.CHAT):
+            grid.add_row("Speed", speed_label(session.speed_tier(cfg)) + " (requested)")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
         grid.add_row("Context", f"{used:,} tokens" + (f" of {window:,} ({100 * used / window:.0f}%)" if window else ""))
@@ -2462,6 +2512,8 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
+        elif cmd in ("/fast", "/speed"):
+            self.speed(cmd, arg.lower())
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -3350,7 +3402,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
-            agent.cfg.update(overrides or {})
+            session.apply_run_overrides(agent.cfg, overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
                 console.print(Text(problem))
