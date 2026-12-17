@@ -32,9 +32,10 @@ def test_a_command_stopped_with_esc_reads_as_ran_and_stopped():
     r, log = screen()
     r("model_call", {"turn": 1})
     r("tool_start", {"name": "bash", "args": {"command": "sleep 30; echo done"}})
-    assert "Running 1 shell command…" in shown(log)
+    assert not shown(log)
     r.interrupted()
     text = shown(log)
+    assert r.tool is None
     assert "Ran 1 shell command · stopped" in text and "Running" not in text and "Interrupted" in text
 
 
