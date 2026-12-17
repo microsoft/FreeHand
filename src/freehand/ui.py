@@ -388,10 +388,10 @@ class Deferred:
 
 
 # a run of shell commands is summed up by kind: what it searched, read and listed, and what else it ran
-KINDS = {"search": ("Searching for", "Searched for", "pattern", "patterns"),
-         "read": ("Reading", "Read", "file", "files"),
-         "list": ("Listing", "Listed", "directory", "directories"),
-         "run": ("Running", "Ran", "shell command", "shell commands")}
+KINDS = {"search": ("Searched for", "pattern", "patterns"),
+         "read": ("Read", "file", "files"),
+         "list": ("Listed", "directory", "directories"),
+         "run": ("Ran", "shell command", "shell commands")}
 SEARCH = {"grep", "rg", "ag", "ack", "find", "fd", "git grep"}
 READ = {"cat", "head", "tail", "less", "more", "nl", "wc", "bat"}
 LIST = {"ls", "tree", "du", "exa", "eza"}
@@ -414,22 +414,19 @@ def command_kind(command: str) -> str:
     return "run"
 
 
-def summary_text(commands: list[str], active: bool) -> Text:
-    """ "Read 2 files, ran 1 shell command", or while one runs "Reading 2 files, running 1 shell command…"."""
+def summary_text(commands: list[str]) -> Text:
+    """Completed commands, e.g. "Read 2 files, ran 1 shell command"."""
     counts: dict[str, int] = {}
     for c in commands:
         k = command_kind(c)
         counts[k] = counts.get(k, 0) + 1
     t = Text()
     for i, kind in enumerate(k for k in KINDS if k in counts):
-        doing, did, one, many = KINDS[kind]
-        verb = doing if active else did
+        verb, one, many = KINDS[kind]
         n = counts[kind]
         t.append((verb if i == 0 else ", " + verb[0].lower() + verb[1:]) + " ")
         t.append(str(n), style="bold")
         t.append(" " + (one if n == 1 else many))
-    if active:
-        t.append("…")
     return t
 
 
@@ -704,22 +701,28 @@ class Renderer:
 
     # ---- layout helpers ----------------------------------------------------------------------------------------- #
     def gap(self, kind: str, aside: bool = False) -> None:
+        gap = self.begin_block(kind, aside)
+        if gap is not None:
+            self.c.print(gap)
+
+    def begin_block(self, kind: str, aside: bool = False) -> Text | None:
         # Something said aside (a command typed mid-turn, a notice) leaves a running command's line to finish where it
         # is: ended here it stayed "Running …" for good and the command's output was printed again below.
         if not (aside and self.group and any(c["result"] is None for c in self.group.calls)):
             self.end_group()
         if kind != "reply":
             self.in_reply = False
-        if self.printed:
-            self.c.print(Text(PIPE, style="rule") if self.in_turn else "")
+        gap = Text(PIPE if self.in_turn else "", style="rule") if self.printed else None
         self.printed, self.last_kind = True, kind
+        return gap
 
     def close_turn(self, text: Text) -> None:
         """End the thread with its closing branch: the turn's receipt, or what went wrong."""
         self.close_line()
-        self.gap("done")
-        self.c.print(Deferred(lambda: gutter(self.c, Text(CLOSE, style="rule"), text)), no_wrap=True, crop=False)
-        self.in_turn = False
+        with self.logc.log.frame_lock if self.logc else contextlib.nullcontext():
+            self.gap("done")
+            self.c.print(Deferred(lambda: gutter(self.c, Text(CLOSE, style="rule"), text)), no_wrap=True, crop=False)
+            self.in_turn = False
 
     def lead(self) -> Text:
         """What a line under the thread starts with: the thread while a turn is open, the same room without one."""
@@ -985,6 +988,7 @@ class Renderer:
         if self.group and self.group.calls and self.group.calls[-1]["result"] is None:
             self.group.calls[-1]["result"] = STOPPED      # its run reads "Ran …", not "Running …", from here on
         self.settle(finished=False)
+        self.tool, self.tool_file = None, None
         t = Text("Interrupted", style="err")
         t.append(" · tell the model what to do instead", style="dim")
         self.close_turn(t)
@@ -1029,14 +1033,16 @@ class Renderer:
         if self.live and name == "bash":
             g = self.group
             if g is None:
-                self.gap("tool")
+                # Keep the separator with the summary: neither should scroll the log on command start.
+                gap = self.begin_block("tool")
                 g = self.group = Commands()
-                g.block = Deferred(lambda: self.group_text(g))
+                g.block = Deferred(lambda: self.group_text(g, gap))
                 if self.live_blocks:
                     self.c.print(g.block, no_wrap=True, crop=False)
                     g.printed = True
             g.calls.append({"command": str(args.get("command", "")), "args": args, "result": None})
-            g.block.changed()
+            if self.expanded:
+                g.block.changed()
             return
         if self.live:
             return
@@ -1080,18 +1086,17 @@ class Renderer:
         else:
             self.c.print(g.block, no_wrap=True, crop=False)
 
-    def group_text(self, g: Commands) -> Text:
-        """Summary line: "Ran 2 shell commands" once done, "Running …" while one runs (the activity line names
-        it and times it). A command that failed stays in sight under the summary, with the end of its output; with
-        ctrl+o every command is there, with its status and its whole output."""
+    def group_text(self, g: Commands, gap: Text | None) -> Text:
+        """Keep the last result steady while the activity line shows the current command."""
+        prefix = gap + "\n" if gap is not None else Text()
         if self.expanded:
-            return self.group_detail(g)
-        commands = [c["command"] for c in g.calls]
-        running = bool(g.calls) and g.calls[-1]["result"] is None
-        line = summary_text(commands, active=running)
+            return prefix + self.group_detail(g)
+        commands = [c["command"] for c in g.calls if c["result"] is not None]
+        if not commands:
+            return Text(end="")  # reserve the block's place in the log without adding a row
+        line = summary_text(commands)
+        line.stylize("dim")
         failed = [c for c in g.calls if c["result"] not in (None, STOPPED) and not bash_parts(c["result"])[1]]
-        if not running:
-            line.stylize("dim")
         if failed:
             line.append(f" · {len(failed)} failed", style="err")
         if any(c["result"] == STOPPED for c in g.calls):
@@ -1106,7 +1111,7 @@ class Renderer:
             lead = Text(PIPE + "    ", style="rule")
             t.append("\n")
             t.append_text(gutter(self.c, lead, Text(more, style="dim"), lead))
-        return t
+        return prefix + t
 
     def failure(self, c: dict[str, Any]) -> Text:
         """A failed command under its run's summary: the command, how it ended, and the end of its output, which is
@@ -1427,35 +1432,40 @@ class Interactive:
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
     def activity(self) -> tui.Fragments:
-        """While the model works: a dot that breathes in the accent; what the model is doing (the reasoning
-        step by its title, writing, running a command) with a band of light running along it; how long the turn
-        has taken, how much has streamed and the key that stops it (here, since a narrow footer has no room for
-        it). Under it the command that is running, with its own clock, and the messages waiting for the model's
-        next step."""
+        """One step and clock above the full-screen input; queued messages have their own rows."""
         r, p, now, width = self.renderer, self.renderer.p, time.time(), self.c.width
         pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi / meter.BREATH)
         out: tui.Fragments = [(f"fg:{meter.tint(p['dim'], p['accent'], 0.35 + 0.65 * pulse)}", " " + DOT + " ")]
-        parts = [tui.duration(now - self.turn_t0)]
+        tool, started = r.tool, r.phase_t0
+        command = None
+        if tool and tool[0] == "bash":
+            command = (clean(tool[1].get("command", "")).strip().splitlines() or [""])[0].expandtabs(4)
+        doing = "Stopping" if self.stopping else r.doing()
+        elapsed = now - self.turn_t0
+        if self.logc is not None and command is not None and not self.stopping:
+            # Wait for the first clock tick so short commands never flash between two thinking frames.
+            if now - started < 1:
+                doing = "Thinking"
+            else:
+                doing, elapsed = "$ " + command, now - started
+        parts = [tui.duration(elapsed)]
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
         if not self.stopping:
             parts.append("esc to interrupt")
-        doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
             parts.pop()                                   # what is being done comes before the key and the count
         tail = "  " + " · ".join(parts)
-        doing = tui.fit(doing, max(width - len(tail) - 6, 12))
+        doing = tui.fit(doing, max(width - len(tail) - 6, 1))
         out += shimmer(doing if doing.endswith("…") else doing + "…", now, p, r.theme)
         out.append(("class:dim", tail))
-        tool, started = r.tool, r.phase_t0
-        if tool and tool[0] == "bash":
+        if self.logc is None and command is not None:
             clock = " · " + tui.duration(now - started)
-            first = (str(tool[1].get("command", "")).strip().splitlines() or [""])[0]
             out += [("class:rule", "\n" + PIPE + "  "), ("class:shell", "$ "),
-                    ("", tui.fit(first, max(width - 8 - len(clock), 12))), ("class:dim", clock)]
+                    ("", tui.fit(command, max(width - 8 - len(clock), 12))), ("class:dim", clock)]
             # the tail of what it has written so far (ctrl+o shows all of it, above)
-            for line in [] if r.expanded and self.logc is not None else r.live_tail(TAIL_LINES):
+            for line in r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
@@ -1559,6 +1569,9 @@ class Interactive:
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
+        if self.log is not None:
+            # The worker stays busy through notifications and inbox cleanup after the receipt is visible.
+            self.log.show_activity = lambda: self.renderer.in_turn
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
