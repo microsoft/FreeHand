@@ -23,3 +23,17 @@ A gateway prefix such as `gw-` is ignored when looking up built-in prices and co
 LiteLLM's deployment names: `gw-gpt-6-astra` goes out as `gw/gpt-6-astra@team-a`. This keeps the prompt cache on one
 account instead of a random one per request. The session still shows and prices the model under its own name; other
 models are not affected.
+
+## Short-lived tokens and Bearer auth
+
+Set `api_key_command` (an argv list, no shell) to mint short-lived tokens on demand, and `"anthropic_auth": "bearer"`
+if the gateway expects `Authorization: Bearer` on the Anthropic Messages route:
+
+```json
+{"gateway": {"api_base": "https://gateway.example/v1",
+             "api_key_command": ["my-auth-cli", "token"],
+             "anthropic_auth": "bearer"},
+ "model": "gw-gpt-6-astra", "reasoning_effort": "high"}
+```
+
+Tokens are cached in memory and refreshed automatically once on HTTP 401.

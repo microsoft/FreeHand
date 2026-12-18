@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import secrets
+import subprocess
 import threading
 import time
 import urllib.error
@@ -520,3 +521,37 @@ def google_token(force_refresh: bool = False) -> str:
         except google.auth.exceptions.TransportError as exc:
             raise AuthError(f"Google's sign-in service could not be reached: {exc}") from None
         return str(creds.token)
+
+
+# ---- Credential helper command (gateway.api_key_command) ----------------------------------------------------------- #
+_command_tokens: dict[tuple[str, ...], str] = {}
+_command_lock = threading.Lock()
+
+
+def valid_command(command: Any) -> bool:
+    return (isinstance(command, list) and bool(command)
+            and all(isinstance(a, str) and a and "\r" not in a and "\n" not in a for a in command))
+
+
+def command_token(command: Any, force_refresh: bool = False, timeout: float = 30.0) -> str:
+    """Run *command* (argv list) to mint a token, cached in memory until *force_refresh* (e.g. HTTP 401)."""
+    if not valid_command(command):
+        raise NeedLogin("api_key_command must be a nonempty list of command arguments.")
+    argv = tuple(command)
+    with _command_lock:
+        if not force_refresh and argv in _command_tokens:
+            return _command_tokens[argv]
+        try:
+            proc = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        except (FileNotFoundError, PermissionError) as exc:
+            raise NeedLogin(f"Credential command could not start ({argv[0]}): {exc.strerror or exc}") from None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise AuthError(f"Credential command failed ({argv[0]}): {exc}") from None
+        if proc.returncode != 0:
+            lines = [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
+            raise AuthError(f"Credential command failed ({argv[0]}: {lines[-1][:200] if lines else proc.returncode})")
+        token = (proc.stdout or "").strip()
+        if not token or "\r" in token or "\n" in token:
+            raise NeedLogin(f"Credential command returned no usable single-line token ({argv[0]}).")
+        _command_tokens[argv] = token
+        return token

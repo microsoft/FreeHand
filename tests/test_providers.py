@@ -837,3 +837,121 @@ def test_a_tool_result_that_is_already_a_string_goes_out_unchanged():
     agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
                             prompt="sys", items=items, tools=[])
     assert [m for m in chat.body(agent)["messages"] if m["role"] == "tool"] == items
+
+
+
+def test_gateway_api_key_command_and_anthropic_bearer(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from fakes import SERVER_POLL_INTERVAL, FakeResponses, say, send_json
+    from freehand import connections, ui, workbench
+    from freehand.runtime import auth
+    from freehand.runtime.agent import Agent
+
+    auth._command_tokens.clear()
+    try:
+        # Real cross-platform subprocess execution + caching
+        real = [sys.executable, "-c", "print('real-tok')"]
+        assert auth.command_token(real) == "real-tok"
+
+        # Fast fake subprocess for JWT expiry, error redaction, and 401 refresh paths
+        scripts: dict[tuple[str, ...], list[tuple[int, str, str]]] = {}
+
+        def fake_run(cmd, **_kw):
+            queue = scripts[tuple(cmd)]
+            rc, out, err = queue.pop(0) if len(queue) > 1 else queue[0]
+            return subprocess.CompletedProcess(cmd, rc, out, err)
+
+        monkeypatch.setattr(auth.subprocess, "run", fake_run)
+
+        scripts[("cli", "tok")] = [(0, "tok-1\n", ""), (0, "tok-2\n", "")]
+        assert auth.command_token(["cli", "tok"]) == "tok-1" and auth.command_token(["cli", "tok"]) == "tok-1"
+        assert auth.command_token(["cli", "tok"], force_refresh=True) == "tok-2"
+        scripts[("cli", "fail")] = [(1, "secret-out\n", "login expired\n")]
+        with pytest.raises(auth.AuthError) as err:
+            auth.command_token(["cli", "fail"])
+        assert "login expired" in str(err.value) and "secret-out" not in str(err.value)
+
+        # Responses 401 refresh via api_key_command
+        seen: list[str] = []
+        srv = FakeResponses([[say("ok")]])
+        orig = srv.httpd.RequestHandlerClass.do_POST
+
+        def patched(h):
+            seen.append(h.headers.get("Authorization", ""))
+            if len(seen) == 1:
+                h.rfile.read(int(h.headers.get("Content-Length") or 0))
+                send_json(h, 401, {"error": {"message": "expired"}})
+                return
+            orig(h)
+
+        srv.httpd.RequestHandlerClass.do_POST = patched
+        try:
+            scripts[("cli", "resp")] = [(0, "stale\n", ""), (0, "fresh\n", "")]
+            session.save_setting("gateway", {"api_base": srv.url + "/v1", "api_key_command": ["cli", "resp"]})
+            session.save_setting("model", "gw-gpt-6-astra")
+            d = session.create(tmp_path, interactive=False)
+            a = Agent(d)
+            a.load_config()
+            a.provider = providers.get(a.cfg["provider"])
+            a.load_prompt()
+            a.items.append(a.provider.user([{"type": "input_text", "text": "hi"}]))
+            assert a.call_model()["status"] == "completed" and seen == ["Bearer stale", "Bearer fresh"]
+        finally:
+            srv.close()
+
+        # Anthropic Bearer auth + 401 refresh (must not send X-Api-Key even if ANTHROPIC_API_KEY is set)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key-must-not-leak")
+        claude = FakeAnthropic([("error", 401, {"type": "error", "error": {"type": "authentication_error",
+                                                                           "message": "expired"}}), [text("ok")]])
+        try:
+            scripts[("cli", "claude")] = [(0, "old-b\n", ""), (0, "new-b\n", "")]
+            gw = {"api_base": claude.url + "/v1", "api_key_command": ["cli", "claude"], "anthropic_auth": "bearer"}
+            workbench.validate_advanced({"gateway": gw})
+            assert connections.credential({"provider": "openai-responses", "gateway": gw})["source"] == "command"
+            session.save_setting("gateway", gw)
+            session.save_setting("model", "gw-claude-opus-5-5")
+            d2 = session.create(tmp_path, interactive=False)
+            a2 = Agent(d2)
+            a2.load_config()
+            a2.provider = providers.get(a2.cfg["provider"])
+            a2.load_prompt()
+            a2.items.append(a2.provider.user([{"type": "input_text", "text": "hi"}]))
+            assert a2.call_model()["status"] == "completed"
+            assert [h["authorization"] for h in claude.headers] == ["Bearer old-b", "Bearer new-b"]
+            assert all("x-api-key" not in h for h in claude.headers)
+        finally:
+            claude.close()
+
+        # Model discovery 401 refresh + invalid config rejection
+        seen_list: list[str] = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen_list.append(self.headers.get("Authorization", ""))
+                send_json(self, 401, {"error": "expired"}) if len(seen_list) == 1 else send_json(
+                    self, 200, {"data": [{"id": "gw-gpt-6-astra"}]})
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": SERVER_POLL_INTERVAL}, daemon=True)
+        t.start()
+        try:
+            scripts[("cli", "list")] = [(0, "old-l\n", ""), (0, "new-l\n", "")]
+            assert ui._fetch_models({"provider": "openai-responses",
+                                     "gateway": {"api_base": f"http://127.0.0.1:{httpd.server_address[1]}/v1",
+                                                 "api_key_command": ["cli", "list"]}}) == ["gw-gpt-6-astra"]
+            assert seen_list == ["Bearer old-l", "Bearer new-l"]
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        with pytest.raises(workbench.WorkbenchError):
+            workbench.validate_advanced({"gateway": {"api_base": "https://gateway.example/v1",
+                                                     "api_key_command": "not-a-list"}})
+    finally:
+        auth._command_tokens.clear()

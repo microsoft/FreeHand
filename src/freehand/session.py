@@ -208,7 +208,8 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
     containing "gemini-") Chat Completions at the base, since some gateways serve them only there; the rest the
     Responses API. gw["accounts"] (prefix -> account) goes along: the runtime pins those models to that account."""
     base = str(gw["api_base"]).rstrip("/")
-    route = {"api_key_env": gw.get("api_key_env"), "auth": "api_key", "accounts": gw.get("accounts")}
+    route = {"api_key_env": gw.get("api_key_env"), "api_key_command": gw.get("api_key_command"),
+             "anthropic_auth": gw.get("anthropic_auth"), "auth": "api_key", "accounts": gw.get("accounts")}
     if "claude-" in model:
         return {"provider": providers.ANTHROPIC, **route,
                 "api_base": gw.get("anthropic_api_base") or (base[:-3] if base.endswith("/v1") else base)}

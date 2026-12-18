@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -3162,6 +3163,14 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
+        if gw.get("api_key_command"):
+            for refresh in (False, True):
+                try:
+                    tok = auth.command_token(gw["api_key_command"], force_refresh=refresh)
+                    return [m["slug"] for m in auth.list_models(tok, str(gw["api_base"]))]
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 401 or refresh:
+                        raise
         return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes

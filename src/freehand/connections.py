@@ -99,6 +99,8 @@ def credential(config: dict) -> dict:
     if mode == "google":                                    # Vertex AI: the Google Cloud sign-in, never a saved key
         ready = auth.google_problem() is None
         return {"source": "sign-in" if ready else "", "variable": "", "ready": ready, "saved": False}
+    if (config.get("gateway") or {}).get("api_key_command"):
+        return {"source": "command", "variable": "", "ready": True, "saved": False}
     env = (config.get("gateway") or {}).get("api_key_env") or providers.key_env(config, prov) or ""
     source = ""
     if mode == "none":
@@ -325,7 +327,8 @@ def picker_config(cid: str | None, cwd: Path) -> dict:
     cfg = session.new_config(cwd, interactive=True, overrides={"provider": config.get("provider")
                                                               or providers.RESPONSES})
     # Do not let the active connection's gateway or model overrides leak into the selected connection.
-    for key in (*session.CONNECTION_SETTINGS, "accounts", "model_defaults", "connection_id"):
+    for key in (*session.CONNECTION_SETTINGS, "accounts", "api_key_command", "anthropic_auth",
+                "model_defaults", "connection_id"):
         cfg.pop(key, None)
     prov = providers.get(config.get("provider") or providers.RESPONSES)
     cfg.update(provider=prov.name, api_base=prov.api_base, api_key_env=None, auth="auto", gateway=None)
