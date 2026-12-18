@@ -16,9 +16,11 @@ def _is_link(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0))
 
 
-def check_within(root: Path, path: Path, *, allow_root: bool = False) -> Path:
+def check_within(root: Path, path: Path, *, allow_root: bool = False,
+                 removing_files: set[Path] | None = None) -> Path:
     """*path* when it lies under *root* through real directories only (neither *root* nor any folder between them is a
-    link). The last name itself may be anything; it is not followed. Raises OutsideRoot otherwise."""
+    link). The last name itself may be anything; it is not followed. Only restore preflight can treat regular
+    files already scheduled for removal as absent. Raises OutsideRoot otherwise."""
     given = Path(os.path.abspath(root))
     try:
         relative = Path(os.path.abspath(path)).relative_to(given)
@@ -40,6 +42,8 @@ def check_within(root: Path, path: Path, *, allow_root: bool = False) -> Path:
             info = os.lstat(current)
         except FileNotFoundError:
             break                                    # nothing further down exists yet, so nothing there is a link
+        if removing_files and current in removing_files and stat.S_ISREG(info.st_mode) and not _is_link(info):
+            break
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise OutsideRoot(f"{current} is a link or not a directory")
     return root.joinpath(*relative.parts)
