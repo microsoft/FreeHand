@@ -1042,6 +1042,31 @@ def test_a_reply_image_with_percent_encoded_spaces_is_read(project):
     assert body == png and headers["Content-Type"] == "image/png"
 
 
+def test_a_reply_image_whose_name_contains_a_literal_escape_is_read(project):
+    """A file really named two%20words.png is found after the decoded candidate misses."""
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
+                           "rkJggg==")
+    (project.hub.cwd / "two%20words.png").write_bytes(png)
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    source = urllib.parse.quote("two%20words.png", safe="")
+    _, body = project.raw(f"/api/sessions/{sid}/file?path={source}")
+    assert body == png
+
+
+def test_the_decoded_name_wins_when_both_spellings_exist(project):
+    """The space-named file still wins when a percent-named file sits next to it."""
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
+                           "rkJggg==")
+    (project.hub.cwd / "two words.png").write_bytes(png)
+    (project.hub.cwd / "two%20words.png").write_bytes(b"different bytes")
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    source = urllib.parse.quote("two%20words.png", safe="")
+    _, body = project.raw(f"/api/sessions/{sid}/file?path={source}")
+    assert body == png
+
+
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
     import shutil
     from pathlib import Path as P
