@@ -102,3 +102,12 @@ def test_image_messages_wait_whole_and_later_text_does_not_overtake_them(tmp_pat
     agent.queue_message("withdraw", [image])
     assert agent.unqueue("withdraw")  # an image was never handed to the live transport
     assert agent.take_pending() == []
+
+
+def test_peer_text_waits_for_next_call_without_redirecting_a_live_response(tmp_path):
+    _, agent = steerable_agent(tmp_path, "http://unused.invalid/v1")
+    sent = []
+    agent._steer = sent.append
+    agent.queue_message("peer", steer=False)
+    assert sent == []
+    assert agent.take_inbox() == ["peer"]
