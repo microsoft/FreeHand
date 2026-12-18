@@ -396,33 +396,34 @@ def invalid_arguments(name: str | None, args: Any) -> str | None:
 IMAGE_TOKENS_EST = 1500                # a rough per-image figure for the display's estimate (not billed, not sent)
 
 
-def text_size(value: Any) -> tuple[int, int]:
-    """(JSON characters without image data, number of images) of transcript items. An image is hundreds of KB of
-    base64 but only a thousand or two tokens, so a context estimate scaled by bytes must leave images out."""
-    images = 0
+def text_size(value: Any) -> tuple[int, int, int]:
+    """Text characters, image count and audio tokens. Never scale a base64 payload as ordinary text."""
+    images = audio = 0
 
     def strip(v: Any) -> Any:
-        nonlocal images
+        nonlocal images, audio
         if isinstance(v, dict):
+            if v.get("type") == "input_audio":
+                audio += _compaction.audio_tokens(v)
+                return None
             if v.get("type") in ("input_image", "image", "image_url"):
                 images += 1
                 return {"type": v.get("type")}
             return {k: strip(x) for k, x in v.items()}
         if isinstance(v, list):
-            return [strip(x) for x in v]
+            return [item for x in v if (item := strip(x)) is not None]
         return v
 
-    return len(json.dumps(strip(value), ensure_ascii=False)), images
+    return len(json.dumps(strip(value), ensure_ascii=False)), images, audio
 
 
 def estimate_tokens(t0: int, before: list[Any], after: list[Any]) -> tuple[int | None, int, int]:
-    """The context after an edit, from the context before it (*t0* tokens): text scaled by its size, images counted.
-    Returns (estimate, images before, images after)."""
-    (b, bi), (a, ai) = text_size(before), text_size(after)
+    """Scale text by its size, count media separately. Returns estimate, images before, images after."""
+    (b, bi, ba), (a, ai, aa) = text_size(before), text_size(after)
     if not t0 or not b:
         return None, bi, ai
-    text = max(t0 - bi * IMAGE_TOKENS_EST, 0)
-    return round(text * a / b + ai * IMAGE_TOKENS_EST), bi, ai
+    text = max(t0 - bi * IMAGE_TOKENS_EST - ba, 0)
+    return round(text * a / b + ai * IMAGE_TOKENS_EST + aa), bi, ai
 
 
 IMAGE_TYPES = ("input_image", "image", "image_url")     # Responses, Messages, Chat Completions
@@ -936,7 +937,12 @@ class Agent:
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
         # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        audio = ""
+        if self.provider.name == _providers.RESPONSES and self.cfg.get("model") == "gpt-6.3-astra":
+            audio = (" To hear a clip, add an input_audio part with an inline audio_url "
+                     "(data:audio/wav;base64,...) to a user message in that file.")
+        self.prompt = (raw.decode("utf-8").replace("{audio_hint}", audio)
+                       .replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
