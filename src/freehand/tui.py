@@ -550,6 +550,8 @@ class LogControl(UIControl):
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
             self.log.drag(at.y, at.x)
         elif kind == MouseEventType.MOUSE_UP:
+            if 0 <= at.y < self.log.height:              # the release reports the cell the drag really ended on
+                self.log.drag(at.y, at.x)
             self.log.release()
         else:
             return NotImplemented
