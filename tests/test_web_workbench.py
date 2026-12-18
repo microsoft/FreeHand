@@ -292,6 +292,26 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     assert not chrome_page.exceptions
 
 
+def test_files_recovers_when_the_open_folder_is_moved(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    (cwd / "drafts").mkdir()
+    (cwd / "drafts" / "post.md").write_text("draft")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    folder = "document.querySelector('#drawer .file-name.folder')"
+    chrome_page.wait_for(f"{folder}?.textContent === 'drafts'")
+    chrome_page.eval(f"{folder}.click()")
+    chrome_page.wait_for("document.querySelector('#drawer .crumb:disabled')?.textContent === 'drafts'")
+    (cwd / "drafts").rename(cwd / "articles")
+    chrome_page.eval("document.querySelector('#drawer [aria-label=Refresh]').click()")
+    result = chrome_page.wait_for(f"{folder}?.textContent || document.querySelector('#drawer .wb-error')?.textContent")
+    assert result == "articles"
+    chrome_page.eval(f"{folder}.click()")
+    chrome_page.wait_for("document.querySelector('#drawer .file-name')?.textContent === 'post.md'")
+    assert not chrome_page.exceptions
+
+
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
     import time
     from test_no_project import record
