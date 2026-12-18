@@ -433,8 +433,10 @@ def summary_text(commands: list[str], active: bool) -> Text:
     return t
 
 
-ESCAPES = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]"
-                     r"|[\x00-\x08\x0b-\x1f\x7f]")
+SEQUENCES = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x9b[0-9;?<>=]*[ -/]*[@-~]"
+                       r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x9d[^\x07\x9c]*(?:\x07|\x9c)"
+                       r"|\x1b[()][A-Z0-9]")
+ESCAPES = re.compile(SEQUENCES.pattern + r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def plain_line(line: str) -> str:
