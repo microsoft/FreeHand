@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler
 
-from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
+from fakes import TEST_PRICING, load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
 
@@ -92,3 +92,60 @@ def test_removing_a_session_removes_its_trace(tmp_path):
     calltrace.Trace(calltrace.trace_dir(d)).put({"x": 1})
     assert cli.main(["sessions", "rm", d.name, "-y"]) == 0
     assert not d.exists() and not calltrace.trace_dir(d).exists()
+
+
+def test_trace_distinguishes_missing_chat_usage_from_an_explicit_zero(tmp_path, capsys):
+    from fake_providers import _Server, _sse
+    from freehand import cli, session
+    from freehand.runtime.agent import Agent
+
+    def respond(handler, index, body):
+        chunk = {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+        if index == 0:  # EOF after the final answer, before the requested usage chunk and [DONE]
+            _sse(handler, [(None, chunk)])
+        elif index == 1:
+            usage = {"prompt_tokens": 0, "completion_tokens": 0}
+            _sse(handler, [(None, chunk), (None, {"choices": [], "usage": usage}), (None, "[DONE]")])
+        else:           # a service that answers with JSON and reports only one count
+            send_json(handler, 200, {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                                     "usage": {"completion_tokens": 3}})
+
+    srv = _Server(respond)
+    try:
+        session.write_settings({"provider": "openai-chat", "api_base": srv.url, "model": "offline"})
+        d = session.create(tmp_path, interactive=True)
+        agent = Agent(d)
+        agent.start()
+        agent.cfg["pricing_per_token"] = TEST_PRICING
+        for task in ("one", "two", "three"):
+            assert agent.submit(task) == ("replied", "ok")
+            assert agent.meta["usage_incomplete"]  # Even a complete second call leaves the first unmeasured.
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3 and srv.requests[0]["stream_options"]["include_usage"]
+    reader = calltrace.Reader(calltrace.trace_dir(d))
+    first, second, third = (reader.responses[i][0] for i in (1, 2, 3))
+    assert first["usage"]["input_tokens"] is None and first["usage"]["output_tokens"] is None
+    assert first["missing_done"] and not second.get("missing_done") and not third.get("missing_done")
+    assert second["usage"]["input_tokens"] == second["usage"]["output_tokens"] == 0
+    assert third["usage"]["input_tokens"] is None and third["usage"]["output_tokens"] == 3
+    journal = [json.loads(line) for line in (d / "log" / "journal.jsonl").read_text().splitlines()]
+    calls = [e for e in journal if e["kind"] == "model_call"]
+    assert [e.get("usage_incomplete", False) for e in calls] == [True, False, True]
+    assert [e["cost_usd"] for e in calls] == [None, 0.0, None]
+    assert agent.meta["cost_usd"] == 0.00015  # The three reported output tokens still count against the budget.
+    assert agent.meta["usage_incomplete"] and agent.meta["output_tokens"] == 3
+    assert cli.main(["trace", d.name]) == 0
+    out = capsys.readouterr().out
+    assert "ok · ? in, ? out · no [DONE]" in out and "ok · 0 in, 0 out" in out and "ok · ? in, 3 out" in out
+
+
+def test_journal_keeps_provider_costs_without_token_counts(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1", pricing_per_token=None)
+    agent = load_runtime(h).Agent(h)
+    agent.load_config()
+    for price in (0.0, 0.25):
+        agent.account({"usage": {"cost_usd": price}})
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert [e["cost_usd"] for e in journal if e["kind"] == "model_call"] == [0.0, 0.25]
+    assert agent.meta["usage_incomplete"] and agent.meta["cost_usd"] == 0.25

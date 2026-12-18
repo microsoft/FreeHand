@@ -1084,10 +1084,12 @@ class Chat:
         details = u.get("prompt_tokens_details") or {}
         cached = int(details.get("cached_tokens") or u.get("prompt_cache_hit_tokens") or 0)
         written = int(details.get("cache_write_tokens") or 0)
+        # A gateway can finish the answer without reporting usage. Keep missing counts distinct from zero.
+        prompt, completion = u.get("prompt_tokens"), u.get("completion_tokens")
         out: dict[str, Any] = {
-            "input_tokens": int(u.get("prompt_tokens") or 0),
+            "input_tokens": int(prompt) if prompt not in (None, "") else None,
             "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
-            "output_tokens": int(u.get("completion_tokens") or 0),
+            "output_tokens": int(completion) if completion not in (None, "") else None,
             "output_tokens_details": {"reasoning_tokens": int(
                 (u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)},
         }
@@ -1164,6 +1166,7 @@ class Chat:
         if reasoning_details:
             msg["reasoning_details"] = reasoning_details
         return {"output": msg, "usage": self.usage(usage), "model": model,
+                "missing_done": not done,
                 "status": "incomplete" if finish == "length" else "completed",
                 "refusal": {"type": "refusal"} if refused or finish == "content_filter" else None,
                 "incomplete_details": {"reason": "length"} if finish == "length" else None}

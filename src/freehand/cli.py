@@ -796,6 +796,10 @@ def cmd_trace(args: argparse.Namespace) -> int:
     print(f"{d.name} · {len(r.requests)} requests ({failed} failed) · {sum(map(len, edits.values()))} context edits · "
           f"trace {size:.1f} MB")
     print(f"{'#':>4}  {'turn':>4}  {'items':>5}  {'new':>4}  outcome")
+
+    def tokens(count: int | None) -> str:
+        return f"{count:,}" if count is not None else "?"
+
     for n, rec in r.requests.items():
         for ev in edits.pop(rec["turn"] - 1, []):      # an edit recorded in turn t is first sent with turn t + 1
             print(f"      edit ({ev['when']}): {len(ev['removed'])} items removed, {len(ev['added'])} written, "
@@ -803,8 +807,12 @@ def cmd_trace(args: argparse.Namespace) -> int:
         outs = r.responses.get(n) or [{}]
         o = outs[-1]
         u = o.get("usage") or {}
-        what = (f"ok · {u.get('input_tokens', 0):,} in, {u.get('output_tokens', 0):,} out" if o.get("ok")
-                else f"failed: {o.get('status') or o.get('error_type') or 'no answer'}" if o else "no outcome (cut short)")
+        if o.get("ok"):
+            what = f"ok · {tokens(u.get('input_tokens'))} in, {tokens(u.get('output_tokens'))} out"
+            if o.get("missing_done"):
+                what += " · no [DONE]"
+        else:
+            what = f"failed: {o.get('status') or o.get('error_type') or 'no answer'}" if o else "no outcome (cut short)"
         print(f"{n:>4}  {rec['turn']:>4}  {rec['items']:>5}  {len(rec['add']):>4}  {what}")
     print("freehand trace ID --request N prints a request exactly as sent; --verify checks them all.")
     return 0
