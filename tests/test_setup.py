@@ -29,6 +29,20 @@ def test_settings_that_are_not_valid_json_stop_the_command_line_and_are_never_wr
     assert session.load_settings() == {}
 
 
+@pytest.mark.parametrize("value", ['"5"', "true", "-1"])
+def test_a_max_cost_usd_that_is_not_a_number_of_dollars_stops_the_command_line(isolated_home, capsys, value):
+    isolated_home.mkdir(parents=True)
+    (isolated_home / "config.json").write_text('{"max_cost_usd": %s}\n' % value)
+    assert cli.main(["status"]) == 2
+    assert "max_cost_usd must be a number of US dollars, 0 or more, or null" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [5, 0.25, 0, None])
+def test_a_max_cost_usd_in_dollars_or_null_is_accepted(isolated_home, value):
+    session.save_setting("max_cost_usd", value)
+    assert session.read_settings()["max_cost_usd"] == value
+
+
 def test_settings_must_be_a_json_object(isolated_home, capsys):
     isolated_home.mkdir(parents=True)
     (isolated_home / "config.json").write_text('["model"]\n')
@@ -285,6 +299,24 @@ def test_print_mode_reads_the_task_from_standard_input(tmp_path, monkeypatch, ca
         srv.close()
     assert srv.requests[0]["input"][0]["content"][0]["text"].endswith("explain this failure:\nTraceback ...\n")
     assert len(srv.requests) == 1
+
+
+def test_max_cost_usd_in_the_settings_caps_headless_and_interactive_sessions(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 4)] + [[say("never reached")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("max_cost_usd", 0.00001)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "loop", "--json"]) == 0
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    d = session.find(events[0]["id"])
+    assert d is not None and json.loads((d / "config.json").read_text())["max_cost_usd"] == 0.00001
+    assert events[-1]["status"] == "stopped_max_cost" and events[-1]["summary"] == "max_cost_usd=1e-05 reached"
+    assert len(srv.requests) == 1
+    # A spending limit is wanted whoever is watching, unlike max_turns.
+    assert session.new_config(tmp_path, interactive=True)["max_cost_usd"] == 0.00001
 
 
 def test_the_json_stream_opens_with_the_session_and_closes_with_the_result(tmp_path, monkeypatch, capsys):
