@@ -1621,11 +1621,6 @@ def select(title: str, rows: list[tuple[str, str]], *, style: Any, subtitle: str
         return None
 
 
-def confirm(question: str, *, style: Any, yes: str = "Yes", no: str = "No", input: Any = None,
-            output: Any = None) -> bool:
-    return select(question, [(yes, ""), (no, "")], style=style, filterable=False, input=input, output=output) == 0
-
-
 def secret(title: str, *, style: Any, subtitle: str = "", input: Any = None, output: Any = None,
            log: ScreenLog | None = None) -> str | None:
     """A line typed or pasted without being shown, a dot per character: Enter returns it, Esc gives it up (None).
