@@ -402,10 +402,11 @@ class Hub:
             if needle not in title.lower() and needle not in project.lower():
                 d = session.sessions_dir() / s["id"]
                 try:
-                    raw = (d / "log" / "journal.jsonl").read_text(encoding="utf-8", errors="replace")
+                    with (d / "log" / "journal.jsonl").open(encoding="utf-8", errors="replace") as stream:
+                        matched = any(needle in row.lower() for row in stream)
                 except OSError:
                     continue
-                if needle not in raw.lower():                   # most sessions are passed over without parsing
+                if not matched:                                 # most sessions are passed over without parsing
                     continue
                 said = (e.get("text") or "" for e in export.timeline(d) if e["kind"] in ("user", "assistant"))
                 line = next((ln.strip() for text in said for ln in text.splitlines() if needle in ln.lower()), "")

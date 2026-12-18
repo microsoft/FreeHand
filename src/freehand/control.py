@@ -249,7 +249,7 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             if k == "bash" and r:
                 took = f"{float(r.get('duration_s') or 0):.1f}s"
                 ok = r.get("exit_code") == 0 and not r.get("killed")
-                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
+                entry.update(output=export.bash_output(e, max_chars=OUTPUT_MAX, rstrip_newlines=True), ok=ok,
                              status=(f"killed after {took}" if r.get("killed") else took if ok
                                      else f"exit {r.get('exit_code')} · {took}"))
             elif not r:
