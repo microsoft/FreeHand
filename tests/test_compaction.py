@@ -373,12 +373,12 @@ def test_headless_events_and_main_request_baseline_follow_compaction(tmp_path):
         server.close()
 
 
-def summarizing(a):
+def summarizing(a, input_tokens=100):
     seen = []
     def respond():
         seen.append(a._compacting)
         return {"status": "completed", "output": [say("checkpoint" if a._compacting else "finished")],
-                "usage": {"input_tokens": 100, "output_tokens": 20}}
+                "usage": {"input_tokens": input_tokens, "output_tokens": 20}}
     a.call_model = respond
     return seen
 
@@ -398,6 +398,15 @@ def test_with_summaries_off_a_fallback_waits_for_the_window_edge(tmp_path):
     assert event["reason"] == "fallback" and event["fallback"] is True
     from freehand import ui
     assert ui.compaction_note(event).startswith("Context nearly full, compacted as a fallback: ")
+
+
+def test_fallback_uses_reported_usage_when_estimate_is_low(tmp_path):
+    a, _ = agent(tmp_path, context_window=10000, compaction={"enabled": False, "reserve_tokens": 1000})
+    seen = summarizing(a, input_tokens=9100)
+    assert c.context_tokens(a) < 9000
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert a.submit("continue") == ("replied", "finished")
+    assert seen == [False, True, False]
 
 
 def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):

@@ -1847,7 +1847,10 @@ class Agent:
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
             self.observe("model_call", turn=m["turn"])
-            checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+            # With summaries off, the fallback still checks usage against a known window.
+            checkpoint = None
+            if self.cfg.get("context_window") or _compaction.settings(self.cfg)["enabled"]:
+                checkpoint = _compaction.usage_checkpoint(self)
             try:
                 resp = self.call_model()
             except ModelError as exc:
