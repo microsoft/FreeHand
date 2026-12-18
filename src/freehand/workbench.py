@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, attachments, limits, safepath, session, workbench_state
+from freehand.runtime import plaintext
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -248,8 +249,9 @@ def endpoint(value: Any) -> str:
         require(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username
                 and not parsed.password and not parsed.query and not parsed.fragment,
                 "Use an http(s) endpoint without credentials, query parameters or fragments.")
-        require(parsed.scheme == "https" or parsed.hostname in ("127.0.0.1", "localhost", "::1"),
-                "Remote endpoints must use HTTPS. HTTP is allowed only on loopback.")
+        require(parsed.scheme == "https" or plaintext.allowed_endpoint(value),
+                "Remote endpoints must use HTTPS. HTTP is allowed only on loopback, or for a host or network "
+                "listed in FREEHAND_ALLOW_PLAINTEXT_ENDPOINTS.")
     except ValueError:
         raise WorkbenchError("Invalid endpoint URL.") from None
     return value.rstrip("/")
