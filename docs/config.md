@@ -215,6 +215,10 @@ thresholds; at most three are sent until the next assistant update. Each user tu
 reasoning do not count as progress reports. Reminders do not start extra model calls, interrupt running tools or
 force the model to continue after a final reply. A long-running tool can delay the next opportunity to remind it.
 
+On OpenAI Responses with GPT-6.2 or later, each reminder applies only to the request that triggers it and its
+transport retries. Freehand logs the event in the journal without adding the reminder to the transcript.
+Other models and providers keep reminders in the conversation history. Existing entries stay unchanged.
+
 The bash tool's schema always has a required `description` string, whether or not progress updates are on: a
 brief, user-facing title in the person's language. The field asks for clear active voice, no repeated command text,
 flags or paths, brief descriptions for simple commands and enough context for pipes or unfamiliar options. Web and
