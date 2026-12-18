@@ -59,11 +59,20 @@ def _lines(path: Path) -> Iterable[dict[str, Any]]:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
-                    yield json.loads(line)
+                    record = json.loads(line)
+                    if isinstance(record, dict):
+                        yield record
                 except ValueError:
                     continue
     except OSError:
         return
+
+
+def _recent(path: Path, since: float) -> bool:
+    try:
+        return path.stat().st_mtime >= since
+    except OSError:
+        return False
 
 
 def freehand(since: float, by: dict[str, Totals]) -> None:
@@ -84,42 +93,57 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
 def codex(since: float, by: dict[str, Totals], root: Path | None = None) -> None:
     root = root or Path.home() / ".codex" / "sessions"
     for path in root.glob("**/rollout-*.jsonl") if root.is_dir() else []:
-        if path.stat().st_mtime < since:
+        if not _recent(path, since):
             continue
         model, total, calls = None, None, 0
         for ev in _lines(path):
             payload = ev.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
             if ev.get("type") == "turn_context" and payload.get("model"):
                 model = payload["model"]
             elif ev.get("type") == "event_msg" and payload.get("type") == "token_count" and payload.get("info"):
+                info = payload["info"]
+                usage = info.get("total_token_usage") if isinstance(info, dict) else None
+                if not isinstance(usage, dict):
+                    continue
+                try:
+                    values = [int(usage.get(key) or 0) for key in
+                              ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")]
+                except (TypeError, ValueError, OverflowError):
+                    continue
                 calls += 1
-                total = payload["info"].get("total_token_usage") or total
-        if total:
-            by.setdefault(f"Codex|{model}", Totals()).add(
-                path.stem, model, calls, int(total.get("input_tokens") or 0), int(total.get("cached_input_tokens") or 0),
-                int(total.get("cache_write_input_tokens") or 0), int(total.get("output_tokens") or 0))
+                total = values
+        if total is not None:
+            by.setdefault(f"Codex|{model}", Totals()).add(path.stem, model, calls, *total)
 
 
 def claude_code(since: float, by: dict[str, Totals], root: Path | None = None) -> None:
     root = root or Path.home() / ".claude" / "projects"
     for path in root.glob("*/*.jsonl") if root.is_dir() else []:
-        if path.stat().st_mtime < since:
+        if not _recent(path, since):
             continue
         seen: set[tuple[Any, Any]] = set()
         for ev in _lines(path):
             msg = ev.get("message") or {}
+            if not isinstance(msg, dict):
+                continue
             u = msg.get("usage")
-            if ev.get("type") != "assistant" or not u:
+            if ev.get("type") != "assistant" or not isinstance(u, dict) or not u:
+                continue
+            try:
+                read, written, inp, out = [int(u.get(key) or 0) for key in
+                                          ("cache_read_input_tokens", "cache_creation_input_tokens",
+                                           "input_tokens", "output_tokens")]
+            except (TypeError, ValueError, OverflowError):
                 continue
             key = (msg.get("id"), ev.get("requestId"))
             if key in seen:
                 continue
             seen.add(key)
-            read, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
             model = msg.get("model")
             by.setdefault(f"Claude Code|{model}", Totals()).add(
-                path.stem, model, 1, int(u.get("input_tokens") or 0) + read + written, read, written,
-                int(u.get("output_tokens") or 0))
+                path.stem, model, 1, inp + read + written, read, written, out)
 
 
 def collect(days: float) -> dict[str, Totals]:
