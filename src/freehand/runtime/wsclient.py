@@ -161,7 +161,7 @@ class WebSocket:
         return out
 
     def recv_json(self) -> Any:
-        message, opcode = b"", 0
+        message, opcode = bytearray(), 0
         while True:
             b1, b2 = self._read(2)
             n = b2 & 0x7F
@@ -184,7 +184,7 @@ class WebSocket:
                 raise Closed(f"closed by the server ({code}) {payload[2:].decode('utf-8', 'replace')}".strip())
             if op in (0x1, 0x2):
                 opcode = op
-            message += payload
+            message.extend(payload)
             if b1 & 0x80:
                 return json.loads(message.decode("utf-8")) if opcode == 0x1 else None
 
