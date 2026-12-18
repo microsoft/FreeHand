@@ -940,6 +940,27 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
 GIT = ("git", "-c", "core.fsmonitor=false")
 
 
+def git_file_names(cwd: Path, *, timeout: int) -> list[str] | None:
+    """The literal names for @ completion, or None when the caller should walk the directory."""
+    try:
+        out = subprocess.run([*GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             cwd=cwd, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode:
+        return None
+    # Text mode rewrites carriage returns. Decode each name separately so a non-UTF-8 entry neither
+    # hides its neighbours nor suggests a different file whose name contains a replacement character.
+    names = []
+    for raw in out.stdout.split(b"\0"):
+        if raw:
+            try:
+                names.append(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                continue
+    return names
+
+
 def git_root(cwd: Path) -> Path | None:
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
