@@ -128,6 +128,24 @@ def fit(text: str, width: int) -> str:
     return out + "…"
 
 
+def _clip_fragments(frags: Fragments, width: int) -> Fragments:
+    """Cut styled *frags* to at most *width* terminal cells while stripping control chars and keeping ANSI styles."""
+    if width <= 0:
+        return []
+    out: Fragments = []
+    used = 0
+    for st, text in frags:
+        for ch in text:
+            if ord(ch) < 32 or ord(ch) == 127:
+                continue
+            w = get_cwidth(ch)
+            if used + w > width:
+                return out
+            out.append((st, ch))
+            used += w
+    return out
+
+
 def hold_screen(app: Application[Any]) -> None:
     """Keep the alternate screen when `app` ends: the session's apps run one after another on one fixed screen,
     and the host leaves it once, at the end. Erasing goes to the top left by absolute position: after a resize the
@@ -1290,6 +1308,9 @@ class InputArea:
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
+            ConditionalContainer(Window(FormattedTextControl(self._status_row), height=1, wrap_lines=False),
+                                 filter=Condition(lambda: bool(self._status_line())
+                                                  and not self.menu_visible() and not self.help)),
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
                                  filter=Condition(lambda: not self.menu_visible() and not self.help)),
         ])
@@ -1366,6 +1387,21 @@ class InputArea:
         if self.host.busy:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
+
+    def _status_line(self) -> str | None:
+        """The user's status-line command output, if any (one row above the footer)."""
+        fn = getattr(self.host, "status_line_text", None)
+        text = fn() if callable(fn) else None
+        return text if isinstance(text, str) and text else None
+
+    def _status_row(self) -> Fragments:
+        """Render the user status line above the footer, keeping ANSI colors and clipping to terminal width."""
+        line = self._status_line()
+        if line is None:
+            return []
+        text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
+        frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
+        return _clip_fragments(frags, self._width())
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first
