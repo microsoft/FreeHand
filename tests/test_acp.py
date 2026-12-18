@@ -281,6 +281,52 @@ def test_load_replays_a_history_longer_than_the_output_queue(peers, tmp_path):
     assert answered == [f"answer {n}" for n in range(turns)]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only Freehand in WSL is given Windows paths")
+def test_windows_paths_from_a_client_on_windows_are_translated_in_wsl(peers, tmp_path, monkeypatch):
+    project = tmp_path / "mnt" / "c" / "work app"
+    project.mkdir(parents=True)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    wslpath = tools / "wslpath"                      # like WSL's, with drives mounted under tmp_path and Z: missing
+    wslpath.write_text(f"#!{sys.executable}\nROOT = {str(tmp_path)!r}\n" + r'''import re, sys
+m = re.fullmatch(r"([A-Ya-y]):[\\/]?(.*)", sys.argv[-1])
+if not m:
+    sys.exit(1)
+print(ROOT + "/mnt/" + m[1].lower() + "/" + m[2].replace("\\", "/"))
+''')
+    wslpath.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    srv = FakeResponses([[say("Read it")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new("C:\\work app")
+        config = json.loads((session.sessions_dir() / sid / "config.json").read_text())
+        assert config["workdir"] == str(project.resolve())
+        blocks = [{"type": "resource_link", "uri": "file:///C:/work%20app/notes.md", "name": "notes"},
+                  {"type": "resource_link", "uri": "https://example.com/c.md", "name": "web"}]
+        peer.request("session/prompt", {"sessionId": sid, "prompt": blocks})
+        text = srv.requests[0]["input"][0]["content"][0]["text"]
+        assert f"notes: {project}/notes.md" in text and "web: https://example.com/c.md" in text
+        peer.close()
+        peer = peers()
+        peer.initialize()
+        peer.request("session/load", {"sessionId": sid, "cwd": "file:///c:/work%20app", "mcpServers": []})
+        reply = peer.response(peer.send("session/new", {"cwd": "Z:\\elsewhere", "mcpServers": []}))
+        assert reply["error"]["code"] == -32602
+    finally:
+        srv.close()
+
+
+def test_local_path_leaves_other_paths_alone(monkeypatch):
+    from freehand import acp
+    for value in ("/home/me/app", "file:///home/me/app", "https://example.com/a", "relative\\x", "C:relative"):
+        assert acp.local_path(value) == value
+    monkeypatch.setattr(acp.sys, "platform", "darwin")
+    assert acp.local_path("C:\\work") == "C:\\work"
+
+
 def test_prompt_rejects_bad_content_and_load_rejects_traversal(peers, tmp_path):
     peer = peers()
     peer.initialize()

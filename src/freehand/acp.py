@@ -10,12 +10,14 @@ import queue
 import re
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
 
 from freehand import __version__, acp_mcp, control, mcp, session
 from freehand.runtime.agent import image_part
@@ -35,6 +37,29 @@ def string(obj: dict[str, Any], key: str) -> str:
     return value
 
 
+def local_path(value: str) -> str:
+    """A Windows path or file URI from a client on Windows, as the WSL path Freehand can open; otherwise unchanged.
+
+    A client on Windows names folders the Windows way even when it starts Freehand in WSL. As for pasted image paths
+    (inputs.py), wslpath knows the actual drive mounts and which \\\\wsl.localhost name is this distribution."""
+    raw = value
+    if value[:5].lower() == "file:":
+        parts = urlsplit(value)
+        path = unquote(parts.path)
+        if parts.netloc and parts.netloc.lower() != "localhost":
+            raw = f"//{parts.netloc}{path}"
+        elif re.match(r"/[A-Za-z]:(/|$)", path):
+            raw = path[1:]
+    if sys.platform != "linux" or not PureWindowsPath(raw).is_absolute():
+        return value
+    try:
+        out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return value
+    translated = out.stdout.rstrip("\r\n")
+    return translated if out.returncode == 0 and translated.startswith("/") else value
+
+
 def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
     if not isinstance(blocks, list) or not blocks:
         raise RpcError(-32602, "prompt must be a nonempty list of content blocks.")
@@ -49,12 +74,12 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
                 raise RpcError(-32602, "Text content must be a string.")
             texts.append(text)
         elif kind == "resource_link":
-            texts.append(f"{string(block, 'name')}: {string(block, 'uri')}")
+            texts.append(f"{string(block, 'name')}: {local_path(string(block, 'uri'))}")
         elif kind in ("image", "resource"):
             resource = block if kind == "image" else block.get("resource")
             if not isinstance(resource, dict):
                 raise RpcError(-32602, "resource must be an object.")
-            label = "image" if kind == "image" else string(resource, "uri")
+            label = "image" if kind == "image" else local_path(string(resource, "uri"))
             if kind == "resource" and isinstance(resource.get("text"), str):
                 texts.append(f"{label}:\n{resource['text']}")
                 continue
@@ -314,7 +339,7 @@ class Server:
     def open(self, params: dict[str, Any], *, load: bool) -> dict[str, Any]:
         if len(self.sessions) >= 64 and (not load or params.get("sessionId") not in self.sessions):
             raise RpcError(-32001, "Too many open sessions; start another ACP connection.")
-        cwd = Path(string(params, "cwd"))
+        cwd = Path(local_path(string(params, "cwd")))
         if not cwd.is_absolute() or not cwd.is_dir():
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()

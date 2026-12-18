@@ -142,6 +142,8 @@ interactively in the project if you want to make that trust decision. See [secur
 
 Freehand supports macOS and Linux, and Windows through WSL. In WSL the agent, `cwd`, command paths and loopback MCP
 endpoint must be reachable from the same environment; a Windows host's `127.0.0.1` is not necessarily the agent's.
+A client on Windows may still name folders and files the Windows way (`D:\work\app`, `file:///D:/work/app`,
+`\\wsl.localhost\Ubuntu\home\me\app`): such a `cwd`, and such file URIs in a prompt, are translated with `wslpath`.
 Native Windows execution is not added by this adapter.
 
 ## Verification
