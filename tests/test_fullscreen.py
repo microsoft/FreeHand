@@ -5,9 +5,24 @@ import re
 
 import pytest
 
-from fakes import FakeResponses, say
+from fakes import FakeResponses, call, say
 from freehand import session
 from pty_driver import Pty, environment
+from repl_driver import wait_until
+from test_failures import failing
+from test_runtime import serve
+
+STATUS_PROBE = "\x1b]7501;?\x1b\\"
+STATUS_REPLY = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+STATUS_CLEAR = "\x1b]7501;state=clear\x1b\\"
+
+
+def status(state):
+    return f"\x1b]7501;state={state}:app=freehand\x1b\\"
+
+
+def status_frames(term):
+    return re.findall(r"\x1b\]7501;[^\x07\x1b]*(?:\x07|\x1b\\)", term.raw)
 
 
 @pytest.fixture
@@ -33,6 +48,7 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     started.wait_for("Worked for")                         # Ctrl-D quits only once the turn is over
     started.send("\x04")
     assert started.wait_exit() == 0
+    assert status_frames(started) == [STATUS_PROBE]
     assert started.mode(1049) is False                      # the alternate screen is left
     assert started.mode(7) is True                          # lines wrap again
     assert started.mode(25) is not False                    # the cursor shows
@@ -43,6 +59,61 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     # what was said stays in the scrollback, written out once the alternate screen is gone
     after = re.sub(r"\x1b\[[0-9;?]*[@-~]", "", started.raw.rsplit("\x1b[?1049l", 1)[-1])
     assert "› hi" in after and "hello hello" in after and after.index("hello") < after.index("Session saved")
+
+
+def test_negotiated_program_status_on_the_real_terminal(started):
+    started.wait_for("Ask anything")
+    assert status_frames(started) == [STATUS_PROBE]
+    started.send(STATUS_REPLY + "\x1b\\hi\r")
+    wait_until(lambda: status("done") in started.raw, what="the completed turn report")
+    started.send("\x04")
+    assert started.wait_exit() == 0
+    assert status_frames(started) == [STATUS_PROBE, status("idle"), status("working"), status("done"), STATUS_CLEAR]
+    assert "states=idle" not in started.text
+    assert started.raw.index(STATUS_CLEAR) < started.raw.rindex("\x1b[?1049l")
+
+
+def test_probe_reply_during_a_turn_reports_working_and_a_user_stop_reports_done(tmp_path, isolated_home):
+    srv = FakeResponses([[call("bash", 1, command="touch running; sleep 30")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(tmp_path, True)
+    session.save_setting("theme", "dark")
+    term = Pty([], tmp_path, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+    try:
+        term.wait_for("Ask anything")
+        term.send("run the command\r")
+        wait_until(lambda: (tmp_path / "running").exists(), what="the running command")
+        assert status_frames(term) == [STATUS_PROBE]
+        term.send(STATUS_REPLY + "\x07")
+        wait_until(lambda: status("working") in term.raw, what="the first report for an active turn")
+        term.send("\x1b")
+        term.wait_for("Interrupted")
+        wait_until(lambda: status("done") in term.raw, what="the interrupted turn report")
+        term.send("\x04")
+        assert term.wait_exit() == 0
+        assert status_frames(term) == [STATUS_PROBE, status("working"), status("done"), STATUS_CLEAR]
+    finally:
+        term.close()
+        srv.close()
+
+
+def test_a_failed_turn_reports_error(tmp_path, isolated_home):
+    server, url = serve(failing(404, {"error": {"message": "Unknown model", "code": "model_not_found"}}, []))
+    session.save_setting("api_base", url)
+    session.set_trust(tmp_path, True)
+    session.save_setting("theme", "dark")
+    term = Pty([], tmp_path, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"))
+    try:
+        term.wait_for("Ask anything")
+        term.send(STATUS_REPLY + "\x1b\\try a request\r")
+        wait_until(lambda: status("error") in term.raw, what="the failed turn report")
+        term.send("\x04")
+        assert term.wait_exit() == 0
+        assert status_frames(term) == [STATUS_PROBE, status("idle"), status("working"), status("error"), STATUS_CLEAR]
+    finally:
+        term.close()
+        server.shutdown()
+        server.server_close()
 
 
 def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):

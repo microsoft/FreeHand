@@ -11,10 +11,12 @@ from types import SimpleNamespace
 import pytest
 from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.input.vt100 import Vt100Input
 from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.plain_text import PlainTextOutput
+from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.selection import SelectionState
 from rich.console import Console
 from rich.text import Text
@@ -24,6 +26,8 @@ from freehand import session, style, tui, ui
 from freehand.terminal_theme import ColorParser, TerminalTheme
 from pty_driver import Pty, environment
 from repl_driver import Driver, wait_until
+
+STATUS_REPLY = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
 
 
 @pytest.mark.parametrize("reply,expected", [
@@ -38,8 +42,13 @@ def test_background_replies(reply, expected):
     assert style.background_theme(reply) == expected
 
 
-@pytest.mark.parametrize("report", ["\x1b[?997;2n", "\x1b[?2031;2$y", "\x1b]11;rgb:ffff/ffff/ffff\x1b\\",
-                                    "\x1b]11;rgb:0/0/0\x07"])
+@pytest.mark.parametrize("report", [
+    "\x1b[?997;2n", "\x1b[?2031;2$y", "\x1b]11;rgb:ffff/ffff/ffff\x1b\\", "\x1b]11;rgb:0/0/0\x07",
+    *(reply + end for reply in (
+        STATUS_REPLY, "\x1b]7501;?:kinds=permission:states=idle,working", STATUS_REPLY + ":version=2",
+        "\x1b]7501;?:states=idle,working,done", "\x1b]7501;?",
+    ) for end in ("\x1b\\", "\x07")),
+])
 def test_reports_can_split_at_every_byte_without_becoming_keys(report):
     for split in range(len(report) + 1):
         keys, reports = [], []
@@ -69,7 +78,7 @@ def test_slow_reports_survive_escape_timeout_but_escape_and_alt_keys_still_work(
 
 @pytest.mark.parametrize("chunk_size", [1, 3, 1000])
 def test_pasted_reports_remain_literal_text(chunk_size):
-    pasted = "hello\x1b[?997;2n\x1b]11;rgb:f/f/f\x07\nworld"
+    pasted = "hello\x1b[?997;2n\x1b]11;rgb:f/f/f\x07" + STATUS_REPLY + "\x1b\\\nworld"
     data = "\x1b[200~" + pasted + "\x1b[201~\x1b[?997;1n!"
     keys, reports = [], []
     parser = ColorParser(keys.append, lambda m: reports.append(m.group()))
@@ -148,7 +157,8 @@ def test_notifications_preserve_a_draft_and_work_while_a_picker_is_open(tmp_path
         wait_until(lambda: drv.app.renderer.theme == "light")
         assert drv.app.prompt.buffer.document == before
         drv.send("\x15\x05\x15/theme\r")
-        wait_until(lambda: drv.app.asking == "Theme")
+        # asking is set before the picker registers itself, so wait for both
+        wait_until(lambda: drv.app.asking == "Theme" and tui._questions)
         question = tui._questions[-1]
         drv.send("\x1b[?997;1n")
         wait_until(lambda: drv.app.renderer.theme == "dark")
@@ -314,22 +324,25 @@ def test_fullscreen_cli_follows_or_rechecks_background_and_restores_terminal(tmp
         term.close()
 
 
-def test_exit_on_exception_disables_notifications_and_restores_parser(tmp_path, monkeypatch):
+def test_exit_on_exception_clears_status_disables_notifications_and_restores_parser(tmp_path, monkeypatch):
     monkeypatch.setattr(style, "_asked", ["dark"])
-    with create_pipe_input() as inp:
-        original, output = inp.vt100_parser, Output()
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb", buffering=0) as reader, os.fdopen(slave, "w") as terminal:
+        inp = Vt100Input(terminal)
+        original, output = inp.vt100_parser, Vt100_Output.from_pty(terminal)
         app = ui.Interactive(configure(tmp_path), tmp_path, console=Console(file=io.StringIO()),
                              pt_input=inp, pt_output=output)
 
         def fail(patch_stdout):
-            inp.vt100_parser.feed("\x1b[?2031;2$y")
-            assert output.writes[-2:] == ["\x1b[?2031h", "\x1b[?996n"]
+            inp.vt100_parser.feed("\x1b[?2031;2$y" + STATUS_REPLY + "\x07")
             raise RuntimeError("test failure")
 
         monkeypatch.setattr(app, "loop", fail)
         with pytest.raises(RuntimeError, match="test failure"):
             app.run()
-        assert output.writes[-1] == "\x1b[?2031l"
+        os.set_blocking(reader.fileno(), False)
+        assert reader.read().endswith(b"\x1b[?2031$p\x1b]7501;?\x1b\\\x1b[?2031h\x1b[?996n"
+                                      b"\x1b]7501;state=idle:app=freehand\x1b\\\x1b]7501;state=clear\x1b\\\x1b[?2031l")
         assert inp.vt100_parser is original
 
 
@@ -371,12 +384,15 @@ def test_plain_text_output_and_non_vt_input_do_not_send_terminal_queries():
     monitor = TerminalTheme(inp, PlainTextOutput(output), lambda theme: None)
     monitor.set_auto(True)
     monitor.refresh()
+    monitor.probe_status()
+    monitor.set_program_status("working")
     monitor.close()
     assert output.getvalue() == "" and inp.vt100_parser is original
     dummy = Output()
     monitor = TerminalTheme(object(), dummy, lambda theme: None)
     monitor.set_auto(True)
     monitor.refresh()
+    monitor.probe_status()
     monitor.close()
     assert dummy.writes == []
 
