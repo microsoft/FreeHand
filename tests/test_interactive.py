@@ -17,7 +17,7 @@ from rich.console import Console
 from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, say, transcript
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
-from freehand.runtime import agent as runtime, progress
+from freehand.runtime import agent as runtime, calltrace, progress
 
 
 # ---- turns ------------------------------------------------------------------------------------------------------------ #
@@ -62,6 +62,11 @@ def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tm
     assert meta["model_calls"] == 4
     users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
     assert users == ["hello", "Remember the word BANANA.", "Which word?", "And now?"]
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert list(trace.requests) == [1, 2, 3, 4]
+    assert [trace.body(n) for n in trace.requests] == srv.requests
+    assert all(trace.check(n) for n in trace.requests)
+    assert [trace.output(n)[-1]["content"][0]["text"] for n in trace.requests] == ["Hi.", "noted", "BANANA", "again"]
 
 
 def test_finish_is_not_a_tool_and_a_reply_ends_the_turn(tmp_path):
