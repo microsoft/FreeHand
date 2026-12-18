@@ -2782,7 +2782,9 @@ function drawTitle() {
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
+  const prefix = view.overview?.title_prefix;
+  document.title = (busy ? "● " : unseen ? "✓ " : "") + (prefix ? `${prefix} - ` : "")
+    + (st && st.title ? `${st.title} · Freehand` : "Freehand");
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -5802,6 +5804,7 @@ async function openSettings(tab = null, adding = null) {
   const communicationScopes = {progress_updates: progressSession ? "current" : "defaults",
     next_question: progressSession ? "current" : "defaults"};
   const mcpDraft = { name: "", target: "", pairs: "" };
+  let titleDraft = null, titleSaving = false;
   await openDialog((box, done) => {
     const alive = () => dialog.open && dialogResolve === done;
     const close = el("button", "icon settings-close");
@@ -5954,6 +5957,29 @@ async function openSettings(tab = null, adding = null) {
           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
             + "the interface.",
         });
+        const tabPrefix = el("input"), titleSave = el("button", "btn", "Save");
+        tabPrefix.type = "text";
+        tabPrefix.maxLength = 80;
+        tabPrefix.value = titleDraft ?? v.web_title_prefix ?? "";
+        tabPrefix.placeholder = "For example: Elio";
+        tabPrefix.setAttribute("aria-label", "Browser tab title prefix");
+        tabPrefix.disabled = titleSave.disabled = titleSaving;
+        tabPrefix.addEventListener("input", () => { titleDraft = tabPrefix.value; });
+        titleSave.type = "button";
+        titleSave.setAttribute("aria-label", "Save browser tab title prefix");
+        titleSave.addEventListener("click", async () => {
+          if (titleSaving) return;
+          const submitted = tabPrefix.value;
+          titleSaving = true;
+          tabPrefix.disabled = titleSave.disabled = true;
+          try { if (await set("web_title_prefix", submitted || null)) titleDraft = null; }
+          finally { titleSaving = false; if (alive()) draw(); }
+        });
+        const tabField = el("div", "inline-key");
+        tabField.append(tabPrefix, titleSave);
+        const tabCard = card("Browser tab title prefix", "Optional name before the conversation title", tabField);
+        tabCard.classList.add("editing");                // the input and Save button take the card's second line
+        pane.append(tabCard);
         const editors = el("select");
         for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
           ["zed", "Zed"]]) {

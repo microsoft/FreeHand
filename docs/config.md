@@ -373,6 +373,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
+| `web_title_prefix` | string (up to 80 characters) | unset | optional prefix for the browser tab and desktop window title; set or clear in Settings → General. For example, `Elio - Garden plan · Freehand`. Invalid manual values are ignored |
 | `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |

@@ -70,7 +70,82 @@ def key(page, k, code, vk, modifiers=0):
 IDLE = "view.state && !view.state.busy && !view.state.elsewhere"
 
 
-def test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays(tmp_path, isolated_home, page):
+def test_tab_prefix_in_settings_follows_conversations_and_survives_reload(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        assert page.eval("document.title") == "Freehand"
+        page.eval("void openSettings('defaults')")
+        page.wait_for("Boolean(document.querySelector('[aria-label=\"Browser tab title prefix\"]'))")
+        for width, height in ((1440, 900), (390, 844)):
+            page.set_viewport(width, height)
+            layout = page.eval("(() => {const input = document.querySelector("
+                               "'[aria-label=\"Browser tab title prefix\"]'); "
+                               "const card = input.closest('.card'), label = card.querySelector('.what'), "
+                               "field = input.parentElement; "
+                               "const c = card.getBoundingClientRect(), l = label.getBoundingClientRect(), "
+                               "f = field.getBoundingClientRect(); "
+                               "return {labelWidth:l.width, labelBottom:l.bottom, fieldTop:f.top, "
+                               "fieldLeft:f.left, fieldRight:f.right, cardLeft:c.left, cardRight:c.right};})()")
+            assert layout["labelWidth"] > 100
+            assert layout["fieldTop"] >= layout["labelBottom"]
+            assert layout["fieldLeft"] >= layout["cardLeft"] and layout["fieldRight"] <= layout["cardRight"]
+        page.set_viewport(1440, 900)
+        page.eval("document.querySelector('[aria-label=\"Browser tab title prefix\"]').focus()")
+        page.call("Input.insertText", {"text": "Elio"})
+        page.eval("document.querySelector('[aria-label=\"Save browser tab title prefix\"]').click()")
+        page.wait_for("document.title === 'Elio - Freehand'")
+        assert session.read_settings()["web_title_prefix"] == "Elio"
+        c = hub.create(tmp_path)
+        session.set_title(c.dir, "Garden plan")
+        page.navigate(server.address(httpd, hub) + "#" + c.dir.name)
+        page.wait_for("document.title === 'Elio - Garden plan · Freehand'")
+        page.eval("window.__beforeReload = 1; location.reload()")
+        page.wait_for("!window.__beforeReload && document.title === 'Elio - Garden plan · Freehand'")
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+def test_tab_prefix_save_is_serialized_while_a_request_is_delayed(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.eval("window.realApi = api; window.held = []; api = (path, body) => "
+                  "path === '/api/settings' && body?.key === 'web_title_prefix' "
+                  "? new Promise((resolve, reject) => held.push({resume: () => realApi(path, body)"
+                  ".then(resolve, reject)})) : realApi(path, body)")
+        page.eval("void openSettings('defaults')")
+        page.wait_for("Boolean(document.querySelector('[aria-label=\"Browser tab title prefix\"]'))")
+        page.eval("document.querySelector('[aria-label=\"Browser tab title prefix\"]').focus()")
+        page.call("Input.insertText", {"text": "First"})
+        page.eval("document.querySelector('[aria-label=\"Save browser tab title prefix\"]').click()")
+        page.wait_for("held.length === 1")
+        assert page.eval("document.querySelector('[aria-label=\"Browser tab title prefix\"]').disabled")
+        page.call("Input.insertText", {"text": "Second"})  # input is disabled until the first save completes
+        assert page.eval("document.querySelector('[aria-label=\"Browser tab title prefix\"]').value") == "First"
+        page.eval("held[0].resume()")
+        page.wait_for("document.title === 'First - Freehand'")
+        page.wait_for("!document.querySelector('[aria-label=\"Browser tab title prefix\"]').disabled")
+        page.eval("let p = document.querySelector('[aria-label=\"Browser tab title prefix\"]'); "
+                  "p.focus(); p.select()")
+        page.call("Input.insertText", {"text": "Second"})
+        page.eval("document.querySelector('[aria-label=\"Save browser tab title prefix\"]').click()")
+        page.wait_for("held.length === 2")
+        page.eval("held[1].resume()")
+        page.wait_for("document.title === 'Second - Freehand'")
+        assert session.read_settings()["web_title_prefix"] == "Second"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
+@pytest.mark.parametrize("prefix", [None, "Elio"])
+def test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays(tmp_path, isolated_home, page,
+                                                                                    prefix):
+    if prefix:
+        session.save_setting("web_title_prefix", prefix)
+
     def slow(body):
         time.sleep(2.5)
         return [say("answered in the terminal")]
@@ -86,7 +161,7 @@ def test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_st
         page.wait_for("view.state.elsewhere && document.body.innerText.includes('asked in the terminal')")
         assert page.eval("document.getElementById('composer').classList.contains('busy')")
         assert page.eval("Boolean(document.querySelector('.turn.live'))")              # Working, with its time
-        assert page.eval("document.title").startswith("● ")
+        assert page.eval("document.title").startswith("● " + (f"{prefix} - " if prefix else ""))
         assert "another Freehand window or terminal" in page.eval("$('hint').textContent")
         send(page, "me too")
         page.wait_for("$('notice').textContent.includes('another Freehand window or terminal')")
@@ -105,8 +180,12 @@ window.Notification = class { constructor(title, o) { this.title = title; this.b
   close() {} static get permission() { return "granted"; } static requestPermission() { return "granted"; } };"""
 
 
+@pytest.mark.parametrize("prefix", [None, "Elio"])
 def test_a_session_that_finishes_in_the_background_notifies_and_its_notification_opens_it(tmp_path, isolated_home,
-                                                                                          page):
+                                                                                          page, prefix):
+    if prefix:
+        session.save_setting("web_title_prefix", prefix)
+
     def slow(body):
         time.sleep(2)
         return [say("done in the background")]
@@ -124,7 +203,7 @@ def test_a_session_that_finishes_in_the_background_notifies_and_its_notification
         page.eval("loadOverview()")
         page.wait_for("__notes.length === 1")
         assert page.eval("[__notes[0].title, __notes[0].body]") == ["work on it", "The model is done."]
-        assert page.eval("document.title").startswith("✓ ")                 # finished, not seen yet
+        assert page.eval("document.title").startswith("✓ " + (f"{prefix} - " if prefix else ""))
         page.eval("__notes[0].onclick()")
         page.wait_for(f"view.session === {c.dir.name!r} && document.body.innerText.includes('done in the background')")
         page.wait_for("!document.title.startsWith('✓ ')")
