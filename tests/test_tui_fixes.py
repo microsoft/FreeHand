@@ -12,11 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.processors import TransformationInput
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
@@ -505,6 +506,23 @@ def test_a_drag_takes_the_cell_it_ends_on_and_a_click_takes_nothing():
     log.press(n, at + 2)
     assert log.selected() == ""
     assert not any(ch in log.plain(n) for ch in "\u2062\u2063\u2064")
+
+
+def test_log_mouse_selection_after_wide_characters():
+    log = tui.ScreenLog()
+    log.write("中文Stable\n一二三四")
+    control = tui.LogControl(log)
+    control.create_content(80, 10)
+
+    def mouse(kind, x, y):
+        control.mouse_handler(MouseEvent(Point(x, y), kind, MouseButton.LEFT, frozenset()))
+
+    mouse(MouseEventType.MOUSE_DOWN, 6, 0)
+    mouse(MouseEventType.MOUSE_MOVE, 7, 0)
+    assert log.selected() == "le"
+    assert "".join(t for st, t in log.view(10)[0] if "reverse" in st) == "le"
+    mouse(MouseEventType.MOUSE_MOVE, 2, 1)
+    assert log.selected() == "le\n一二三"
 
 
 # ---- 14. /theme auto ----------------------------------------------------------------------------------------------- #

@@ -531,12 +531,13 @@ class LogConsole:
 class LogControl(UIControl):
     def __init__(self, log: ScreenLog) -> None:
         self.log = log
+        self.lines: list[Fragments] = []
 
     def create_content(self, width: int, height: int) -> UIContent:
         if width != self.log.width:
             self.log.width = width
             self.log.on_width(width)
-        lines = self.log.view(height)
+        lines = self.lines = self.log.view(height)
         return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
@@ -545,10 +546,15 @@ class LogControl(UIControl):
             self.log.scroll(3)
         elif kind == MouseEventType.SCROLL_DOWN:
             self.log.scroll(-3)
-        elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
-            self.log.press(at.y, at.x)
-        elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
-            self.log.drag(at.y, at.x)
+        elif kind in (MouseEventType.MOUSE_DOWN, MouseEventType.MOUSE_MOVE) and mouse_event.button == MouseButton.LEFT:
+            # prompt_toolkit reports character indices, but the log selects terminal cells.
+            if 0 <= at.y < len(self.lines):
+                text = "".join(t for _, t in self.lines[at.y])
+                col = get_cwidth(text[:at.x])
+                if kind == MouseEventType.MOUSE_DOWN:
+                    self.log.press(at.y, col)
+                else:
+                    self.log.drag(at.y, col)
         elif kind == MouseEventType.MOUSE_UP:
             self.log.release()
         else:
