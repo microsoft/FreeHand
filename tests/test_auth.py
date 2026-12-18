@@ -65,6 +65,30 @@ def test_first_sign_in_registers_and_stores_credentials_privately(fake_auth, iso
     assert saved["active"] == "user-1" and saved["accounts"]["user-1"]["refresh_token"] == "refresh-1"
 
 
+@pytest.mark.parametrize("broken", ["{not json", "[]", '"text"'])
+def test_an_unreadable_auth_file_is_signed_out_and_kept_as_a_backup(broken):
+    store = auth.Store()
+    store.root.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(broken)
+    assert store.load() == {"active": None, "accounts": {}}
+    assert not store.has_login() and store.api_keys() == {}
+    assert store.set_api_key("OPENAI_API_KEY", "sk-new")
+    assert auth.Store().api_keys() == {"OPENAI_API_KEY": "sk-new"}
+    backups = list(store.root.glob("auth.json.unreadable-*"))
+    assert len(backups) == 1 and backups[0].read_text() == broken      # nothing was thrown away
+    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+
+
+def test_a_wrongly_shaped_auth_record_is_normalized_and_its_accounts_kept():
+    store = auth.Store()
+    store.root.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"active": [], "accounts": {"user-1": {"refresh_token": "r"}}}))
+    assert store.load() == {"active": None, "accounts": {"user-1": {"refresh_token": "r"}}}
+    assert store.set_api_key("OPENAI_API_KEY", "sk-new")
+    saved = json.loads(store.path.read_text())
+    assert saved["accounts"]["user-1"]["refresh_token"] == "r" and saved["api_keys"] == {"OPENAI_API_KEY": "sk-new"}
+
+
 def test_wrong_state_is_ignored_and_the_real_callback_still_completes(fake_auth):
     store = auth.Store()
     real = browser(fake_auth)
