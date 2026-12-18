@@ -58,6 +58,29 @@ def test_local_markdown_links_have_open_and_menu_buttons(destination):
     assert "<图/" not in html
 
 
+@pytest.mark.parametrize("destination,path,line", [
+    ("src/freehand/prompt.md#L5", "src/freehand/prompt.md", 5),
+    ("docs/C#notes.md#L2-L5", "docs/C#notes.md", 2),
+    (r"C:\src\example.py#L3-7", r"C:\src\example.py", 3),
+    ("<file:///tmp/a%20b.md#L1>", "file:///tmp/a%20b.md", 1),
+    ("docs/C#notes.md", "docs/C#notes.md", None),
+    ("notes.md#L0", "notes.md#L0", None),
+    ("notes.md%23L5", "notes.md%23L5", None),
+])
+def test_file_controls_use_path_without_line_anchor(destination, path, line):
+    html = markdown(f"[source]({destination})")
+    assert html.count(f'data-file="{path}"') == 2
+    if line is None:
+        assert 'data-line=' not in html
+    else:
+        assert html.count(f'data-line="{line}"') == 2
+
+
+def test_web_line_anchor_is_not_a_file_control():
+    html = markdown("[web](https://example.com/source#L5)")
+    assert 'href="https://example.com/source#L5"' in html and 'data-file=' not in html
+
+
 @pytest.mark.parametrize("padding", [" ", "  ", "\t"])
 @pytest.mark.parametrize("destination", [
     "/tmp/freehand-docs.a1b2c3/notes.md", "./notes.md", "<图/review (7 pages).md>",
