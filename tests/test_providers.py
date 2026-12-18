@@ -530,6 +530,26 @@ def test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fall
     assert m["cost_known"] is True and m["cost_usd"] == 0.0025
 
 
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("router_fee", [0, 0.00001])
+def test_openrouter_byok_spend_counts_toward_the_session_limit(tmp_path, stream, router_fee):
+    usage = {"prompt_tokens": 10, "completion_tokens": 2, "cost": router_fee, "is_byok": True,
+             "cost_details": {"upstream_inference_cost": 0.00007}}
+    answer = {"content": "done"}
+    srv = FakeChat([answer if stream else ("json", answer)], usage=usage)
+    try:
+        h = chat_session(tmp_path, srv.url, model="anthropic/claude-sonnet-5.5", stream=stream, max_cost_usd=0.00006)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("first")[0] == "replied"
+        assert agent.submit("second")[0] == "stopped_max_cost"
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+    assert meta(h)["cost_known"] is True
+    assert meta(h)["cost_usd"] == pytest.approx(0.00007 + router_fee)
+
+
 def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     import io
     import sys
