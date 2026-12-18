@@ -12,7 +12,7 @@ import time
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import session
+from freehand import acp, cli, session
 
 
 class Peer:
@@ -118,12 +118,42 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
     assert hello["protocolVersion"] == 1
     assert hello["agentCapabilities"]["loadSession"]
     assert hello["agentCapabilities"]["mcpCapabilities"] == {"http": True, "sse": False}
+    assert hello["authMethods"] == []
     assert peer.response(peer.send("not/a/method"))["error"]["code"] == -32601
     for params in ({"cwd": ".", "mcpServers": []}, {"cwd": str(tmp_path), "mcpServers": [{}]}):
         assert peer.response(peer.send("session/new", params))["error"]["code"] == -32602
     sid = peer.new(tmp_path)
     assert (session.sessions_dir() / sid / "config.json").is_file()
     assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
+
+
+@pytest.mark.parametrize("caps, offered", [
+    ({}, False),
+    ({"auth": {"terminal": True}}, True),
+    ({"_meta": {"terminal-auth": True}}, True),
+    ({"auth": {"terminal": False}, "_meta": {"terminal-auth": "yes"}}, False),
+    ({"auth": True, "_meta": []}, False),
+])
+def test_terminal_login_is_offered_only_to_clients_that_can_run_it(caps, offered):
+    sent = []
+    acp.Server(sent.append).receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": 1, "clientCapabilities": caps}}).encode())
+    methods = sent[0]["result"]["authMethods"]
+    if not offered:
+        assert methods == []
+        return
+    [method] = methods
+    assert method["type"] == "terminal" and method["args"] == ["login"]
+    assert method["id"] and method["name"] and "env" not in method
+
+
+def test_acp_login_runs_the_same_sign_in_as_login(monkeypatch):
+    # A client appends the method's args to `freehand acp`, or replaces them; both must reach the same sign-in.
+    services = []
+    monkeypatch.setattr(cli, "cmd_login", lambda args: services.append(args.service) or 0)
+    assert cli.main(["acp", "login"]) == 0
+    assert cli.main(["login"]) == 0
+    assert services == ["chatgpt", "chatgpt"]
 
 
 def test_prompt_bash_stream_and_reload(peers, tmp_path):
