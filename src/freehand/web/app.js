@@ -548,7 +548,7 @@ function dismissOnOutside(box, done) {
   const outside = (event) => {
     if (!box.open || [...document.querySelectorAll("dialog[open]")].at(-1) !== box) return false;
     if (box.classList.contains("picture")) {
-      return !event.target.closest("img,button,a,input,select,textarea,.picture-controls,.pop");
+      return !event.target.closest("img,button,a,input,select,textarea,.picture-controls,.picture-source,.pop");
     }
     if (event.target !== box) return false;
     const r = box.getBoundingClientRect();
@@ -1342,22 +1342,47 @@ function fileClick(event) {
 }
 
 // Every image entry point shares the same fitted, zoomable viewer; documents keep their side-panel tabs.
-const isImagePath = (path) => /\.(png|jpe?g|gif|webp)$/i.test(path);
+const isSVG = (path) => /\.svg$/i.test(path);
+const isImagePath = (path) => isSVG(path) || /\.(png|jpe?g|gif|webp)$/i.test(path);
+
+// A local drawing is inert image data, never inline markup, a navigable app document or a model attachment.
+const readSVG = (sid, path) => api(`/api/sessions/${sid}/file-preview?path=${encodeURIComponent(path)}`);
+const svgImage = (text) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+function lazySVG(img, sid, path) {
+  img.dataset.svg = "";
+  const observer = new IntersectionObserver(async (entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    observer.disconnect();
+    if (sid !== view.session || !img.isConnected) return;
+    try {
+      const data = await readSVG(sid, path);
+      if (sid !== view.session || !img.isConnected) return;
+      if (data.static_svg) { img.src = svgImage(data.text); return; }
+    } catch { /* The file can still be opened for details, source or download. */ }
+    if (sid === view.session && img.isConnected) img.dispatchEvent(new Event("error"));
+  }, { rootMargin: "200px" });
+  observer.observe(img);
+}
+
 // Pictures shown together are stepped through together: one message's attachments, the composer's, one reply's.
-const PICTURES = ".pics > img, .image-preview > img, img.md-img[src]";
+const PICTURES = ".pics > img, .image-preview > img, img.md-img[src], img.md-img[data-svg]";
 function viewPicture(event) {
   const source = event.target.closest(".image-preview")?.querySelector("img")
     || (event.target.tagName === "IMG" ? event.target : null);
   if (!source) return;
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
-  showPictures(shown.map((img) => ({ url: img.currentSrc || img.src, title: img.alt, path: img.dataset.path })),
-               shown.indexOf(source));
+  showPictures(shown.map((img) => ({ url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
+                                     title: img.alt, path: img.dataset.path })), shown.indexOf(source));
 }
 
 async function copyPicture(img) {
   try {
     // Use the decoded image, not its scaled or cropped viewport. ClipboardItem accepts PNG across browsers.
+    if (img.hasAttribute("data-svg") && (Math.max(img.naturalWidth, img.naturalHeight) > 8192
+        || img.naturalWidth * img.naturalHeight > 16_000_000)) {
+      toast("Too large to copy as PNG. Download the SVG instead."); return;
+    }
     const canvas = el("canvas");
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
@@ -1368,8 +1393,9 @@ async function copyPicture(img) {
   } catch { toast("Could not reach the clipboard"); }
 }
 
-async function savePicture({ url, title, path }) {
+async function savePicture({ url, title, path }, sid) {
   const name = path ? path.split(/[\\/]/).pop() : title;
+  if (isSVG(path)) return downloadFile(sid, path, name);
   const filename = isImagePath(name) ? name : "image";
   // Attachments already have a download URL. Keep session tickets out of the download history.
   if (/^(blob|data):/.test(url)) { saveURL(url, filename); return; }
@@ -1406,16 +1432,21 @@ function showPictures(pictures, at) {
     controls.append(less, percent, more, actual, fit);
     const actions = el("div", "picture-actions");
     const copyImage = button("icon picture-copy", "", "Copy image", () => copyPicture(img));
-    const save = button("icon picture-save", "", "Download image", () => savePicture(pictures[at]));
+    const save = button("icon picture-save", "", "Download image", () => savePicture(pictures[at], sid));
     copyImage.append(icon("copy"));
     save.append(icon("download"));
-    actions.append(copyImage, save);
+    const source = el("pre", "picture-source");
+    source.tabIndex = 0;
+    source.setAttribute("aria-label", "SVG source");
+    const toggle = button("picture-toggle", "Source", "SVG source", () => sourceMode(source.hidden));
+    const copySource = button("picture-copy-source", "Copy", "Copy source", () => copy(source.textContent));
+    actions.append(toggle, copySource, copyImage, save);
     const close = button("icon picture-close", "", "Close", () => done(null));
     close.append(icon("close"));
     header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
     stage.title = "Scroll to zoom · Drag to pan · Double-click to fit";
-    box.append(header, stage);
+    box.append(header, stage, source);
     const step = (cls, glyph, label, by) => {
       const b = button(`icon picture-step ${cls}`, "", label, () => show(at + by));
       b.append(icon(glyph));
@@ -1430,11 +1461,13 @@ function showPictures(pictures, at) {
     const pointers = new Map();
     // The picture follows the finger toward a neighbour; past either end there is none, so it only gives a little.
     const pull = () => !swipe ? 0 : pictures[at - Math.sign(swipe.dx)] ? swipe.dx : swipe.dx / 3;
-    const fitScale = () => Math.min(1, stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight);
+    const fitScale = () => Math.min(isSVG(pictures[at].path) ? 8 : 1,
+                                    stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight);
     const minScale = () => Math.min(.05, fitScale());
     const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
     const paint = () => {
-      for (const b of [less, more, actual, fit, copyImage, save]) b.disabled = !loaded;
+      for (const b of [less, more, actual, fit, copyImage]) b.disabled = !loaded;
+      save.disabled = !loaded && !isSVG(pictures[at].path);
       if (!loaded || !alive || !stage.clientWidth || !stage.clientHeight) return;
       if (fitted) scale = fitScale();
       const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
@@ -1524,7 +1557,7 @@ function showPictures(pictures, at) {
       const picture = img, current = pictures[at], { path } = current;
       const rows = [
         ["Copy image", () => copyPicture(picture), "", `${MOD}C`],
-        ["Save image as…", () => savePicture(current), "", `${MOD}S`],
+        ["Save image as…", () => savePicture(current, sid), "", `${MOD}S`],
       ];
       if (sid && path) {
         try {
@@ -1541,11 +1574,26 @@ function showPictures(pictures, at) {
         popMenu(picture, rows, "picture-menu", event);
       }
     });
+    function sourceMode(on) {
+      source.hidden = !on;
+      controls.hidden = stage.hidden = copyImage.hidden = on;
+      earlier.hidden = later.hidden = on;
+      copySource.hidden = !on;
+      toggle.textContent = on ? "Rendered" : "Source";
+      toggle.title = on ? "Rendered" : "SVG source";
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-pressed", String(on));
+      if (!on) paint();
+    }
     const show = (next) => {
       if (next < 0 || next >= pictures.length) return;
       if (box.querySelector(".picture-menu")) closeMenus();
       at = next;
-      const { url, title } = pictures[at], held = document.activeElement;
+      const { url, title, path } = pictures[at], held = document.activeElement;
+      const svg = isSVG(path);
+      source.textContent = "";
+      toggle.hidden = !svg;
+      toggle.disabled = true;
       name.textContent = name.title = title;
       count.textContent = `${at + 1} / ${pictures.length}`;
       earlier.disabled = at === 0;
@@ -1563,23 +1611,41 @@ function showPictures(pictures, at) {
       // A picture stepped past must not answer for the one now shown.
       picture.addEventListener("load", () => {
         if (!alive || img !== picture) return;
+        if (svg && (!picture.naturalWidth || !picture.naturalHeight
+            || Math.max(picture.naturalWidth, picture.naturalHeight) > 32768)) {
+          picture.dispatchEvent(new Event("error")); return;
+        }
         loaded = true; paint();
       }, { once: true });
       picture.addEventListener("error", () => {
         if (alive && img === picture) stage.replaceChildren(el("p", "picture-error", "Could not load this image."));
       }, { once: true });
       stage.replaceChildren(picture);
-      paint();
-      picture.src = url;
+      sourceMode(false);
+      if (!svg) { picture.src = url; return; }
+      picture.dataset.svg = "";
+      // Read the current file on opening, even when the inline thumbnail predates an edit.
+      readSVG(sid, path).then((data) => {
+        if (!alive || img !== picture) return;
+        if (typeof data.text === "string") {
+          source.textContent = data.text;
+          toggle.disabled = false;
+        }
+        if (data.static_svg) picture.src = svgImage(data.text);
+        else stage.replaceChildren(el("p", "picture-error", "Only static SVG images can be previewed."));
+      }).catch((err) => {
+        if (alive && img === picture) stage.replaceChildren(el("p", "picture-error", err.message));
+      });
     };
     box.onkeydown = (event) => {
       if (composing(event) || event.altKey || event.defaultPrevented) return;
+      if (!source.hidden && !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s")) return;
       if (event.ctrlKey || event.metaKey) {
         const key = event.key.toLowerCase();
         if (!event.shiftKey && (key === "c" || key === "s")) {
           event.preventDefault(); event.stopPropagation();
           if (box.querySelector(".picture-menu")) leaveMenu();
-          if (loaded && !event.repeat) (key === "c" ? copyImage : save).click();
+          if (!event.repeat) (key === "c" ? copyImage : save).click();
         }
         return;
       }
@@ -1607,6 +1673,8 @@ function showPictures(pictures, at) {
     resize.observe(stage);
     cleanup = () => {
       alive = false; resize.disconnect(); pointers.clear();
+      source.textContent = "";
+      if (img?.hasAttribute("data-svg")) img.removeAttribute("src");
       if (box.querySelector(".picture-menu")) closeMenus();
     };
     show(at);
@@ -1614,7 +1682,7 @@ function showPictures(pictures, at) {
 }
 
 function bindReplyImages(node) {
-  for (const img of node.querySelectorAll("img.md-img:not([src])")) {
+  for (const img of node.querySelectorAll("img.md-img:not([src]):not([data-svg])")) {
     if (!view.session) { img.replaceWith(img.alt || img.dataset.path); continue; }
     img.loading = "lazy";
     img.title = img.dataset.path;
@@ -1625,12 +1693,19 @@ function bindReplyImages(node) {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); img.click(); }
     });
     img.addEventListener("error", () => {
-      const fallback = el("code", "md-img-error", img.dataset.path);
+      const svg = isSVG(img.dataset.path);
+      const fallback = el(svg ? "button" : "code", "md-img-error", img.dataset.path);
+      if (svg) {
+        fallback.type = "button";
+        fallback.dataset.file = img.dataset.path;
+        fallback.title = "Could not load this image.";
+      }
       fallback.dataset.path = img.dataset.path;
       fallback.dataset.alt = img.alt;
       img.replaceWith(fallback);
     }, { once: true });
-    img.src = authURL(`/api/sessions/${view.session}/file?path=${encodeURIComponent(img.dataset.path)}`);
+    if (isSVG(img.dataset.path)) lazySVG(img, view.session, img.dataset.path);
+    else img.src = authURL(`/api/sessions/${view.session}/file?path=${encodeURIComponent(img.dataset.path)}`);
   }
 }
 
@@ -2204,7 +2279,7 @@ function renderMarkdown(node, text) {
   });
   const images = new Map();
   const imageKey = (img) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
-  for (const img of node.querySelectorAll("img.md-img, code.md-img-error")) {
+  for (const img of node.querySelectorAll("img.md-img, .md-img-error")) {
     const key = imageKey(img), matches = images.get(key) || [];
     matches.push(img);
     images.set(key, matches);
@@ -3626,7 +3701,9 @@ function stopListening() {
   view.assetTimer = null;
   view.assetTicket = "";
   notice("");
-  if (dialog.open && dialog.classList.contains("rewind-dialog")) dialogResolve?.(null);
+  if (dialog.open && (dialog.classList.contains("rewind-dialog") || dialog.classList.contains("picture"))) {
+    dialogResolve?.(null);
+  }
   view.reconnecting = false;
   if (view.stream) view.stream.close();
   view.stream = null;

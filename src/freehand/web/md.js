@@ -809,9 +809,11 @@ function inline(source) {
   const links = [];
   const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
   // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
-    ? webLink(src, alt || src)
-    : `<img class="md-img" alt="${alt}" data-path="${src}">`));
+  s = s.replace(/!\[([^\]\n]*)\]\((?:&lt;([^\n]*?)&gt;|([^\s)]+))\)/g, (_, alt, enclosed, plain) => {
+    const src = enclosed ?? plain;
+    return hold(/^https?:\/\//i.test(src) ? webLink(src, alt || src)
+      : `<img class="md-img" alt="${alt}" data-path="${src}">`);
+  });
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
   const link = (href, text) => hold(webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source

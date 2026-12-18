@@ -41,6 +41,7 @@ from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
+from freehand.svg_preview import static_svg
 
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -182,6 +183,9 @@ def file_preview(path: Path) -> dict[str, Any]:
                        "Download it or open it with an app instead.", file=info) from None
     except OSError:
         raise ApiError(404, "This file could not be found or read.") from None
+    if path.suffix.lower() == ".svg":
+        # Return JSON, not an SVG document on the application's origin. Unsupported drawings keep their source.
+        info["static_svg"] = static_svg(text)
     if path.suffix.lower() in (".csv", ".tsv"):
         try:
             reader = csv.reader(io.StringIO(text), delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
