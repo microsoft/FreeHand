@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,7 @@ COMMAND_GROUPS = [
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
+        "/ps": "running and recent Bash commands in this chat",
     }),
     ("Session", {
         "/new": "start a new session in this directory",
@@ -627,6 +629,7 @@ class Renderer:
         self.phase: str | None = None        # thinking | writing | tool, for the live activity line
         self.phase_t0 = 0.0
         self.tool: tuple[str, dict[str, Any]] | None = None
+        self.recent_bash: deque[tuple[str, str]] = deque(maxlen=10)
         self.title: str | None = None        # the reasoning step under way, shown in the activity line until it ends
         self.last_output: tuple[Any, str] | None = None
         self.group: Commands | None = None      # the shell commands under way (live)
@@ -717,6 +720,9 @@ class Renderer:
     def close_turn(self, text: Text) -> None:
         """End the thread with its closing branch: the turn's receipt, or what went wrong."""
         self.close_line()
+        if self.tool and self.tool[0] == "bash":  # Esc or an error can end a turn without a tool_end.
+            self.remember_bash(self.tool[1], "stopped")
+            self.tool, self.tool_file = None, None
         self.gap("done")
         self.c.print(Deferred(lambda: gutter(self.c, Text(CLOSE, style="rule"), text)), no_wrap=True, crop=False)
         self.in_turn = False
@@ -1045,21 +1051,28 @@ class Renderer:
         if name == "bash":
             self.spinner.start("running")
 
+    def remember_bash(self, args: dict[str, Any], status: str) -> None:
+        # The same events rebuild the visible history on resume. Keep neither scripts nor their output.
+        if self.live:
+            command = clean(args.get("command", "")).partition("\n")[0]
+            self.recent_bash.appendleft((clean(status)[:64], tui.fit(command, 256)))
+
     def tool_end(self, name: str, args: dict[str, Any], result: str) -> None:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
+        if name == "bash":
+            body, ok, status = bash_parts(result)
+            self.remember_bash(args, status)
         if name == "bash" and self.live and self.group:
             g = self.group
             running = [c for c in g.calls if c["result"] is None]
             if running:
                 running[0]["result"] = result
-            body, ok, status = bash_parts(result)
             self.last_output = (Deferred(lambda: self.header(name, args, Text(status, style="dim" if ok else "err"))),
                                 result)
             g.block.changed()
         elif name == "bash":
-            body, ok, status = bash_parts(result)
             head = Deferred(lambda: self.header(name, args, Text(status, style="dim" if ok else "err")))
             if self.live:
                 self.gap("tool")
@@ -1272,7 +1285,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/ps"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1609,6 +1622,7 @@ class Interactive:
         *every* (ctrl+o draws them all)."""
         entries = [e for e in export.timeline(self.dir) if e["kind"] not in ("step", "shared", "refusal")]
         r = self.renderer
+        r.recent_bash.clear()
         self.hidden_steps = 0 if every else max(len(entries) - REPLAY_STEPS, 0)
         if self.hidden_steps:
             r.notice(f"… {self.hidden_steps} earlier steps · ctrl+o shows them (/export the whole session)")
@@ -2227,6 +2241,7 @@ class Interactive:
 
     def redraw_conversation(self, every: bool = False) -> None:
         """After a rewind, the full screen shows the conversation as it now is (*every*: all of its steps)."""
+        self.renderer.recent_bash.clear()
         if self.logc is None:
             return
         self.logc.clear()
@@ -2592,6 +2607,8 @@ class Interactive:
             self.logout()
         elif cmd == "/mcp":
             self.mcp(arg)
+        elif cmd == "/ps":
+            self.show_commands()
         elif cmd == "/diff":
             self.diff(arg)
         elif cmd == "/copy":
@@ -2858,6 +2875,24 @@ class Interactive:
             grid.add_row(str(tool["name"]), (str(tool.get("description") or "").strip().splitlines() or [""])[0])
         self.renderer.info(Group(head, grid) if tools else head)
 
+    def show_commands(self) -> None:
+        """A snapshot of Bash calls, not a process table: a detached command can outlive its shell."""
+        r = self.renderer
+        tool, started = r.tool, r.phase_t0
+        rows = list(r.recent_bash)
+        if tool and tool[0] == "bash":
+            elapsed = tui.duration(time.time() - started)
+            rows.insert(0, (f"running · {elapsed}", clean(tool[1].get("command", "")).partition("\n")[0]))
+        if not rows:
+            self.say("No Bash commands yet.", "dim")
+            return
+        text = Text("Bash commands · newest first", style="bold")
+        for status, command in rows:
+            text.append(f"\n{status}  ", style="dim")
+            text.append("$ ", style="shell")
+            text.append(r.fit(command, len(status) + 10), style="none")
+        r.info(text)
+
     def diff(self, arg: str = "") -> None:
         """What the files changed since the last message (/diff all: since the first one this session still has a
         checkpoint for): which files, by how much, and the diff itself; the first line says which range it is. It
@@ -2946,6 +2981,7 @@ class Interactive:
         r.end_group()
         r.in_turn = r.in_reply = False
         r.last_output = None
+        r.recent_bash.clear()
         self.context_estimate = None
         if self.logc is not None:
             self.logc.clear()
