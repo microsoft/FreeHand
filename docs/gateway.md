@@ -17,6 +17,10 @@ Earlier reasoning is left out, because it only verifies for the model that wrote
 
 A gateway prefix such as `gw-` is ignored when looking up built-in prices and context windows.
 
+For LiteLLM, model discovery also reads `/model/info`. Explicit `reasoning_effort_levels` for a listed alias
+take precedence over the public catalog. If the endpoint is unavailable or does not publish levels for an alias,
+Freehand uses cached levels if available, otherwise the catalog or its usual defaults. No model request is needed.
+
 ## Pinning an account
 
 `"accounts": {"gw-": "team-a"}` in `gateway` sends every `gw-` model to that one account behind the gateway, using
