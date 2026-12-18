@@ -1006,7 +1006,7 @@ def user_file() -> Path | None:
 def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
     out: dict[str, str] = {}
