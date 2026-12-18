@@ -8,6 +8,7 @@ freehand login anthropic  # or save an API key instead (also: login openai); it 
 freehand status           # which credentials are there
 cd your/project
 freehand                  # interactive session in this directory
+freehand -n "Fix login"   # name the interactive session (--name also works)
 freehand -c               # continue the last session here (--resume to pick one)
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 freehand -p "..." --json  # headless with one JSON event per line on stdout
@@ -83,6 +84,11 @@ input and a footer with the model, context use and cost.
 | Ctrl-D | quit; the conversation stays in the terminal's scrollback (while the model works, a second Ctrl-D) |
 | `?` | list the shortcuts |
 
+The terminal tab shows `𝓯` and the session name. Until the session has a name, the tab shows the first line you sent.
+A spinning arc means Freehand is working; `?` marks a question or picker. In Windows Terminal, a progress ring replaces
+the tab icon while Freehand works so you can hover over the tab to read the title.
+Set `"terminal_title": false` in `~/.freehand/config.json` to leave the tab alone, including on exit.
+
 Type `/` for commands and `@` for files (the model reads a file itself if it wants to). A long paste is shown
 collapsed. Start a line with `!` to run a command yourself and share its output with the model; `!!` runs it without
 sharing.
@@ -103,7 +109,9 @@ sharing.
 | `/mouse` | leave selection and scrolling to the terminal, or take them back (`mouse` in config) |
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
-| `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
+| `/new` (or `/clear`) | start a fresh session in the same folder, as trusted as this one |
+| `/rename TITLE` | name this session, even while the model works |
+| `/rename` | ask the model for a new name based on recent messages (one request); Esc keeps the old name |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |

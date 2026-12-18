@@ -219,7 +219,7 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _settings_lock() -> Iterator[None]:
-    """Serialize config.json / models.json read-modify-write across concurrent CLI and Web processes."""
+    """Serialize settings and session metadata updates across concurrent CLI and Web processes."""
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
@@ -778,11 +778,16 @@ def _move_to_trash(d: Path) -> Path:
     return target
 
 
-def set_title(d: Path, title: str) -> None:
-    path = d / "session.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["title"] = title
-    _atomic_write_json(path, data)
+def set_title(d: Path, title: str, *, only_if_unnamed: bool = False) -> bool:
+    # Check and save together: a background title must never undo a concurrent /rename.
+    with _settings_lock():
+        path = d / "session.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if only_if_unnamed and data.get("title"):
+            return False
+        data["title"] = title
+        _atomic_write_json(path, data)
+        return True
 
 
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
@@ -798,17 +803,32 @@ def auto_title(d: Path) -> str | None:
     """Name a session after its first exchange, with one small call to its own model, and keep the name. Nothing is
     done when the person named it already, or when the call fails: the first line of their message stays the name.
     The model of the session never sees this call, and its tokens are not in the session's cost."""
+    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+        return None
+    title = generate_title(d)
+    if title and set_title(d, title, only_if_unnamed=True):
+        return title
+    return None
+
+
+def generate_title(d: Path, *, recent: bool = False) -> str | None:
+    """Suggest a title without saving it: /rename can be cancelled while the request is in flight."""
     import tempfile
 
     from freehand import export
     from freehand.runtime.agent import Agent
-    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
-        return None
     entries = list(export.timeline(d))
-    asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
-    said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-    if not asked:
-        return None
+    if recent:
+        messages = [e for e in entries if e["kind"] in ("user", "assistant") and e["text"].strip()]
+        if not messages:
+            return None
+        text = "\n\n".join(f"{e['kind']}: {e['text'][:750]}" for e in messages[-4:])
+    else:
+        asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
+        said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
+        if not asked:
+            return None
+        text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
@@ -821,16 +841,11 @@ def auto_title(d: Path) -> str | None:
         agent.log_to_stderr = False
         try:
             agent.start()
-            text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
             agent.items = [agent.provider.user([{"type": "input_text", "text": text}])]
             _, calls, reply = agent.provider.digest(agent.call_model(), False)
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
-    title = clean_title(reply)
-    if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
-        return None                                   # named by the person meanwhile: theirs stays
-    set_title(d, title)
-    return title
+    return None if calls else clean_title(reply) or None
 
 
 def clean_title(reply: str) -> str:
