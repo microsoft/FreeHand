@@ -406,7 +406,8 @@ class ScreenLog:
         for n, line in enumerate(lines, sel[0][0]):
             frags, start, wrapped = self._read(line)
             start = max(sel[0][1] if n == sel[0][0] else 0, start)
-            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
+            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6)
+            text = text.replace("\u200b", "").rstrip()   # the render pads wide characters for the mouse (#415)
             if join is not None and out:               # the line before was wrapped here: the text goes on
                 if lead.strip() and text.startswith(lead):
                     text = text[len(lead):]
@@ -537,7 +538,21 @@ class LogControl(UIControl):
             self.log.width = width
             self.log.on_width(width)
         lines = self.log.view(height)
-        return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
+        # prompt_toolkit hands mouse events over with col = character index; the log selects by display cell,
+        # and with CJK (2 cells per character) the two drift apart. Pad each line with zero-width spaces (one
+        # per extra cell of a wide character): character index then equals display cell, for the mouse mapping
+        # and the drawn text alike. The log itself keeps the plain text; selection strips the padding.
+        def padded(i: int) -> Fragments:
+            out: Fragments = []
+            for st, t in lines[i]:
+                for ch in t:
+                    out.append((st, ch))
+                    w = get_cwidth(ch)
+                    if w > 1:
+                        out.append(("", "\u200b" * (w - 1)))
+            out.append(("", "\u200b"))   # one cell past the last character, so a drag can end at its right edge
+            return out
+        return UIContent(get_line=padded, line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
@@ -550,7 +565,7 @@ class LogControl(UIControl):
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
             self.log.drag(at.y, at.x)
         elif kind == MouseEventType.MOUSE_UP:
-            self.log.release()
+            self.log.release()                 # the release cell belongs to the selection too (_ordered)
         else:
             return NotImplemented
         return None
