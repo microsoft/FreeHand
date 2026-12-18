@@ -63,12 +63,43 @@ def test_an_azure_connection_is_named_for_its_service_and_openais_own_address_is
     azure = {"provider": providers.RESPONSES, "api_key_env": "AZURE_OPENAI_API_KEY",
              "api_base": "https://contoso-ai.openai.azure.com/openai/v1", "model": "prod-gpt"}
     assert connections.label(azure) == "Azure OpenAI" and server.Hub.current_service(azure) == "azure"
+    foundry = {**azure, "api_base": "https://contoso-ai.services.ai.azure.com/openai/v1"}
+    assert connections.label(foundry) == "Azure OpenAI" and server.Hub.current_service(foundry) == "azure"
     claude = {"provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_FOUNDRY_API_KEY",
               "api_base": "https://contoso-ai.services.ai.azure.com/anthropic"}
     assert connections.label(claude) == "Azure Foundry Claude" and server.Hub.current_service(claude) == "azure-claude"
     assert server.Hub.current_service({"provider": providers.RESPONSES, "auth": "api_key"}) == "openai"
     assert session.service_of(providers.RESPONSES, "https://contoso-ai.openai.azure.com.evil.com/openai/v1") is None
+    assert session.service_of(providers.RESPONSES,
+                              "https://contoso-ai.services.ai.azure.com.evil.com/openai/v1") is None
     assert server.Hub.current_service({**azure, "api_base": "https://gateway.example/v1"}) is None
+
+
+def test_login_azure_accepts_a_services_ai_azure_v1_address(tmp_path, monkeypatch):
+    url = "https://foundry-ai.services.ai.azure.com/openai/v1"
+    assert login(monkeypatch, "azure", "--resource", url, "--deployment", "foundry-gpt") == 0
+    cfg = new_config(tmp_path)
+    assert cfg["provider"] == providers.RESPONSES and cfg["api_key_env"] == "AZURE_OPENAI_API_KEY"
+    assert cfg["api_base"] == url and cfg["model"] == "foundry-gpt"
+
+
+def test_two_azure_resources_keep_isolated_key_variables_without_overwriting():
+    azure = next(p for p in connections.overview()["presets"] if p["id"] == "azure")
+    first = connections.mutate({"name": "Azure One", "key": "key-one", "default": True, "config": {
+        **azure["config"], "api_base": "https://res-one.openai.azure.com/openai/v1", "model": "deploy-one"}})
+    second_preset = next(p for p in connections.overview()["presets"] if p["id"] == "azure")
+    assert "api_key_env" not in second_preset["config"]
+    second = connections.mutate({"name": "Azure Two", "key": "key-two", "config": {
+        **azure["config"], "api_base": "https://res-two.services.ai.azure.com/openai/v1", "model": "deploy-two"}})
+    items = {p["id"]: p for p in connections.overview()["items"]}
+    env_one = items[first["id"]]["config"]["api_key_env"]
+    env_two = items[second["id"]]["config"]["api_key_env"]
+    assert env_one == "AZURE_OPENAI_API_KEY"
+    assert env_two == f"FREEHAND_CONNECTION_{second['id'].upper()}_API_KEY"
+    assert env_one != env_two
+    keys = auth.Store().api_keys()
+    assert keys[env_one] == "key-one" and keys[env_two] == "key-two"
+    assert connections.label(items[second["id"]]["config"]) == "Azure OpenAI"
 
 
 def test_the_page_asks_for_the_resource_and_the_deployment_and_refuses_an_address_left_open():
@@ -103,6 +134,7 @@ def test_azure_openai_gets_the_key_as_a_bearer_token_over_http_and_the_deploymen
     assert meta(h)["finish_summary"] == "azure ok"
     assert srv.paths[0] == "/openai/v1/responses" and srv.headers[0]["Authorization"] == f"Bearer {KEY}"
     assert srv.requests[0]["model"] == "prod-gpt" and srv.requests[0]["store"] is False
+    assert "reasoning.encrypted_content" in srv.requests[0]["include"]
 
 
 def test_claude_in_foundry_gets_the_key_as_x_api_key_at_the_anthropic_path(tmp_path, monkeypatch):

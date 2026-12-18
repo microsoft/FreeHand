@@ -26,7 +26,8 @@ def label(config: dict) -> str:
         return "Gateway"
     name, base, env = identity(config)[:3]
     found = session.service_of(name, base)
-    if found and env == identity(session.SERVICES[found])[2]:
+    if found and (env == identity(session.SERVICES[found])[2]
+                  or (session.SERVICES[found].get("deployment") and env.startswith("FREEHAND_CONNECTION_"))):
         return session.SERVICES[found]["label"]
     return "Current connection"
 
@@ -115,26 +116,36 @@ def credential(config: dict) -> dict:
             "saved": bool(auth.Store().api_keys().get(env))}
 
 
-def service_preset(name: str, spec: dict) -> dict:
+def service_preset(name: str, spec: dict, used_envs: set[str] | frozenset[str] = frozenset()) -> dict:
     """A built-in service as the page offers it. An address that leaves places open ("{region}") comes with them,
     their patterns and the template, filled in with what is known so far; the page asks for the rest and fills the
     template itself (validate() refuses an address left open)."""
-    config = {k: v for k, v in spec.items() if k not in ("label", "region", "deployment")}
+    config = {k: v for k, v in spec.items() if k not in ("label", "region", "deployment", "addresses")}
+    # Per-resource services (Azure) keep an isolated key variable per connection once their default variable is
+    # already held by another saved connection, so two resources never share or overwrite one key.
+    if spec.get("deployment") and config.get("api_key_env") in used_envs:
+        config.pop("api_key_env", None)
     try:
         config.update(session.service_settings(name))
     except ValueError:                                  # an Azure resource: only the person knows its name
         pass
+    if spec.get("deployment") and spec.get("api_key_env") in used_envs:
+        config.pop("api_key_env", None)
     places = {place: {"value": value, "pattern": session.PLACES[place][0].pattern, "what": session.PLACES[place][1]}
               for place, value in session.service_places(name).items()}
+    addresses = session.service_addresses(spec)
     return {"id": name, "name": spec["label"], "config": {**config, "auth": spec.get("auth", "api_key")},
-            **({"places": places, "address": spec["api_base"]} if places else {}),
+            **({"places": places, "address": spec["api_base"],
+                **({"addresses": list(addresses)} if len(addresses) > 1 else {})} if places else {}),
             **({"deployment": True} if spec.get("deployment") else {}),
             **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {})}
 
 
 def overview() -> dict:
     data = materialize(session.read_settings())
-    presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
+    used_envs = {p["config"].get("api_key_env") for p in data["connections"].values()
+                 if isinstance(p.get("config"), dict) and p["config"].get("api_key_env")}
+    presets = [service_preset(name, spec, used_envs) for name, spec in session.SERVICES.items()]
     items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
               "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
@@ -258,7 +269,14 @@ def mutate(request: dict) -> dict:
             require(cid or len(profiles) < 100, "At most 100 connections may be saved.")
             cid = cid or uuid.uuid4().hex[:12]
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
-            # signed by a sign-in, Copilot's or Google's, take none).
+            # signed by a sign-in, Copilot's or Google's, take none). Resource-scoped presets (Azure) also get an
+            # isolated variable when another connection already holds that service's default variable.
+            svc = session.service_of(config["provider"], config.get("api_base"))
+            default_env = (session.SERVICES.get(svc) or {}).get("api_key_env") if svc else None
+            if (svc and session.SERVICES[svc].get("deployment") and config.get("api_key_env") == default_env
+                    and any(other_cid != cid and other.get("config", {}).get("api_key_env") == default_env
+                            for other_cid, other in profiles.items())):
+                config["api_key_env"] = None
             if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
                     and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
