@@ -208,6 +208,28 @@ def test_terminal_interaction_interrupt_and_owner_isolation(client):
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
 
 
+def test_terminal_poll_reads_a_snapshot_when_a_terminal_starts_mid_poll(client):
+    """Polling and starting a terminal run together: the poll reads a snapshot, not the live dict."""
+    sid = create(client)
+    wb = client.hub.workbench
+
+    class Stub:
+        def __init__(self, tid, read):
+            self.id, self.owner, self.read = tid, sid, read
+
+    def read(after):
+        wb.terminals["late"] = Stub("late", lambda _after: {"id": "late"})   # a start lands mid-poll
+        return {"id": "first"}
+
+    wb.terminals["first"] = Stub("first", read)
+    try:
+        status, data = get(client, "terminals", sid)
+    finally:
+        wb.terminals.clear()
+    assert status == 200, data
+    assert data["items"] == [{"id": "first"}]
+
+
 def test_safe_undo_preserves_other_files_and_refuses_same_file_edit(client):
     sid = create(client)
     c = client.hub.controller(sid)
