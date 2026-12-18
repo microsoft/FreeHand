@@ -196,6 +196,28 @@ def test_a_slash_command_is_echoed_without_starting_a_turn():
     assert buf.getvalue().splitlines()[-3:] == [" │", " › /theme", " │  Theme: dark"]  # beside the turn's thread
 
 
+@pytest.mark.parametrize("theme,background", [("dark", "#363B44"), ("light", "#E9E9E4")])
+def test_user_message_pairs_its_text_with_its_background(theme, background):
+    log = tui.ScreenLog()
+    c = Console(file=log, force_terminal=True, color_system="truecolor", no_color=False, width=20)
+    r = ui.Renderer(c, theme=theme)
+    r.user("Check this long question", ["image.png"])
+    r.reply("answer")
+    shown = Text.from_ansi("\n".join(log.lines))
+
+    def at(word):
+        return shown.get_style_at_offset(c, shown.plain.index(word))
+
+    p = style.PALETTES[theme]
+    for word, role in [("›", "accent"), ("Check", "text"), ("question", "text"), ("image.png", "dim")]:
+        ink = at(word)
+        assert ink.color and ink.color.triplet.hex == p[role].lower()
+        assert ink.bgcolor.triplet.hex == background.lower()
+        assert contrast(p[role], background) >= 3.5
+    assert at("›").bold and not at("Check").bold
+    assert at("answer").bgcolor is None
+
+
 def test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal():
     for theme, p in style.PALETTES.items():
         buf = io.StringIO()

@@ -938,12 +938,12 @@ class Renderer:
         lines = text.splitlines() or [""]
         if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
             lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
-        body = Text("\n".join(clean(line) for line in lines), style="bold")
+        body = Text("\n".join(clean(line) for line in lines))
         for label in attachments or []:
             body.append("\n⎿  " + label, style="dim")
         # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
         def band_() -> Text:
-            band = Text(style="band")
+            band = Text(style="user.message")
             for i, line in enumerate(gutter(self.c, Text(" › ", style="accent.bold"), body).split("\n")):
                 line.pad_right(max(self.c.width - line.cell_len, 0))
                 band.append_text(Text("\n") + line if i else line)
