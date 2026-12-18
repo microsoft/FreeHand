@@ -12,7 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.application.current import set_app
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -436,6 +437,65 @@ def test_diff_all_covers_the_whole_session_and_says_which_range(tmp_path):
 
 
 # ---- 13. the mouse ------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize(("start", "move", "end", "expected"), [
+    ((5, 0), (6, 0), (7, 0), "ABC"),
+    ((7, 0), (6, 0), (5, 0), "ABC"),
+    ((1, 0), None, (3, 0), "中文"),
+    ((5, 0), None, (20, 0), "ABC尾"),
+    ((0, 2), None, (1, 2), "e\u0301x"),
+    ((6, 0), None, (0, 2), "BC尾\n\ne\u0301"),
+    ((0, 1), None, (1, 2), "\ne\u0301x"),
+])
+def test_log_mouse_uses_rendered_positions(start, move, end, expected):
+    log = tui.ScreenLog()
+    log.write("中文 ABC尾\n\ne\u0301x")
+    copied = []
+    log.on_copy = copied.append
+    with create_pipe_input() as pipe:
+        app = tui.Application(layout=tui.Layout(log.window()), input=pipe, output=Sized(30, 5), full_screen=True)
+        with set_app(app):
+            app.renderer.render(app, app.layout)
+
+            def mouse(kind, position):
+                x, y = position
+                handler = app.renderer.mouse_handlers.mouse_handlers[y][x]
+                handler(tui.MouseEvent(Point(x, y), kind, tui.MouseButton.LEFT, frozenset()))
+
+            mouse(tui.MouseEventType.MOUSE_DOWN, start)
+            if move:
+                mouse(tui.MouseEventType.MOUSE_MOVE, move)
+            mouse(tui.MouseEventType.MOUSE_UP, end)
+            assert copied == [expected]
+            marked = ["".join(t for st, t in row if " reverse" in st) for row in log.view(5)]
+            assert "".join(marked) == expected.replace("\n", "")
+
+
+def test_click_and_double_click_after_wide_text():
+    log = tui.ScreenLog()
+    log.write("中文 A word")
+    log.view(3)
+    copied = []
+    log.on_copy = copied.append
+    log.press(0, 6)
+    log.release(0, 6)
+    assert copied == []
+    log.press(0, 6)
+    log.release(0, 6)
+    assert copied == ["word"]
+    assert log.search("WORD") == (1, 1)
+    assert "".join(t for st, t in log.view(3)[0] if "class:search.current" in st) == "word"
+
+
+def test_drag_ending_on_scroll_indicator_stops_at_last_visible_text():
+    log = tui.ScreenLog()
+    log.write("zero\none\ntwo\nthree\nfour")
+    log.scroll(1)
+    log.view(3)    # one, two, then the indicator covering three
+    log.press(0, 0)
+    log.release(2, 8)
+    assert log.selected() == "one\ntwo"
+
+
 def test_a_drag_copies_the_text_not_the_thread_and_a_double_click_takes_a_word(tmp_path, monkeypatch):
     r, log, _ = screen()
     r.user("question")
@@ -446,7 +506,7 @@ def test_a_drag_copies_the_text_not_the_thread_and_a_double_click_takes_a_word(t
     log.press(start, 0)
     log.drag(start + 1, 40)
     assert log.selected() == "Some reply text\nover two lines"
-    log.release()
+    log.release(start + 1, 40)
     log.press(start, 9)
     log.press(start, 9)                                                    # twice, quickly
     assert log.selected() == "reply"
