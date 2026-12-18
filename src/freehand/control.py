@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, session, ui
-from freehand.runtime import imagefiles
+from freehand.runtime import imagefiles, questions
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -218,6 +218,8 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
             out.append(entry)
+        elif k == questions.NAME and e.get("result"):
+            out.append({"type": "answers", "text": e["result"]["output"]})
         elif k == "shared":
             out.append({"type": "shared", "text": clip(e["text"])})
         elif k == "assistant":
@@ -303,12 +305,15 @@ said_item = ui.said_item
 
 
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, interactive: bool = False) -> None:
         self.dir, self.cwd = session_dir, cwd
         self.history_index = HistoryIndex()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
+        self.question: questions.Request | None = None
+        if interactive:
+            self.agent.on_question = self.show_question
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
@@ -398,6 +403,27 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def pending_question(self) -> dict[str, Any] | None:
+        request = self.question
+        if request is None or request.done.is_set():
+            return None
+        return {"id": request.id, "questions": request.questions}
+
+    def show_question(self, request: questions.Request | None) -> None:
+        self.question = request
+        if self.closed and request is not None:
+            self.agent.cancel()
+        self.emit({"type": "question", "question": self.pending_question()})
+
+    def answer(self, data: dict[str, Any]) -> None:
+        request = self.question
+        if request is None or request.id != data.get("id"):
+            raise ControlError("This question is no longer open.")
+        try:
+            request.answer(data.get("action"), data.get("answers"))
+        except ValueError as exc:
+            raise ControlError(str(exc)) from exc
+
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
@@ -406,7 +432,7 @@ class Controller:
             queued, waiting = list(self.queued), list(self.waiting)
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
-                "retry": self.retry, "transport_notice": self.transport_notice,
+                "question": self.pending_question(), "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
@@ -547,6 +573,9 @@ class Controller:
                 self.emit({"type": "reasoning", "delta": d.get("delta", "")})
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
+        elif kind in ("tool_start", "tool_end") and data["name"] == questions.NAME:
+            if kind == "tool_end":
+                self.emit({"type": "answers", "text": data["result"]})
         elif kind == "tool_start":
             self._turn_tools += 1
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
