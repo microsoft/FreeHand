@@ -174,6 +174,17 @@ context before that, and a session without servers starts as it always did.
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
 
+As an optional web search recipe (for interactive use; nothing in the model's prompt or tools changes):
+
+```bash
+freehand mcp add you --url https://api.you.com/mcp/free
+freehand mcp tools you
+```
+
+You.com's free MCP server needs no key or sign-in and offers `you-search` and `you-extract`. Queries go to a hosted
+service, the free endpoint is for evaluation use and has a daily limit, and the authenticated server
+(`https://api.you.com/mcp`, with a key in `--header` as in the example above) is the next step.
+
 ## In a browser, and the desktop app
 
 ```bash
