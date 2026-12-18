@@ -206,6 +206,15 @@ def clean_models(models: Any) -> list[str]:
     return clean
 
 
+def require_listed(model: str, models: Any) -> None:
+    """A saved list is what the service offered: a model set on that connection must be one of them, whether it
+    arrives through a save or through an activation that carries the picker's model."""
+    if isinstance(models, list) and models:
+        require(model in models,
+                f"{model} is not a model this connection lists. Pick one of its saved "
+                "models, or list its models again if the service now serves it.")
+
+
 def saved_models(cfg: dict) -> list[str] | None:
     """The model list saved for the connection a config names, when the profile still describes the same
     service: an old session whose profile's endpoint was edited keeps discovering, as does a config without
@@ -279,6 +288,10 @@ def mutate(request: dict) -> dict:
             # a rename or model save keeps a saved list; any other hand-edited value is dropped here
             if previous and isinstance(previous.get("models"), list) and previous["models"]:
                 profile["models"] = list(previous["models"])
+                # the saved list is what the service offered, and /model already refuses anything outside it;
+                # checking it here keeps a typed connection name or stray text out of config.model
+                if config.get("model") is not None:
+                    require_listed(config["model"], profile["models"])
             profiles[cid] = profile
             if request.get("default") is True:
                 activate(data, cid)
@@ -292,6 +305,8 @@ def mutate(request: dict) -> dict:
                         "Choose a model (1–200 characters).")
                 config = deepcopy(config)
                 config["model"] = request["model"].strip()
+                # a pick for a connection whose saved list exists must be one of its models, as on save
+                require_listed(config["model"], profiles[cid].get("models"))
                 profiles[cid]["config"] = config
             require(config.get("model") or session.DEFAULT_MODELS.get(config.get("provider") or providers.RESPONSES),
                     "Choose a default model before using this connection for new conversations.")
