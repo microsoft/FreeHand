@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from markdown_it.token import Token
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
@@ -361,9 +362,67 @@ class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
 
-    def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
-        # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
-        super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+    def __init__(self, text: str, code_theme: Any = "ansi_dark", *, hyperlinks: bool = False) -> None:
+        super().__init__(clean(text), code_theme=code_theme, hyperlinks=hyperlinks)
+        if hyperlinks:
+            for token in self.parsed:
+                if token.children:
+                    token.children = _web_links(token.children)
+
+
+BARE_URL = re.compile(r"\bhttps?://[^\s<>\"`]+", re.I)
+
+
+def _web_links(tokens: list[Token]) -> list[Token]:
+    """Recognize bare URLs before wrapping, without touching code or already-linked text."""
+    out: list[Token] = []
+    href = ""
+    label: list[Token] | None = None
+    trusted = False
+    for token in tokens:
+        if token.type == "link_open":
+            href = str(token.attrGet("href") or "")
+            label = []
+            trusted = tui.web_link(href)
+            if trusted:
+                out.append(token)
+        elif token.type == "link_close":
+            # Keep the address visible for copying and for terminals that do not support OSC 8.
+            if href and label is not None and href != "".join(part.content for part in label):
+                out.append(Token("text", "", 0, content=f" ({href})"))
+            if trusted:
+                out.append(token)
+            label = None
+        elif token.type == "image":
+            # Rich also emits links for images, which need the same destination check.
+            if not tui.web_link(str(token.attrGet("src") or "")):
+                token.attrSet("src", "")
+            out.append(token)
+        elif label is not None or token.type != "text":
+            if label is not None:
+                label.append(token)
+            out.append(token)
+        else:
+            start = 0
+            for match in BARE_URL.finditer(token.content):
+                url = match[0].rstrip(".,!?;:'")
+                if extra := url.count(")") - url.count("("):
+                    trailing = len(url) - len(url.rstrip(")"))
+                    if extra > 0 and trailing:
+                        url = url[:-min(extra, trailing)]
+                if not tui.web_link(url):
+                    continue
+                if match.start() > start:
+                    out.append(Token("text", "", 0, content=token.content[start:match.start()]))
+                link = Token("link_open", "a", 1)
+                link.attrSet("href", url)
+                out.extend((link, Token("text", "", 0, content=url), Token("link_close", "a", -1)))
+                start = match.start() + len(url)
+            if start == 0:
+                out.append(token)
+            elif start < len(token.content):
+                out.append(Token("text", "", 0, content=token.content[start:]))
+    return out
 
 
 class Deferred:
@@ -774,7 +833,11 @@ class Renderer:
             mark = Text(BRANCH, style="rule")
             if mark_style:
                 mark.append("✓ ", style=mark_style)
-        self.c.print(Deferred(lambda: gutter(self.c, mark, Md(text, self.syntax), rest)), no_wrap=True, crop=False)
+
+        def render() -> Text:
+            return gutter(self.c, mark, Md(text, self.syntax, hyperlinks=self.logc is not None), rest)
+
+        self.c.print(Deferred(render), no_wrap=True, crop=False)
         self.last_kind = "reply"
 
     def write(self, text: str, kind: str) -> None:
