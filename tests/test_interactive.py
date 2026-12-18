@@ -199,6 +199,22 @@ def test_project_instructions_from_repo_root_down_to_cwd(tmp_path):
     assert "ignored" not in block
 
 
+def test_freehand_md_overrides_only_its_own_directory(tmp_path):
+    repo = tmp_path / "repo"
+    sub = repo / "pkg"
+    sub.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "FREEHAND.md").write_text("root for Freehand")
+    (repo / "AGENTS.md").write_text("shared root")
+    (repo / "CLAUDE.md").write_text("other root")
+    (sub / "AGENTS.md").write_text("shared package")
+    block = session.context_block(sub)
+    assert block.index("root for Freehand") < block.index("shared package")
+    assert "shared root" not in block and "other root" not in block
+    (sub / "FREEHAND.md").write_text("package for Freehand")
+    assert session.project_files(sub) == [repo.resolve() / "FREEHAND.md", sub.resolve() / "FREEHAND.md"]
+
+
 def test_sessions_are_listed_per_directory_most_recent_first(tmp_path):
     srv = FakeResponses([[say("one")], [say("two")]])
     try:

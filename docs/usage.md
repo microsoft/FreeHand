@@ -121,9 +121,13 @@ A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify
 ## What the model is given
 
 The first message of a session carries the environment (cwd, OS, shell, date, git root), your own
-`~/.freehand/AGENTS.md` if you keep one, every `AGENTS.md` from the repository root down to the current directory
-(`CLAUDE.md` where a directory has no `AGENTS.md`), and one line per skill. The system prompt is
+`~/.freehand/AGENTS.md` if you keep one, project instructions, and one line per skill. The system prompt is
 [`src/freehand/prompt.md`](../src/freehand/prompt.md): seven lines.
+
+In a trusted project, Freehand walks from the repository root down to the current directory. In each directory it
+reads only the first file it finds in this order: `FREEHAND.md`, `AGENTS.md`, `CLAUDE.md`. Use `FREEHAND.md` to
+give Freehand its own instructions without changing the shared file. A `FREEHAND.md` at the root does not hide
+a subdirectory's `AGENTS.md`.
 
 ## Skills
 
@@ -282,8 +286,8 @@ not start (no credentials, no task) and 130 when interrupted.
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and
   `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
-- Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
-  project skills, and stderr says so when it has them.
+- Nobody is asked whether to trust the folder, so a folder you have not trusted runs without project instructions
+  and skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
   skill, `/init`, `/review`) is sent as the text it stands for, as in the terminal. Freehand's own commands
   (`/model`, `/undo`, ...) are interactive only.
@@ -313,7 +317,7 @@ credentials. That is by design: you draw the boundary around Freehand, not insid
 you do not trust, run Freehand in a container or a VM ([container.md](container.md) has a ready setup).
 
 The first interactive start in a folder asks whether you trust it; the answer is kept per repository under `projects`
-in `~/.freehand/config.json`. Trust decides one thing: whether the folder's `AGENTS.md` (or `CLAUDE.md`) and its
+in `~/.freehand/config.json`. Trust decides one thing: whether the folder's [instructions](#what-the-model-is-given) and
 project skills (`.agents/skills/`, `.freehand/skills/`) go into the first message of a session. A folder you have
 not trusted cannot add instructions to the model that way. It does not limit what commands can do.
 

@@ -3866,8 +3866,8 @@ async function createSession() {
     about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand has no sandbox. "
       + "Use a container for code you do not trust."));
     const trusted = await choose("Do you trust the files in this folder?", about, [
-      { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-      { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
+      { value: true, label: "Yes, I trust this folder", detail: "Its project instructions and skills are loaded" },
+      { value: false, label: "No", detail: "Its project instructions and skills are left out" }]);
     if (trusted === null) return null;
     await api("/api/trust", { cwd: view.cwd, trusted });
     return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);

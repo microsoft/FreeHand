@@ -49,7 +49,7 @@ KEY_SERVICES = {
 # services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
 GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),
                    "vertex-claude": ("Vertex AI Claude", providers.ANTHROPIC)}
-UNTRUSTED_HEADLESS = ("This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, "
+UNTRUSTED_HEADLESS = ("This folder is not trusted, so its project instructions and skills are left out. To load them, "
                       "run `freehand` here once and trust the folder.")
 CHECK_TASK = ("This is a connectivity check of the Freehand harness. Call the bash tool with command "
               "'echo freehand-check && cat check_token.txt' right now, then reply with its output.")
@@ -558,8 +558,8 @@ def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
     from freehand import session, style, tui
     palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
-    rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
-            ("No", "its AGENTS.md and project skills are left out")]
+    rows = [("Yes, I trust this folder", "its project instructions and skills are loaded"),
+            ("No", "its project instructions and skills are left out")]
     pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
                       subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Freehand "
                                "has no sandbox. Use a container for code you do not trust.")
