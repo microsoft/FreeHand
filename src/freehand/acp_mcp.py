@@ -220,6 +220,10 @@ class Slot:
             self.lock.release()
 
 
+class SessionBusy(ValueError):
+    """Another ACP connection holds this session. Not a bad request: it succeeds once that connection closes."""
+
+
 class Broker:
     def __init__(self, directory: Path, specs: dict[str, dict[str, Any]]):
         self.directory = directory
@@ -230,7 +234,7 @@ class Broker:
             fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.lease.close()
-            raise ValueError("This session is already connected to another ACP client.") from None
+            raise SessionBusy("This session is already connected to another ACP client.") from None
         self.closed = threading.Event()
         self.epoch = 0
         self.capacity = threading.BoundedSemaphore(32)
