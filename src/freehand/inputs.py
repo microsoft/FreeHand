@@ -24,11 +24,12 @@ MAX_FILES = 20000
 # Written by tools, never by a person: left out of @ suggestions even where nothing ignores them (no .gitignore).
 GENERATED = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules)/"
                        r"|\.py[co]$|\.DS_Store$")
+_IMAGE_EXTS = r"png|jpe?g|gif|webp|hei[cf]"
 # Unquoted, a path runs to the first space a shell would split it at. No-break spaces are not such a space: macOS
 # names screenshots "Screenshot 2026-11-03 at 11.27.37\u202fAM.png", and a terminal escapes the plain spaces of a
 # dragged-in file but not that one.
-IMAGE_RE = re.compile(r"""'([^']+?\.(?:png|jpe?g|gif|webp))'|"([^"]+?\.(?:png|jpe?g|gif|webp))"|"""
-                      r"""((?:[^\s'"\\]|[\u00a0\u202f]|\\.)+\.(?:png|jpe?g|gif|webp))(?=$|[\s,.;:)!?])""", re.I)
+IMAGE_RE = re.compile(rf"""'([^']+?\.(?:{_IMAGE_EXTS}))'|"([^"]+?\.(?:{_IMAGE_EXTS}))"|"""
+                      rf"""((?:[^\s'"\\]|[\u00a0\u202f]|\\.)+\.(?:{_IMAGE_EXTS}))(?=$|[\s,.;:)!?])""", re.I)
 
 
 def existing(raw: str, cwd: Path) -> Path | None:
@@ -247,7 +248,7 @@ def image_path(text: str, cwd: Path) -> Path | None:
     quoted = len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "'\""
     if quoted:
         raw = raw[1:-1]
-    if "\n" in raw or not re.search(r"\.(png|jpe?g|gif|webp)$", raw, re.I):
+    if "\n" in raw or not re.search(rf"\.(?:{_IMAGE_EXTS})$", raw, re.I):
         return None
     return _image_file(raw, cwd, shell_escaped=not quoted)
 
