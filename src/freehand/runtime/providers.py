@@ -1943,10 +1943,12 @@ def api_key(env_name: str | None) -> str | None:
     <provider>` (auth.json)."""
     if not env_name:
         return None
-    if os.environ.get(env_name):
-        return os.environ[env_name]
+    env_value = (os.environ.get(env_name) or "").strip()
+    if env_value:
+        return env_value
     try:
-        return _auth.Store().api_keys().get(env_name)
+        saved = _auth.Store().api_keys().get(env_name)
     except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
         return None
+    return saved.strip() or None if saved else None
 
