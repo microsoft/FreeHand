@@ -223,8 +223,8 @@ def git_status(cwd: Path) -> dict:
     branch = read("branch", "--show-current").strip()
     branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     worktrees = []
-    for block in read("worktree", "list", "--porcelain").strip().split("\n\n"):
-        entry = dict(line.partition(" ")[::2] for line in block.splitlines())
+    for block in read("worktree", "list", "--porcelain", "-z").split("\0\0"):
+        entry = dict(line.partition(" ")[::2] for line in block.split("\0") if line)
         if entry.get("worktree"):
             worktrees.append(entry)
     log = read("log", "-30", "--format=%h%x09%an%x09%ar%x09%s") if branches else ""
