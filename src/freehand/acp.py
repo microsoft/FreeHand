@@ -35,10 +35,24 @@ def string(obj: dict[str, Any], key: str) -> str:
     return value
 
 
-def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
+def audio_part(block: dict[str, Any]) -> dict[str, str]:
+    encoded = string(block, "data")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise RpcError(-32602, "Invalid base64 audio.") from None
+    mime = string(block, "mimeType")
+    if not ((mime == "audio/wav" and data.startswith(b"RIFF") and data[8:12] == b"WAVE")
+            or (mime == "audio/ogg" and data.startswith(b"OggS") and b"OpusHead" in data[:512])
+            or (mime == "audio/mpeg" and (data.startswith(b"ID3") or data[:2] in (b"\xff\xfb", b"\xff\xf3")))):
+        raise RpcError(-32602, "Expected WAV, Ogg Opus or MP3 with a matching MIME type.")
+    return {"type": "input_audio", "audio_url": f"data:{mime};base64,{encoded}"}
+
+
+def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]], list[dict[str, str]]]:
     if not isinstance(blocks, list) or not blocks:
         raise RpcError(-32602, "prompt must be a nonempty list of content blocks.")
-    texts, images = [], []
+    texts, images, audio = [], [], []
     for block in blocks:
         if not isinstance(block, dict):
             raise RpcError(-32602, "Content blocks must be objects.")
@@ -48,6 +62,8 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
             if not isinstance(text, str):
                 raise RpcError(-32602, "Text content must be a string.")
             texts.append(text)
+        elif kind == "audio":
+            audio.append(audio_part(block))
         elif kind == "resource_link":
             texts.append(f"{string(block, 'name')}: {string(block, 'uri')}")
         elif kind in ("image", "resource"):
@@ -78,9 +94,9 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
         else:
             raise RpcError(-32602, "Unsupported prompt content type.")
     text = "\n\n".join(texts)
-    if len(images) > control.IMAGES_MAX or not (text.strip() or images):
+    if len(images) > control.IMAGES_MAX or not (text.strip() or images or audio):
         raise RpcError(-32602, "The prompt is empty or contains too many images (maximum 8).")
-    return text, images
+    return text, images, audio
 
 
 class Conversation:
@@ -137,6 +153,9 @@ class Conversation:
             elif kind == "tool_end":
                 self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
                 self.tool = None
+            elif kind == "user":
+                # The controller picked up a follow-up after the previous response finished.
+                self.status = "running"
             elif kind == "turn_end":
                 self.status = event["status"]
                 # only a session another process took first ends in an error with the message handed back
@@ -144,16 +163,35 @@ class Conversation:
                 if self.status not in ("replied", "interrupted", "error"):
                     self.text("agent_message_chunk", event.get("summary", ""))
 
+    def message(self, blocks: Any) -> tuple[str, list[tuple[str, bytes]], list[dict[str, str]]]:
+        text, images, audio = content(blocks)
+        agent = self.ctl.agent
+        if audio and (agent.provider.name != "openai-responses" or agent.cfg.get("model") != "gpt-6.3-astra"):
+            raise RpcError(-32602, "Audio requires GPT-6.3 Astra on Responses.")
+        return text if text.strip() else ("(audio)" if audio else ""), images, audio
+
+    def steer(self, blocks: Any) -> dict:
+        text, images, audio = self.message(blocks)
+        if images or any(b["type"] not in ("audio", "text") for b in blocks):
+            raise RpcError(-32602, "Steering requires text or audio blocks.")
+        # The turn_end event takes this same lock before the controller checks for leftovers.
+        # Do not take the controller lock here: events may be emitted under it.
+        with self.lock:
+            if not self.active or self.cancelled or self.status != "running":
+                raise RpcError(-32000, "No active prompt to steer.")
+            self.ctl.agent.queue_message(text, audio)
+        return {"queued": True}
+
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
-        text, images = content(blocks)
+        text, images, audio = self.message(blocks)
         with self.lock:
             if self.active:
                 raise RpcError(-32000, "A prompt is already running in this session.")
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
-            self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
+            self.active, self.cancelled, self.status, self.not_sent = True, False, "running", False
         try:
-            self.ctl.send(text, images)
+            self.ctl.send(text, images, audio=audio)
         except Exception:
             self.active = False
             raise
@@ -293,18 +331,21 @@ class Server:
             self.initialized = True
             return {"protocolVersion": 1, "agentInfo": {"name": "freehand", "version": __version__},
                     "agentCapabilities": {"loadSession": True,
-                                          "promptCapabilities": {"image": True, "embeddedContext": True},
+                                          "promptCapabilities": {"image": True, "audio": True, "embeddedContext": True},
+                                          "_meta": {"freehandTextSteer": True, "freehandAudioSteer": True},
                                           "mcpCapabilities": {"http": True, "sse": False}}, "authMethods": []}
         if not self.initialized:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
             return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+        if method not in ("session/prompt", "session/cancel", "_freehand/steer"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+        if method == "_freehand/steer":
+            return conv.steer(params.get("prompt"))
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -340,6 +381,8 @@ class Server:
         broker = acp_mcp.Broker(directory, specs)
         try:
             ctl = control.Controller(directory, cwd)
+            # ACP steers through transcript.json, never into a response already in flight.
+            ctl.agent.steerable = False
             if ctl.locked_elsewhere():
                 ctl.closed = True
                 raise RpcError(-32000, "Session is running in another Freehand process.")

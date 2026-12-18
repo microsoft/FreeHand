@@ -624,17 +624,20 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, audio: list[dict[str, str]] | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
         text = text.strip()
-        if not text and not images:
+        if not text and not images and not audio:
             raise ControlError("The message is empty.")
-        text = text or "(see the image)"
+        text = text or ("(audio)" if audio else "(see the image)")
         with self.lock:
             if self.busy:
+                if audio:
+                    raise ControlError("Use audio steering while a prompt is running.")
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
                                for name, data in images or []]
@@ -659,7 +662,8 @@ class Controller:
             self.busy = True
             self.asked_at = time.time()
         self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
-        self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
+        self.worker = threading.Thread(target=self.work, args=(text, images or [], audio),
+                                       name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
 
@@ -713,16 +717,18 @@ class Controller:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
-    def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+    def work(self, text: str, images: list[tuple[str, bytes]], audio: list[dict[str, str]] | None = None) -> None:
         try:
             message: str | None = text
             while message:
-                if not self.turn(message, images):
+                if not self.turn(message, images, audio):
                     break
                 with self.lock:
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
+                    audio = [p for p in parts if p.get("type") == "input_audio"]
+                    parts = [p for p in parts if "image_url" in p]
                     images = [("image", base64.b64decode(p["image_url"].split(",", 1)[1])) for p in parts]
                     if message is None and self.deferred:
                         message, images = self.deferred.pop(0)
@@ -772,7 +778,7 @@ class Controller:
                 return str(exc)
         return None
 
-    def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+    def turn(self, text: str, images: list[tuple[str, bytes]], audio: list[dict[str, str]] | None = None) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
         snap: dict[str, Any] = {}
@@ -791,6 +797,7 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
+        parts.extend(audio or [])
         if self.fresh:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
             text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
@@ -827,7 +834,7 @@ class Controller:
             pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
             dropped = [text for text, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
-                               for _, parts in pending for p in parts]
+                               for _, parts in pending for p in parts if "image_url" in p]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
             if ready.is_set() and self._turn_tools > 0:
                 self.report_changes(snap.get("commit"))

@@ -91,9 +91,23 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
   MCP servers. The supplied `cwd` must match the saved working directory. History is replayed, not re-executed.
 
 Text, resource links, embedded UTF-8 resources and supported images are accepted. Resource links are passed to the
-model as references; the adapter does not fetch arbitrary URLs. Binary resources other than supported images and
-audio are not supported. Image handling reuses Freehand's existing PNG/JPEG/GIF/WebP support, with up to eight images
+model as references; the adapter does not fetch arbitrary URLs. Binary embedded resources other than supported images
+are not supported. Image handling reuses Freehand's existing PNG/JPEG/GIF/WebP support, with up to eight images
 per prompt; the selected model must also support images.
+
+On GPT-6.3 Astra with Responses, `session/prompt` also accepts standard ACP `audio` blocks (base64 `data` and
+`mimeType`: `audio/wav`, `audio/ogg` for Opus, or `audio/mpeg` for MP3). Text is optional. The recording goes to
+the model, not a transcriber. The 16 MiB JSON line limit includes encoding and all other blocks. Audio stays in the
+saved transcript and request traces and may be sent again on later calls. History replay does not stream audio back.
+
+Clients that see `agentCapabilities._meta.freehandTextSteer` may explicitly send `_freehand/steer` with the
+running `sessionId` and a `prompt` array of text blocks.
+Clients that also see `agentCapabilities._meta.freehandAudioSteer` can include audio blocks, with or without text.
+This is a Freehand extension, not a second ACP turn.
+`{"queued": true}` means queued, not heard. It does not interrupt the current request or command. The agent loads
+transcript edits, appends the queued input and saves `transcript.json` before the next model call. If the response
+finishes first, the controller processes a follow-up. Cancellation can discard pending input. An idle session
+returns `-32000` without queuing. Do not resubmit on a lost response.
 
 Different sessions can run concurrently in one process. A second prompt in an already-busy session is rejected, not
 silently turned into a steering message. One ACP process owns each session's client MCP binding at a time. Closing
