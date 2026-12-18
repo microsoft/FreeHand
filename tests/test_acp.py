@@ -214,6 +214,47 @@ def test_session_mcp_stdio_is_real_private_and_literal(peers, tmp_path, monkeypa
         srv.close()
 
 
+COUNTER = r'''import json, os, sys
+count = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("id") is None:
+        continue
+    reply, method = {"jsonrpc": "2.0", "id": msg["id"]}, msg.get("method")
+    if method == "initialize":
+        reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "counter", "version": "1"}}
+    elif method == "tools/list":
+        reply["result"] = {"tools": [{"name": "count", "inputSchema": {"type": "object"}}]}
+    elif method == "tools/call" and msg["params"]["name"] == "count":
+        count += 1
+        reply["result"] = {"content": [{"type": "text", "text": f"count={count} pid={os.getpid()}"}]}
+    else:
+        reply["error"] = {"code": -32602, "message": "Unknown tool"}
+    print(json.dumps(reply), flush=True)
+'''
+
+
+def test_a_session_mcp_server_that_answers_an_error_keeps_running(peers, tmp_path):
+    server = tmp_path / "counter.py"
+    server.write_text(COUNTER)
+    mcp_call = session.own_command() + " mcp call host "
+    command = f"{mcp_call}count '{{}}'; {mcp_call}nosuch '{{}}'; {mcp_call}count '{{}}'"
+    srv = FakeResponses([[call("bash", 1, command=command)], [say("Counted")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path, [{"name": "host", "command": sys.executable, "args": [str(server)], "env": []}])
+        assert peer.response(peer.prompt(sid, "count"))["result"]["stopReason"] == "end_turn"
+        output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
+        counts = [line for line in output.splitlines() if line.startswith("count=")]
+        assert len(counts) == 2 and "Session MCP request failed" in output, output
+        assert counts[1] == counts[0].replace("count=1", "count=2"), output     # same process, state kept
+    finally:
+        srv.close()
+
+
 def test_image_and_embedded_context_survive_reload(peers, tmp_path):
     png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     srv = FakeResponses([[say("Saw context")]])
