@@ -63,6 +63,44 @@ def test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_c
     assert out["usage"]["cost_usd"] == pytest.approx(0.0042)
 
 
+def test_chat_stream_tool_arguments_as_object_becomes_a_json_string():
+    chunks = [
+        b"data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "id": "call_obj_1", "type": "function",
+            "function": {"name": "bash", "arguments": {"command": "ls"}},
+        }]}, "finish_reason": "tool_calls"}]}).encode() + b"\n\n",
+        b"data: [DONE]\n\n",
+    ]
+    agent = _dummy_agent("qwen3-coder", "http://localhost:11434/v1")
+    out = providers.Chat().read_stream(io.BytesIO(b"".join(chunks)), agent)
+    args = out["output"]["tool_calls"][0]["function"]["arguments"]
+    assert isinstance(args, str) and json.loads(args) == {"command": "ls"}
+
+
+def test_chat_digest_normalizes_object_arguments():
+    items, calls, _ = providers.Chat().digest({"output": {
+        "role": "assistant", "content": "",
+        "tool_calls": [{"id": "call_1", "type": "function",
+                        "function": {"name": "bash", "arguments": {"command": "echo hi"}}}],
+    }})
+    assert isinstance(calls[0]["arguments"], str)
+    assert calls[0]["arguments"] == '{"command": "echo hi"}'
+    assert json.loads(calls[0]["arguments"]) == {"command": "echo hi"}
+    stored = items[0]["tool_calls"][0]["function"]["arguments"]
+    assert isinstance(stored, str) and json.loads(stored) == {"command": "echo hi"}
+
+
+def test_responses_digest_normalizes_object_arguments():
+    items, calls, _ = providers.Responses().digest({"output": [
+        {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "bash",
+         "arguments": {"command": "ls"}},
+    ]})
+    assert isinstance(calls[0]["arguments"], str)
+    assert json.loads(calls[0]["arguments"]) == {"command": "ls"}
+    assert isinstance(items[0]["arguments"], str)
+    assert json.loads(items[0]["arguments"]) == {"command": "ls"}
+
+
 def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
     agent = _dummy_agent("deepseek-v4-pro", "https://api.deepseek.com/v1")
     with pytest.raises(providers.StreamFailure):
