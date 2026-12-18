@@ -168,8 +168,9 @@ def validate(config: Any) -> dict:
                 and (config.get("api_base") or providers.Copilot.api_base)
                 .rstrip("/") == providers.Copilot.api_base, "Copilot uses the official SDK sign-in, not a custom API.")
     if config.get("auth") == "google":
-        require(config["provider"] in (providers.CHAT, providers.ANTHROPIC) and not config.get("gateway"),
-                "The Google Cloud sign-in is for Vertex AI's Chat Completions or Claude.")
+        require(config["provider"] in (providers.CHAT, providers.ANTHROPIC, providers.GOOGLE_VERTEX)
+                and not config.get("gateway"),
+                "The Google Cloud sign-in is for Vertex AI.")
         require(config["provider"] != providers.ANTHROPIC or providers.VERTEX.fullmatch(str(config.get("api_base"))),
                 "Claude on Vertex AI is reached at https://aiplatform.googleapis.com/v1/projects/<project>/locations/"
                 "<location>.")
