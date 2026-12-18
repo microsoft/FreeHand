@@ -60,6 +60,9 @@ stroke='%239b9ba4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='ro
 }
 select { -webkit-appearance: none; appearance: none; cursor: pointer; background-repeat: no-repeat;
          background-position: right 9px center; background-size: 12px 12px; background-image: var(--chevron); }
+/* The dropped-down list is drawn by the browser, which takes its background from the options: a see-through one
+   (the settings dialog's --fill) leaves the list light under the light text of the dark theme. */
+select option { background-color: var(--raised); color: var(--ink); }
 select:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
