@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Any
 import uuid
 import urllib.error
@@ -149,6 +150,11 @@ def overview() -> dict:
          "api_base": "http://localhost:11434/v1", "auth": "none"}},
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
+        # `fm serve` (macOS 27) on its default port. PCC answers only when that server was started from
+        # Terminal.app; its 32,768-token window was measured, models.dev does not list it.
+        *([{"id": "applefm", "name": "Apple Intelligence", "config": {"provider": providers.CHAT,
+            "api_base": "http://127.0.0.1:1976/v1", "auth": "none", "model": "pcc", "context_window": 32768}}]
+          if sys.platform == "darwin" else []),
     ]
     return {"active": data["active_connection"], "items": items, "presets": presets}
 
