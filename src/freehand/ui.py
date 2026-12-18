@@ -45,6 +45,7 @@ from freehand import (__version__, attachments, brand, cli, connections, export,
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
+from freehand.terminal_math import display_lines
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -357,6 +358,28 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+def _math_lines(paragraph: Any) -> None:
+    # Use the source, not Markdown's unescaped text (notably for \[ and \]), but leave code to Markdown.
+    lines = paragraph.content.split("\n")
+    children = paragraph.children
+    breaks = [i for i, t in enumerate(children) if t.type in ("softbreak", "hardbreak") and not t.level]
+    if len(breaks) != len(lines) - 1:          # a code span or other inline markup crosses a line boundary
+        return
+    boundaries = [-1, *breaks, len(children)]
+    output = []
+    start = 0
+    for first, stop, text in display_lines(lines):
+        left, right = boundaries[first], boundaries[stop]
+        if left >= 0:
+            children[left].type = "hardbreak"
+        if right < len(children):
+            children[right].type = "hardbreak"
+        output.extend(children[start:left + 1])
+        output.append(paragraph.copy(type="text", content=text, children=None))
+        start = right
+    paragraph.children = output + children[start:]
+
+
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
@@ -364,6 +387,10 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        if "$$" in text or r"\[" in text:
+            for previous, token in zip(self.parsed, self.parsed[1:]):
+                if previous.type == "paragraph_open" and not previous.level and token.type == "inline":
+                    _math_lines(token)
 
 
 class Deferred:
