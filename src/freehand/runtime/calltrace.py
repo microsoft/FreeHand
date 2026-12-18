@@ -7,7 +7,8 @@ removed, so the model must not be able to look it up there. Two files:
     requests.jsonl   per attempt to call the model, a request line and then its outcome:
         {"n": 7, "kind": "request", "ts": ..., "turn": 5, "frame": h, "key": "input", "keep": 41, "add": [h, ...],
          "items": 43, "sha": ..., "bytes": ...}
-        {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...}}
+        {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...},
+         "model": "the name the service reported for the reply, when it gave one"}
         {"n": 8, "kind": "response", "ts": ..., "ok": false, "status": 429, "error": "<the whole error body>"}
                      per context edit, the hashes it removed, added (what the model wrote) and the list after it:
         {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
@@ -18,9 +19,11 @@ removed, so the model must not be able to look it up there. Two files:
     to call does not make an unchanged item look edited; body() puts the breakpoints back.
 
 A request is its frame (everything but the item list: model, instructions, tools, settings) with the item list put
-back under `key`; the list is the first `keep` items of the previous request's list followed by `add`. Retries and
-the usual append-only growth therefore cost a few hashes per call, and the transcript's items are stored once however
-often they are sent. `sha` is the sha256 of json.dumps(request), the bytes sent over HTTP, so rebuild() can be checked.
+back under `key`; the list is the first `keep` items of the previous request's list followed by `add`. A response's
+`model` is what the service said answered, which a gateway may report differently from the frame's requested name.
+Retries and the usual append-only growth therefore cost a few hashes per call, and the transcript's items are stored
+once however often they are sent. `sha` is the sha256 of json.dumps(request), the bytes sent over HTTP, so rebuild()
+can be checked.
 
 Nothing here is shown to the model; the record only grows (resumed sessions continue it).
 """
