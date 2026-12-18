@@ -2097,6 +2097,7 @@ function earlierButton(cursor, previews) {
   const button = el("button", "earlier", "Load earlier messages");
   button.type = "button";
   button.previews = previews;
+  button.cursor = cursor;
   button.addEventListener("click", () => button.loadPage());
   let pending;
   const load = sessionLoad;
@@ -2159,6 +2160,7 @@ async function loadThrough(n, wanted = () => true) {
 }
 
 function drawHistory(history, busy = false, older = null, previews = []) {
+  backlog.at = -1;
   clearTimeout(view.retryTimer);
   view.waiting = [];
   syncOutbox();
@@ -3898,7 +3900,7 @@ const input = $("input");
 // the session, so in any browser), then what this browser sent in other sessions. Past the newest, ↓ brings back
 // what you were typing.
 const SENT_KEY = "freehand.sent";
-const backlog = { at: -1, list: [], draft: "" };
+let backlog = { at: -1 };
 function sentElsewhere() {
   try {
     const all = JSON.parse(localStorage.getItem(SENT_KEY) || "[]");
@@ -3920,16 +3922,44 @@ function backlogStep(older) {
   if (older && backlog.at < 0 && before) return false;
   if (older ? before.includes("\n") : backlog.at < 0 || after.includes("\n")) return false;
   if (backlog.at < 0) {
-    backlog.list = [...new Set([...view.sent.slice().reverse(), ...sentElsewhere().reverse()])];
-    backlog.draft = input.value;
+    backlog = { at: -1, draft: input.value, cursor: log.querySelector(".earlier")?.cursor, list: [] };
+    appendSent(backlog, view.sent);
   }
   const next = backlog.at + (older ? 1 : -1);
-  if (next >= backlog.list.length) return false;
+  if (next >= backlog.list.length && !backlog.cursor) return false;
   backlog.at = next;
-  setInput(next < 0 ? backlog.draft : backlog.list[next]);
-  grow();
-  backlog.at = next;
+  if (next < backlog.list.length) showBacklog();
+  else if (!backlog.loading) void olderInputs(backlog);
   return true;
+}
+function appendSent(browse, sent) {
+  const fallback = browse.cursor ? [] : sentElsewhere().reverse();
+  browse.list = [...new Set([...browse.list, ...sent.slice().reverse(), ...fallback])];
+}
+function showBacklog() {
+  setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  grow();
+}
+async function olderInputs(browse) {
+  // Repeated arrows move the requested position while one fetch is pending. A new draft or session wins.
+  const load = sessionLoad;
+  const current = () => load === sessionLoad && backlog === browse && browse.at >= browse.list.length;
+  browse.loading = true;
+  try {
+    while (browse.cursor && current()) {
+      const page = await api(`/api/sessions/${view.session}?history=sent&before=${encodeURIComponent(browse.cursor)}`);
+      if (!current()) return;
+      if (document.activeElement !== input) { browse.at = -1; return; }
+      browse.cursor = page.older;
+      appendSent(browse, page.sent);
+    }
+    browse.at = Math.min(browse.at, browse.list.length - 1);
+    showBacklog();
+  } catch (err) {
+    if (current()) { browse.at = browse.list.length - 1; toast(err.message); }
+  } finally {
+    browse.loading = false;
+  }
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {

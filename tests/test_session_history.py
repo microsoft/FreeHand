@@ -33,11 +33,16 @@ def test_history_windows_match_full_replay_and_extend_the_cached_index(client, t
     assert len(page['previews']) == page['history'][0]['n']
     assert page['previews'][0]['text'] == 'Question 0'
     older = page['older']
+    sent_url = f'/api/sessions/{d.name}?history=sent'
+    assert client.request(sent_url)[0] == 400
     combined = page['history']
     while page['older']:
         assert page['history'][0]['type'] == 'user' and 'n' in page['history'][0]
-        status, page = client.request(url + '&before=' + page['older'])
+        cursor = '&before=' + page['older']
+        status, page = client.request(url + cursor)
         assert status == 200
+        sent = [event['text'] for event in page['history'] if event['type'] == 'user']
+        assert client.request(sent_url + cursor) == (200, {'sent': sent, 'older': page['older']})
         combined = page['history'] + combined
     assert combined == expected
     assert client.request(url.split('?')[0])[1]['history'] == expected
@@ -61,6 +66,7 @@ def test_history_windows_match_full_replay_and_extend_the_cached_index(client, t
     assert reads == ['assistant']
     append(d, dict(kind='rewind', users=1), dict(kind='user', text='Again', ts=100, images=1))
     assert client.request(url + '&before=' + older)[0] == 409
+    assert client.request(sent_url + '&before=' + older)[0] == 409
     assert client.request(url)[1]['history'] == control.history(d)
     journal = d / 'log' / 'journal.jsonl'
     journal.write_text(json.dumps(dict(kind='user', text='New file')) + '\n')
@@ -85,6 +91,8 @@ def test_only_visible_tool_outputs_are_read(client, tmp_path, monkeypatch):
     monkeypatch.setattr(Path, 'read_text', watch)
     status, page = client.request(f'/api/sessions/{d.name}?history=recent')
     assert status == 200 and page['older']
+    status, sent = client.request(f'/api/sessions/{d.name}?history=sent&before=' + page['older'])
+    assert status == 200 and sent['sent'][0] == 'First' and 'history' not in sent
 
 
 def test_oversized_turn_stays_whole_and_incomplete_result_is_retried(tmp_path):

@@ -152,7 +152,7 @@ class HistoryIndex:
         if complete:
             self.stamp = stamp
 
-    def page(self, d: Path, before: str = "") -> dict[str, Any] | None:
+    def page(self, d: Path, before: str = "", *, sent_only: bool = False) -> dict[str, Any] | None:
         try:
             stream = (d / "log" / "journal.jsonl").open("rb")
         except FileNotFoundError:
@@ -185,8 +185,13 @@ class HistoryIndex:
                         records.append(json.loads(raw))
                     except ValueError:
                         continue
-        return {"history": history(d, records, first, start.images), "previews": previews,
-                "older": f"{first}:{start.offset}" if first else None}
+        older = f"{first}:{start.offset}" if first else None
+        if sent_only:
+            # The composer needs full messages, including queued ones, but not the work between them.
+            inputs = (ev for ev in records if ev.get("kind") in ("user", "rewind"))
+            sent = [e["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
+            return {"sent": sent, "older": older}
+        return {"history": history(d, records, first, start.images), "previews": previews, "older": older}
 
 
 def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0,

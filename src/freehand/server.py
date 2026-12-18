@@ -965,11 +965,12 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
-            if query.get("history") == "recent":
+            if query.get("history") in ("recent", "sent"):
                 before = query.get("before", "")
-                if before and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
+                sent_only = query["history"] == "sent"
+                if (before or sent_only) and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
                     raise ApiError(400, "Invalid history cursor.")
-                page = c.history_index.page(c.dir, before)
+                page = c.history_index.page(c.dir, before, sent_only=sent_only)
                 if page is None:
                     raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
                 if before:
