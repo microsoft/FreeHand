@@ -23,7 +23,7 @@ from fakes import FakeResponses, say
 from freehand import session, style, tui, ui
 from freehand.terminal_theme import ColorParser, TerminalTheme
 from pty_driver import Pty, environment
-from repl_driver import Driver, wait_until
+from repl_driver import Driver, open_question, wait_until
 
 
 @pytest.mark.parametrize("reply,expected", [
@@ -149,7 +149,7 @@ def test_notifications_preserve_a_draft_and_work_while_a_picker_is_open(tmp_path
         assert drv.app.prompt.buffer.document == before
         drv.send("\x15\x05\x15/theme\r")
         wait_until(lambda: drv.app.asking == "Theme")
-        question = tui._questions[-1]
+        question = open_question()
         drv.send("\x1b[?997;1n")
         wait_until(lambda: drv.app.renderer.theme == "dark")
         assert drv.app.asking == "Theme"
