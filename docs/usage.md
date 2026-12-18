@@ -162,7 +162,13 @@ freehand mcp                      # list them; `freehand mcp remove NAME` remove
 freehand mcp tools files          # a server's tools, one line each
 freehand mcp tools files read_file   # one tool with its description and input schema
 freehand mcp call files read_file '{"path": "todo.md"}'
+freehand mcp add you --url https://api.you.com/mcp/free   # web search with no key or sign-in
+freehand mcp tools you   # lists you-search and you-extract
 ```
+
+Web search is not built in: the free You.com MCP server above needs no key or sign-in and offers `you-search` and
+`you-extract`. Queries go to a hosted service, the free endpoint is for evaluation use and has a daily limit, and the
+authenticated server (`https://api.you.com/mcp`, with a key in a `--header` as above) is the next step.
 
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
