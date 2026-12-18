@@ -86,7 +86,9 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
     for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)      # tests talk to fake servers only
+    from freehand import session
+    for spec in session.SERVICES.values():                    # a real key in the environment must not reach a test
+        monkeypatch.delenv(spec["api_key_env"], raising=False)
     # naming a session takes a model call of its own, which scripted fake servers do not expect; tests of it turn it on
     monkeypatch.setattr("freehand.session.auto_titles", lambda: False)
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
