@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from freehand import server
+from freehand import server, workbench
 from browser_ui import click, key, review_screenshots
 from repl_driver import wait_until
 import test_web_e2e as e2e
@@ -178,7 +178,8 @@ export function canPreview(type) {\n  return types.includes(type);\n}\n''')
 
 
 @pytest.fixture()
-def review(client, chrome_page):
+def review(client, chrome_page, monkeypatch):
+    monkeypatch.setattr(workbench, "installed_editors", lambda: {"cursor": "Cursor"})
     sid = client.request('/api/sessions', {})[1]['id']
     folder = client.hub.cwd / 'review'
     folder.mkdir()
@@ -316,6 +317,7 @@ def test_html_source_refresh_tabs_browser_actions_and_mobile(review, launches):
         assert launches[-1][0][1].startswith('http://127.0.0.1:')
     click(page, '#log .file-open[data-file="review/example.py"]')
     page.wait_for("activeFile?.path === 'review/example.py' && !activeFile.loading")
+    page.wait_for("view.editors?.cursor === 'Cursor'")
     page.eval("localStorage.setItem('freehand.editor', JSON.stringify('cursor'))")
     right_click(page, '.file-tab.current .tab-name')
     menu_item(page, 'Open in editor')

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from freehand import workbench
+
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
@@ -270,7 +272,31 @@ def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chr
     assert not chrome_page.exceptions
 
 
-def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_page):
+def test_open_files_setting_lists_installed_editors(client, chrome_page, monkeypatch):
+    installed = {"code": "VS Code", "grok-build": "Grok Build", "zed": "Zed"}
+    monkeypatch.setattr(workbench, "installed_editors", lambda: dict(installed))
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    select = "document.querySelector('dialog.settings select[aria-label=\"Open files in\"]')"
+    chrome_page.eval("keep('freehand.editor', 'cursor'); void openSettings('defaults')")
+    chrome_page.wait_for(f"Boolean({select})")
+    assert chrome_page.eval(f"[...{select}.options].map(o => o.value)") == ["code", "grok-build", "zed"]
+    assert chrome_page.eval(f"{select}.value") == "grok-build"
+    chrome_page.eval(f"{select}.value = 'zed'; {select}.dispatchEvent(new Event('change'))")
+    assert chrome_page.eval("selectedEditor()") == "zed"
+    e2e._press(chrome_page, "Escape", 27)
+    workspace_menu(chrome_page)
+    assert chrome_page.eval("document.querySelector('.overview-editor .menu-label').textContent") == "Open in Zed"
+    e2e._press(chrome_page, "Escape", 27)
+    installed.clear()
+    chrome_page.eval("void openSettings('defaults')")
+    chrome_page.wait_for(f"Boolean({select}?.disabled)")
+    assert chrome_page.eval(f"{select}.options[0].textContent") == "No supported editor installed"
+    assert chrome_page.eval("recall('freehand.editor', '')") == "zed"
+
+
+def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_page, monkeypatch):
+    monkeypatch.setattr(workbench, "installed_editors", lambda: {"code": "VS Code", "cursor": "Cursor"})
     sid = wb.create(client)
     cwd = client.hub.cwd
     wb.git(cwd, "init", "-b", "main")
@@ -279,6 +305,7 @@ def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_pag
     wb.git(cwd, "commit", "-m", "Initial")
     (cwd / "notes.md").write_text("Updated draft\n")
     start(chrome_page, client, sid)
+    chrome_page.wait_for("Boolean(view.editors)")
     chrome_page.eval("freehandPanels.refresh({pr:false})")
     workspace_menu(chrome_page)
     labels = chrome_page.eval("[...document.querySelectorAll('.pop button')]"

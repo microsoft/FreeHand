@@ -42,6 +42,31 @@ def identity(config: dict) -> tuple:
             config.get("gateway"))
 
 
+def custom_name(config: dict, settings: dict | None = None) -> str:
+    """Resolve a saved name only while the connection still describes this conversation's route."""
+    cid = config.get("connection_id")
+    base = config.get("api_base")
+    provider = config.get("provider")
+    if not cid or not base or session.service_of(provider, base):
+        return ""
+    if settings is None:
+        settings = session.load_settings()
+    profiles = settings.get("connections")
+    profile = profiles.get(cid) if isinstance(profiles, dict) else None
+    if not isinstance(profile, dict) or not isinstance(profile.get("name"), str):
+        return ""
+    saved = profile.get("config")
+    if not isinstance(saved, dict):
+        return ""
+    gateway = config.get("gateway")
+    if gateway:
+        matches = gateway == saved.get("gateway")
+    else:
+        matches = ((provider or providers.RESPONSES) == (saved.get("provider") or providers.RESPONSES)
+                   and identity(config) == identity(saved))
+    return profile["name"] if matches else ""
+
+
 def materialize(settings: dict) -> dict:
     """Migration happens only on an explicit write; merely opening Settings changes no files."""
     data = deepcopy(settings)
