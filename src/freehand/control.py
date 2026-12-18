@@ -17,7 +17,7 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime import imagefiles
@@ -89,19 +89,122 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
             "tokens_before": before, "tokens_after": after}
 
 
-def history(d: Path) -> list[dict[str, Any]]:
+class TurnStart(NamedTuple):
+    offset: int
+    line: int
+    images: int
+    preview: str = ""
+    at: float = 0
+
+
+class HistoryIndex:
+    """Keep turn boundaries and a small parsed tail, never the (much larger) command outputs.
+
+    Journal writes append, even a rewind. Image files from withdrawn messages still occupy their original slots.
+    Older pages end at the next visible question, so a queued message and its work always travel together.
+    """
+    LINES = 420
+    BYTES = 512 * 1024
+    TURNS = 32
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stamp: os.stat_result | None = None
+        self.turns: list[TurnStart] = []
+        self.tail: deque[tuple[int, dict[str, Any]]] = deque(maxlen=self.LINES)
+        self.lines = self.images = 0
+
+    def _extend(self, stream, stamp: os.stat_result) -> None:
+        prev = self.stamp
+        if prev and os.path.samestat(prev, stamp):
+            if prev.st_size == stamp.st_size and prev.st_mtime_ns == stamp.st_mtime_ns:
+                return
+            if prev.st_size < stamp.st_size:
+                stream.seek(prev.st_size)
+        if not stream.tell():
+            self.turns.clear()
+            self.tail.clear()
+            self.lines = self.images = 0
+        self.stamp = None
+        complete = True
+        while (offset := stream.tell()) < stamp.st_size:
+            raw = stream.readline(stamp.st_size - offset)
+            if not raw:
+                return
+            if not raw.endswith(b"\n"):
+                # A writer can still be finishing a record. Never cache that boundary.
+                complete = False
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if ev.get("kind") == "user":
+                if not ev.get("queued") and not ev.get("context_only"):
+                    preview = export.user_text(str(ev.get("text", "")))[:240]
+                    self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
+                self.images += int(ev.get("images") or 0)
+            elif ev.get("kind") == "rewind":
+                del self.turns[max(0, int(ev.get("users") or 0)):]
+            self.lines += 1
+            self.tail.append((offset, ev))
+            while self.tail and stream.tell() - self.tail[0][0] > self.BYTES:
+                self.tail.popleft()
+        if complete:
+            self.stamp = stamp
+
+    def page(self, d: Path, before: str = "") -> dict[str, Any] | None:
+        try:
+            stream = (d / "log" / "journal.jsonl").open("rb")
+        except FileNotFoundError:
+            return None if before else {"history": [], "older": None}
+        with stream, self.lock:
+            stamp = os.fstat(stream.fileno())
+            self._extend(stream, stamp)
+            end = len(self.turns)
+            stop = TurnStart(stamp.st_size, self.lines, self.images)
+            if before:
+                end = int(before.split(":")[0])
+                if not 0 < end < len(self.turns) or before != f"{end}:{self.turns[end].offset}":
+                    return None  # the selected turn was rewound, not merely followed by more turns
+                stop = self.turns[end]
+            first = max(0, end - 1)
+            while first > max(0, end - self.TURNS):
+                prev = self.turns[first - 1]
+                if stop.line - prev.line > self.LINES or stop.offset - prev.offset > self.BYTES:
+                    break
+                first -= 1
+            start = self.turns[first] if first else TurnStart(0, 0, 0)
+            previews = [] if before else [{"text": t.preview, "at": t.at} for t in self.turns[:first]]
+            if self.tail and start.offset >= self.tail[0][0]:
+                records = [ev for pos, ev in self.tail if start.offset <= pos < stop.offset]
+            else:
+                stream.seek(start.offset)
+                records = []
+                for raw in stream.read(stop.offset - start.offset).splitlines():
+                    try:
+                        records.append(json.loads(raw))
+                    except ValueError:
+                        continue
+        return {"history": history(d, records, first, start.images), "previews": previews,
+                "older": f"{first}:{start.offset}" if first else None}
+
+
+def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0,
+            image_offset: int = 0) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
-    asked = 0
+    asked = first
+    if records is None:
+        records = list(export.journal(d))
     # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
     # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d))
+    stored = iter(export.stored_images(d)[image_offset:])
     pictures: dict[Any, list[str]] = {}
-    for ev in export.journal(d):
+    for ev in records:
         if ev.get("kind") == "user" and int(ev.get("images") or 0):
             pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d):
+    for e in export.timeline(d, records, first):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
@@ -197,6 +300,7 @@ said_item = ui.said_item
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
+        self.history_index = HistoryIndex()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe

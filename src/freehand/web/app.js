@@ -719,6 +719,7 @@ const syncLatest = () => {
 };
 let lastScrollTop = 0;                                // where the page last put it, or the person did
 const toBottom = () => {
+  if (view.replaying) return;                       // measuring every appended step forces layout of the growing log
   view.stuck = true;
   view.unseenContent = false;
   log.scrollTop = log.scrollHeight;
@@ -726,6 +727,7 @@ const toBottom = () => {
   syncLatest();
 };
 function followScroll() {
+  if (log.scrollTop < lastScrollTop && log.scrollTop < 100) log.querySelector(".earlier")?.loadPage();
   if (log.scrollTop < lastScrollTop - 1) view.stuck = fromBottom() < 8;      // up: let go, unless at the bottom
   else if (fromBottom() < 24) { view.stuck = true; view.unseenContent = false; }
   lastScrollTop = log.scrollTop;
@@ -735,12 +737,14 @@ function followScroll() {
 function add(node, where) {
   if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
   const stick = nearBottom();
-  const parent = where || log;
+  const parent = where || view.replayRoot || log;
   // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
   const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
     : null) : null;
   if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
-  if (stick) toBottom(); else syncLatest();
+  if (!view.replaying) {
+    if (stick) toBottom(); else syncLatest();
+  }
   return node;
 }
 
@@ -1104,14 +1108,15 @@ function settle(change) {
 
 // *end*: when the turn's last event happened.
 function foldTurn(end = view.clock) {
+  const root = view.replayRoot || log;
   const stick = nearBottom();
-  const anchor = view.replaying ? null : log.lastElementChild;
+  const anchor = view.replaying ? null : root.lastElementChild;
   const top = anchor ? anchor.getBoundingClientRect().top : 0;
   const finished = end;
   let nodes = [];
   let last = null;                                    // the nodes after the turn's last message from the person
   let start = null;                                   // the message that started the turn
-  for (let n = log.lastElementChild; n && !n.matches(".turn:not(.live)"); n = n.previousElementSibling) {
+  for (let n = root.lastElementChild; n && !n.matches(".turn:not(.live)"); n = n.previousElementSibling) {
     if (n === view.working) continue;
     if (!n.matches(".you")) { nodes.unshift(n); continue; }
     last = last || nodes;
@@ -1121,7 +1126,8 @@ function foldTurn(end = view.clock) {
     nodes = [];
   }
   // the turn's answer is what it said last, if nothing came after it (not folded away with the work)
-  const answer = start && last && [...last].reverse().find((x) => x.parentNode === log && x.matches(".say:not(.think)"));
+  const answer = start && last && [...last].reverse()
+    .find((x) => x.parentNode === root && x.matches(".say:not(.think)"));
   if (answer && !answer.querySelector(".foot")) {
     answerFoot(answer, Number(start.dataset.n), finished);
     // what the turn changed is part of its answer: above the answer's copy and time, not under them
@@ -1742,7 +1748,7 @@ function showEvent(ev) {
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
-      log.querySelector(".welcome")?.remove();
+      if (!view.replaying) log.querySelector(".welcome")?.remove();
       closeBlocks();
       endGroup();
       if (!view.replaying) removeWaiting(ev);
@@ -1757,7 +1763,7 @@ function showEvent(ev) {
       }
       if (!ev.queued) {                               // the one "Try again" sends, and only the newest failure has it
         view.asked = { n: ev.n, text: ev.text };
-        log.querySelectorAll(".again").forEach((b) => b.remove());
+        (view.replayRoot || log).querySelectorAll(".again").forEach((b) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
       view.sent.push(ev.text);
@@ -1986,14 +1992,14 @@ function showEvent(ev) {
       if (view.tool) { endTool(view.tool, { ok: false, status: "stopped", output: view.tool.live }); view.tool = null; }
       endGroup();
       const good = ev.status === "replied" || ev.status === "done";
-      if (!Array.isArray(view.state?.queued_messages)) {
+      if (!view.replaying && !Array.isArray(view.state?.queued_messages)) {
         view.waiting = view.waiting.filter((note) => {
           if (good && note.dataset.mode === "queue") return true;
           note.remove();
           return false;
         });
       }
-      syncOutbox();
+      if (!view.replaying) syncOutbox();
       settle(foldTurn);
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
@@ -2070,30 +2076,98 @@ function withLinks(node, text) {
   return node;
 }
 
-function drawHistory(history, busy = false) {
+function replay(history, busy, root) {
+  Object.assign(view, { replayRoot: root, replaying: true, retry: null, callNodes: new Set(), text: null,
+    tool: null, group: null, editing: null, workDescription: "", paced: new Set(), userMessages: new Set(),
+    sent: [], asked: null, clock: 0 });
+  const last = history.at(-1);
+  const running = busy && last?.type === "tool" && !last.done;   // opened mid-turn: this command is still going
+  try {
+    for (const ev of running ? history.slice(0, -1) : history) show(ev);
+    closeBlocks();
+    if (running) view.tool = addTool(last.name, last.args);
+    if (!busy) { endGroup(); foldTurn(); }
+  } finally {
+    view.replaying = false;
+    view.replayRoot = null;
+  }
+}
+
+function earlierButton(cursor, previews) {
+  const button = el("button", "earlier", "Load earlier messages");
+  button.type = "button";
+  button.previews = previews;
+  button.addEventListener("click", () => button.loadPage());
+  let pending;
+  const load = sessionLoad;
+  const current = () => load === sessionLoad && button.isConnected;
+  button.loadPage = () => current() && (pending ||= fetchPage());
+  async function fetchPage() {
+    button.disabled = true;
+    button.textContent = "Loading…";
+    try {
+      const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(cursor)}`);
+      if (!current()) return false;
+      const fragment = olderFragment(page.history);
+      if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
+      const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
+      button.replaceWith(fragment);
+      const shift = anchor.getBoundingClientRect().top - top;
+      log.scrollTop += shift;
+      lastScrollTop = log.scrollTop;
+      view.stuck = fromBottom() < 8;
+      syncLatest();
+      return true;
+    } catch (err) {
+      if (current()) {
+        pending = null;
+        button.disabled = false;
+        button.textContent = "Load earlier messages";
+        toast(err.message);
+      }
+      return false;
+    }
+  }
+  return button;
+}
+
+// A stream may still be writing into the last turn. Replay only the older turns offscreen, without replacing
+// live nodes, their selection, images, expanded details, or the pending reply's state.
+function olderFragment(history) {
+  const fragment = document.createDocumentFragment(), live = { ...view };
+  try {
+    view.state = view.sentPics = null;
+    replay(history, false, fragment);
+    fragment.querySelectorAll(".again").forEach((b) => b.remove());
+    live.sent = view.sent.concat(live.sent);
+    for (const key of view.userMessages) live.userMessages.add(key);
+  } finally {
+    Object.assign(view, live);
+  }
+  return fragment;
+}
+
+// Search and rail jumps can need more than one page. Share an in-flight scroll request, even on repeated clicks.
+async function loadThrough(n, wanted = () => true) {
+  const load = sessionLoad;
+  while (load === sessionLoad && wanted()) {
+    const earlier = log.querySelector(".earlier");
+    if (!earlier || earlier.previews.length <= n) return true;
+    if (!await earlier.loadPage()) break;
+  }
+  return false;
+}
+
+function drawHistory(history, busy = false, older = null, previews = []) {
   clearTimeout(view.retryTimer);
-  view.retry = null;
-  view.callNodes = new Set();
-  view.text = view.tool = view.group = view.editing = null;
-  view.workDescription = "";
-  view.paced = new Set();
   view.waiting = [];
   syncOutbox();
-  view.userMessages = new Set();
-  view.sent = [];
-  view.asked = null;
-  view.clock = 0;
   setWorking(false);
-  log.replaceChildren();
+  const fragment = document.createDocumentFragment();
+  replay(history, busy, fragment);
+  if (older) fragment.prepend(earlierButton(older, previews));
+  log.replaceChildren(fragment);
   if (!history.length) { log.append(welcome()); toBottom(); return; }
-  const last = history[history.length - 1];
-  const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
-  view.replaying = true;
-  for (const ev of running ? history.slice(0, -1) : history) show(ev);
-  closeBlocks();
-  if (running) view.tool = addTool(last.name, last.args);
-  if (!busy) { endGroup(); foldTurn(); }
-  view.replaying = false;
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
   toBottom();
@@ -3037,7 +3111,13 @@ function sessionRow(s, meta) {
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
-  const open = () => { $("app").classList.remove("nav"); drawSideButtons(); guard(openSession)(s.id); };
+  const open = async () => {
+    $("app").classList.remove("nav");
+    drawSideButtons();
+    row.setAttribute("aria-busy", "true");
+    try { await guard(openSession)(s.id); }
+    finally { row.removeAttribute("aria-busy"); }
+  };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
   row.addEventListener("contextmenu", (event) => {
@@ -3658,7 +3738,7 @@ async function openSession(id, carry = false) {
   const current = () => load === sessionLoad;
   let data;
   try {
-    data = await api(`/api/sessions/${id}`);
+    data = await api(`/api/sessions/${id}?history=recent`);
   } catch (err) {
     if (!current()) return false;
     window.freehandSuggestions?.resume();
@@ -3688,7 +3768,7 @@ async function openSession(id, carry = false) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   setState(null);
-  drawHistory(data.history, atWork(data.state));
+  drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
@@ -6289,7 +6369,7 @@ for (const node of [log, $("drawer-body")]) {
 }
 log.addEventListener("scroll", followScroll);
 initPanelResize();
-conversationTimeline(log, () => { view.stuck = false; syncLatest(); });
+conversationTimeline(log, () => { view.stuck = false; syncLatest(); }, loadThrough);
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
@@ -6451,9 +6531,17 @@ document.addEventListener("keydown", (event) => {
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
 const finder = { ranges: [], at: -1 };
-function findMatches() {
+async function findMatches() {
   const q = $("findtext").value.toLowerCase();
   finder.ranges = [];
+  if (q && log.querySelector(".earlier")) {
+    $("findcount").textContent = "Loading…";
+    const wanted = () => !$("findbar").hidden && $("findtext").value.toLowerCase() === q;
+    if (!await loadThrough(0, wanted)) {
+      if (wanted()) $("findcount").textContent = "";
+      return;
+    }
+  }
   if (q) {
     const walk = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
@@ -6529,7 +6617,10 @@ document.addEventListener("keydown", (event) => {
   const mod = event.metaKey || event.ctrlKey;
   if (!mod || event.altKey) return;
   const key = event.key.toLowerCase();
-  if (key === "f" && !event.shiftKey && desktop) { event.preventDefault(); openFind(); }   // a browser has its own
+  if (key === "f" && !event.shiftKey && (desktop || !$("findbar").hidden || log.querySelector(".earlier"))) {
+    event.preventDefault();
+    openFind();  // native browser search cannot see unloaded turns
+  }
   else if (key === "g" && !$("findbar").hidden) { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
 });
 
