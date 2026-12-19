@@ -127,6 +127,23 @@ the active profile's fields remain at the top level for existing CLI/config work
 active connection alongside retry and shell limits. Gateway JSON still routes by model name and takes precedence
 over the endpoint. No connection discovery or inference is automatically run merely by opening Settings.
 
+### Terminal speed
+
+In an interactive session, `/fast` switches between Fast and Standard. Use `/fast on` or `/fast off` to set one
+directly. `/speed` opens a picker and also accepts `standard`, `fast`, `ultrafast` or `reset`. The footer and
+`/fast status` show the requested tier. Fast and Ultrafast can cost more. The service decides which models and
+accounts support them and may reject the request or process it at a different speed.
+
+The change applies on the next request and keeps the same model and reasoning effort. Freehand saves it for this
+model in the session and in the active connection if it still matches. Other existing sessions keep their settings.
+Standard requests `default`, Fast requests `priority`, and Ultrafast requests `ultrafast`. Use `/speed reset` to
+restore the connection default, which omits the field if unspecified. This also clears an unsupported selection.
+
+For Responses the override lives in `model_options[model].service_tier`. Chat Completions uses
+`model_options[model].request_extra.service_tier` and keeps the other extra parameters. As with any per-model
+`request_extra`, this object replaces the connection's extra parameters. Anthropic and Copilot use other protocols
+and these commands leave them unchanged.
+
 ### Responses processing tier
 
 **Settings → Models → Processing tier** sets `service_tier` for an OpenAI Responses connection, independently of
