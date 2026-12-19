@@ -1505,8 +1505,13 @@ class Agent:
             self.meta["last_context_tokens"], self.context_est = last_context, context_est
             self.save_meta()
         self._check_cancel()
+        kept = json.loads(json.dumps(prepared["kept"]))
+        if self.provider.name == _providers.ANTHROPIC:
+            # A thinking signature is bound to the content before it. Once that content is replaced by the
+            # summary, the kept blocks no longer verify and every request is rejected.
+            self.provider.strip_reasoning(kept)
         replacement = [self.provider.user([{"type": "input_text", "text":
-                                           _compaction.PREFIX + summary + _compaction.SUFFIX}]), *prepared["kept"]]
+                                           _compaction.PREFIX + summary + _compaction.SUFFIX}]), *kept]
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False

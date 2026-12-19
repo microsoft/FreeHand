@@ -420,3 +420,25 @@ def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path):
     assert a.run_turn(interactive=True) == ("replied", "finished")
     assert seen == [False, True, False]
 
+
+def test_compaction_drops_thinking_bound_to_summarized_prefix_on_anthropic(tmp_path):
+    srv = FakeAnthropic([[anthropic_text("checkpoint")]])
+    try:
+        a, _ = agent(tmp_path, srv.url, providers.ANTHROPIC)
+        a.items = [
+            {"role": "user", "content": [{"type": "text", "text": "old user request\n" + "x" * 12000}]},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "old reasoning", "signature": "sig-old"},
+                                              {"type": "text", "text": "old progress\n" + "y" * 6000}]},
+            {"role": "user", "content": [{"type": "text", "text": "recent request\n" + "z" * 1200}]},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "recent reasoning",
+                                               "signature": "sig-recent"},
+                                              {"type": "text", "text": "recent answer"}]},
+        ]
+        a.save_transcript()
+        assert a.compact_context()
+        kept = a.items[1:]
+        assert kept and "recent answer" in str(kept)
+        assert not any(isinstance(b, dict) and b.get("type") == "thinking"
+                       for it in kept if isinstance(it.get("content"), list) for b in it["content"])
+    finally:
+        srv.close()
