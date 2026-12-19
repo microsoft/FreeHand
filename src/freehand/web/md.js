@@ -323,6 +323,13 @@ function highlight(code, lang) {
   return out.join("");
 }
 
+// CommonMark: only a fence of the same character, at least as long as the opening one and followed by nothing
+// but spaces or tabs closes a code block; a line such as ```python is code inside it.
+function closesFence(line, fence) {
+  const m = line.trim().match(/^(`{3,}|~{3,})$/);
+  return Boolean(m) && m[1][0] === fence[0] && m[1].length >= fence.length;
+}
+
 function codeBlock(code, lang) {
   return `<div class="code"><div class="code-bar"><span>${esc(lang || "")}</span>`
     + `<span class="code-tools"><button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
@@ -885,7 +892,7 @@ function markdown(source) {
     if (fence) {
       flush();
       const body = [];
-      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      for (i++; i < lines.length && !closesFence(lines[i], fence[1]); i++) body.push(lines[i]);
       out.push(codeBlock(body.join("\n"), fence[2]));
     } else if (display && display.html) {
       flush();
@@ -927,7 +934,7 @@ function markdown(source) {
           const inner = lines[i].match(/^(\s*)(```+|~~~+)\s*([\w+#.-]*)/);
           if (inner) {                                // a code block in an item, indented with it
             const body = [];
-            for (i++; i < lines.length && !lines[i].trim().startsWith(inner[2]); i++) {
+            for (i++; i < lines.length && !closesFence(lines[i], inner[2]); i++) {
               body.push(lines[i].startsWith(inner[1]) ? lines[i].slice(inner[1].length) : lines[i].trimStart());
             }
             html += codeBlock(body.join("\n"), inner[3]);

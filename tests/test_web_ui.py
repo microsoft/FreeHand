@@ -20,6 +20,27 @@ page = timeline.page
 chrome_page = e2e.chrome_page
 
 
+def test_a_fence_inside_a_code_block_does_not_close_it():
+    html = markdown("```markdown\n```python\nprint(1)\n```\n```")
+    blocks = html.split('<div class="code">')[1:]
+    assert len(blocks) == 2                              # the inner ``` closes the block; the last one opens an empty one
+    assert "```python" in blocks[0] and "print(1)" in blocks[0]
+    assert "<pre><code></code></pre>" in blocks[1]
+
+
+def test_a_closing_fence_needs_the_same_character_and_at_least_the_opening_length():
+    long = markdown("````\n```\n````")
+    assert long.count('<div class="code">') == 1 and "```" in long
+    tilde = markdown("~~~\n```python\n~~~")
+    assert tilde.count('<div class="code">') == 1 and "```python" in tilde
+
+
+def test_a_code_block_inside_a_list_item_keeps_a_fence_with_more_text_inside():
+    html = markdown("- item\n  ```\n  ```python\n  print(1)\n  ```\n  after")
+    assert html.count('<div class="code">') == 1
+    assert "```python" in html and "print(1)" in html and "after" in html
+
+
 @pytest.mark.parametrize("name,kind,icon", [
     ("说明.txt", "text", "text"), ("README.md", "markdown", "markdown"), ("app.py", "code", "python"),
     ("data.json", "json", "json"), ("photo.png", "image", "image"), ("report.pdf", "pdf", "pdf"),
