@@ -36,7 +36,7 @@ for line in sys.stdin:
         uri = params.get("uri")
         if uri == "ui://charts/main":
             send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
-                {"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": HTML}]}})
+                {"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": HTML, "_meta": {"ui": UI}}]}})
         elif uri == "notes://today":
             send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
                 {"uri": uri, "mimeType": "text/plain", "text": "one note"}]}})

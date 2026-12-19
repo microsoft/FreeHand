@@ -306,14 +306,18 @@ class Client:
         return _capped(self.request("resources/read", {"uri": uri}))
 
 
+class ResourceTooLarge(McpError):
+    """A resource past the ceiling: refused rather than truncated, because a widget is rendered whole."""
+
+
 def _capped(result: dict[str, Any]) -> dict[str, Any]:
     """Refuse a resource past the ceiling: a server's markup must not fill this machine's memory."""
     contents = [c for c in (result.get("contents") or []) if isinstance(c, dict)]
     size = sum(len(str(c.get("text") or "")) + len(str(c.get("blob") or "")) * 3 // 4 for c in contents)
     ceiling = app_max_bytes()
     if size > ceiling:
-        raise McpError(f"the resource is about {size:,} bytes, past the {ceiling:,}-byte ceiling for one "
-                       "(`mcp_app_max_bytes` in config.json)")
+        raise ResourceTooLarge(f"the resource is about {size:,} bytes, past the {ceiling:,}-byte ceiling for one "
+                               "(`mcp_app_max_bytes` in config.json)")
     return result
 
 
@@ -322,6 +326,22 @@ def app_max_bytes() -> int:
     from freehand import session
     raw = session.read_settings().get("mcp_app_max_bytes")
     return int(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0 else DEFAULT_APP_MAX
+
+
+def resource_document(result: dict[str, Any]) -> tuple[str, str]:
+    """A resources/read answer as (text, mime type): its text parts, or its blob decoded."""
+    import base64
+
+    contents = [c for c in (result.get("contents") or []) if isinstance(c, dict)]
+    text = next((str(c["text"]) for c in contents if c.get("text") is not None), None)
+    mime = next((str(c["mimeType"]) for c in contents if c.get("mimeType")), "text/plain")
+    if text is None:
+        blob = next((str(c["blob"]) for c in contents if c.get("blob")), "")
+        try:
+            text = base64.b64decode(blob).decode("utf-8", "replace")
+        except (ValueError, TypeError):
+            text = ""
+    return text, mime
 
 
 def tool_ui(tool: dict[str, Any]) -> dict[str, Any]:

@@ -903,19 +903,9 @@ def _ui_lines(ui: dict[str, Any]) -> list[str]:
 def _read_resource(client: Any, args: argparse.Namespace) -> int:
     """`freehand mcp read-resource`: an ordinary resource's text. A `ui://` resource reports only what it is, so a
     widget's markup never reaches the model's context unless the person asked for the file."""
-    import base64
+    from freehand import mcp
 
-    result = client.read(args.uri)
-    contents = [c for c in (result.get("contents") or []) if isinstance(c, dict)]
-    text = next((str(c["text"]) for c in contents if c.get("text") is not None), None)
-    blob = next((str(c["blob"]) for c in contents if c.get("blob")), "")
-    mime = next((str(c["mimeType"]) for c in contents if c.get("mimeType")), "text/plain")
-    if text is None and blob:
-        try:
-            text = base64.b64decode(blob).decode("utf-8", "replace")
-        except ValueError:
-            text = ""
-    body = text if text is not None else blob
+    body, mime = mcp.resource_document(client.read(args.uri))
     if args.out:
         try:
             Path(args.out).write_text(body, encoding="utf-8")
