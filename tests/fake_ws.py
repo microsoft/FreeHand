@@ -1,13 +1,15 @@
 """A scripted Responses API in WebSocket mode, for mid-turn steering. Each script entry answers one response.create:
 a list of output items, or {"output": [...], "hold": True, "continue": [...]} for a response that waits (up to a few
 seconds) for a `response.steer`, accepts it, ends, and is continued in a new response with the "continue" output (or
-not continued when "continue" is None, as the service does after a tool call)."""
+not continued when "continue" is None, as the service does after a tool call). Set "drop_continuation" to True to
+close the connection just before the continuation completes."""
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
 import queue
+import socket
 import struct
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -128,6 +130,9 @@ class FakeResponsesWS:
                         nxt = {"id": f"resp{k}", "status": "completed", "model": "fake", "output": spec["continue"],
                                "usage": {"input_tokens": 120, "output_tokens": 3}}
                         for ev in stream_events(nxt):
+                            if spec.get("drop_continuation") and ev["type"] == "response.completed":
+                                self.connection.shutdown(socket.SHUT_WR)
+                                break
                             send(ev)
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

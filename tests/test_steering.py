@@ -9,6 +9,7 @@ from rich.console import Console
 
 from fake_ws import FakeResponsesWS
 from fakes import call, load_runtime, make_session, say, transcript
+from freehand import tui
 from freehand.ui import Renderer
 
 
@@ -59,6 +60,42 @@ def test_terminal_shows_the_steer_once_between_the_two_streamed_replies(tmp_path
     output = screen.getvalue()
     assert output.count("change direction") == 1
     assert output.index("First reply.") < output.index("change direction") < output.index("New reply.")
+
+
+def test_a_dropped_continuation_rolls_back_the_steer_then_delivers_it_once(tmp_path):
+    srv = FakeResponsesWS([
+        {"output": [say("First reply.")], "hold": True, "continue": [say("Cut short.")], "drop_continuation": True},
+        [call("bash", 1, command="echo ready")],
+        [say("Final reply.")],
+    ])
+    log = tui.ScreenLog()
+    console = Console(file=log, width=80, color_system=None)
+    renderer = Renderer(console, live=True, draw_spinner=False)
+    renderer.logc = tui.LogConsole(console, log)
+    retries = []
+
+    def observe(kind, data):
+        if kind == "retry":
+            retries.append("\n".join(log.lines))
+        renderer(kind, data)
+
+    try:
+        h, agent = steerable_agent(tmp_path, srv.url, stream_max_retries=1)
+        agent.observer = observe
+        status, reply = run_and_steer(agent, srv, "start", "change direction")
+    finally:
+        srv.close()
+    assert status == "replied" and reply == "Final reply."
+    assert len(retries) == 1 and "change direction" in retries[0] and "Cut short." in retries[0]
+    # The retry repeats the original request. The queued steer goes into the call after the tool result.
+    assert len(srv.creates) == 3 and len(srv.steers) == 1
+    steer = agent.provider.user([{"type": "input_text", "text": "change direction"}])
+    assert steer not in srv.creates[1]["input"]
+    assert srv.creates[2]["input"].count(steer) == 1
+    assert transcript(h).count(steer) == 1 and agent.take_inbox() == []
+    shown = "\n".join(log.lines)
+    assert "Cut short." not in shown and shown.count("change direction") == 1
+    assert shown.index("change direction") < shown.index("Final reply.")
 
 
 def test_a_message_steered_at_a_tool_call_waits_for_the_next_call(tmp_path):
