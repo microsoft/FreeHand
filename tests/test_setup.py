@@ -324,3 +324,55 @@ def test_signing_in_over_ssh_says_how_the_browser_gets_back_and_opens_none(monke
     monkeypatch.delenv("SSH_CONNECTION")
     monkeypatch.delenv("SSH_TTY", raising=False)
     assert cli.remote_sign_in() is None or "container" in cli.remote_sign_in()
+
+
+@pytest.mark.parametrize("args", [["-p", "-"], ["--resume", "no-such-session", "-p", "hi"]])
+def test_json_without_a_session_still_has_one_result(args, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert cli.main([*args, "--json"]) == 2
+    output = capsys.readouterr()
+    assert output.err.strip()
+    assert json.loads(output.out) == {"type": "result", "status": "error", "summary": output.err.strip()}
+
+
+@pytest.mark.parametrize("as_json", [True, False])
+def test_headless_busy_resume_is_a_startup_error(tmp_path, capsys, as_json):
+    from freehand.runtime.agent import Agent
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    d = session.create(tmp_path, interactive=True)
+    with Agent(d)._session_lock():
+        args = ["--resume", d.name, "-p", "must not be sent"]
+        assert cli.main(args + (["--json"] if as_json else [])) == 2
+        assert not (d / "transcript.json").exists()
+    output = capsys.readouterr()
+    assert "already running" in output.err and "Traceback" not in output.err
+    if as_json:
+        start, end = map(json.loads, output.out.splitlines())
+        assert start["type"] == "session"
+        assert end["type"] == "result" and end["status"] == "error"
+        assert end["session"] == str(d) and "already running" in end["summary"]
+    else:
+        assert output.out == ""
+
+
+def test_headless_interrupt_finishes_the_json_stream(tmp_path, monkeypatch, capsys):
+    from freehand.runtime.agent import Agent
+    srv = FakeResponses([[call("bash", 1, command="true")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        observe = Agent.observe
+
+        def interrupt(self, kind, **data):
+            observe(self, kind, **data)
+            if kind == "tool_start":
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(Agent, "observe", interrupt)
+        assert cli.main(["-p", "run it", "--json"]) == 130
+    finally:
+        srv.close()
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["type"] for e in events][-2:] == ["tool_start", "result"]
+    assert events[-1]["status"] == "interrupted" and events[-1]["summary"]
+    assert events[-1]["session"] == events[0]["path"]

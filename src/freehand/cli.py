@@ -576,17 +576,22 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     from rich.console import Console
 
     from freehand import session, ui, usercommands
+
+    def startup_error(problem: str) -> int:
+        print(problem, file=sys.stderr)
+        if as_json:
+            print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
+        return 2
+
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
-        print("No task: give it after -p, or use `-p -` and write it to standard input.", file=sys.stderr)
-        return 2
+        return startup_error("No task: give it after -p, or use `-p -` and write it to standard input.")
     d: Path | None = None
     if resume:
         d = session.find(resume)
         if d is None:
-            print(f"No single session matches {resume!r} (see `freehand sessions --all`).", file=sys.stderr)
-            return 2
+            return startup_error(f"No single session matches {resume!r} (see `freehand sessions --all`).")
     elif cont or resume is not None:
         found = session.for_cwd(cwd, interactive_only=False)
         if found:
@@ -615,10 +620,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
-            print(problem, file=sys.stderr)
-            if as_json:                              # a script reading the events still gets its result line
-                print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
-            return 2
+            return startup_error(problem)
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
