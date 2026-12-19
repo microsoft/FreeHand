@@ -1312,7 +1312,9 @@ class Agent:
                 if last.code in NON_RETRYABLE_CODES:
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.
-                rate_limit = last.code in ("rate_limit_exceeded", "rate_limit_error")
+                # OpenRouter sends the numeric code 429 and no Retry-After; it is the same rate limit.
+                rate_limit = (last.code in ("rate_limit_exceeded", "rate_limit_error")
+                              or str(last.code) == "429")
                 if not (exc.status in (408, 409) or (exc.status == 429 and rate_limit)
                         or (exc.status == 429 or exc.status >= 500) and exc.retry_after is not None):
                     raise self._gave_up(last) from None

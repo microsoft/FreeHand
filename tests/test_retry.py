@@ -282,3 +282,12 @@ def test_a_transient_image_service_failure_keeps_the_normal_stream_retry_budget(
     assert agent.call_model()["output"] == []
     assert len(sends) == 2 and waits == [.2]
     assert len([data for kind, data in events if kind == "retry"]) == 1
+
+def test_a_numeric_429_code_without_retry_after_is_retried(runner):
+    mod, agent, waits, events, sends, script = runner
+    body = json.dumps({"error": {"message": "Provider returned error", "code": 429,
+                                 "metadata": {"provider_name": "Google"}}})
+    script([mod._providers.HTTPStatusError(429, body)] * 2 + [{"output": []}])
+    assert agent.call_model()["output"] == []
+    assert len(sends) == 3
+    assert waits == pytest.approx([.2, .4])
