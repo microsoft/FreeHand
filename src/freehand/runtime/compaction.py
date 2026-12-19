@@ -258,4 +258,8 @@ def overflow(exc: Any) -> bool:
                               r"maximum context|prompt (?:is )?too long|input token count.*exceeds|"
                               r"maximum prompt length|exceeded model token limit|context window exceeds|"
                               r"reduce the length of the messages|exceeds the available context size|"
-                              r"exceeded the model's context size", body, re.I)))
+                              r"exceeded the model's context size|"
+                              r"input is too long for requested model|prompt exceeds max length|"
+                              r"range of input length should be|token count of \d+ exceeds the limit of \d+|"
+                              r"exceeds (?:the )?maximum allowed input length|longer than the model'?s context length|"
+                              r"greater than the context length|but the configured context size is", body, re.I)))
