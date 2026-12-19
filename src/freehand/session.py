@@ -22,7 +22,7 @@ except ImportError:
     fcntl = None  # type: ignore[assignment]
 
 from freehand import modelmetadata, safepath
-from freehand.runtime import auth, imagefiles, providers
+from freehand.runtime import auth, imagefiles, procs, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -952,7 +952,7 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 def git_root(cwd: Path) -> Path | None:
     try:
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+                             timeout=5, **procs.no_window())
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
@@ -963,12 +963,17 @@ def project_key(cwd: Path) -> str:
     return str(git_root(cwd.resolve()) or cwd.resolve())
 
 
-def trust(cwd: Path) -> bool | None:
-    """True or False once the person has said whether they trust this folder (`projects` in config.json), else None."""
+def trust_key(key: str | None) -> bool | None:
+    """The trust decision recorded for *key* (see project_key), or None when the person has not made one."""
     projects = load_settings().get("projects")
-    level = projects.get(project_key(cwd)) if isinstance(projects, dict) else None
+    level = projects.get(key) if isinstance(projects, dict) and key else None
     # a value edited by hand into something else is asked about again, rather than stopping every session
     return {"trusted": True, "untrusted": False}.get(level) if isinstance(level, str) else None
+
+
+def trust(cwd: Path) -> bool | None:
+    """True or False once the person has said whether they trust this folder (`projects` in config.json)."""
+    return trust_key(project_key(cwd))
 
 
 def set_trust(cwd: Path, trusted: bool) -> None:

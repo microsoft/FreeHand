@@ -1285,6 +1285,19 @@ def test_overview_advertises_supported_message_modes(client):
     assert state["message_modes"] == ["steer", "queue"]
 
 
+def test_overview_runs_git_once_for_trust_project_and_git(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(session, "git_root", lambda cwd: calls.append(cwd) or None)
+    hub = server.Hub(tmp_path)
+    session.set_trust(tmp_path, True)
+    calls.clear()
+    state = hub.overview(tmp_path)
+    assert calls == [tmp_path.resolve()], "the polled state endpoint starts git once, not for each field"
+    assert state["trust"] is True
+    assert state["project"] == str(tmp_path.resolve())
+    assert state["git"] is False
+
+
 def test_invalid_message_mode_is_rejected(project):
     session.set_trust(project.hub.cwd, True)
     sid = project.request("/api/sessions", {})[1]["id"]

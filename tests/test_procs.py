@@ -91,6 +91,33 @@ def test_windows_spawn_asks_for_its_own_process_group(monkeypatch):
     assert "creationflags" in calls[0] and not calls[0].get("start_new_session")
 
 
+def test_no_window_hides_console_children_only_on_windows(monkeypatch):
+    monkeypatch.setattr(procs, "windows", lambda: False)
+    assert procs.no_window() == {}
+    monkeypatch.setattr(procs, "windows", lambda: True)
+    monkeypatch.setattr(procs.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    assert procs.no_window() == {"creationflags": 0x08000000}
+
+
+def test_git_and_panel_commands_do_not_open_consoles_on_windows(tmp_path, monkeypatch):
+    # A detached or GUI parent that starts git without CREATE_NO_WINDOW gets a console window for every call;
+    # the sidebar poll and the workbench panels run git all the time, so those windows would keep flashing.
+    from freehand import session, workbench
+    monkeypatch.setattr(procs, "windows", lambda: True)
+    monkeypatch.setattr(procs.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(argv, 0, stdout=str(tmp_path) + "\n", stderr="")
+
+    monkeypatch.setattr(procs.subprocess, "run", fake_run)
+    assert session.git_root(tmp_path) == tmp_path
+    workbench.run(tmp_path, ["git", "status", "--porcelain"])
+    assert len(seen) == 2
+    assert all(kwargs["creationflags"] == 0x08000000 for kwargs in seen)
+
+
 def test_kill_without_a_job_tries_taskkill_before_the_process(monkeypatch):
     calls = []
 

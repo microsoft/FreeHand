@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth, pylaunch
+from freehand.runtime import auth, procs, pylaunch
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -86,7 +86,7 @@ class Stdio:
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=env, cwd=spec.get("cwd") or None)
+                                         env=env, cwd=spec.get("cwd") or None, **procs.no_window())
         except OSError as exc:
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
         self.inbox: queue.Queue[Any] = queue.Queue()
@@ -462,7 +462,7 @@ class PersistentClient:
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
         subprocess.Popen(command, env=pylaunch.child_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         start_new_session=True, **procs.no_window())
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():

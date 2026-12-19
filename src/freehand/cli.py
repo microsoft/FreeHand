@@ -16,7 +16,7 @@ from typing import Any
 
 from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, procs, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -1042,7 +1042,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     import stat
 
     from freehand import session
-    from freehand.runtime import procs
     ok = True
     try:                                             # a GBK console cannot encode ✓/✗: show ? rather than fail
         sys.stdout.reconfigure(errors="replace")
@@ -1060,7 +1059,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # 1. Git (needed for /undo snapshots and @file indexing)
     git_bin = shutil.which("git")
     if git_bin:
-        ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
+        ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=5,
+                             **procs.no_window()).stdout.strip()
         row(True, "git", ver)
     else:
         row(None, "git", "not found (/undo snapshots disabled)")
@@ -1186,7 +1186,7 @@ def cmd_gc(args: argparse.Namespace) -> int:
                     continue
             if not dry and shutil.which("git") and (repo / "HEAD").exists():
                 subprocess.run(["git", f"--git-dir={repo}", "gc", "--auto", "--quiet"],
-                               capture_output=True, timeout=60)
+                               capture_output=True, timeout=60, **procs.no_window())
     # 5. Rotated web.log.*
     for old_log in sorted(home.glob("web.log.*")):
         remove(old_log, old_log.name)

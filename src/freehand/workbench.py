@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, attachments, limits, safepath, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, procs
 from freehand.terminals import Terminal
 
 
@@ -86,7 +86,8 @@ def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
         result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"},
+                                **procs.no_window())
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
@@ -112,7 +113,8 @@ def filters(cwd: Path) -> list[str]:
     try:
         out = subprocess.run([*GIT, "config", "-z", "--includes", "--get-regexp", r"^filter\."], cwd=cwd,
                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-                             timeout=5, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+                             timeout=5, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                             **procs.no_window())
     except (OSError, subprocess.SubprocessError):
         return []
     names = set()
