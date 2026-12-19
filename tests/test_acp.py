@@ -525,3 +525,66 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def test_session_load_replays_cancelled_command_output(peers, tmp_path):
+    from freehand import control
+
+    srv = FakeResponses([[call("bash", 1, command="printf 'started\\n'; sleep 20")], [say("Again")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: any(c.get("content", {}).get("text") == "started\n"
+                                 for c in m.get("params", {}).get("update", {}).get("content", [])
+                                 if isinstance(c, dict)))
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
+        live = updates(peer, "tool_call_update")[-1]
+        assert live["status"] == "failed"
+        assert live["content"][0]["content"]["text"] == "started\n"
+        assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
+        peer.close()
+
+        model_tool_out = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
+        assert model_tool_out == "[interrupted by the user before this finished]"
+
+        tool_entry = next(e for e in control.history(session.sessions_dir() / sid) if e["type"] == "tool")
+        assert tool_entry["status"] == "stopped" and tool_entry.get("output") == "started\n"
+
+        again = peers()
+        again.initialize()
+        again.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        replayed = updates(again, "tool_call_update")[-1]
+        assert replayed["status"] == "failed"
+        assert replayed["content"][0]["content"]["text"] == "started\n"
+        again.close()
+    finally:
+        srv.close()
+
+
+def test_session_load_replays_empty_output_when_cancelled_command_printed_nothing(peers, tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="sleep 20")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: m.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call")
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
+        peer.close()
+
+        again = peers()
+        again.initialize()
+        again.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        replayed = updates(again, "tool_call_update")[-1]
+        assert replayed["status"] == "failed"
+        assert replayed["content"][0]["content"]["text"] == ""
+        again.close()
+    finally:
+        srv.close()
+
