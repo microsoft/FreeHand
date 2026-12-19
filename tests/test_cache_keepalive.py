@@ -10,6 +10,7 @@ import pytest
 
 from fake_providers import FakeAnthropic, text, tool_use
 from fakes import FakeResponses, call, load_runtime, make_session, meta, say, transcript
+from freehand import __version__
 
 PRICES = {"input": 1e-5, "cached_input": 1e-6, "cache_write": 1.25e-5, "output": 5e-5}
 
@@ -46,6 +47,7 @@ def test_a_long_command_keeps_the_cache_warm_with_the_last_request_and_no_reply(
         # tools, thinking, effort and messages exactly as cached: any difference would write the context again
         assert same_but_for_the_reply(ping) == same_but_for_the_reply(srv.requests[0])
         assert ping["max_tokens"] == 0 and not ping.get("stream")
+    assert {hdr["user-agent"] for hdr in srv.keepalive_headers} == {f"freehand/{__version__}"}
     m, sent = meta(h), journal(h, "cache_keepalive")
     assert m["model_calls"] == 2 and m["cache_keepalives"] == len(srv.keepalives) == len(sent)
     assert all(e["ok"] and e["hit"] and e["cached_tokens"] == 995 and e["output_tokens"] == 0 for e in sent)

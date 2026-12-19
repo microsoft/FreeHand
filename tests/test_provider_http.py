@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_providers import FakeChat, _Server
+from fake_providers import FakeAnthropic, FakeChat, _Server, text
 from fakes import FakeResponses, make_session, meta, say, send_json
 from freehand import __version__, cli
 from freehand.runtime import agent as runtime, auth, providers
@@ -193,3 +193,32 @@ def test_reasoning_check_sends_the_user_agent(tmp_path):
         srv.close()
     agents = [{k.lower(): v for k, v in h.items()}.get("user-agent") for h in srv.headers]
     assert agents == [f"freehand/{__version__}"] * 2
+
+
+@pytest.mark.parametrize("standalone", [False, True], ids=["package", "standalone"])
+def test_anthropic_sdk_sends_the_freehand_user_agent(tmp_path, monkeypatch, standalone):
+    # Gateways log the User-Agent; the SDK's default would make freehand look like any script using the SDK.
+    monkeypatch.setenv("FH_ANTHROPIC_KEY", "sk-ant-test")
+    srv = FakeAnthropic([[text("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, provider="anthropic", api_key_env="FH_ANTHROPIC_KEY",
+                         pricing_per_token=None, model="claude-opus-5-5")
+        if standalone:
+            result = subprocess.run([sys.executable, "-I", str(h / "src" / "agent.py")],
+                                    env={**os.environ, "FREEHAND_SESSION": str(h)},
+                                    capture_output=True, text=True, timeout=20)
+            assert result.returncode == 0, result.stderr
+        else:
+            assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "ok"
+    assert [hdr["user-agent"] for hdr in srv.headers] == [f"freehand/{__version__}"]
+
+
+@pytest.mark.parametrize("google", [False, True], ids=["anthropic", "vertex"])
+def test_anthropic_client_user_agent_defaults_to_freehand(google):
+    base = ("https://europe-west2-aiplatform.googleapis.com/v1/projects/p/locations/europe-west2" if google
+            else "https://gateway.example/v1")
+    with providers.anthropic_client("token", base, google=google) as client:
+        assert client.default_headers["User-Agent"] == f"freehand/{__version__}"
