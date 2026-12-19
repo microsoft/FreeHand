@@ -1,6 +1,8 @@
 """What the person types: slash-command and @file completion, image paths in a message, and `!command`."""
 from __future__ import annotations
 
+import signal
+from freehand import procgroup
 import os
 import re
 import shutil
@@ -258,7 +260,7 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
     proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+                            stdin=subprocess.DEVNULL, **procgroup.new_group_kwargs())
     if started:
         started(proc)
     chunks = output if output is not None else []
@@ -284,13 +286,11 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
+        procgroup.kill_group(proc, signal.SIGTERM if os.name != "nt" else None)
         proc.wait(2)
     except (OSError, subprocess.TimeoutExpired):
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            procgroup.kill_group(proc)
         except OSError:
             pass
-    proc.wait()

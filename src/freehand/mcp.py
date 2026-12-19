@@ -19,6 +19,7 @@ elicitation) are answered "not supported".
 """
 from __future__ import annotations
 
+from freehand import procgroup
 import hashlib
 import json
 import os
@@ -462,7 +463,7 @@ class PersistentClient:
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
         subprocess.Popen(command, env=pylaunch.child_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         **procgroup.detached_kwargs())
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
             if self.sock.exists():

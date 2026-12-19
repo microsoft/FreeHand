@@ -1179,6 +1179,8 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
     """How to upgrade this installation, judged by what installed it; None for a source checkout."""
     if "site-packages" not in package_file.resolve().parts:
         return None
+    if sys.platform == "win32" and "WinGet" in str(package_file):
+        return ["winget", "upgrade", "Microsoft.Freehand"]
     if (prefix / "uv-receipt.toml").exists():
         return ["uv", "tool", "upgrade", DIST]
     if (prefix / "pipx_metadata.json").exists():
@@ -1201,14 +1203,18 @@ def cmd_update(args: argparse.Namespace) -> int:
     return subprocess.call(cmd)
 
 
+def windows_shell() -> str | None:
+    """Git Bash (or another bash) for the bash tool on native Windows; None when there is none."""
+    shell = runtime.find_shell()
+    return shell if Path(shell).name.lower() in ("bash.exe", "bash", "sh.exe", "sh") and shutil.which(shell) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else list(argv)
-    if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
+    if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw) and not windows_shell():
         print(
-            "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
-            "Run Freehand inside WSL2 instead:\n"
-            "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2: "
+            "Freehand on Windows needs a bash: install Git for Windows (winget install Git.Git) and run again.\n"
+            "WSL2 also works: PowerShell `wsl --install`, then inside WSL2 "
             "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
             file=sys.stderr,
         )

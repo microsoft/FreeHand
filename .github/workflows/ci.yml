@@ -87,6 +87,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  windows:
+    name: Windows smoke
+    needs: [scope, quality]
+    if: needs.scope.outputs.full == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: uv sync --locked --extra dev --python 3.12
+      - run: uv run --no-sync pytest -q tests/test_packaging.py -k "winget or windows_shell"
+
   browser:
     name: Browser (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
     needs: [scope, quality]
@@ -183,7 +195,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies]
+    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

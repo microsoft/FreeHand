@@ -62,6 +62,7 @@ def test_windows_shows_friendly_wsl2_guidance_instead_of_crashing(monkeypatch, c
     from freehand import cli
 
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cli, "windows_shell", lambda: None)   # no Git Bash on this Windows
     rc = cli.main([])
     err = capsys.readouterr().err
     assert rc == 2 and "WSL2" in err and "wsl --install" in err

@@ -555,6 +555,36 @@ def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
     return text[:head] + f"\n…[{removed} chars truncated{where}]…\n" + text[-tail:]
 
 
+
+def find_shell() -> str:
+    """bash for the bash tool. On Windows that is Git Bash (or any bash on PATH), never WSL's bash.exe stub."""
+    if os.name == "nt":
+        for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+            cand = os.path.join(root, "Git", "bin", "bash.exe") if root else ""
+            if cand and os.path.exists(cand):
+                return cand
+        found = shutil.which("bash")
+        if found and "system32" not in found.lower():
+            return found
+        return shutil.which("sh") or "bash"
+    return shutil.which("bash") or shutil.which("sh") or "bash"
+
+
+def new_group_kwargs() -> dict[str, Any]:
+    """Popen arguments that put a command in its own process group, so it can be killed with its children."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def kill_group(p: "subprocess.Popen") -> None:
+    """Kill a command and its children (taskkill /T on Windows, SIGKILL of the group elsewhere)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        return
+    os.killpg(p.pid, signal.SIGKILL)
+
+
 class ModelError(Exception):
     """An API call that failed for good. *status* 0: no answer at all (the connection, not the service)."""
 
@@ -820,7 +850,7 @@ class Agent:
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                kill_group(proc)
             except (ProcessLookupError, PermissionError):
                 pass
         if abort is not None:
@@ -1556,19 +1586,19 @@ class Agent:
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
+        shell = find_shell()
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
             argv = [shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                                 stdin=subprocess.DEVNULL, **new_group_kwargs(), env=env)
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    kill_group(p)
                 except (ProcessLookupError, PermissionError):
                     pass
             killed = False
@@ -1576,7 +1606,7 @@ class Agent:
                 rc = self._wait_command(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    kill_group(p)
                 except ProcessLookupError:
                     pass
                 p.wait()
@@ -1584,7 +1614,7 @@ class Agent:
             except subprocess.TimeoutExpired:
                 killed = True
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
+                    kill_group(p)
                 except ProcessLookupError:
                     pass
                 rc = p.wait()

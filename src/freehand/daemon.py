@@ -7,6 +7,7 @@ kept (and used) while it is working, so an update never cuts a running turn.
 """
 from __future__ import annotations
 
+from freehand import procgroup
 import hashlib
 import http.client
 import json
@@ -110,7 +111,7 @@ def ensure(cwd: Path) -> dict[str, Any]:
         command = ([sys.executable, "web", "--daemon"] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "web", "--daemon"))
         subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+                         stdout=log, stderr=log, **procgroup.detached_kwargs())   # its own session: it outlives the app
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()

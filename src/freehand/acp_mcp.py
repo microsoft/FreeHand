@@ -6,13 +6,15 @@ A separate process group per server lets cancellation stop HTTP requests as well
 from __future__ import annotations
 
 import contextlib
-import fcntl
+from freehand import procgroup
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None  # type: ignore[assignment]
 import json
-import os
 import queue
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -168,7 +170,7 @@ class Slot:
             if proc:
                 # Killing the whole group also closes any browser/MCP descendants started by the server.
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    procgroup.kill_group(proc)
                 proc.wait()
                 proc.stdin.close()
                 proc.stdout.close()
@@ -189,7 +191,7 @@ class Slot:
                                else pylaunch.module_command("freehand.acp_mcp"))
                     self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                                                 stderr=subprocess.DEVNULL, **procgroup.new_group_kwargs())
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 
@@ -227,7 +229,8 @@ class Broker:
         state.mkdir(exist_ok=True)
         self.lease = (state / "acp.lock").open("a")
         try:
-            fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl is not None:
+                fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self.lease.close()
             raise ValueError("This session is already connected to another ACP client.") from None

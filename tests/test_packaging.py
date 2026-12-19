@@ -174,3 +174,29 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+
+
+def test_update_points_winget_installs_to_winget(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    pkg = tmp_path / "WinGet" / "Packages" / "site-packages" / "freehand" / "__init__.py"
+    pkg.parent.mkdir(parents=True)
+    assert cli.update_command(tmp_path, pkg) == ["winget", "upgrade", "Microsoft.Freehand"]
+
+
+def test_windows_shell_prefers_git_bash_and_skips_wsl_stub(tmp_path, monkeypatch):
+    from freehand.runtime import agent
+    git_bash = tmp_path / "Git" / "bin" / "bash.exe"
+    git_bash.parent.mkdir(parents=True)
+    git_bash.write_text("")
+    monkeypatch.setattr(agent.os, "name", "nt")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    assert agent.find_shell() == str(git_bash)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "none"))
+    monkeypatch.delenv("ProgramFiles(x86)", raising=False)
+    monkeypatch.setattr(agent.shutil, "which", lambda n: r"C:\\Windows\\System32\\bash.exe" if n == "bash" else None)
+    assert agent.find_shell() == "bash"
+
+
+def test_posix_shell_and_group_kwargs_unchanged():
+    from freehand.runtime import agent
+    assert agent.new_group_kwargs() == {"start_new_session": True}
