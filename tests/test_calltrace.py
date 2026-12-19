@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler
 
+import pytest
+
 from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
@@ -92,3 +94,29 @@ def test_removing_a_session_removes_its_trace(tmp_path):
     calltrace.Trace(calltrace.trace_dir(d)).put({"x": 1})
     assert cli.main(["sessions", "rm", d.name, "-y"]) == 0
     assert not d.exists() and not calltrace.trace_dir(d).exists()
+
+
+@pytest.mark.parametrize("cut", ["inside the JSON", "inside a character", "then joined by an older version"])
+def test_a_trace_cut_by_a_crash_is_continued_and_still_rebuilt(tmp_path, cut):
+    body = {"model": "m", "input": [{"role": "user", "content": "你好，世界"}]}
+    calltrace.Trace(tmp_path).request(body, "input", 1)
+    blobs, requests = tmp_path / "blobs.jsonl", tmp_path / "requests.jsonl"
+    lines = blobs.read_bytes().splitlines(keepends=True)
+    item = next(line for line in lines if "你".encode() in line)
+    at = item.index("你".encode()) + 1 if cut == "inside a character" else item.index(b'"v":') + 6
+    rest = [line for line in lines if line is not item]
+    if cut == "then joined by an older version":       # which appended the next record onto the cut line
+        rest, tail = rest[:-1], item[:at] + rest[-1]
+    else:
+        tail = item[:at]
+    blobs.write_bytes(b"".join(rest) + tail)            # the write a crash cut
+    requests.write_bytes(requests.read_bytes() + b'{"n":2,"kind":"respo')
+    damaged = blobs.read_bytes(), requests.read_bytes()
+
+    resumed = calltrace.Trace(tmp_path)                 # a resumed session continues the record
+    assert (blobs.read_bytes(), requests.read_bytes()) == damaged    # opening a session writes nothing
+    n = resumed.request(body, "input", 2)
+    resumed.response(n, True, output=[])
+    reader = calltrace.Reader(tmp_path)
+    assert reader.body(n) == body and reader.check(n)
+    assert [rec["kind"] for rec in reader.responses[n]] == ["response"]
