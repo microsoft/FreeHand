@@ -14,7 +14,7 @@ function browser(render = false) {
   const classList = { add() {}, remove() {}, toggle() {} };   // the page marks what just arrived, for the motion
   const node = { focus() {}, classList };
   const context = vm.createContext({
-    view, input, console, setTimeout, clearTimeout, window: {freehandAuthHeaders: () => ({})},
+    view, input, console, setTimeout, clearTimeout, changedTimer: 0, window: {freehandAuthHeaders: () => ({})},
     authURL: (path) => `${path}?ticket=test-ticket`, scheduleAssetTicket() {},
     localStorage: { getItem() { return null; }, setItem() {} },
     $: (id) => id === "input" ? input : node,
@@ -248,7 +248,11 @@ const cases = {
   async stale_events() {
     const b = browser();
     const old = await b.open("A", true);
+    let refreshed = false;
+    b.context.changedTimer = setTimeout(() => { refreshed = true; }, 0);
     const pending = b.context.openSession("B");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(refreshed, false, "switching must cancel A's pending changes refresh before B loads");
     old.emit({ type: "tool_start", args: { command: "from A while B loads" } });
     assert.equal(b.shown.length, 1, "old events must be ignored as soon as switching starts");
     await b.answer("B");
