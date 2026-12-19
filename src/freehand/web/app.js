@@ -5876,6 +5876,14 @@ function closeDrawer() {
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();
+  // A clipped widget belongs to its card, so closing the preview puts it back inline rather than leaving it in a
+  // tab nobody can see. Other previews are files: they stay where they were.
+  for (const tab of fileTabs.filter((t) => t.sid === view.session && t.data?.kind === "widget")) {
+    backToCard(tab);
+    tab.panel?.remove();
+    fileTabs.splice(fileTabs.indexOf(tab), 1);
+    if (activeFile === tab) activeFile = null;
+  }
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
