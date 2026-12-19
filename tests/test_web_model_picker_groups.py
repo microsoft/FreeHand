@@ -8,6 +8,8 @@ import json
 import threading
 import time
 
+import pytest
+
 from freehand import ui
 import test_connections as connections
 import test_web_e2e as e2e
@@ -268,6 +270,42 @@ def test_a_slow_connection_shows_its_own_loading_row_without_holding_back_the_ot
         assert groups(page) == [{"name": CURRENT_NAME, "rows": [], "notes": [SETUP]},
                                 {"name": "C", "rows": [*GEMINI, "shared"], "notes": []},
                                 {"name": "B", "rows": [*DEEPSEEK, "shared"], "notes": []}]
+    finally:
+        gate.set()
+    clean(page)
+
+
+@pytest.mark.parametrize("hovering", [False, True], ids=["idle", "over-model"])
+def test_picker_releases_unused_group_space_after_discovery(client, chrome_page, monkeypatch, hovering):
+    page = chrome_page
+    mp.services(client, monkeypatch)
+    gate = gate_models(monkeypatch, B_BASE)
+    group_box = "document.getElementById('model-groups')"
+    popup = "document.querySelector('.pop.models')"
+    try:
+        start(page, client, wb.create(client))
+        page.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
+        new_page(page)
+        open_picker(page, 2)
+        assert groups(page)[1]["notes"] == ["Loading models…"]
+        heights = page.eval(f"[{group_box}.offsetHeight, {popup}.offsetHeight]")
+        if hovering:
+            point = page.eval("""(() => {
+                const row = document.querySelector('.model-list button').getBoundingClientRect();
+                return {x: row.left + 20, y: row.top + row.height / 2};
+            })()""")
+            page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", **point})
+            page.wait_for("Boolean(document.querySelector('.model-list button:hover'))")
+        gate.set()
+        page.wait_for(f"{group_box}.querySelectorAll('button').length === 3")
+        if hovering:
+            assert page.eval(f"[{group_box}.offsetHeight, {popup}.offsetHeight]") == heights
+            page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+        compact = page.eval(f"[{group_box}.offsetHeight, {popup}.offsetHeight]")
+        assert compact[0] < heights[0]
+        assert compact[1] < heights[1]
+        assert groups(page)[0]["notes"] == [SETUP]
+        assert page.eval(f"{group_box}.clientHeight === {group_box}.scrollHeight")
     finally:
         gate.set()
     clean(page)

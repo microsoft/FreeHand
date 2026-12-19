@@ -4826,8 +4826,11 @@ function pickModelAndEffort() {
   groups.id = "model-groups";
   let shown = [], at = -1, lastQuery = null, seq = 0;
   let groupOrder = [];                                // the other saved connections, in the overview's order
+  let holdGroupSpace = false;
   let mainName = pickerName();
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
+  const groupsLoading = () => groupOrder.some(({ id }) => groupData.get(id).state === "loading");
+  const modelButtons = ":is(.model-list, .model-groups) button";
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
   // From the keyboard, Mod-D stars the highlighted one.
   // Each connection has its own stars: a group row's are that connection's, the list above the one it runs on.
@@ -5001,7 +5004,7 @@ function pickModelAndEffort() {
     lastQuery = q;
     mark();
   };
-  search.addEventListener("input", () => { draw(); place(); });
+  search.addEventListener("input", () => { holdGroupSpace = false; draw(); place(); });
   search.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -5044,14 +5047,11 @@ function pickModelAndEffort() {
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;
     if (groupOrder.length) {
       // With groups, both boxes share the room: the list keeps at least 120px and the groups get the rest, up to
-      // 220px. Their heights are fixed from here on, so the panel's size and position stay put while the groups
-      // load and answers only fill the reserved space.
+      // 220px. Reserve the group's space while discovery is in flight so answers don't move rows mid-load.
       const fixed = pop.offsetHeight - list.offsetHeight - groups.offsetHeight;
       const budget = room - fixed;
       groups.style.maxHeight = `${Math.max(0, Math.min(220, budget - 120))}px`;
-      // Once discovery has settled a filter need not leave a blank pane below its matches.
-      const filtering = search.value.trim() && groupOrder.every(({ id }) => groupData.get(id).state !== "loading");
-      groups.style.height = filtering ? "auto" : groups.style.maxHeight;
+      groups.style.height = groupsLoading() || holdGroupSpace ? groups.style.maxHeight : "auto";
       list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
     } else {
       list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
@@ -5063,6 +5063,15 @@ function pickModelAndEffort() {
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
     growFrom(pop, box, left, below);
   };
+  const releaseGroupSpace = () => {
+    if (!holdGroupSpace) return;
+    holdGroupSpace = false;
+    place();
+  };
+  pop.addEventListener("pointermove", (event) => {
+    if (holdGroupSpace && !event.target.closest(modelButtons)) releaseGroupSpace();
+  });
+  pop.addEventListener("pointerleave", releaseGroupSpace);
   draw();
   document.body.append(pop);
   place();
@@ -5112,17 +5121,19 @@ function pickModelAndEffort() {
       place();
       others.forEach((connection) => {
         if (groupData.get(connection.id).state !== "loading") return;
-        const own = () => current() && groupData.get(connection.id)?.state === "loading";
-        fetchConnectionModels(connection.id).then((got) => {
-          if (!own()) return;
-          groupData.set(connection.id, { state: "ready", models: got.models || [], current: got.current,
-                                         seq: seq++ });
-          draw();                                      // the layout is fixed: answers only fill their group's rows
-        }).catch((err) => {
-          if (!own()) return;
-          groupData.set(connection.id, { state: "error", message: err.message, seq: seq++ });
+        const settle = (data) => {
+          if (!current() || groupData.get(connection.id).state !== "loading") return;
+          groupData.set(connection.id, { ...data, seq: seq++ });
+          const loading = groupsLoading();
+          // An answer can shrink the panel, so keep a pointed-at model in place until the pointer moves off the rows.
+          if (!loading) holdGroupSpace = Boolean(pop.querySelector(`${modelButtons}:hover`));
           draw();
-        });
+          if (!loading && !holdGroupSpace) place();
+        };
+        fetchConnectionModels(connection.id).then(
+          (got) => settle({ state: "ready", models: got.models || [], current: got.current }),
+          (err) => settle({ state: "error", message: err.message })
+        );
       });
     };
     loadGroups();
