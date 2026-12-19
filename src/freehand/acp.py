@@ -92,6 +92,7 @@ class Conversation:
         self.cancel_done = threading.Event()
         self.cancel_done.set()
         self.status = "error"
+        self.summary = ""                   # why the turn ended as it did, in the runtime's words
         self.not_sent = False               # the turn ended before the prompt was recorded
         self.tool: str | None = None
         self.output = ""
@@ -139,6 +140,7 @@ class Conversation:
                 self.tool = None
             elif kind == "turn_end":
                 self.status = event["status"]
+                self.summary = str(event.get("summary") or "")
                 # only a session another process took first ends in an error with the message handed back
                 self.not_sent = self.status == "error" and bool(event.get("not_sent"))
                 if self.status not in ("replied", "interrupted", "error"):
@@ -179,8 +181,10 @@ class Conversation:
                     elif self.status in reasons:
                         reply = {"result": {"stopReason": reasons[self.status]}}
                     else:
+                        # the runtime's own reason (an empty reply, a service error) is what the person can act on;
+                        # a usage-limit guess here hid the real one (issue #732)
                         reply = {"error": {"code": -32603,
-                                           "message": "The Freehand turn failed or reached a usage limit."}}
+                                           "message": self.summary or "The Freehand turn failed."}}
                     self.active = False
                     finish(rid, reply)
                     return
