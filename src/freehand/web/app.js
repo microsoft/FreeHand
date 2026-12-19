@@ -4826,6 +4826,7 @@ function pickModelAndEffort() {
   groups.id = "model-groups";
   let shown = [], at = -1, lastQuery = null, seq = 0;
   let groupOrder = [];                                // the other saved connections, in the overview's order
+  let scope = "";
   let mainName = pickerName();
   const groupData = new Map();                        // connection id -> what its group shows, once it answered
   // a star on each model, as bookmarks have it: on the row under the pointer, and kept in sight once starred.
@@ -4917,11 +4918,12 @@ function pickModelAndEffort() {
     // With other connections' groups below, this list is one more group: named for its connection and ordered
     // like the others, as Favorites/Recent/All models headings would read as every connection's.
     const grouped = groupOrder.length > 0;
+    const showDefault = !scope || scope === pickerConnection();
     shown = ordered(null, available).filter((name) => matches(name, mainName))
       .map((name) => ({ name, connection: null }));
     // Searching another connection or prefix should highlight its models, not offer the source as a custom ID.
-    if (typed && !shown.length) {
-      const sourceMatch = groupOrder.some(({ id, name }) => {
+    if (showDefault && typed && !shown.length) {
+      const sourceMatch = !scope && groupOrder.some(({ id, name }) => {
         const data = groupData.get(id);
         if (name.toLowerCase().includes(q)) return true;
         const models = data.models?.length ? data.models : data.current ? [data.current] : [];
@@ -4929,12 +4931,13 @@ function pickModelAndEffort() {
       });
       if (!sourceMatch) shown.push({ name: typed, connection: null });
     }
-    if (grouped && (shown.length || !q)) {
+    if (!showDefault) shown = [];
+    if (showDefault && grouped && (shown.length || !q)) {
       const heading = el("h3", "model-heading");
       heading.append(mainName, " · ", el("span", "", "Default"));
       list.append(heading);
     }
-    if (!view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
+    if (showDefault && !view.models) list.append(el("p", "empty", view.modelsError || "Loading models…"));
     let section = "";
     shown.forEach((row, i) => {
       const name = row.name, listed = available.has(name);
@@ -4942,7 +4945,7 @@ function pickModelAndEffort() {
       if (!grouped && group !== section) { list.append(el("h3", "model-heading", group)); section = group; }
       list.append(modelRow(name, listed, null, i));
     });
-    if (view.models && !view.models.length && !typed) {
+    if (showDefault && view.models && !view.models.length && !typed) {
       list.append(el("p", "empty", "This service does not list its models. Type a model's name to use it."));
     }
     // The same filter over the other connections' groups, each fetched on its own below. Groups are drawn in the
@@ -4954,6 +4957,7 @@ function pickModelAndEffort() {
     const loading = groupOrder.filter((connection) => groupData.get(connection.id)?.state === "loading");
     const order = [...settled, ...loading];
     order.forEach((connection) => {
+      if (scope && scope !== connection.id) return;
       const data = groupData.get(connection.id);
       const group = el("div", "model-group");
       group.setAttribute("role", "group");
@@ -4973,6 +4977,7 @@ function pickModelAndEffort() {
         }));
         if (!data.models.length && !q) group.append(el("p", "empty", "This connection lists no models."));
       }
+      if (scope && !group.childElementCount) group.append(el("p", "empty", "No matching models"));
       if (!group.childElementCount) return;              // the search filtered the group out, heading included
       const heading = el("h3", "model-heading", connection.name);
       heading.id = `model-group-${connection.id}`;      // the group is named by its heading, so a screen reader
@@ -4998,6 +5003,7 @@ function pickModelAndEffort() {
           : Math.max(shown.findIndex((row) => row.name === now && !row.connection), first >= 0 ? first : -1);
       }
     }
+    if (scope && at < 0 && shown.length) at = 0;
     lastQuery = q;
     mark();
   };
@@ -5051,7 +5057,7 @@ function pickModelAndEffort() {
       groups.style.maxHeight = `${Math.max(0, Math.min(220, budget - 120))}px`;
       // Once discovery has settled a filter need not leave a blank pane below its matches.
       const filtering = search.value.trim() && groupOrder.every(({ id }) => groupData.get(id).state !== "loading");
-      groups.style.height = filtering ? "auto" : groups.style.maxHeight;
+      groups.style.height = filtering || scope ? "auto" : groups.style.maxHeight;
       list.style.maxHeight = `${Math.max(120, Math.min(340, budget - groups.offsetHeight))}px`;
     } else {
       list.style.maxHeight = `${Math.max(120, Math.min(340, room - (pop.offsetHeight - list.offsetHeight)))}px`;
@@ -5101,6 +5107,18 @@ function pickModelAndEffort() {
       if (!others.length) return;                     // one connection: the panel is exactly as before
       mainName = (overview.items || []).find((item) => item.id === overview.active)?.name || mainName;
       groupOrder = others;
+      const filter = el("select");
+      filter.setAttribute("aria-label", "Filter by connection");
+      filter.add(new Option("All connections", ""));
+      for (const item of overview.items) filter.add(new Option(item.name, item.id));
+      filter.addEventListener("change", () => {
+        scope = filter.value;
+        lastQuery = null;
+        draw();
+        place();
+        search.focus();
+      });
+      pop.insertBefore(filter, search);
       others.forEach((connection) => {
         // Without credentials its list cannot be fetched — except an OpenAI-compatible service, which lists
         // without a key (the same rule ui._fetch_models uses; its route error, if any, shows inline).

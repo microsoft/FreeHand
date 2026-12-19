@@ -674,6 +674,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models { width: min(412px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
 .pop.models input { width: 100%; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 7px;
                     background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; outline: none; }
+.pop.models select { padding: 6px 30px 6px 10px; border: 1px solid var(--hair); border-radius: 7px;
+  color: inherit; background-color: var(--raised); font: inherit; }
 .pop.models input:focus { border-color: var(--muted); box-shadow: var(--ring); }
 .pop.models .model-list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .pop.models .model-list button { justify-content: space-between; padding: 6px 10px; }
