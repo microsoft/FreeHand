@@ -40,7 +40,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
+from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inbox, inputs, meter, session,
                       style, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
@@ -1324,6 +1324,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self._stop = threading.Event()
+        self._reading = False
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1340,6 +1342,8 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        if not session.attach(session_dir):
+            self.agent.file_inbox = None
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
@@ -1347,8 +1351,24 @@ class Interactive:
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
 
+    def check_inbox(self) -> bool:
+        reader = self.agent.file_inbox
+        if reader is None or not inbox.has_pending_file(reader.dir):
+            return False
+
+        with self.queue_lock:
+            if (self._stop.is_set() or not self._reading or self.busy or self.asking is not None
+                    or self.agent.file_inbox is not reader or session.locked_elsewhere(self.dir)
+                    or session.credentials_problem(self.agent.cfg)):
+                return False
+            # File text is literal. handle() would expand commands, pastes and local attachments.
+            if not reader.wake(self.agent.cfg, self.start_turn):
+                return False
+        self.refresh()
+        return True
+
     def observe(self, kind: str, data: dict[str, Any]) -> None:
-        if kind == "delivered":
+        if kind == "delivered" and data.get("source") != "inbox":
             with self.queue_lock:
                 if self.queued:
                     self.queued.pop(0)
@@ -1662,7 +1682,8 @@ class Interactive:
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
-        threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        follower = threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True)
+        follower.start()
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
@@ -1672,6 +1693,8 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self._stop.set()
+            follower.join()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1693,8 +1716,9 @@ class Interactive:
 
     def follow_output(self) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
-        while True:
-            time.sleep(0.5)
+        while not self._stop.wait(0.5):
+            if self._reading and not self.busy:
+                self.check_inbox()
             r = self.renderer
             g = r.group
             if r.expanded and g is not None and g.block is not None and g.printed and r.tool_file \
@@ -1716,7 +1740,16 @@ class Interactive:
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
                 try:
-                    text, self.first = (self.first, None) if self.first else (self.prompt.read(prefill), None)
+                    if self.first:
+                        text, self.first = self.first, None
+                    else:
+                        # Idle delivery is allowed only at the main prompt, never during startup or /resume.
+                        self._reading = True
+                        try:
+                            text = self.prompt.read(prefill)
+                        finally:
+                            with self.queue_lock:
+                                self._reading = False
                 except KeyboardInterrupt:
                     continue
                 except EOFError:                        # (while the model works the input asked first, in a flash)
@@ -1738,6 +1771,7 @@ class Interactive:
                         break
                 except KeyboardInterrupt:
                     continue
+            self._stop.set()
             if self.busy:
                 self.interrupt()
                 if self.worker:
@@ -1831,10 +1865,10 @@ class Interactive:
                 self.sent_as[text] = model_text
                 self.agent.queue_message(model_text)
                 return None
-        self.renderer.user(stripped, labels)
-        for note in problems:
-            self.renderer.info(Text(note, style="warn"))
-        self.start_turn(model_text, images)
+            self.renderer.user(stripped, labels)
+            for note in problems:
+                self.renderer.info(Text(note, style="warn"))
+            self.start_turn(model_text, images)
         return None
 
     def shell(self, text: str) -> None:
@@ -1892,12 +1926,13 @@ class Interactive:
                 for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
         return {**COMMANDS, **mine}
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
-        self.agent.reset_cancel()
-        self.busy, self.stopping, self.quit_requested = True, False, False
-        self.turns_started += 1
-        self.turn_t0 = time.time()
-        self.renderer.stream_chars = 0
+    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+        with self.queue_lock:
+            self.agent.reset_cancel()
+            self.busy, self.stopping, self.quit_requested = True, False, False
+            self.turns_started += 1
+            self.turn_t0 = time.time()
+            self.renderer.stream_chars = 0
 
         def work() -> None:
             try:
@@ -1916,6 +1951,8 @@ class Interactive:
                         self.renderer.user(message)
             finally:
                 with self.queue_lock:
+                    if self.agent.file_inbox is not None:
+                        self.agent.file_inbox.release()
                     self.return_pending()
                     self.stopping = False
                     self.renderer.close_line()
@@ -1923,7 +1960,16 @@ class Interactive:
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
-        self.worker.start()
+        try:
+            self.worker.start()
+        except RuntimeError:
+            with self.queue_lock:
+                self.worker, self.busy = None, False
+                self.turns_started -= 1
+            if self.agent.file_inbox and self.agent.file_inbox.pending:
+                return False
+            raise
+        return True
 
     def return_pending(self) -> None:
         """A failed or stopped turn must leave no invisible messages for the next request."""
@@ -1989,25 +2035,37 @@ class Interactive:
 
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
-        self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        synced = self.agent.sync()           # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
+        reader = self.agent.file_inbox
+        from_file = reader is not None and reader.pending
 
         def record(commit: str | None) -> None:
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+
+        def checkpoint() -> None:
+            if from_file:
+                self.renderer.user(asked)
+            # Commands wait for the snapshot, the model does not.
+            label = tui.fit((asked.strip().splitlines() or [""])[0], 80)
+            self._last_snap = self.snaps.checkpoint_async(label, record, lock=self.snap_lock)
+            self.agent.tools_gate = self._last_snap
+            self.fresh = False
+
         parts = []
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
+        if from_file and synced and at:
+            self.fresh = False                     # another window already supplied the initial context
         if self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
-            self.fresh = False
+        if from_file:
+            reader.on_accept = checkpoint            # a refused wake must leave no extra entry in rewind history
+        else:
+            checkpoint()
         t0 = time.time()
 
         def stopped() -> None:
@@ -2034,20 +2092,20 @@ class Interactive:
             self.return_pending()
             return False
         except SessionBusy as exc:
-            ready.wait()
+            self._wait_snapshot()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
             return False
         except Exception as exc:  # noqa: BLE001
-            ready.wait()
+            self._wait_snapshot()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
-        ready.wait()
+        self._wait_snapshot()
         self.agent.tools_gate = None
         self.finish_snapshot()
         if self.snaps.disabled and not self.snap_warned:
@@ -3325,6 +3383,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
+    if not session.attach(session_dir):
+        agent.file_inbox = None
     hooks.attach(agent, session_dir, workdir)
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,

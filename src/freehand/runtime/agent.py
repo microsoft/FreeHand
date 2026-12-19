@@ -67,6 +67,10 @@ except ImportError:                    # run as a script (container mode): its o
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
+if "freehand" in sys.modules and __name__ != "__main__":
+    from freehand import inbox as _inbox
+else:                                  # never search a benchmark container's path for a parent package
+    _inbox = None  # type: ignore[assignment]
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -758,6 +762,7 @@ class Agent:
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
         self._inbox_lock = threading.Lock()
+        self.file_inbox = _inbox.Inbox(root) if _inbox is not None else None
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
@@ -1787,6 +1792,8 @@ class Agent:
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
+                if self.file_inbox is not None:
+                    self.file_inbox.accepted()
                 status, summary = self.run_turn(interactive=True)
             except (Cancelled, KeyboardInterrupt):
                 # Saved while the lock is still held: once it is free another process may start a turn, and a save
@@ -1839,6 +1846,8 @@ class Agent:
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
+            if self.file_inbox is not None:
+                self.file_inbox.deliver(self)
             m["turn"] += 1
             if not overflow_compacted:
                 self.compact_context()

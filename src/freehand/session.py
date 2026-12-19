@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -46,7 +47,7 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question", "send_reasoning", "image_max_bytes",
+                 "next_question", "session_inbox", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
@@ -576,6 +577,97 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     return config
 
 
+_PROC_START_CACHE: tuple[int, str | None] | None = None
+
+
+def inbox_enabled(*, session_cfg: dict[str, Any]) -> bool:
+    """Either the session or the person can turn delivery off."""
+    if session_cfg.get("session_inbox", True) is not True:
+        return False
+    try:
+        return read_settings().get("session_inbox", True) is True
+    except (SettingsError, RecursionError):
+        return False
+
+
+def _parse_proc_stat_start(raw: str) -> str | None:
+    """Extract field 22 (starttime, 1-indexed) from a Linux /proc/<pid>/stat line."""
+    end = raw.rfind(")")
+    if end < 0:
+        return None
+    fields = raw[end + 1:].split()
+    return fields[19] if len(fields) > 19 and fields[19].isdecimal() else None
+
+
+def process_start(pid: int | None = None) -> str | None:
+    """Stable process-start string for *pid* (default: current process), or None if unavailable."""
+    global _PROC_START_CACHE
+    target = os.getpid() if pid is None else int(pid)
+    self_pid = os.getpid()
+    if target == self_pid and _PROC_START_CACHE is not None and _PROC_START_CACHE[0] == self_pid:
+        return _PROC_START_CACHE[1]
+    result: str | None = None
+    if sys.platform.startswith("linux"):
+        stat_path = Path("/proc/self/stat" if target == self_pid else f"/proc/{target}/stat")
+        try:
+            result = _parse_proc_stat_start(stat_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            result = None
+    elif sys.platform == "darwin" or "bsd" in sys.platform:
+        try:
+            out = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(target)], env={"LC_ALL": "C"},
+                                 capture_output=True, text=True, timeout=5, check=False)
+            if out.returncode == 0:
+                stripped = out.stdout.strip()
+                result = stripped or None
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            result = None
+    if target == self_pid:
+        _PROC_START_CACHE = (self_pid, result)
+    return result
+
+
+def locked_elsewhere(d: Path) -> bool:
+    """Probe only when needed: even a brief shared lock can keep a turn from starting elsewhere."""
+    if fcntl is None:
+        return False
+    try:
+        with (d / ".state" / "session.lock").open("rb") as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def attach(d: Path, *, allow_inbox: bool = True) -> bool:
+    """Advertise this attachment without taking ownership away from another process's running turn."""
+    path = d / "session.json"
+    try:
+        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        cfg = None
+    enabled = allow_inbox and isinstance(cfg, dict) and inbox_enabled(session_cfg=cfg)
+    try:
+        with contextlib.ExitStack() as stack:
+            if fcntl and (d / ".state").is_dir():
+                lock = stack.enter_context((d / ".state" / "session.lock").open("a+"))
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                updated = {**data, "pid": os.getpid(), "proc_start": process_start()}
+                if enabled:
+                    updated["inbox"] = 1
+                else:
+                    updated.pop("inbox", None)
+                if data != updated:
+                    _atomic_write_json(path, updated)
+    except (OSError, ValueError, RecursionError):
+        pass
+    return enabled
+
+
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
@@ -598,12 +690,15 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
-    info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
-            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
+    info: dict[str, Any] = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
+                            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive,
+                            "pid": os.getpid(), "proc_start": process_start()}
+    if inbox_enabled(session_cfg=config):
+        info["inbox"] = 1
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
-    (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    _atomic_write_json(d / "session.json", info)
     return d
 
 
@@ -715,6 +810,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
+    attach(new)                                     # the copied session can have its own inbox opt-out
     for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
@@ -1089,7 +1185,6 @@ def own_command() -> str:
     bundled CLI is the program itself, not a Python that takes `-m`."""
     import shlex
     import shutil
-    import sys
     found = shutil.which("freehand")
     if found and Path(found).resolve().parent == Path(sys.executable).parent:
         return "freehand"
