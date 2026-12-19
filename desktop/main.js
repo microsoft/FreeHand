@@ -18,7 +18,10 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
+if (process.platform === "win32") app.setAppUserModelId("com.microsoft.freehand");  // taskbar identity and toasts
+const INSTALL = process.platform === "win32"
+  ? "powershell -NoProfile -Command \"irm https://raw.githubusercontent.com/microsoft/FreeHand/main/install.ps1 | iex\""
+  : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;

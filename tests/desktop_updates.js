@@ -6,7 +6,7 @@ const { createUpdates, publishedReleases, latestRelease, installerURL, prepareMa
 const base = "https://github.com/microsoft/FreeHand/releases";
 function release(version = "0.2.0", changes = {}) {
   const names = [`Freehand-${version}-arm64.dmg`, `Freehand-${version}.dmg`, `Freehand-${version}.AppImage`,
-    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`];
+    `freehand-desktop_${version}_amd64.deb`, `freehand-desktop-${version}.x86_64.rpm`, `Freehand-${version}-win-x64.exe`];
   return { tag_name: `v${version}`, draft: false, prerelease: true,
     assets: names.map((name) => ({ name, browser_download_url: `${base}/download/v${version}/${name}` })), ...changes };
 }
@@ -21,7 +21,7 @@ function fixture(options = {}) {
     calls.push(["check"]);
     return { updateInfo: { version: "0.2.0", freehandMacSigned: true,
       files: ["Freehand-0.2.0-arm64-mac.zip", "Freehand-0.2.0-mac.zip", "Freehand-0.2.0.AppImage",
-        "freehand-desktop_0.2.0_amd64.deb"].map((url) => ({ url, sha512: "fixture-hash" })) } };
+        "freehand-desktop_0.2.0_amd64.deb", "Freehand-0.2.0-win-x64.exe"].map((url) => ({ url, sha512: "fixture-hash" })) } };
   };
   engine.downloadUpdate = async () => { calls.push(["download"]); };
   engine.quitAndInstall = (...args) => { calls.push(["quit", ...args]); };
@@ -68,6 +68,13 @@ test("release requests are bounded and unauthenticated, with stable-only 404 han
   await assert.rejects(publishedReleases("stable", async () => { throw new Error("offline"); }), /offline/);
 });
 
+test("Windows NSIS builds install in place through electron-updater", async () => {
+  const f = fixture({ platform: "win32", arch: "x64", packageType: "" }); f.answers.push(0, 0);
+  const result = await f.check();
+  assert.equal(result.message, "Restarting to install the update.");
+  assert.equal(f.count("quit"), 1);
+});
+
 test("manual links select the exact architecture and package, never arbitrary asset URLs", () => {
   assert.ok(installerURL(release(), "darwin", "arm64").endsWith("-arm64.dmg"));
   assert.ok(installerURL(release(), "darwin", "x64").endsWith("0.2.0.dmg"));
@@ -75,6 +82,7 @@ test("manual links select the exact architecture and package, never arbitrary as
   assert.ok(installerURL(release(), "linux", "x64", "AppImage").endsWith(".AppImage"));
   assert.ok(installerURL(release(), "linux", "x64", "rpm").endsWith(".x86_64.rpm"));
   assert.equal(installerURL(release(), "linux", "arm64"), null);
+  assert.ok(installerURL(release(), "win32", "x64", "nsis").endsWith("-win-x64.exe"));
   const malicious = release();
   malicious.assets.forEach((asset) => { asset.browser_download_url = "https://example.invalid/installer"; });
   assert.equal(installerURL(malicious, "darwin", "arm64"), null);

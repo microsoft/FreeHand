@@ -27,12 +27,13 @@ These actions use the shared local server API, so they also work in `freehand we
 
 ## Supported platforms
 
-Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
-macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and x86_64 RPM files.
+Desktop builds target **macOS (Apple Silicon and Intel)**, **Linux x64** and **Windows x64**. The release workflow
+builds on native macOS runners, Ubuntu 24.04 and windows-latest; Linux packaging produces AppImage, deb and x86_64 RPM
+files, and Windows packaging produces an NSIS installer (`.exe`) with its `latest.yml` update manifest.
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
-The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
-release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
+Linux ARM64 desktop builds are not covered by the release matrix. Windows desktop builds require Git for Windows so the
+integrated terminal and the bash tool have a shell; the NSIS installer is unsigned unless a signing certificate is
+configured, so SmartScreen may warn about locally built installers. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
 install them manually. See the update and release requirements below.
 
 ## Install the RPM on Fedora
@@ -86,13 +87,14 @@ team signature. A click on the card opens its session.
 
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
-build tools on its Ubuntu x64 runner.
+build tools on its Ubuntu x64 runner. Windows builds need uv, Node and Git for Windows on the machine; no extra
+packaging tools are needed.
 
 ```bash
-npm run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, in desktop/dist/
+npm run dist       # dmg and zip on macOS, AppImage/deb/rpm on Linux, NSIS .exe on Windows, in desktop/dist/
 ```
 
-`build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
+`build/icon.png` is the logo's square icon, edge to edge, for Linux; `build/icon.ico` is generated from it for Windows. `build/icon-mac.png` is the same
 icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
 larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
@@ -136,7 +138,7 @@ release installers keep hardened runtime and notarization enabled. Do not distri
 
 ### Release and update channels
 
-The manual **Desktop release** workflow builds native macOS arm64/x64 and Linux artifacts. Signed macOS builds fail
+The manual **Desktop release** workflow builds native macOS arm64/x64, Linux and Windows artifacts. Signed macOS builds fail
 closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`, `APPLE_API_KEY_ID`, and
 `APPLE_API_ISSUER` secrets. The key is materialized in a restricted temporary file, not printed. The workflow verifies
 code signing and notarization before accepting signed artifacts. `allow_unsigned=true` is an explicit exception for
@@ -154,7 +156,7 @@ opt into installation on ordinary app quit.
 
 Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all three native
 builds succeed. The publishing job checks file hashes/sizes, combines both macOS architectures into `latest-mac.yml`,
-keeps AppImage, deb and RPM entries in `latest-linux.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
+keeps AppImage, deb and RPM entries in `latest-linux.yml`, writes the Windows `latest.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
 checksums together. It refuses to overwrite an existing release or a tag on another commit. Review the draft, keep its
 prerelease flag consistent with `channel`, and test it before publishing. See [releasing](../docs/releasing.md).
 The official repository is fixed in `updates.js` and `scripts/release-updates.js`; forks must change these as well as
@@ -171,6 +173,8 @@ startup; development windows do not check.
 - Ad-hoc signed Mac previews offer the matching official DMG download instead of promising an in-place update.
   Missing/unsupported packages link to the release page, never a package for another architecture.
 - Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
+- Installed Windows x64 NSIS builds use the `latest.yml` feed and install in place; an unsigned build may be held by
+  SmartScreen until it has reputation.
 - RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
 - Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
   another check during the current app session, without another download. Across app restarts, electron-updater's

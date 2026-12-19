@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
 import xml.etree.ElementTree as ET
+
+import pytest
 
 from freehand import server
 
@@ -48,6 +51,7 @@ def test_signature_and_original_spectrum_match_in_both_themes_and_readme():
     assert all(rect.get("rx") == "115.2" for rect in icon.findall(NS + "rect"))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="icons.json hashes cover LF checkouts")
 def test_desktop_rasters_are_current_and_have_the_expected_canvas():
     manifest = json.loads((ROOT / "desktop/build/icons.json").read_text())
     outputs = {"desktop/build/icon.png", "desktop/build/icon-mac.png"}
@@ -66,7 +70,8 @@ def test_desktop_packages_use_the_current_icons():
     build = json.loads((ROOT / "desktop/package.json").read_text())["build"]
     assert build["mac"]["icon"] == "build/icon-mac.png"
     assert build["linux"]["icon"] == "build/icon.png"
-    assert {"build/icon.png", "build/icon-mac.png"} <= set(build["files"])
+    assert build["win"]["icon"] == "build/icon.ico"
+    assert {"build/icon.png", "build/icon-mac.png", "build/icon.ico"} <= set(build["files"])
 
 
 def test_web_serves_the_same_brand_assets_that_ship_on_disk():
