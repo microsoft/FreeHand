@@ -5039,6 +5039,17 @@ function pickModelAndEffort() {
     efforts.append(row);
   }
   pop.append(search, list, efforts);
+  if (view.session && Object.keys(view.overview?.connection_names || {}).length > 1) {
+    const change = el("button", "", "Choose another connection in a new chat");
+    change.type = "button";
+    change.addEventListener("click", async () => {
+      closeMenus();
+      const cwd = view.cwd;
+      await openFolder(cwd);
+      if (!view.session && view.cwd === cwd && !view.opening && !view.sending) pickModelAndEffort();
+    });
+    pop.append(change);
+  }
   const place = () => {
     const box = anchor.getBoundingClientRect();
     const room = Math.max(box.top, innerHeight - box.bottom) - 16;

@@ -126,6 +126,24 @@ def test_groups_appear_only_on_the_new_session_page_with_two_or_more_connections
     clean(page)
 
 
+def test_new_chat_connection_shortcut(client, chrome_page, monkeypatch):
+    page = chrome_page
+    a, b, c = services(client, monkeypatch)
+    sid = wb.create(client)
+    start(page, client, sid)
+    cwd = page.eval("view.cwd")
+    mp.picker(page)
+    page.eval("document.querySelector('.pop.models > button').click()")
+    page.wait_for("!view.session && document.querySelectorAll('.model-groups button').length === 6")
+    assert page.eval("view.cwd") == cwd
+    assert not page.eval("Boolean(document.querySelector('.pop.models > button'))")
+    page.eval("[...document.querySelectorAll('.model-groups button')].find(b => b.title === 'gemini-pro').click()")
+    page.wait_for("modelNow() === 'gemini-pro' && !document.querySelector('.pop.models')")
+    assert wb.get(client, "connections")[1]["active"] == c
+    assert client.hub.controller(sid).agent.cfg["api_base"] == A_BASE
+    clean(page)
+
+
 def test_search_filters_the_groups_too(client, chrome_page, monkeypatch):
     page = chrome_page
     a, b, c = services(client, monkeypatch)
