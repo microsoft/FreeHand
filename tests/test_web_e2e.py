@@ -1162,3 +1162,32 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_web_e2e_response_pacing_can_be_disabled_in_appearance(tmp_path, isolated_home, chrome_page):
+    srv = FakeResponses([])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    switch = """document.querySelector('[aria-label="Response text pacing"]')"""
+    try:
+        chrome_page.call("Emulation.setEmulatedMedia", {"features": [
+            {"name": "prefers-reduced-motion", "value": "no-preference"}]})
+        chrome_page.eval("void openSettings('appearance')")
+        chrome_page.wait_for(f"Boolean({switch})")
+        assert chrome_page.eval(f"{switch}.getAttribute('aria-checked')") == "true"
+        chrome_page.eval("show({type: 'text', delta: 'A streamed reply. '.repeat(100)})")
+        assert chrome_page.eval("view.text.shown < view.text.raw.length")
+        chrome_page.eval(f"{switch}.click()")
+        chrome_page.wait_for("view.text.drawn === view.text.raw.length")
+        assert chrome_page.eval("""(() => {
+            show({type: 'text', delta: 'Next chunk.'});
+            return !calm() && view.text.shown === view.text.raw.length;
+        })()""")
+        chrome_page.eval("window.__beforeReload = true; location.reload()")
+        chrome_page.wait_for("!window.__beforeReload && document.documentElement.dataset.responsePacing === 'off'")
+        chrome_page.eval("void openSettings('appearance')")
+        chrome_page.wait_for(f"Boolean({switch})")
+        assert chrome_page.eval(f"{switch}.getAttribute('aria-checked')") == "false"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

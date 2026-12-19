@@ -2576,6 +2576,10 @@
         el("h3", "", tr("Text", "文字")),
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),
+        card(tr("Response text pacing", "回复文字节奏"),
+          tr("Turn off to show response text as it arrives", "关闭后即时显示收到的回复文字"),
+          toggle(prefs.responsePacing !== false, (on) => change("responsePacing", on),
+            tr("Response text pacing", "回复文字节奏"))),
         el("h3", "", tr("Language", "语言")),
         card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
           language));
@@ -2695,6 +2699,7 @@
     document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
+    document.documentElement.dataset.responsePacing = prefs.responsePacing === false ? "off" : "on";
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
     const translations = { "#new span": ["New conversation", "新建会话"], "#settings span": ["Settings", "设置"],
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
