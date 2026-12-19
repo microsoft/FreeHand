@@ -11,7 +11,7 @@ import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import SnapshotConflict, Snapshots, ignores_case
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, ignores_case
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -330,6 +330,18 @@ def turns(tmp_path, files):
 
 
 LINES = "".join(f"line {i}\n" for i in range(1, 9))
+
+
+def test_a_checkpoint_dropped_by_undo_cannot_be_restored(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    c1 = turn("turn 1", {"a.txt": "a1\n"})
+    snaps.undo()
+    (work / "a.txt").write_text("later edit\n")
+    with pytest.raises(SnapshotError, match="no longer in this session"):
+        snaps.restore_to(c1)
+    with pytest.raises(SnapshotError, match="no longer in this session"):
+        snaps.preview_restore_to(c1)
+    assert (work / "a.txt").read_text() == "later edit\n"
 
 
 def test_rewind_takes_back_only_the_turns_lines_and_keeps_edits_made_between_them(tmp_path):
