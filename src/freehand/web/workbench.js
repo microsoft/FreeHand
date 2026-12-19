@@ -24,6 +24,9 @@
   // repository; it is let go once committed
   const commitDrafts = new Map();
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
+  // Windows paths come from the server with backslashes while git reports forward slashes: compare and split
+  // them on one separator, and keep the separator out of what the server is given back.
+  const normPath = (value) => String(value || "").replaceAll("\\", "/");
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
     skills: "skills", appearance: "appearance", health: "about", compaction: "context", shortcuts: "shortcuts" };
@@ -554,17 +557,19 @@
         folder = data.folder;
         filesAt.set(sid, { folder, root, order, mode });
         items = data.items;
+        const rootPath = normPath(data.root).replace(/\/+$/, "");
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
-          const paths = new Set(changes.files.map((f) => data.root + "/" + f.path));
-          items = items.filter((f) => f.directory || paths.has(f.path));
+          const paths = new Set(changes.files.map((f) => `${rootPath}/${normPath(f.path)}`));
+          items = items.filter((f) => f.directory || paths.has(normPath(f.path)));
         }
         // the folder as the steps from the top one, each a way back up
         const steps = [];
-        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split("/").filter(Boolean) : [];
+        const here = normPath(folder);
+        const inside = here.startsWith(rootPath) ? here.slice(rootPath.length).split("/").filter(Boolean) : [];
         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
-          const target = [data.root, ...inside.slice(0, i)].join("/");
+          const target = i ? [rootPath, ...inside.slice(0, i)].join("/") : data.root;
           if (i) steps.push(el("span", "crumb-sep", "/"));
           const step = button(name, () => { folder = target; return load(); }, "crumb");
           step.title = target;
