@@ -756,18 +756,27 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
-def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
+CHAT_EFFORT_FIELDS = ("auto", "reasoning_effort", "reasoning", "none")
+
+
+def _chat_effort(effort: Any, host: str, slug: str, field: Any = "auto") -> dict[str, Any]:
     """Use the provider's field names without changing effort levels. `request_extra` overrides these fields."""
-    if not effort:
+    mode = field or "auto"
+    if mode == "none" or not effort:
         return {}
     eff = str(effort)
     off = eff in ("none", "off")
+    if mode == "reasoning_effort":
+        return {"reasoning_effort": "none" if off else eff}
+    if mode == "reasoning":
+        return {"reasoning": {"effort": "none" if off else eff}}
     if "openrouter.ai" in host:
         return {"reasoning": {"effort": "none" if off else eff}}
     if host.endswith(".mistral.ai") and slug.startswith("deepseek-v4"):
         # Hosted DeepSeek takes Mistral's effort field, not the native DeepSeek thinking toggle.
         return {"reasoning_effort": "none" if off else eff}
-    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
+    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4",
+                                                         "deepseek-flash")):
         if off:
             return {"thinking": {"type": "disabled"}}
         out: dict[str, Any] = {"thinking": {"type": "enabled"}}
@@ -1037,7 +1046,8 @@ class Chat:
         if cfg.get("max_output_tokens"):
             key = "max_completion_tokens" if slug.startswith(("o1", "o3", "o4", "gpt-5", "gpt-6")) else "max_tokens"
             body[key] = int(cfg["max_output_tokens"])
-        body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug))
+        body.update(_chat_effort(cfg.get("reasoning_effort"), host, slug,
+                                 cfg.get("reasoning_effort_field", "auto")))
         body.update(cfg.get("request_extra") or {})            # explicit user fields always win
         return body
 

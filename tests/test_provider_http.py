@@ -193,3 +193,22 @@ def test_reasoning_check_sends_the_user_agent(tmp_path):
         srv.close()
     agents = [{k.lower(): v for k, v in h.items()}.get("user-agent") for h in srv.headers]
     assert agents == [f"freehand/{__version__}"] * 2
+
+
+@pytest.mark.parametrize("field, model, effort, expected", [
+    ("reasoning_effort", "dpsk-flash", "high", {"reasoning_effort": "high"}),
+    ("reasoning", "dpsk-flash", "medium", {"reasoning": {"effort": "medium"}}),
+    ("none", "deepseek-v4.1-flash", "high", {}),
+])
+def test_chat_reasoning_effort_field_reaches_the_wire(tmp_path, field, model, effort, expected):
+    srv = FakeChat([{"content": "ok"}])
+    try:
+        h = make_session(tmp_path, srv.url + "/v1", provider="openai-chat", model=model,
+                         reasoning_effort=effort, reasoning_effort_field=field)
+        assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert meta(h)["finish_summary"] == "ok"
+    assert len(srv.requests) == 1
+    got = {k: srv.requests[0][k] for k in ("reasoning_effort", "reasoning", "thinking") if k in srv.requests[0]}
+    assert got == expected

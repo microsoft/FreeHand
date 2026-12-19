@@ -221,6 +221,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "context_window": None,
     "shell_environment_policy": None,
     "send_reasoning": "auto",
+    "reasoning_effort_field": "auto",
     "request_extra": None,
     "accounts": None,
     "retry_budget_s": None,
@@ -266,6 +267,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
+        "reasoning_effort_field": "openai-chat: auto | reasoning_effort | reasoning | none: wire field for "
+                                  "reasoning_effort (auto uses host/model heuristics; none omits it)",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
@@ -923,6 +926,9 @@ class Agent:
             _compaction.validate(data.get("compaction"))
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
+            if ("reasoning_effort_field" in data and data["reasoning_effort_field"] is not None
+                    and data["reasoning_effort_field"] not in _providers.CHAT_EFFORT_FIELDS):
+                raise ValueError("reasoning_effort_field must be auto, reasoning_effort, reasoning or none")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return

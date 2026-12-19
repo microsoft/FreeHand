@@ -209,3 +209,46 @@ def test_deepseek_native_and_gateway_effort_protocols_are_unchanged(effort):
     body = providers.Chat().body(_dummy_agent(model, "https://openrouter.ai/api/v1", effort=effort))
     assert body["reasoning"] == {"effort": effort}
     assert "thinking" not in body and "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("effort", ["none", "low", "high", "max"])
+@pytest.mark.parametrize("base", ["https://gateway.example/v1", "http://127.0.0.1:60082/v1"])
+def test_deepseek_flash_matches_deepseek_branch_on_non_deepseek_hosts(effort, base):
+    body = providers.Chat().body(_dummy_agent("deepseek-flash", base, effort=effort))
+    assert body["thinking"] == {"type": "disabled" if effort == "none" else "enabled"}
+    assert body.get("reasoning_effort") == (None if effort == "none" else effort)
+
+
+@pytest.mark.parametrize("field, host, model, effort, expected", [
+    ("auto", "http://127.0.0.1:60082/v1", "dpsk-flash", "high", {}),
+    (None, "http://127.0.0.1:60082/v1", "dpsk-flash", "high", {}),
+    ("reasoning_effort", "http://127.0.0.1:60082/v1", "dpsk-flash", "high", {"reasoning_effort": "high"}),
+    ("reasoning_effort", "http://127.0.0.1:60082/v1", "astra", "off", {"reasoning_effort": "none"}),
+    ("reasoning_effort", "https://example.services.ai.azure.com/v1", "deepseek-v4.1-flash-1017", "high",
+     {"reasoning_effort": "high"}),
+    ("reasoning", "http://127.0.0.1:60082/v1", "sub", "high", {"reasoning": {"effort": "high"}}),
+    ("reasoning", "http://127.0.0.1:60082/v1", "sub", "off", {"reasoning": {"effort": "none"}}),
+    ("none", "https://api.deepseek.com/v1", "deepseek-v4.1-flash", "high", {}),
+    ("none", "https://gateway.example/v1", "gpt-6-astra", "high", {}),
+    ("none", "https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5", "high", {}),
+])
+def test_chat_reasoning_effort_field_overrides_heuristics(field, host, model, effort, expected):
+    agent = _dummy_agent(model, host, effort=effort)
+    agent.cfg["reasoning_effort_field"] = field
+    body = providers.Chat().body(agent)
+    got = {k: body[k] for k in ("reasoning_effort", "reasoning", "thinking") if k in body}
+    assert got == expected
+    if field == "reasoning_effort":
+        agent.cfg["request_extra"] = {"reasoning_effort": "low"}
+        assert providers.Chat().body(agent)["reasoning_effort"] == "low"
+
+
+def test_other_providers_ignore_chat_reasoning_effort_field():
+    agent = _dummy_agent("gpt-6-astra", effort="high")
+    responses_before = providers.Responses().body(agent, False)
+    agent.cfg["reasoning_effort_field"] = "none"
+    assert providers.Responses().body(agent, False) == responses_before
+    claude = _dummy_agent("claude-opus-5-5", effort="high")
+    anthropic_before = providers.Anthropic().params(claude)
+    claude.cfg["reasoning_effort_field"] = "none"
+    assert providers.Anthropic().params(claude) == anthropic_before
