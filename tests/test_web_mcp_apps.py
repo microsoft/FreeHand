@@ -262,3 +262,81 @@ def test_the_ceiling_is_the_persons_own_setting(client):
     assert session.read_settings()["mcp_app_max_bytes"] == 4096
     assert client.request("/api/mcp", {"app_max_bytes": 0})[0] == 400
     assert client.request("/api/mcp", {"app_max_bytes": True})[0] == 400
+
+
+def test_a_view_keeps_its_own_origin_only_when_the_person_says_so(client):
+    """The opaque view is the default the proxy pattern asks for; the person's setting is the one grant, and it
+    widens the sandbox and nothing else."""
+    from test_html_preview import fetch
+
+    status, data = client.request("/api/settings")
+    assert status == 200 and data["mcp_app_view_same_origin"] is False
+    assert client.request("/api/mcp", {"view_same_origin": "yes"})[0] == 400
+
+    def minted():
+        url = resource(client)[1]["url"]
+        _, _, proxy = fetch(url)
+        _, headers, _ = fetch(url + "view")
+        return proxy.decode(), headers["Content-Security-Policy"]
+
+    proxy, policy = minted()
+    assert 'setAttribute("sandbox", "allow-scripts")' in proxy
+    assert policy.startswith("sandbox allow-scripts;") and "allow-same-origin" not in policy
+
+    assert client.request("/api/mcp", {"view_same_origin": True})[1]["mcp_app_view_same_origin"] is True
+    assert session.read_settings()["mcp_app_view_same_origin"] is True
+    proxy, policy = minted()
+    assert 'setAttribute("sandbox", "allow-scripts allow-same-origin")' in proxy
+    assert policy.startswith("sandbox allow-scripts allow-same-origin;")
+
+    assert client.request("/api/mcp", {"view_same_origin": False})[1]["mcp_app_view_same_origin"] is False
+    assert session.read_settings()["mcp_app_view_same_origin"] is False
+
+
+# A view that reports its own origin and storage, so the test can read them where a widget's messages land.
+ORIGIN_WIDGET = """<!doctype html><title>origin probe</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0" || m.id !== 1 || !m.result) return;
+  let storage = false;
+  try { sessionStorage.setItem("probe", "1"); storage = sessionStorage.getItem("probe") === "1"; } catch { }
+  post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  post({ jsonrpc: "2.0", id: 2, method: "ui/message",
+    params: { role: "user", content: { text: "origin:" + location.origin + " storage:" + storage } } });
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize",
+  params: { protocolVersion: "2026-01-26", appCapabilities: {}, appInfo: { name: "probe", version: "1" } } });
+</script>"""
+
+
+def test_a_view_with_the_setting_keeps_a_real_origin(tmp_path, isolated_home, page):
+    """The person's setting is what takes the view out of the opaque sandbox: it holds the previews origin and its
+    storage, which is what a view framing pages of its own — open-artifacts' Shell — needs to boot."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "probe_server.py"
+    script.write_text(APPS_SERVER % ORIGIN_WIDGET)
+    session.save_setting("mcp_servers", {"widget": {"command": sys.executable, "args": [str(script)]}})
+    session.save_setting("mcp_app_view_same_origin", True)
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page.navigate(server.address(httpd, hub))
+        page.wait_for("Boolean(view.overview && view.overview.version)")
+        command = "freehand mcp call widget charts '{}'"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        page.wait_for('document.querySelector("#input").value.startsWith("origin:")')
+        origin, _, storage = page.eval("document.querySelector('#input').value").partition(" ")
+        assert origin.startswith("origin:http://127.0.0.1:") and storage == "storage:true"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

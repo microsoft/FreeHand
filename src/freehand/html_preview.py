@@ -30,12 +30,13 @@ WIDGET_MAX = 64                      # widgets held here at once; the oldest sto
 _DECLARED = re.compile(r"""^https?://[^/\s'"`;*]+$""")
 
 # The proxy SEP-1865 asks a web host for. It carries `allow-same-origin` because it is on this origin and the view's
-# document has to arrive from it with a real Content-Security-Policy header; the view inside it stays opaque.
+# document has to arrive from it with a real Content-Security-Policy header; the view inside it stays opaque unless
+# the person's setting lets it keep its own origin, which is what a view framing pages of its own needs.
 PROXY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>widget</title>
 <style>html, body { margin: 0; height: 100%; } iframe { border: 0; width: 100%; height: 100%; }</style>
 </head><body><script>
 const view = document.createElement("iframe");
-view.setAttribute("sandbox", "allow-scripts");
+view.setAttribute("sandbox", "__VIEW_SANDBOX__");
 view.setAttribute("referrerpolicy", "no-referrer");
 document.body.append(view);
 window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready" }, "*");
@@ -57,9 +58,10 @@ window.addEventListener("message", (event) => {
 </script></body></html>"""
 
 
-def widget_csp(declared: Any, origin: str) -> str:
+def widget_csp(declared: Any, origin: str, same_origin: bool = False) -> str:
     """The policy a widget's document is served under: the domains its server declared, and 'none' for everything
-    else. A server that declared nothing gets the floor, not an open door."""
+    else. A server that declared nothing gets the floor, not an open door. The view stays opaque unless the person's
+    setting lets it keep its own origin, which only widens the sandbox directive, never the rest."""
     domains = declared if isinstance(declared, dict) else {}
 
     def listed(key: str) -> list[str]:
@@ -74,7 +76,8 @@ def widget_csp(declared: Any, origin: str) -> str:
     def only(key: str) -> str:
         return " ".join(listed(key)) or "'none'"
 
-    return ("sandbox allow-scripts; default-src 'none'; object-src 'none'; "
+    sandbox = "sandbox allow-scripts allow-same-origin" if same_origin else "sandbox allow-scripts"
+    return (f"{sandbox}; default-src 'none'; object-src 'none'; "
             f"script-src 'unsafe-inline' {sources('resourceDomains')}; "
             f"style-src 'unsafe-inline' {sources('resourceDomains')}; "
             f"img-src data: blob: {sources('resourceDomains')}; font-src data: {sources('resourceDomains')}; "
@@ -101,15 +104,17 @@ class HTMLPreviews:
             self.httpd.daemon_threads = True
             threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
 
-    def widget(self, html: bytes, csp: Any, cap: int) -> str:
+    def widget(self, html: bytes, csp: Any, cap: int, same_origin: bool = False) -> str:
         """Mint a widget on this origin: its document is stored here and served back under a policy built from the
-        domains its server declared. One grant per mounted widget, so a closed one stops resolving at once."""
+        domains its server declared. One grant per mounted widget, so a closed one stops resolving at once. The view
+        inside the proxy stays opaque unless the person's setting lets it keep its own origin."""
         if len(html) > cap:
             raise ValueError(f"the resource is {len(html):,} bytes, past the {cap:,}-byte ceiling")
         with self.lock:
             self._start()
             grant = secrets.token_urlsafe(24)
-            self.widgets[grant] = {"html": html, "csp": widget_csp(csp, self.origin())}
+            self.widgets[grant] = {"html": html, "csp": widget_csp(csp, self.origin(), same_origin),
+                                   "sandbox": "allow-scripts allow-same-origin" if same_origin else "allow-scripts"}
             while len(self.widgets) > WIDGET_MAX:
                 self.widgets.pop(next(iter(self.widgets)))
             return f"{self.origin()}/w/{grant}/"
@@ -176,7 +181,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if not entry or len(pieces) > 3 or (len(pieces) == 3 and pieces[2] != "view"):
             self.respond(404, b"Widget not found.")
         elif len(pieces) == 2:                               # the proxy the page mounts and talks to
-            self.respond(200, PROXY_PAGE.encode("utf-8"), "text/html; charset=utf-8", csp=(
+            page = PROXY_PAGE.replace("__VIEW_SANDBOX__", str(entry.get("sandbox") or "allow-scripts"))
+            self.respond(200, page.encode("utf-8"), "text/html; charset=utf-8", csp=(
                 "sandbox allow-scripts allow-same-origin; default-src 'none'; script-src 'unsafe-inline'; "
                 "style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'; "
                 "object-src 'none'"))

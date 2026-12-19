@@ -328,6 +328,15 @@ def app_max_bytes() -> int:
     return int(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0 else DEFAULT_APP_MAX
 
 
+def view_same_origin() -> bool:
+    """Whether a widget's view keeps its own origin on the previews origin: the person's setting beside the
+    servers, and off by default. The opaque view is what the proxy pattern asks for; a view that frames pages of
+    its own — open-artifacts' Shell, which fetches same-origin — needs the real origin to boot, and only the
+    person grants it."""
+    from freehand import session
+    return session.read_settings().get("mcp_app_view_same_origin") is True
+
+
 def resource_document(result: dict[str, Any]) -> tuple[str, str]:
     """A resources/read answer as (text, mime type): its text parts, or its blob decoded."""
     import base64

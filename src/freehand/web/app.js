@@ -6729,6 +6729,19 @@ async function openSettings(tab = null, adding = null) {
         });
         ceiling.append(words, ceilingNode);
         pane.append(ceiling);
+        // A view stays opaque, which is what the proxy pattern asks for; a view that frames pages of its own —
+        // open-artifacts' Shell — can only boot with a real origin, so the person may grant it here.
+        const originField = el("label", "wb-field"), originNode = el("input");
+        const originWords = el("span", "", "Let widget views keep their own origin");
+        originWords.append(el("small", "", "Off, a widget's view is opaque and any page it frames cannot load its "
+          + "own scripts and data. On, the view keeps its origin on the previews origin."));
+        originNode.type = "checkbox";
+        originNode.checked = Boolean(data.mcp_app_view_same_origin);
+        originNode.addEventListener("change", () => {
+          void post("/api/mcp", { view_same_origin: originNode.checked });
+        });
+        originField.append(originWords, originNode);
+        pane.append(originField);
         for (const server of data.mcp) {
           const tools = el("div", "tools");
           const check = el("button", "btn", "Check");
