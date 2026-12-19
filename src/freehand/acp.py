@@ -93,6 +93,7 @@ class Conversation:
         self.cancel_done.set()
         self.status = "error"
         self.not_sent = False               # the turn ended before the prompt was recorded
+        self.refused = ""                   # why a pre_turn hook refused the prompt, when one did
         self.tool: str | None = None
         self.output = ""
         self.finished: threading.Thread | None = None
@@ -139,8 +140,10 @@ class Conversation:
                 self.tool = None
             elif kind == "turn_end":
                 self.status = event["status"]
-                # only a session another process took first ends in an error with the message handed back
-                self.not_sent = self.status == "error" and bool(event.get("not_sent"))
+                # a pre_turn hook's refusal hands the message back too, and says so with its reason
+                self.refused = str(event.get("summary") or event["refused"]) if event.get("refused") else ""
+                # otherwise only a session another process took first ends in an error with the message handed back
+                self.not_sent = self.status == "error" and bool(event.get("not_sent")) and not self.refused
                 if self.status not in ("replied", "interrupted", "error"):
                     self.text("agent_message_chunk", event.get("summary", ""))
 
@@ -152,6 +155,7 @@ class Conversation:
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
+            self.refused = ""
         try:
             self.ctl.send(text, images)
         except Exception:
@@ -170,7 +174,10 @@ class Conversation:
                         self.tool = None
                     reasons = {"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal",
                                "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}
-                    if self.not_sent:
+                    if self.refused:
+                        # -32000 as well: nothing was recorded, and the client is told the hook's own reason
+                        reply = {"error": {"code": -32000, "message": self.refused + " The prompt was not sent."}}
+                    elif self.not_sent:
                         # -32000 as for the busy check in prompt(): nothing was recorded, so the client may resend
                         reply = {"error": {"code": -32000, "message": "Session is running in another Freehand "
                                                                       "process; the prompt was not sent."}}
