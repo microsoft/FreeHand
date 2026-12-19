@@ -1,11 +1,15 @@
 """Mid-turn steering over the Responses API's WebSocket mode, against a scripted fake service."""
 from __future__ import annotations
 
+import io
 import json
 import threading
 
+from rich.console import Console
+
 from fake_ws import FakeResponsesWS
 from fakes import call, load_runtime, make_session, say, transcript
+from freehand.ui import Renderer
 
 
 def steerable_agent(tmp_path, url, **config):
@@ -40,6 +44,21 @@ def test_a_message_sent_while_the_model_writes_steers_the_running_response(tmp_p
     assert agent.take_inbox() == [] and agent.meta["model_calls"] == 2
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert any(e["kind"] == "user" and e.get("steered") and e["text"] == "stop, say steered" for e in journal)
+
+
+def test_terminal_shows_the_steer_once_between_the_two_streamed_replies(tmp_path):
+    srv = FakeResponsesWS([{"output": [say("First reply.")], "hold": True, "continue": [say("New reply.")]}])
+    try:
+        _, agent = steerable_agent(tmp_path, srv.url)
+        screen = io.StringIO()
+        agent.observer = Renderer(Console(file=screen, width=80), live=True, draw_spinner=False)
+        status, _ = run_and_steer(agent, srv, "start", "change direction")
+    finally:
+        srv.close()
+    assert status == "replied"
+    output = screen.getvalue()
+    assert output.count("change direction") == 1
+    assert output.index("First reply.") < output.index("change direction") < output.index("New reply.")
 
 
 def test_a_message_steered_at_a_tool_call_waits_for_the_next_call(tmp_path):
