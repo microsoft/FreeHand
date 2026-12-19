@@ -1428,6 +1428,16 @@ PICKER_SHORT = 6                                      # rows: a list this short 
 PICKER_LABEL = 36                                     # cells: beside labels longer than this, details drift too far
 
 
+def _fit(word: str, room: int) -> str:
+    # by cells, not characters: a wide character must not overflow, a combining mark must not leave its base
+    used = 0
+    for i, ch in enumerate(word):
+        used += get_cwidth(ch)
+        if used > room:
+            return word[:i]
+    return word
+
+
 def wrap(text: str, width: int) -> list[str]:
     """*text* in lines of at most *width* cells, broken at spaces where there are some: a command the person is
     asked about has to be readable to its end, however narrow the window."""
@@ -1435,7 +1445,9 @@ def wrap(text: str, width: int) -> list[str]:
     for word in text.split(" "):
         while get_cwidth(word) > width:                      # a word longer than the line is cut where the line ends
             room = width - get_cwidth(line) - (1 if line else 0)
-            head = cells(word, 0, room) if room > 0 else ""
+            head = _fit(word, room)
+            if not head and not line:                        # one character wider than the line still gets one
+                head = _fit(word, get_cwidth(word[0]))
             lines.append((line + " " if line and head else line) + head)
             line, word = "", word[len(head):]
         if line and get_cwidth(line) + 1 + get_cwidth(word) > width:
