@@ -138,6 +138,14 @@ def test_history_preserves_text_tools_images_and_edited_order():
     assert copilot_bridge.history(items[-1:])[0]["data"]["content"] == "[harness] unchanged"
 
 
+@pytest.mark.parametrize("raw", ['{"command": "echo hi', "[]", '"text"', "42", "null", None])
+def test_history_tolerates_malformed_tool_arguments(raw):
+    items = [{"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call1", "function": {"name": "bash", "arguments": raw}}]}]
+    events = copilot_bridge.history(items)
+    assert events[0]["data"]["toolRequests"][0]["arguments"] == {}
+
+
 def test_unsupported_image_url_is_not_silently_discarded():
     with pytest.raises(copilot.CopilotError, match="inline data URLs"):
         copilot_bridge.history([{"role": "user", "content": [
