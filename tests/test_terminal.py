@@ -2,6 +2,7 @@
 area at narrow widths, signing in from inside a session, and /mcp, /diff, /copy, /help and /status."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import stat
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -208,6 +210,97 @@ def test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal():
         assert f"38;2;{rgb(p['accent'])};49mdef" in out and f"38;2;{rgb(p['str'])};49mx" in out
         assert f"3;38;2;{rgb(p['dim'])};49m# why" in out                              # the comment, grey and italic
         assert "48;2" not in out                                                      # on the terminal's own ground
+
+
+def test_the_receipt_replaces_activity_before_the_worker_finishes(tmp_path):
+    log = tui.ScreenLog()
+    console = Console(file=log, width=80, color_system=None)
+    with create_pipe_input() as inp:
+        host = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, console=console,
+                              pt_input=inp, pt_output=Sized(80))
+        host.log = log
+        host.renderer.logc = host.logc = tui.LogConsole(console, log)
+        app = host.make_prompt().app
+
+        async def render():
+            with set_app(app):
+                app.render_counter += 1
+                app.renderer.render(app, app.layout)
+
+        def frame():
+            asyncio.run(render())
+            screen = app.renderer.last_rendered_screen
+            return ["".join(screen.data_buffer[y][x].char for x in range(80)).rstrip() for y in range(40)]
+
+        for n in range(45):
+            console.print(f"line {n}")
+        host.renderer.user("show results")
+        host.busy = True
+        host.turn_t0 = time.time()
+        before = frame()
+        assert any("Thinking" in row for row in before)
+        host.renderer.close_turn(Text("Worked for 3s"))
+        receipt = frame()  # the worker is still notifying the user and checking the inbox
+        assert any("Worked for 3s" in row for row in receipt)
+        assert not any("Thinking" in row for row in receipt)
+        host.busy = False
+        idle = frame()
+        assert before[0] == receipt[0] == idle[0]
+        assert receipt[:-4] == idle[:-4]
+        host.renderer.user("next message")
+        host.busy = True
+        assert any("Thinking" in row for row in frame())
+
+
+def test_folded_commands_keep_the_conversation_still_until_a_result_arrives(tmp_path, monkeypatch):
+    log = tui.ScreenLog()
+    console = Console(file=log, width=60, highlight=False, color_system=None)
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(), console=console)
+    r = app.renderer
+    app.log = log
+    r.logc = app.logc = tui.LogConsole(console, log)
+    r.live_blocks = True
+    app.busy = True
+    now = time.time()
+    monkeypatch.setattr(ui.time, "time", lambda: now)
+    app.turn_t0 = now - 75
+    for n in range(40):
+        console.print(f"line {n}")
+    r.user("check the build")
+    app.observe("model_call", {"turn": 1})
+    before = list(log.lines)
+    idle = plain(app.activity())
+    quick = {"name": "bash", "args": {"command": "seq 1 4"}}
+    app.observe("tool_start", quick)
+    assert plain(app.activity()) == idle and log.lines == before
+    app.observe("tool_end", {**quick, "result": "1\n2\n3\n4\n[exit 0 · 0.01s]"})
+    assert "Ran 1 shell command" in "\n".join(log.lines)
+    before = list(log.lines)
+    output = tmp_path / "output"
+    command = "pytest -q tests\necho done"
+    output.write_text(f"$ {command}\n")
+    slow = {"name": "bash", "args": {"command": command}, "output": str(output)}
+    app.observe("tool_start", slow)
+    now += 8
+    for n in range(6):
+        with output.open("a") as f:
+            f.write(f"sample {n}\n")
+        status = plain(app.activity())
+        assert "$ pytest -q tests" in status and "8s" in status and "\n" not in status
+        assert "sample" not in status and log.lines == before
+    app.expand_last()
+    assert "sample 5" in "\n".join(log.lines) and "echo done" in "\n".join(log.lines)
+    app.expand_last()
+    assert log.lines == before
+    app.queued = ["also check the docs"]
+    assert plain(app.activity()).splitlines()[1].startswith(" │  ↳ also check the docs")
+    app.queued.clear()
+    r.tool = ("bash", {"command": "pytest " + "界" * 80})
+    assert get_cwidth(plain(app.activity())) <= 60 and "8s" in plain(app.activity())
+    app.observe("tool_end", {**slow, "result": "error details\n[exit 1 · 8s]"})
+    text = "\n".join(log.lines)
+    assert "Ran 2 shell commands · 1 failed" in text and "error details" in text
+    assert "$ " not in plain(app.activity())
 
 
 def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monkeypatch):
