@@ -570,7 +570,7 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None) -> int:
+              resume: str | None = None, check: str | None = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
@@ -600,7 +600,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         if bound:                                    # a session keeps the API it was started with
             flags = ", ".join("--" + k.replace("_", "-") for k in bound)
             print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
-        rc, summary = ui.run_headless(d, console=console, json_out=json_out, message=task.strip(),
+        rc, summary = ui.run_headless(d, console=console, json_out=json_out, message=task.strip(), check=check,
                                       overrides={k: v for k, v in overrides.items() if k not in bound})
     else:
         trusted = session.trust(cwd) is True
@@ -624,14 +624,14 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
         (d / "task.md").write_text(session.context_block(cwd, project=trusted)
                                    + task + "\n", encoding="utf-8")
-        rc, summary = ui.run_headless(d, console=console, json_out=json_out)
+        rc, summary = ui.run_headless(d, console=console, json_out=json_out, check=check)
     if summary:
         # the answer is what stdout is for: `x=$(freehand -p ...)` must not take an error for one
         print(summary, file=sys.stdout if rc == 0 else sys.stderr)
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--check", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -1220,6 +1220,8 @@ def main(argv: list[str] | None = None) -> int:
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
     parser.add_argument("--json", action="store_true", help="with -p: print one JSON event per line on stdout "
                         "(text, tool_start, tool_end, context_edit, ..., then result)")
+    parser.add_argument("--check", metavar="COMMAND", help="with -p: run COMMAND with the reply on stdin. Share "
+                        "failure output with the model for one repair, then exit 1 if the check still fails")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true",
                         help="continue the most recent session in this directory (with -p: TASK is its next message)")
     parser.add_argument("--resume", nargs="?", const="", metavar="SESSION",
@@ -1347,6 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
     args.first = first
+    if args.check is not None and (args.task is None or args.command or not args.check.strip()):
+        parser.error("--check needs -p and a non-empty command")
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
     from freehand import session
@@ -1375,7 +1379,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
             return 2
     if args.task is not None:
-        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
+        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, check=args.check)
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":

@@ -288,7 +288,22 @@ not start (no credentials, no task) and 130 when interrupted.
   skill, `/init`, `/review`) is sent as the text it stands for, as in the terminal. Freehand's own commands
   (`/model`, `/undo`, ...) are interactive only.
 
-With `--json`, stdout carries one JSON object per line instead:
+Use `--check` with `-p` to verify the work with a command you trust.
+
+```bash
+freehand -p "Fix the failing parser tests" --check "python -m pytest -q tests/test_parser.py"
+freehand -p "Return valid JSON" --check "python -m json.tool"
+```
+
+The command runs in the original working directory, with the reply and a newline on standard input.
+Exit 0 accepts the answer. On failure, Freehand shares up to 1,000 characters of the command's output with the
+model for one repair within the existing limits. Keep secrets out of the output. If the second check fails,
+Freehand exits 1. A timeout (120 seconds) or a command that cannot start fails immediately.
+The check applies only to this invocation, including on `--resume`.
+Use a trusted command and an isolated environment for untrusted code. Tests can run code the model changed.
+
+With `--json`, stdout carries one JSON object per line instead. Streamed text can include rejected drafts.
+Use the last `result` event's `summary` after a successful exit.
 
 | `type` | Fields | When |
 |---|---|---|

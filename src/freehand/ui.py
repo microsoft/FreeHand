@@ -3314,7 +3314,7 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
-                 overrides: dict[str, Any] | None = None) -> tuple[int, str]:
+                 overrides: dict[str, Any] | None = None, check: str | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
@@ -3326,6 +3326,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
+    if check:
+        agent.check_reply = lambda reply: inputs.run_shell(
+            check, workdir, max_chars=1000, stdin=(reply + "\n").encode(), timeout=hooks.MAX_TIMEOUT_S)
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,
                               theme=session.load_settings().get("theme")))
@@ -3364,6 +3367,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+        if check and status not in ("done", "replied"):
+            rc = 1  # Hitting a limit before the check passes cannot count as success.
     except KeyboardInterrupt:
         if not tidied:
             stopped()
