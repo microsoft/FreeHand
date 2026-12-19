@@ -61,13 +61,15 @@ def themed(page: bytes) -> bytes:
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
 
 
-def whole(value: Any, default: int | None = None) -> int | None:
+def whole(value: Any, default: int | None = None, least: int | None = None) -> int | None:
     """A whole number from a query string or a body. A malformed one is the caller's error, not the server's:
-    it falls back to *default* (or None) instead of raising inside a request handler."""
+    it falls back to *default* (or None) instead of raising inside a request handler. A number below *least* is
+    refused the same way, since a negative count is no more a request the page makes than a word is."""
     try:
-        return int(value)
+        number = int(value)
     except (TypeError, ValueError):
         return default
+    return default if least is not None and number < least else number
 
 
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
@@ -937,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"build": hub.build, "version": __version__,
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
         elif parts == ["api", "state"]:
-            limit = whole(query["projects"], MAX_LISTED) if "projects" in query else MAX_LISTED
+            limit = whole(query["projects"], MAX_LISTED, least=0) if "projects" in query else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
