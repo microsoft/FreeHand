@@ -72,6 +72,21 @@ def test_a_summary_without_a_title_shows_its_first_line():
     assert "◇ Checked the tests first." in buf.getvalue() and "Then the server" not in buf.getvalue()
 
 
+@pytest.mark.parametrize("mode", ["full", "titles"])
+def test_long_first_line_without_a_bold_title(mode):
+    buf = io.StringIO()
+    r = ui.Renderer(Console(file=buf, force_terminal=False, width=120), thinking=mode)
+    first = ("The tests cover both short and long messages. The next step is to verify that the final sentence "
+             "appears in full.")
+    for event, data in summary_events(first + "\nMore details."):
+        r("stream", {"event": event, "data": data})
+    out = buf.getvalue()
+    if mode == "full":
+        assert first in out and out.count("More details.") == 1
+    else:
+        assert out.strip() == "◇ " + first[:100]
+
+
 @pytest.mark.parametrize("title, done", [
     ("Clarifying terminal-bench4", "Clarified terminal-bench4"), ("Planning the fix", "Planned the fix"),
     ("Exploring caching options", "Explored caching options"), ("Reading and writing files", "Read and wrote files"),

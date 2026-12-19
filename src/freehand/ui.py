@@ -910,7 +910,8 @@ class Renderer:
             self.title, self.summary_shown = match.group(1).strip(), match.end()
         elif final and self.summary.strip():
             first = self.summary.strip().splitlines()[0]
-            self.title, self.summary_shown = first[:100], self.summary.index(first) + len(first)
+            self.title = first if self.thinking == "full" else first[:100]
+            self.summary_shown = self.summary.index(first) + len(first)
 
     def settle(self, finished: bool = True) -> None:
         """A reasoning step has ended: titles mode leaves one line in the past tense ("◇ Clarified …"), full mode
