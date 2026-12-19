@@ -2831,7 +2831,8 @@ class Interactive:
             self.say(f"No MCP server is called {arg!r}; there are: {', '.join(names)}.", "err")
             return
         if not arg:
-            pick = self.select("MCP servers", [(n, mcp.describe(known[n])) for n in names],
+            choices = [(n, mcp.describe(known[n], show_login=True)) for n in names]
+            pick = self.select("MCP servers", choices,
                                subtitle="Enter asks a server for its tools. The model reaches them from bash "
                                         "(freehand mcp tools, freehand mcp call).")
             if pick is None:
