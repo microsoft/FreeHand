@@ -1,4 +1,4 @@
-"""Opt-in summaries use only scripted APIs, and never rewrite the retained native suffix."""
+"""Opt-in summaries use only scripted APIs, and preserve usable native history."""
 from __future__ import annotations
 
 import ast
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
-from fake_providers import FakeAnthropic, FakeChat, text as anthropic_text
+from fake_providers import FakeAnthropic, FakeChat, text as anthropic_text, thinking, tool_use
 from freehand.runtime import compaction as c, providers
 
 
@@ -72,6 +72,106 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         assert len([r for r in records if r.get("purpose") == "compaction"]) == 1
     finally:
         server.close()
+
+
+def test_anthropic_continues_after_compaction_without_stale_thinking(tmp_path):
+    def respond(body):
+        if not body.get("tools"):
+            return [anthropic_text("checkpoint")]
+        if "old-signature" in str(body["messages"]) or "old-redaction" in str(body["messages"]):
+            return "error", 400, {"error": {"type": "invalid_request_error", "message": "Invalid thinking signature"}}
+        return [anthropic_text("finished")]
+
+    server = FakeAnthropic([respond] * 9)
+    try:
+        a, _ = agent(tmp_path, server.url, providers.ANTHROPIC, max_turns=3)
+        tool = tool_use("bash", 1, command="true")
+        a.items.extend([
+            {"role": "assistant", "content": [thinking("recent", "old-signature"),
+                                              {"type": "redacted_thinking", "data": "old-redaction"},
+                                              anthropic_text("progress"), tool]},
+            a.provider.tool_result(tool["id"], "output" * 200),
+        ])
+        a.save_transcript()
+        original = copy.deepcopy(a.items)
+        assert a.run_turn(interactive=True) == ("replied", "finished")
+        assert [bool(r.get("tools")) for r in server.requests] == [False, False, True]
+        assert a.items[1]["content"] == [anthropic_text("progress"), tool]
+        assert a.items[2] == original[-1]
+        archive, = a.out_dir.glob("compaction-*.json")
+        assert json.loads(archive.read_text())["items"] == original
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("mode", ["threshold", "fallback", "overflow"])
+def test_rejected_compaction_restores_history_and_stops_before_paying_again(tmp_path, mode):
+    a, mod = agent(tmp_path, max_turns=4, compaction={"enabled": mode == "threshold"})
+    if mode == "fallback":
+        a.cfg["context_window"] = c.context_tokens(a) + 1000
+    original = copy.deepcopy(a.items)
+    a.queue_message("first follow-up")
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if a._compacting:
+            if mode == "overflow":
+                a.queue_message("during forced summary")
+            return {"status": "completed", "output": [say("checkpoint")], "usage": {"input_tokens": 100}}
+        if mode == "overflow" and len(seen) == 1:
+            raise mod.ModelError(400, "prompt is too long")
+        raise mod.ModelError(400, "messages.1.content: invalid type")
+
+    a.call_model = respond
+    status, reason = a.run_turn(interactive=True)
+    assert status == "error" and "compact" in reason and "invalid type" in reason
+    assert seen == ([False] if mode == "overflow" else []) + [True, False]
+    expected = original + [user("first follow-up")]
+    if mode == "overflow":
+        expected.append(user("during forced summary"))
+    assert transcript(a.h) == a.items == expected
+    assert not a.edited_pending and a.meta["model_calls"] == 1 and a.meta["cost_usd"] > 0
+    assert len(list(a.out_dir.glob("compaction-*.json"))) == 1
+    resumed = mod.Agent(a.h)
+    assert resumed.start() and resumed.items == expected and not resumed.edited_pending
+
+
+def test_rejected_compaction_does_not_promote_a_pending_manual_edit(tmp_path):
+    a, mod = agent(tmp_path, max_turns=3)
+    accepted = copy.deepcopy(a.items)
+    edited = accepted + [user("unverified edit")]
+    (a.h / "transcript.json").write_text(json.dumps({"items": edited}))
+
+    def respond():
+        if a._compacting:
+            return {"status": "completed", "output": [say("checkpoint")]}
+        raise mod.ModelError(422, "messages.1.content: invalid type")
+
+    a.call_model = respond
+    assert a.run_turn()[0] == "error"
+    assert a.edited_pending and transcript(a.h)[:len(edited)] == edited
+    assert json.loads((a.state_dir / "transcript.last_good.json").read_text())["items"] == accepted
+
+
+def test_accepted_continuation_allows_compaction_again_after_progress(tmp_path):
+    a, _ = agent(tmp_path, max_turns=3)
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if a._compacting:
+            output = say("checkpoint")
+        elif seen.count(False) == 1:
+            a.queue_message("next request" + "x" * 1200)
+            output = call("bash", 1, command="true")
+        else:
+            output = say("finished")
+        return {"status": "completed", "output": [output], "usage": {"input_tokens": 3000}}
+
+    a.call_model = respond
+    assert a.run_turn() == ("done", "finished")
+    assert seen == [True, False, True, False]
 
 
 def test_disabled_keeps_existing_behavior(tmp_path):
