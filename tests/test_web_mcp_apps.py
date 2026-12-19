@@ -253,6 +253,45 @@ def test_a_json_answer_rides_to_the_view_as_structured_content(tmp_path, isolate
         httpd.server_close()
 
 
+def test_the_answer_is_found_in_a_chained_or_clipped_output(tmp_path, isolated_home, page):
+    """A command chained before the call leaves its own text in the output; the last whole JSON object is the answer."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "json_server.py"
+    script.write_text(JSON_SERVER % (PAYLOAD, RECORDING_WIDGET))
+    session.save_setting("mcp_servers", {"jsonco": {"command": sys.executable, "args": [str(script)]}})
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page.navigate(server.address(httpd, hub))
+        page.wait_for("Boolean(view.overview && view.overview.version)")
+        answer = json.dumps(PAYLOAD, separators=(",", ":"))
+        command = "freehand mcp call jsonco show '" + answer + "'"
+        marker = "mcp-ui: " + json.dumps({"server": "jsonco", "tool": "show", "uri": "ui://recorder/main"})
+
+        def mount(output, count):
+            page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                      % (json.dumps(command), json.dumps(output)))
+            page.wait_for("document.querySelectorAll('.widget-card').length >= %d" % count)
+            # A card lands after the box, so the newest is not last in the document: open the one still shut.
+            page.eval("[...document.querySelectorAll('.widget-card')].find((c) => !c.open).open = true")
+            page.wait_for("document.querySelectorAll('.widget-frame').length >= %d" % count)
+
+        # Chained: another command's answer printed before this call's — the last whole JSON object is the answer.
+        mount('{"check": {"problems": 0, "findings": []}}\n' + answer + "\n" + marker, 1)
+        page.wait_for('document.querySelector("#input").value === "sc:" + %s' % json.dumps(answer))
+        assert page.eval("document.querySelector('#input').value") == "sc:" + answer
+        # Clipped: a pipe left only the tail of the answer — no whole object, so the view gets the text alone.
+        mount(answer[answer.index('"title"'):] + "\n" + marker, 2)
+        page.wait_for('document.querySelector("#input").value === "sc:null"')
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_the_ceiling_is_the_persons_own_setting(client):
     from freehand import mcp
 

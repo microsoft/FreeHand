@@ -997,6 +997,42 @@ const widgetArguments = (command) => {
   }
 };
 
+// The command's text is normally the server's JSON answer and nothing else, but a chained or clipped command can
+// carry more around it: another document's answer printed before, a log line after. Find the last complete JSON
+// object in the text so the view still gets its structuredContent; text with no whole object finds nothing.
+function jsonAnswer(text) {
+  const t = String(text || "");
+  const whole = jsonObject(t);
+  if (whole) return whole;
+  let found = null, depth = 0, start = -1, inString = false, escaped = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") { if (depth === 0) start = i; depth++; }
+    else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0) {
+        const parsed = jsonObject(t.slice(start, i + 1));
+        if (parsed) found = parsed;
+      }
+    }
+  }
+  return found;
+}
+
+function jsonObject(text) {
+  try {
+    const parsed = JSON.parse(String(text).trim());
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
 class WidgetBridge {
   constructor(frame, meta, arguments_, result) {
     this.frame = frame;
@@ -1024,13 +1060,11 @@ class WidgetBridge {
       // Nothing goes to the view before this. After it: what the call was given, and what it answered.
       this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: this.arguments } });
       const result = { content: [{ type: "text", text: this.result }] };
-      // A call's answer reaches the page as the text the command printed. When that text is the server's own JSON
-      // answer, ride it along as structuredContent too: views that render from it (open-artifacts') wait for it,
-      // and the text is all the page holds. Text that is not JSON stays content alone.
-      try {
-        const parsed = JSON.parse(this.result);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) result.structuredContent = parsed;
-      } catch { /* the call said something else: content is what it said */ }
+      // A call's answer reaches the page as the text the command printed. When that text carries the server's
+      // JSON answer, ride it along as structuredContent too: views that render from it (open-artifacts') wait for
+      // it, and the text is all the page holds. Text with no JSON object stays content alone.
+      const answer = jsonAnswer(this.result);
+      if (answer) result.structuredContent = answer;
       this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
     } else if (method === "ui/notifications/size-changed") {
       const height = Number((message.params || {}).height);
