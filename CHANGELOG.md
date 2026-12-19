@@ -29,6 +29,8 @@ All notable changes to Freehand are recorded here. The format follows
 - **Breaking:** A custom `api_base` no longer inherits `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Name the intended
   key explicitly with `--api-key-env` or `api_key_env` (#498). Freehand trims surrounding whitespace and reports
   invalid selected keys by setting name, not value (#677).
+- Configure the final API URL for custom gateways. Model and authentication requests no longer follow HTTP redirects
+  automatically (#803).
 - HTTP MCP connections no longer follow redirects (#588). Git panel reads avoid repository-configured hooks and
   filters, pushes target the confirmed branch, and branch and remote names starting with `-` are refused. Local
   helpers avoid importing project code; cleanup and undo stay inside their managed folders (#563, #743).
