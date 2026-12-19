@@ -3362,7 +3362,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
-            status, summary = agent.submit(message, on_cancel=stopped)
+            status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
         if not tidied:

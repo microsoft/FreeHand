@@ -279,9 +279,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
-def tool_specs(user: str = "root") -> list[dict[str, Any]]:
+def tool_specs(user: str = "root", *, interactive: bool = True) -> list[dict[str, Any]]:
     """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
     specs = _tool_specs(user)
+    if not interactive:
+        return specs
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
         "type": "string",
@@ -778,10 +780,11 @@ class Agent:
         except Exception:  # noqa: BLE001
             self.user = "the current user"
         self.provider: Any = _providers.get(None)
+        self._interactive = True
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        return tool_specs(self.user, interactive=self._interactive)
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1771,8 +1774,8 @@ class Agent:
             self.save_transcript()
 
     def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
-               on_cancel: Callable[[], None] | None = None) -> tuple[str, str]:
-        """Interactive: add the person's message (and any images) and run one turn. Returns (status, summary or reply
+               on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
+        """Add the person's message (and any images) and run one turn. Returns (status, summary or reply
         text). A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
         with self._session_lock():
@@ -1787,7 +1790,9 @@ class Agent:
                 self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
-                status, summary = self.run_turn(interactive=True)
+                status, summary = self.run_turn(interactive=interactive)
+                if status == "done":  # A headless follow-up still replies within a resumable session.
+                    status = "replied"
             except (Cancelled, KeyboardInterrupt):
                 # Saved while the lock is still held: once it is free another process may start a turn, and a save
                 # from here after that would put this process's older transcript over that turn's.
@@ -1816,6 +1821,8 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        # A session can move between an interactive interface and a headless script.
+        self._interactive = interactive
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
         empty_replies = 0
