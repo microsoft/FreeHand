@@ -1101,12 +1101,33 @@ class Agent:
             raise ValueError("expected {\"items\": [ {...}, ... ]}")
         return items
 
+    def _recover_turn(self) -> int:
+        # A crash can leave an output on disk before the corresponding journal entry or counter update.
+        last = 0
+        for path in self.out_dir.iterdir():
+            match = re.fullmatch(r"t([0-9]+)_c[0-9]+\.txt", path.name)
+            if match:
+                last = max(last, int(match[1]))
+        journal = self.log_dir / "journal.jsonl"
+        if journal.is_file():
+            with journal.open("rb") as records:
+                for line in records:
+                    try:
+                        record = json.loads(line)
+                    except (ValueError, RecursionError):  # The last write may have been interrupted.
+                        continue
+                    if isinstance(record, dict) and type(record.get("turn")) is int:
+                        last = max(last, record["turn"])
+        return last
+
     def load_state(self) -> bool:
         """Resume after a restart. Returns True when a previous state existed."""
         meta = read_json(self.state_dir / "meta.json", None)
         if not isinstance(meta, dict):
             meta = {}
         self.meta.update(meta)
+        if type(meta.get("turn")) is not int or meta["turn"] < 0:
+            self.meta["turn"] = self._recover_turn()
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
         p = self.h / "transcript.json"
         if not p.exists():

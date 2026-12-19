@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from fakes import FakeResponses, load_runtime, make_session, meta, say, transcript
+from fakes import FakeResponses, call, load_runtime, make_session, meta, say, transcript
 
 
 @pytest.mark.parametrize("counters", [None, {}, [], [1], {"turn": 2}])
@@ -54,3 +54,45 @@ def test_last_good_copy_is_validated_when_counters_are_missing(tmp_path):
     resumed = runtime.Agent(h)
     assert resumed.start() and resumed.items == original.items
     assert resumed.meta["cost_known"] is False
+
+
+@pytest.mark.parametrize("journal", [True, False])
+def test_recovery_keeps_previous_command_output(tmp_path, journal):
+    server = FakeResponses([[call("bash", 1, command="printf previous")], [say("first reply")],
+                            [call("bash", 2, command="printf next")], [say("second reply")]])
+    try:
+        h = make_session(tmp_path, server.url)
+        runtime = load_runtime(h)
+        assert runtime.Agent(h).run() == 0
+        outputs = h / "log" / "outputs"
+        old = outputs / "t001_c1.txt"
+        saved = old.read_bytes()
+        original = transcript(h)
+        (h / ".state" / "meta.json").unlink()
+        if journal:
+            with (h / "log" / "journal.jsonl").open("ab") as f:
+                f.write(b'{"turn":')
+        else:
+            (h / "log" / "journal.jsonl").unlink()
+        assert runtime.Agent(h).run() == 0
+        assert transcript(h)[:len(original)] == original
+        assert old.read_bytes() == saved
+        new = outputs / ("t003_c1.txt" if journal else "t002_c1.txt")
+        assert b"next" in new.read_bytes()
+        assert meta(h)["cost_known"] is False
+    finally:
+        server.close()
+
+
+def test_missing_counters_with_budget_keeps_history_without_spending(tmp_path):
+    server = FakeResponses([[say("unexpected")]])
+    try:
+        h = make_session(tmp_path, server.url, max_cost_usd=1)
+        runtime = load_runtime(h)
+        original = [say("previous answer")]
+        (h / "transcript.json").write_text(json.dumps({"items": original}))
+        assert runtime.Agent(h).run() == 0
+        assert meta(h)["status"] == "stopped_max_cost"
+        assert transcript(h) == original and not server.requests
+    finally:
+        server.close()
