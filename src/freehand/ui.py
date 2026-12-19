@@ -24,6 +24,7 @@ from typing import Any
 
 from rich import box
 from rich._loop import loop_first
+from rich.cells import cell_len
 from rich.console import COLOR_SYSTEMS, Console, Group
 from rich.containers import Lines
 from rich.markdown import (
@@ -311,13 +312,77 @@ class _Heading(Heading):
         yield self.text
 
 
+def diagram_preview(source: str, width: int) -> str:
+    """Only summarize a whole, simple diagram. A partial preview could hide a branch or reverse a message."""
+    if len(source) > 2048 or "\t" in source:
+        return ''
+    lines = [line.strip() for line in source.splitlines() if line.strip()]
+    if not 2 <= len(lines) <= 9:
+        return ''
+    header, *body = lines
+    if header == 'sequenceDiagram':
+        rows = []
+        for line in body:
+            message = re.fullmatch(r'(\w+)\s*(-{1,2}>>)\s*(\w+):\s*([^;]+)', line)
+            if not message or message[1] == message[3]:
+                return ''
+            sender, arrow, receiver, label = message.groups()
+            if not rows:
+                left, right = sender, receiver
+            if {sender, receiver} != {left, right}:
+                return ''
+            edge = '──' if arrow == '->>' else '┄┄'
+            rows.append(f'{left} {edge + "▶" if sender == left else "◀" + edge} {right}  {label}')
+    elif header in ('flowchart LR', 'graph LR', 'flowchart TD', 'graph TD', 'flowchart TB', 'graph TB'):
+        path: list[str] = []
+        labels = {}
+        for line in body:
+            nodes = line.split('-->')
+            if len(nodes) < 2:
+                return ''
+            for i, node in enumerate(nodes):
+                match = re.fullmatch(r'(\w+)(?:\[([\w /.,:+-]+)\])?', node.strip())
+                if not match:
+                    return ''
+                name, label = match.groups()
+                if label:
+                    labels[name] = label
+                if i == 0 and path:
+                    if path[-1] != name:
+                        return ''
+                elif name in path or len(path) >= 8:
+                    return ''
+                else:
+                    path.append(name)
+        rows = [f'[{labels.get(name, name)}]' for name in path]
+        if header.endswith('LR'):
+            rows = [' → '.join(rows)]
+        else:
+            rows = ['  ' + rows[0]] + ['↓ ' + row for row in rows[1:]]
+    else:
+        return ''
+    return '\n'.join(rows) if all(cell_len(row) <= width for row in rows) else ''
+
+
 class _CodeBlock(CodeBlock):
+    complete_diagram = False
+
+    @classmethod
+    def create(cls, markdown: Markdown, token: Any) -> _CodeBlock:
+        block = super().create(markdown, token)
+        # Markdown accepts an implicit closing fence at EOF, even in a cut-off reply.
+        if token.info.strip() == 'mermaid' and token.map and len(token.content) <= 2048:
+            block.complete_diagram = token.map[1] - token.map[0] == len(token.content.splitlines()) + 2
+        return block
+
     def __rich_console__(self, console: Console, options: Any) -> Any:
         code = str(self.text).rstrip()
         if self.lexer_name in ("", "text", "default", "plaintext"):
             yield Text(code, style="markdown.code")
             return
         yield Syntax(code, self.lexer_name, theme=self.theme, word_wrap=True, background_color="default")
+        if self.complete_diagram and (preview := diagram_preview(code, options.max_width)):
+            yield Text(preview, style="bold")
 
 
 class _ListItem(ListItem):
