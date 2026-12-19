@@ -1094,23 +1094,40 @@ class Agent:
         write_json(self.state_dir / "meta.json", self.meta)
 
     def load_state(self) -> bool:
-        """Resume after a restart. Returns True when a previous state existed."""
+        """Resume after a restart. Returns True when a previous state existed.
+
+        The transcript is the conversation, so a missing meta.json (a crash before its first save, a lost file) still
+        resumes from it instead of starting over and replacing it."""
         meta = read_json(self.state_dir / "meta.json", None)
-        if not meta:
-            return False
-        self.meta.update(meta)
-        self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
+        if not isinstance(meta, dict):
+            meta = {}
         p = self.h / "transcript.json"
+        items: list[dict[str, Any]] | None = None
         if p.exists():
             raw = p.read_bytes()
             try:
-                self.items = json.loads(raw.decode("utf-8"))["items"]
+                data = json.loads(raw.decode("utf-8"))
+                loaded = data["items"] if isinstance(data, dict) else data
+                if not isinstance(loaded, list) or not all(isinstance(i, dict) for i in loaded):
+                    raise ValueError("expected an items list")
+                items = loaded
                 self.transcript_sha = sha(raw)
             except Exception:  # noqa: BLE001
                 good = self.state_dir / "transcript.last_good.json"
-                self.items = json.loads(good.read_text(encoding="utf-8"))["items"]
+                data = json.loads(good.read_text(encoding="utf-8"))
+                loaded = data["items"] if isinstance(data, dict) else data
+                if not isinstance(loaded, list) or not all(isinstance(i, dict) for i in loaded):
+                    raise ValueError(f"{p} and {good} are not a readable transcript") from None
+                items = loaded
                 self.transcript_sha = ""
-            self.saved_len = len(self.items)
+            self.saved_len = len(items)
+        if not meta and not items:
+            return False
+        if meta:
+            self.meta.update(meta)
+            self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
+        if items is not None:
+            self.items = items
         return True
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
