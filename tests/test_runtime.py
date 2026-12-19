@@ -554,6 +554,32 @@ def test_harbor_adapter_points_at_the_packaged_runtime():
     assert adapter.FreehandAgent.name() == "freehand"
 
 
+def test_harbor_adapter_locks_the_installation_before_reading_or_copying(monkeypatch):
+    pytest.importorskip("harbor")
+    import asyncio
+    from freehand import installation
+    from freehand.integrations import harbor as adapter
+
+    used = []
+    monkeypatch.setattr(installation, "use", lambda: used.append("locked"))
+    agent = object.__new__(adapter.FreehandAgent)
+    agent.model_name, agent.overrides = None, {}
+    agent._config()
+    assert used == ["locked"]
+
+    class Stopped(Exception):
+        pass
+
+    def stopped():
+        raise Stopped
+
+    used.clear()
+    monkeypatch.setattr(agent, "_config", stopped)
+    with pytest.raises(Stopped):
+        asyncio.run(agent.run("task", None, None))
+    assert used == ["locked"]
+
+
 def test_the_context_estimate_after_an_edit_counts_images_not_their_bytes(tmp_path):
     mod = load_runtime(tmp_path / "s")
     text = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "x" * 4000}]}]
