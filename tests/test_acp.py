@@ -525,3 +525,446 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def _next_available_commands(peer, sid):
+    msg = peer.until(lambda m: m.get("method") == "session/update"
+                     and m["params"]["sessionId"] == sid
+                     and m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+    return msg["params"]["update"]["availableCommands"]
+
+
+def test_available_commands_update_order_and_schema_on_new_and_load(peers, tmp_path):
+    srv = FakeResponses([[say("ok")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        bad = peer.response(peer.send("session/new", {"cwd": ".", "mcpServers": []}))
+        assert bad["error"]["code"] == -32602
+        bad_load = peer.response(peer.send("session/load", {"sessionId": "missing", "cwd": str(tmp_path),
+                                                            "mcpServers": []}))
+        assert bad_load["error"]["code"] == -32602
+        assert not updates(peer, "available_commands_update")
+
+        new_rid = peer.send("session/new", {"cwd": str(tmp_path), "mcpServers": []})
+        sid = peer.response(new_rid)["result"]["sessionId"]
+        cmds = _next_available_commands(peer, sid)
+        new_resp_i = next(i for i, m in enumerate(peer.seen) if m.get("id") == new_rid)
+        new_cmd_i = next(i for i, m in enumerate(peer.seen)
+                         if m.get("method") == "session/update"
+                         and m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+        assert new_resp_i < new_cmd_i
+        assert [c["name"] for c in cmds] == ["init", "review"]
+        assert all(set(c) == {"name", "description"} for c in cmds)
+        assert all(not c["name"].startswith(("/", "$")) for c in cmds)
+
+        assert peer.response(peer.prompt(sid, "hello"))["result"]["stopReason"] == "end_turn"
+        peer.close()
+
+        resumed = peers()
+        resumed.initialize()
+        load_rid = resumed.send("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        assert resumed.response(load_rid)["result"] == {}
+        loaded_cmds = _next_available_commands(resumed, sid)
+        replay_indices = [i for i, m in enumerate(resumed.seen)
+                          if m.get("method") == "session/update"
+                          and m["params"]["update"]["sessionUpdate"] != "available_commands_update"]
+        load_resp_i = next(i for i, m in enumerate(resumed.seen) if m.get("id") == load_rid)
+        load_cmd_i = next(i for i, m in enumerate(resumed.seen)
+                          if m.get("method") == "session/update"
+                          and m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+        assert replay_indices and max(replay_indices) < load_resp_i < load_cmd_i
+        assert loaded_cmds == cmds
+    finally:
+        srv.close()
+
+
+def test_available_commands_and_expansion_respect_project_trust_boundary(peers, tmp_path):
+    from freehand.runtime import auth
+    (auth.home() / "commands").mkdir(parents=True)
+    (auth.home() / "commands" / "user-cmd.md").write_text(
+        "---\ndescription: user helper\n---\nUser helper: $ARGUMENTS\n")
+    (auth.home() / "commands" / "shared.md").write_text(
+        "---\ndescription: user shared\n---\nFrom user: $ARGUMENTS\n")
+    (auth.home() / "skills" / "user-skill").mkdir(parents=True)
+    (auth.home() / "skills" / "user-skill" / "SKILL.md").write_text(
+        "---\nname: user-skill\ndescription: user skill desc\n---\nsteps\n")
+
+    proj = tmp_path / "proj"
+    (proj / ".freehand" / "commands").mkdir(parents=True)
+    (proj / ".freehand" / "commands" / "proj-cmd.md").write_text(
+        "---\ndescription: project helper\n---\nProject helper: $ARGUMENTS\n")
+    (proj / ".freehand" / "commands" / "shared.md").write_text(
+        "---\ndescription: project shared\n---\nFrom project: $ARGUMENTS\n")
+    (proj / ".agents" / "skills" / "agent-skill").mkdir(parents=True)
+    (proj / ".agents" / "skills" / "agent-skill" / "SKILL.md").write_text(
+        "---\nname: agent-skill\ndescription: agents dir skill\n---\nsteps\n")
+    (proj / ".freehand" / "skills" / "fh-skill").mkdir(parents=True)
+    (proj / ".freehand" / "skills" / "fh-skill" / "SKILL.md").write_text(
+        "---\nname: fh-skill\ndescription: freehand dir skill\n---\nsteps\n")
+    (proj / ".freehand" / "skills" / "manual-only").mkdir(parents=True)
+    (proj / ".freehand" / "skills" / "manual-only" / "SKILL.md").write_text(
+        "---\nname: manual-only\ndescription: manual skill\ndisable-model-invocation: true\n---\nsteps\n")
+
+    srv = FakeResponses([[say("ok")]] * 12)
+    configure(srv)
+    try:
+        # Untrusted directory: opening ACP must not trust it, and project commands/skills stay hidden.
+        peer = peers()
+        peer.initialize()
+        untrusted_sid = peer.new(proj)
+        assert session.trust(proj) is None
+        untrusted_cmds = {c["name"]: c["description"] for c in _next_available_commands(peer, untrusted_sid)}
+        assert {"init", "review", "user-cmd", "user-skill", "shared"} == set(untrusted_cmds)
+        assert untrusted_cmds["shared"] == "user shared"
+        for hidden in ("proj-cmd", "agent-skill", "fh-skill", "manual-only"):
+            assert hidden not in untrusted_cmds
+
+        for text in ("/proj-cmd secret", "/agent-skill go", "/fh-skill go", "/shared x", "/user-skill y"):
+            assert peer.response(peer.prompt(untrusted_sid, text))["result"]["stopReason"] == "end_turn"
+        msgs = [i["content"][0]["text"] for i in srv.requests[4]["input"] if i.get("role") == "user"]
+        assert msgs[0].endswith("\n\n/proj-cmd secret")
+        assert msgs[1] == "/agent-skill go"
+        assert msgs[2] == "/fh-skill go"
+        assert msgs[3] == "From user: x"
+        assert "user-skill/SKILL.md first and follow it.\n\ny" in msgs[4]
+
+        # Trusting the folder later must not widen an already-untrusted session on session/load.
+        session.set_trust(proj, True)
+        peer.request("session/load", {"sessionId": untrusted_sid, "cwd": str(proj), "mcpServers": []})
+        reloaded_untrusted = {c["name"] for c in _next_available_commands(peer, untrusted_sid)}
+        assert reloaded_untrusted == {"init", "review", "user-cmd", "user-skill", "shared"}
+        reply = peer.response(peer.prompt(untrusted_sid, "/proj-cmd still-blocked"))
+        assert reply["result"]["stopReason"] == "end_turn"
+        latest = [i["content"][0]["text"] for i in srv.requests[5]["input"] if i.get("role") == "user"][-1]
+        assert latest.endswith("\n\n/proj-cmd still-blocked")
+
+        # A new session opened after trusting the folder sees and expands project commands and skills.
+        trusted_sid = peer.new(proj)
+        trusted_cmds = {c["name"]: c["description"] for c in _next_available_commands(peer, trusted_sid)}
+        assert {"init", "review", "user-cmd", "user-skill", "shared",
+                "proj-cmd", "agent-skill", "fh-skill", "manual-only"} == set(trusted_cmds)
+        assert trusted_cmds["shared"] == "project shared"
+
+        for text in ("/proj-cmd alpha", "/agent-skill beta", "/fh-skill gamma", "/manual-only delta", "/shared eps"):
+            assert peer.response(peer.prompt(trusted_sid, text))["result"]["stopReason"] == "end_turn"
+        trusted_msgs = [i["content"][0]["text"] for i in srv.requests[10]["input"] if i.get("role") == "user"]
+        assert trusted_msgs[0].endswith("\n\nProject helper: alpha")
+        assert "manual-only" not in trusted_msgs[0].split("</context>")[0]
+        assert "agent-skill/SKILL.md first and follow it.\n\nbeta" in trusted_msgs[1]
+        assert "fh-skill/SKILL.md first and follow it.\n\ngamma" in trusted_msgs[2]
+        assert "manual-only/SKILL.md first and follow it.\n\ndelta" in trusted_msgs[3]
+        assert trusted_msgs[4] == "From project: eps"
+
+        (auth.home() / "commands" / "added-later.md").write_text("---\ndescription: added\n---\nLater: $ARGUMENTS\n")
+        peer.request("session/load", {"sessionId": trusted_sid, "cwd": str(proj), "mcpServers": []})
+        reloaded_trusted = {c["name"] for c in _next_available_commands(peer, trusted_sid)}
+        assert {"proj-cmd", "agent-skill", "fh-skill", "manual-only", "added-later"} <= reloaded_trusted
+        reply = peer.response(peer.prompt(trusted_sid, "/proj-cmd after-load"))
+        assert reply["result"]["stopReason"] == "end_turn"
+        latest = [i["content"][0]["text"] for i in srv.requests[11]["input"] if i.get("role") == "user"][-1]
+        assert latest.endswith("\n\nProject helper: after-load")
+    finally:
+        srv.close()
+
+
+def test_prompt_command_expansion_edge_cases_and_multiblock_prompts(peers, tmp_path):
+    from freehand.runtime import auth
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    (auth.home() / "commands").mkdir(parents=True)
+    (auth.home() / "commands" / "fix-issue.md").write_text(
+        "---\ndescription: fix an issue\n---\nFix issue $ARGUMENTS, with a test.\n")
+    (auth.home() / "commands" / "plain.md").write_text("Run checks carefully.\n")
+    (auth.home() / "commands" / "blank.md").write_text("---\ndescription: empty body\n---\n")
+
+    prompts = [
+        [{"type": "text", "text": "/init focus on tests"}],
+        [{"type": "text", "text": "/REVIEW only acp.py"}],
+        [{"type": "text", "text": "/fix-issue\n42"}],
+        [{"type": "text", "text": "/plain extra note"}],
+        [{"type": "text", "text": "/blank"}],
+        [{"type": "text", "text": "/unknown-cmd keep me"}],
+        [{"type": "text", "text": "/etc/hosts"}],
+        [{"type": "text", "text": "/init/README.md inspect"}],
+        [{"type": "image", "mimeType": "image/png", "data": png},
+         {"type": "text", "text": "/fix-issue 99"}],
+        [{"type": "text", "text": "/fix-issue 100"},
+         {"type": "image", "mimeType": "image/png", "data": png}],
+        [{"type": "text", "text": "/fix-issue 7"},
+         {"type": "resource", "resource": {"uri": "file:///demo.py", "text": "x = 1"}}],
+        [{"type": "resource", "resource": {"uri": "file:///demo.py", "text": "x = 1"}},
+         {"type": "text", "text": "/review"}],
+        [{"type": "resource_link", "uri": "file:///x", "name": "/init foo"}],
+        [{"type": "resource", "resource": {"uri": "/review bar", "text": "/init"}}],
+        [{"type": "text", "text": "Explain this command:"},
+         {"type": "text", "text": "/review"}],
+        [{"type": "text", "text": "   "},
+         {"type": "text", "text": "/plain"}],
+    ]
+    srv = FakeResponses([[say("ok")]] * len(prompts))
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        _next_available_commands(peer, sid)
+        for blocks in prompts:
+            reply = peer.request("session/prompt", {"sessionId": sid, "prompt": blocks})
+            assert reply["stopReason"] == "end_turn"
+    finally:
+        srv.close()
+
+    users = [i["content"] for i in srv.requests[-1]["input"] if i.get("role") == "user"]
+    assert len(users) == len(prompts)
+    assert "Look through this repository and write an AGENTS.md" in users[0][0]["text"]
+    assert users[0][0]["text"].endswith("focus on tests")
+    assert "Do not change any file.\n\nonly acp.py" in users[1][0]["text"]
+    assert users[2][0]["text"] == "Fix issue 42, with a test."
+    assert users[3][0]["text"] == "Run checks carefully.\n\nextra note"
+    assert users[4][0]["text"] == "/blank"
+    assert users[5][0]["text"] == "/unknown-cmd keep me"
+    assert users[6][0]["text"] == "/etc/hosts"
+    assert users[7][0]["text"] == "/init/README.md inspect"
+    assert users[8][0]["text"] == "Fix issue 99, with a test."
+    assert any(p["type"] == "input_image" for p in users[8])
+    assert users[9][0]["text"] == "Fix issue 100, with a test."
+    assert any(p["type"] == "input_image" for p in users[9])
+    assert users[10][0]["text"] == "Fix issue 7, with a test.\n\nfile:///demo.py:\nx = 1"
+    assert users[11][0]["text"].startswith("file:///demo.py:\nx = 1\n\nReview my uncommitted changes")
+    assert users[12][0]["text"] == "/init foo: file:///x"
+    assert users[13][0]["text"] == "/review bar:\n/init"
+    assert users[14][0]["text"] == "Explain this command:\n\n/review"
+    assert users[15][0]["text"] == "Run checks carefully."
+
+
+def test_load_fails_closed_when_project_instructions_missing_null_or_config_invalid(peers, tmp_path):
+    from freehand import acp
+    proj = tmp_path / "proj"
+    (proj / ".freehand" / "commands").mkdir(parents=True)
+    (proj / "AGENTS.md").write_text("SECRET PROJECT INSTRUCTIONS\n")
+    (proj / ".freehand" / "commands" / "secret-cmd.md").write_text(
+        "---\ndescription: secret project command\n---\nLEAKED PROJECT BODY\n")
+    (proj / ".agents" / "skills" / "secret-skill").mkdir(parents=True)
+    (proj / ".agents" / "skills" / "secret-skill" / "SKILL.md").write_text(
+        "---\nname: secret-skill\ndescription: secret skill desc\n---\nsteps\n")
+
+    srv = FakeResponses([[say("ok")]] * 4)
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+
+        # Case 1: config.json has project_instructions=false plus invalid progress_updates="off",
+        # causing Agent.load_config() to reject config.json and fall back to DEFAULT_CONFIG.
+        sid_bad = peer.new(proj)
+        _next_available_commands(peer, sid_bad)
+        cfg_bad = session.sessions_dir() / sid_bad / "config.json"
+        data = json.loads(cfg_bad.read_text(encoding="utf-8"))
+        data["project_instructions"] = False
+        data["progress_updates"] = "off"
+        cfg_bad.write_text(json.dumps(data), encoding="utf-8")
+        peer.request("session/load", {"sessionId": sid_bad, "cwd": str(proj), "mcpServers": []})
+        cmds = {c["name"] for c in _next_available_commands(peer, sid_bad)}
+        assert "secret-cmd" not in cmds and "secret-skill" not in cmds
+
+        # Case 2 & 3: fresh no-history sessions with project_instructions null or omitted.
+        # Both command discovery/expansion AND the first model message's context_block must stay untrusted.
+        first_messages = []
+        for variant in ("null", "missing"):
+            sid = peer.new(proj)
+            _next_available_commands(peer, sid)
+            cfg_path = session.sessions_dir() / sid / "config.json"
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if variant == "null":
+                data["project_instructions"] = None
+            else:
+                data.pop("project_instructions", None)
+            cfg_path.write_text(json.dumps(data), encoding="utf-8")
+            peer.request("session/load", {"sessionId": sid, "cwd": str(proj), "mcpServers": []})
+            cmds = {c["name"] for c in _next_available_commands(peer, sid)}
+            assert "secret-cmd" not in cmds and "secret-skill" not in cmds
+            before = len(srv.requests)
+            for text in ("/secret-cmd check", "/secret-skill check"):
+                assert peer.response(peer.prompt(sid, text))["result"]["stopReason"] == "end_turn"
+            first_msg = srv.requests[before]["input"][0]["content"][0]["text"]
+            second_msg = [i["content"][0]["text"] for i in srv.requests[before + 1]["input"]
+                          if i.get("role") == "user"][-1]
+            first_messages.append((first_msg, second_msg))
+        peer.close()
+
+        for first_msg, second_msg in first_messages:
+            assert "SECRET PROJECT INSTRUCTIONS" not in first_msg
+            assert "secret-skill" not in first_msg
+            assert "secret skill desc" not in first_msg
+            assert "LEAKED PROJECT BODY" not in first_msg
+            assert first_msg.endswith("\n\n/secret-cmd check")
+            assert second_msg == "/secret-skill check"
+
+        # Also verify in-process that a fresh session with rejected config stays untrusted in both ACP and Controller.
+        messages = []
+        server = acp.Server(messages.append)
+        try:
+            server.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                       "params": {"protocolVersion": 1, "clientCapabilities": {}}}).encode())
+            server.receive(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session/load",
+                                       "params": {"sessionId": sid_bad, "cwd": str(proj),
+                                                  "mcpServers": []}}).encode())
+            assert any(m.get("id") == 2 and m.get("result") == {} for m in messages)
+            conv = server.sessions[sid_bad]
+            assert conv.ctl.fresh is True
+            assert conv.ctl.trusted() is False and conv.trusted() is False
+            assert conv.expand_command("/secret-cmd arg") is None
+            assert conv.expand_command("/secret-skill arg") is None
+            ctx = session.context_block(proj, project=conv.ctl.trusted())
+            assert "SECRET PROJECT INSTRUCTIONS" not in ctx and "secret-skill" not in ctx
+        finally:
+            server.close()
+    finally:
+        srv.close()
+
+
+def test_command_discovery_failure_degrades_to_builtins_and_keeps_connection_alive(tmp_path, monkeypatch):
+    from freehand import acp, usercommands
+    srv = FakeResponses([[say("reviewed")]])
+    configure(srv)
+    monkeypatch.setenv("ACP_TEST_KEY", "offline-test")
+    messages = []
+    done = threading.Event()
+
+    def write(msg):
+        messages.append(msg)
+        if msg.get("id") == 4:
+            done.set()
+
+    server = acp.Server(write)
+
+    def boom(*_args, **_kwargs):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    try:
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                   "params": {"protocolVersion": 1, "clientCapabilities": {}}}).encode())
+        monkeypatch.setattr(usercommands, "available", boom)
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+                                   "params": {"cwd": str(tmp_path), "mcpServers": []}}).encode())
+        responses = [m for m in messages if m.get("id") == 2]
+        assert len(responses) == 1 and "result" in responses[0]
+        sid = responses[0]["result"]["sessionId"]
+        cmd_updates = [m for m in messages if m.get("method") == "session/update"
+                       and m["params"]["sessionId"] == sid
+                       and m["params"]["update"]["sessionUpdate"] == "available_commands_update"]
+        assert len(cmd_updates) == 1
+        assert [c["name"] for c in cmd_updates[0]["params"]["update"]["availableCommands"]] == ["init", "review"]
+        assert messages.index(responses[0]) < messages.index(cmd_updates[0])
+
+        # The next request on the same connection still succeeds, and degraded builtins still expand.
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session/load",
+                                   "params": {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}}).encode())
+        load_responses = [m for m in messages if m.get("id") == 3]
+        assert len(load_responses) == 1 and load_responses[0]["result"] == {}
+        assert sum(1 for m in messages if m.get("method") == "session/update"
+                   and m["params"]["update"]["sessionUpdate"] == "available_commands_update") == 2
+
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 4, "method": "session/prompt",
+                                   "params": {"sessionId": sid,
+                                              "prompt": [{"type": "text", "text": "/review focus on acp"}]}}).encode())
+        assert done.wait(10)
+        prompt_resp = next(m for m in messages if m.get("id") == 4)
+        assert prompt_resp["result"] == {"stopReason": "end_turn"}
+        sent = srv.requests[0]["input"][0]["content"][0]["text"]
+        assert "Do not change any file.\n\nfocus on acp" in sent
+    finally:
+        server.close()
+        srv.close()
+
+
+def test_acp_rejects_oversized_command_file_and_argument_amplification(peers, tmp_path):
+    from freehand.runtime import auth
+    commands = auth.home() / "commands"
+    commands.mkdir(parents=True)
+    (commands / "huge.md").write_text("---\ndescription: too large\n---\n" + ("a" * 1_000_050))
+    (commands / "amplify.md").write_text("---\ndescription: repeats args\n---\n" + ("$ARGUMENTS\n" * 10_000))
+    srv = FakeResponses([[say("still alive")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        cmds = {c["name"] for c in _next_available_commands(peer, sid)}
+        assert {"huge", "amplify"} <= cmds
+
+        huge_reply = peer.response(peer.prompt(sid, "/huge"))
+        assert huge_reply["error"]["code"] == -32602
+
+        amp_reply = peer.response(peer.prompt(sid, "/amplify " + ("x" * 2000)))
+        assert amp_reply["error"]["code"] == -32602
+
+        # Neither rejected prompt started a turn or left the session stuck busy.
+        assert len(srv.requests) == 0
+        assert peer.response(peer.prompt(sid, "normal prompt"))["result"]["stopReason"] == "end_turn"
+        assert len(srv.requests) == 1
+    finally:
+        srv.close()
+
+
+def test_acp_new_session_does_not_block_on_command_or_skill_fifo(peers, tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFOs not supported on this platform")
+    proj = tmp_path / "proj"
+    (proj / ".freehand" / "commands").mkdir(parents=True)
+    os.mkfifo(proj / ".freehand" / "commands" / "pipe-cmd.md")
+    (proj / ".agents" / "skills" / "pipe-skill").mkdir(parents=True)
+    os.mkfifo(proj / ".agents" / "skills" / "pipe-skill" / "SKILL.md")
+    session.set_trust(proj, True)
+    peer = peers()
+    peer.initialize()
+    sid = peer.new(proj)
+    cmds = {c["name"] for c in _next_available_commands(peer, sid)}
+    assert cmds == {"init", "review"}
+
+
+def test_unreadable_skill_dir_still_allows_first_review_prompt(tmp_path, monkeypatch):
+    from pathlib import Path
+    from freehand import acp
+    srv = FakeResponses([[say("ok")]])
+    configure(srv)
+    monkeypatch.setenv("ACP_TEST_KEY", "offline-test")
+    blocked = session.auth.home() / "skills"
+    blocked.mkdir(parents=True)
+    orig_glob = Path.glob
+
+    def failing_glob(self, pattern, *args, **kwargs):
+        if self == blocked:
+            raise PermissionError("denied")
+        return orig_glob(self, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "glob", failing_glob)
+    messages = []
+    done = threading.Event()
+
+    def write(msg):
+        messages.append(msg)
+        if msg.get("id") == 3:
+            done.set()
+
+    server = acp.Server(write)
+    try:
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                   "params": {"protocolVersion": 1, "clientCapabilities": {}}}).encode())
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+                                   "params": {"cwd": str(tmp_path), "mcpServers": []}}).encode())
+        sid = next(m["result"]["sessionId"] for m in messages if m.get("id") == 2)
+        cmds = next(m["params"]["update"]["availableCommands"] for m in messages
+                    if m.get("method") == "session/update"
+                    and m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+        assert [c["name"] for c in cmds] == ["init", "review"]
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                                   "params": {"sessionId": sid,
+                                              "prompt": [{"type": "text", "text": "/review first turn"}]}}).encode())
+        assert done.wait(10)
+        assert next(m for m in messages if m.get("id") == 3)["result"] == {"stopReason": "end_turn"}
+        assert "Do not change any file.\n\nfirst turn" in srv.requests[0]["input"][0]["content"][0]["text"]
+    finally:
+        server.close()
+        srv.close()

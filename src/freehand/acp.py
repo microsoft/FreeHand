@@ -17,10 +17,11 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session
+from freehand import __version__, acp_mcp, control, mcp, session, usercommands
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+MAX_COMMAND_BYTES = 1_000_000
 
 
 class RpcError(Exception):
@@ -35,10 +36,11 @@ def string(obj: dict[str, Any], key: str) -> str:
     return value
 
 
-def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
+def _parse_content(blocks: Any) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]]]:
     if not isinstance(blocks, list) or not blocks:
         raise RpcError(-32602, "prompt must be a nonempty list of content blocks.")
-    texts, images = [], []
+    parts: list[tuple[str, str]] = []
+    images: list[tuple[str, bytes]] = []
     for block in blocks:
         if not isinstance(block, dict):
             raise RpcError(-32602, "Content blocks must be objects.")
@@ -47,16 +49,16 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
             text = block.get("text")
             if not isinstance(text, str):
                 raise RpcError(-32602, "Text content must be a string.")
-            texts.append(text)
+            parts.append(("text", text))
         elif kind == "resource_link":
-            texts.append(f"{string(block, 'name')}: {string(block, 'uri')}")
+            parts.append(("resource_link", f"{string(block, 'name')}: {string(block, 'uri')}"))
         elif kind in ("image", "resource"):
             resource = block if kind == "image" else block.get("resource")
             if not isinstance(resource, dict):
                 raise RpcError(-32602, "resource must be an object.")
             label = "image" if kind == "image" else string(resource, "uri")
             if kind == "resource" and isinstance(resource.get("text"), str):
-                texts.append(f"{label}:\n{resource['text']}")
+                parts.append(("resource", f"{label}:\n{resource['text']}"))
                 continue
             try:
                 data = base64.b64decode(string(resource, "data" if kind == "image" else "blob"), validate=True)
@@ -70,17 +72,36 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
                 images.append((label, data))
             elif kind == "resource":
                 try:
-                    texts.append(f"{label}:\n{data.decode('utf-8')}")
+                    parts.append(("resource", f"{label}:\n{data.decode('utf-8')}"))
                 except UnicodeDecodeError:
                     raise RpcError(-32602, "Binary resources other than images are not supported.") from None
             else:
                 raise RpcError(-32602, "Image content requires a supported image MIME type.")
         else:
             raise RpcError(-32602, "Unsupported prompt content type.")
-    text = "\n\n".join(texts)
-    if len(images) > control.IMAGES_MAX or not (text.strip() or images):
+    if len(images) > control.IMAGES_MAX or not (any(text.strip() for _, text in parts) or images):
         raise RpcError(-32602, "The prompt is empty or contains too many images (maximum 8).")
-    return text, images
+    return parts, images
+
+
+def _expand_parts(parts: list[tuple[str, str]], expand: Callable[[str], str | None] | None) -> str:
+    texts = [text for _, text in parts]
+    if expand is not None:
+        for i, (kind, text) in enumerate(parts):
+            if kind != "text" or not text.strip():
+                continue
+            # Only the first non-empty text block invokes a slash command; resources and later text stay literal.
+            if text.lstrip().startswith("/"):
+                expanded = expand(text)
+                if expanded:
+                    texts[i] = expanded
+            break
+    return "\n\n".join(texts)
+
+
+def content(blocks: Any, *, expand: Callable[[str], str | None] | None = None) -> tuple[str, list[tuple[str, bytes]]]:
+    parts, images = _parse_content(blocks)
+    return _expand_parts(parts, expand), images
 
 
 class Conversation:
@@ -144,8 +165,37 @@ class Conversation:
                 if self.status not in ("replied", "interrupted", "error"):
                     self.text("agent_message_chunk", event.get("summary", ""))
 
+    def trusted(self) -> bool:
+        return self.ctl.trusted()
+
+    def available_commands(self) -> list[dict[str, str]]:
+        return [{"name": cmd["name"], "description": cmd["description"]}
+                for cmd in usercommands.available(self.ctl.cwd, project=self.trusted())]
+
+    def advertise_commands(self) -> None:
+        try:
+            commands = self.available_commands()
+        except Exception:
+            # The session/new or session/load response was already sent; degrade to builtins instead of dropping it.
+            commands = [{"name": name, "description": about}
+                        for name, (about, _) in sorted(usercommands.BUILTIN.items())]
+        self.update(sessionUpdate="available_commands_update", availableCommands=commands)
+
+    def expand_command(self, text: str) -> str | None:
+        try:
+            return usercommands.expand(self.ctl.cwd, text, project=self.trusted(),
+                                       max_bytes=MAX_COMMAND_BYTES, max_chars=MAX_BYTES)
+        except usercommands.CommandError as exc:
+            raise RpcError(-32602, str(exc)) from None
+        except Exception:
+            # Discovery failed; still honor the built-in commands advertised on degradation.
+            try:
+                return usercommands.expand_builtin(text, max_chars=MAX_BYTES)
+            except usercommands.CommandError as exc:
+                raise RpcError(-32602, str(exc)) from None
+
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
-        text, images = content(blocks)
+        parts, images = _parse_content(blocks)
         with self.lock:
             if self.active:
                 raise RpcError(-32000, "A prompt is already running in this session.")
@@ -153,9 +203,11 @@ class Conversation:
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
         try:
+            text = _expand_parts(parts, self.expand_command)
             self.ctl.send(text, images)
         except Exception:
-            self.active = False
+            with self.lock:
+                self.active = False
             raise
 
         def wait() -> None:
@@ -262,6 +314,7 @@ class Server:
                                 "error": {"code": -32600, "message": "Duplicate outstanding request id"}})
                     return
                 self.pending.add(rid)
+        opened: Conversation | None = None
         try:
             params = msg.get("params", {})
             if not isinstance(params, dict):
@@ -269,6 +322,9 @@ class Server:
             result = self.dispatch(method, params, rid)
             if method == "session/prompt":
                 return
+            if method in ("session/new", "session/load"):
+                sid = result["sessionId"] if method == "session/new" else params["sessionId"]
+                opened = self.sessions[sid]
             reply = {"result": result}
         except RpcError as exc:
             reply = {"error": {"code": exc.code, "message": exc.message}}
@@ -281,6 +337,9 @@ class Server:
             reply = {"error": {"code": -32603, "message": "Freehand could not complete the request."}}
         if not notification:
             self.finish(rid, reply)
+        if opened is not None:
+            # Emit after the session/new or session/load response so clients already know the sessionId.
+            opened.advertise_commands()
 
     def dispatch(self, method: str, params: dict[str, Any], rid: Any) -> dict[str, Any]:
         if method == "initialize":
