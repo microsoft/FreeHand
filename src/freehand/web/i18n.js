@@ -274,8 +274,8 @@
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Search models, connections or sources": "搜索模型、连接或来源",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
-    "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
-    "Other connections' models": "其他连接的模型",
+    "All models": "全部模型", "Loading models…": "正在加载模型…",
+    "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":
