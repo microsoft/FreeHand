@@ -37,6 +37,7 @@ replaced by defaults and never written over.
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
+| `instruction_fallbacks` | list of file names | `["CLAUDE.md"]` | in a trusted folder, a directory with no `AGENTS.md` reads the first of these that exists instead; never both. `[]` turns it off |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
