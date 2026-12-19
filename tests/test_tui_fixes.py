@@ -536,6 +536,19 @@ def test_undo_asks_with_keeping_the_files_first(tmp_path):
         srv.close()
 
 
+def test_rewind_opens_the_same_picker_as_esc_esc(tmp_path):
+    srv, drv = started(tmp_path, [[say("hi")]])
+    try:
+        drv.turn("hello")
+        drv.send("/rewind\r")
+        asked(drv, "Rewind")
+        drv.send("\x1b")
+        back(drv)
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_ctrl_d_while_the_model_works_asks_in_a_flash_not_in_the_conversation(tmp_path):
     srv, drv = started(tmp_path, [[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:
