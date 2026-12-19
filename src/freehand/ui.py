@@ -51,7 +51,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model w
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
     ("Conversation", {
-        "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
+        "/diff": "file changes since your last message (/diff all: whole session; /diff PATH or /diff --pick)",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
@@ -97,6 +97,7 @@ TAIL_LINES = 4                                         # of a running command's 
 WAIT_NOTE_S = 5.0                                      # seconds without a byte back before "Waiting for …"
 MCP_TIMEOUT_S = 30.0                                   # for a server to list its tools when /mcp asks
 PERMISSION_KEYS = ("project_instructions",)
+DIFF_CHARS = 10_000_000
 DIFF_LINES = 400                                       # of /diff before it says how to narrow it
 REPLAY_STEPS = 40                                      # of a resumed session drawn at first (ctrl+o: all of them)
 IRREGULAR = {
@@ -2870,23 +2871,44 @@ class Interactive:
         if not entries:
             self.say("Nothing to compare with yet: the files are recorded when you send a message.", "dim")
             return
+        picking = arg in ("--pick", "--pick all")
+        if picking:
+            arg = arg.removeprefix("--pick").strip()
         every = arg == "all" or arg.startswith("all ")
         path = arg[3:].strip() if every else arg
         base = entries[0] if every else entries[-1]
-        try:
-            with self.snap_lock:
-                files, text = file_changes(self.snaps, base["commit"], path)
-        except SnapshotError as exc:
-            self.say(f"Could not compare the files: {exc}", "err")
-            return
         which = "your first message" if every and len(entries) > 1 else "your last message"
         since = f"since {which}, “{tui.fit(label_text(base), 50)}”"
         if not every and len(entries) > 1:
             since += " (/diff all: the whole session)"
-        if not files:
+        plain = picking and not self.c.is_terminal
+        try:
+            with self.snap_lock:
+                found = self.snaps.diff(base["commit"], max_chars=0 if picking else DIFF_CHARS, path=path)
+            if picking and not plain and found["files"]:
+                rows = []
+                for f in found["files"]:
+                    name = f["path"]
+                    counts = "binary" if f["binary"] else f"+{f['added']} −{f['deleted']}"
+                    rows.append((name if name.isprintable() else repr(name), f"{f['status']}  {counts}"))
+                pick = self.select("Changed files", rows, subtitle=clean(since))
+                if pick is None:
+                    return
+                # Keep the snapshot the picker showed, even if a turn is still editing the files.
+                path = found["files"][pick]["path"]
+                with self.snap_lock:
+                    found = self.snaps.diff(base["commit"], to=found["to"], max_chars=DIFF_CHARS, only_file=path)
+        except SnapshotError as exc:
+            self.say(f"Could not compare the files: {exc}", "err")
+            return
+        if not found["files"]:
             self.say(f"No file changes {since}" + (f" in {path}." if path else "."), "dim")
             return
+        files, text = file_changes(found)
         self.renderer.info(Deferred(lambda: diff_view(files, text, since, self.c.width - 4)))
+        if plain:
+            command = "/diff all" if every else "/diff"
+            self.say(f"Use {command} PATH to inspect one file.", "dim")
 
     def replies(self) -> list[str]:
         """What the model said, a reply each, oldest first."""
@@ -3193,10 +3215,8 @@ def discard(d: Path) -> None:
     shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
 
 
-def file_changes(snaps: Snapshots, commit: str, path: str = "") -> tuple[list[tuple[str, str, str, str]], str]:
-    """The files that differ between the checkpoint *commit* and now, as (status, path, lines added, lines removed;
-    "-" for a binary file), and the unified diff. *path* narrows both to a file or a folder."""
-    found = snaps.diff(commit, max_chars=10_000_000, path=path)
+def file_changes(found: dict[str, Any]) -> tuple[list[tuple[str, str, str, str]], str]:
+    """The snapshot diff as (status, path, lines added, lines removed; "-" for a binary file) and patch text."""
     count = lambda f, key: "-" if f["binary"] else str(f[key])
     return [(f["status"], f["path"], count(f, "added"), count(f, "deleted")) for f in found["files"]], found["patch"]
 

@@ -401,10 +401,13 @@ class Snapshots:
         return [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
 
     def diff(self, commit: str, to: str | None = None, max_chars: int = 400_000, path: str = "",
-             paths: list[str] | None = None) -> dict[str, Any]:
+             paths: list[str] | None = None, *, only_file: str = "") -> dict[str, Any]:
         """What changed between *commit* and *to* (the files now when None): each file with its status and line
         counts, and the unified diff (cut at *max_chars*). *path* narrows it to a file or a folder."""
         spec = ["--", path] if path else ["--", *(f":(literal){p}" for p in paths)] if paths else []
+        if only_file:
+            # Even a literal path includes children if a file became a directory (or vice versa).
+            spec = ["--", f":(literal){only_file}", f":(exclude,literal){only_file}/"]
         with self._locked():
             to = to or self._commit("now")
             status = dict(reversed(pair) for pair in self._pairs(
