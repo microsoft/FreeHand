@@ -137,8 +137,7 @@
    flowing, finished while you were elsewhere green, failed red */
 .act-dot { grid-area: dot; justify-self: center; width: 9px; height: 9px; margin-top: 5px; border-radius: 50%;
   background: var(--hair); }
-.act-dot.working { background: linear-gradient(135deg, #ffc42e, #ff8a2a, #ff4a4a, #ff4d8d, #d43dd0, #7a4dff, #3a78ff,
-  #22c3f3); background-size: 200% 200%; animation: flow 2.6s ease-in-out infinite alternate; }
+.act-dot.working { position: relative; overflow: hidden; }  /* its colours flow as the sidebar's (app.css) */
 .act-dot.unread { background: var(--ok); }
 .act-dot.failed { background: var(--red); }
 .act-main { grid-area: main; min-width: 0; display: flex; flex-direction: column; gap: 3px; }

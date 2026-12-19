@@ -878,10 +878,13 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 #sessions .row .dot { position: absolute; left: 8px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px;
                       border-radius: 50%; }
 #sessions > .row .dot { position: static; flex: none; align-self: center; margin-top: 0; }
-/* several of the logo's colours at once, flowing through the dot */
-#sessions .dot.working { background: linear-gradient(135deg, #ffc42e, #ff8a2a, #ff4a4a, #ff4d8d, #d43dd0, #7a4dff,
-                                                     #3a78ff, #22c3f3);
-                         background-size: 200% 200%; animation: flow 2.6s ease-in-out infinite alternate; }
+/* several of the logo's colours at once, flowing through the dot: a gradient twice its size slides under it by
+   transform, which the compositor moves without repainting the dot on every frame (Activity's dots too) */
+#sessions .dot.working { overflow: hidden; }
+#sessions > .row .dot.working, .side-head .dot.working, .proj-head .dot.working { position: relative; }
+:is(#sessions .dot, .act-dot).working::before { content: ""; position: absolute; left: 0; top: 0; width: 200%;
+  height: 200%; background: linear-gradient(135deg, #ffc42e, #ff8a2a, #ff4a4a, #ff4d8d, #d43dd0, #7a4dff, #3a78ff,
+  #22c3f3); animation: flow 2.6s ease-in-out infinite alternate; animation-delay: inherit; }
 #sessions .dot.unread { background: var(--ok); }
 /* something left in its input: a pen where the dot would be */
 #sessions .row > .i.draft { position: absolute; left: 6px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
@@ -889,7 +892,10 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 #sessions > .row > .i.draft { position: static; flex: none; align-self: center; margin-top: 0; }
 /* beside the heading when its rows are out of sight */
 .side-head .dot, .proj-head .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px 0 -1px; }
-@keyframes flow { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+@keyframes flow { to { transform: translate(-50%, -50%); } }
+/* out of focus or out of sight, the endless loops hold still (app.js sets .still): each keeps the display redrawing
+   at its full rate for as long as a turn runs */
+.still .shimmer, .still :is(#inbox .badge, .step, #sessions .dot, .act-dot)::before { animation-play-state: paused; }
 .turn.live > summary .shimmer { font-size: inherit; }
 .you .pics img { cursor: zoom-in; }
 /* Image previews must not inherit the ordinary dialog's fixed reading width. */
