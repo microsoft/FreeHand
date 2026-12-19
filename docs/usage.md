@@ -159,6 +159,7 @@ Freehand gives the model one tool, bash, and MCP does not change that: a server 
 freehand mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes   # a server started as a process
 freehand mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'   # one over HTTP
 freehand mcp                      # list them; `freehand mcp remove NAME` removes one
+freehand mcp check                # reach every server and say which answer (exit status 1 if one does not)
 freehand mcp tools files          # a server's tools, one line each
 freehand mcp tools files read_file   # one tool with its description and input schema
 freehand mcp call files read_file '{"path": "todo.md"}'
@@ -170,6 +171,11 @@ read from the environment at each call, so a token does not have to be in the fi
 A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
 commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
 context before that, and a session without servers starts as it always did.
+
+`freehand mcp check` reaches each server the way `tools` does and prints one line for it: the number of tools and
+how long it took, or why it did not answer. `--timeout` sets the wait for each server (30 seconds by default), and
+names after `check` limit it to those servers. `freehand doctor` stays offline: it counts the servers and points to
+this command, but starts and calls none of them.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
