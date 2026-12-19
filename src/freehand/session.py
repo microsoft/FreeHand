@@ -856,6 +856,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
            f"{cfg.get('model')} · started {s.get('created')}", ""]
     fence = "````"
     open_console = False
+    starts: list[int] = []                    # where each of the person's messages begins in out (a rewind cuts)
     from freehand import export
     known = export._known_calls(d)
     try:
@@ -871,7 +872,16 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
             open_console = False
-        if kind == "user" and not ev.get("context_only"):
+        if kind == "rewind":
+            # What a rewind took back is not part of the conversation any more, here as in the HTML export.
+            n = int(ev.get("users") or 0)
+            if n < len(starts):
+                del out[starts[n]:]
+                del starts[n:]
+                open_console = False
+        elif kind == "user" and not ev.get("context_only"):
+            if not ev.get("queued"):              # a rewind counts the person's own messages only, as timeline does
+                starts.append(len(out))
             text = export.user_text(str(ev.get("text", "")))
             out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "", text, ""]
         elif kind == "user":
