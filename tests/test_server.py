@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -16,7 +17,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import server, session
+from freehand import inputs, server, session
 
 
 class Client:
@@ -79,6 +80,208 @@ def project(tmp_path):
     c = Client(tmp_path / "project")
     yield c
     c.close()
+
+
+@pytest.fixture
+def wsl_folder(tmp_path, monkeypatch):
+    # Mounts are chosen by wslpath, not by Freehand or a fixed /mnt convention.
+    path = tmp_path / "mounted drive" / "中文 项目"
+    path.mkdir(parents=True)
+    calls = []
+    run = subprocess.run
+
+    def convert(args, **kwargs):
+        if args[0] != "wslpath":
+            return run(args, **kwargs)
+        assert args[:3] == ["wslpath", "-a", "-u"] and len(args) == 4
+        assert kwargs == {"capture_output": True, "text": True, "timeout": 2}
+        calls.append(args[3])
+        return subprocess.CompletedProcess(args, 0, str(path) + "\r\n", "")
+
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    monkeypatch.setattr(inputs.subprocess, "run", convert)
+    return path, calls
+
+
+def test_windows_project_path_is_added_canonically_through_the_api(client, wsl_folder):
+    path, calls = wsl_folder
+    raw = r"D:\工作 空间\项目"
+    canonical = str(path.resolve())
+    assert client.request("/api/projects", {"path": raw}) == (200, {"path": canonical})
+    assert calls == [raw]
+    assert session.load_settings()["web_projects"]["added"] == [canonical]
+    for spelling in [f'"{raw}"', "'d:/工作 空间/项目'", canonical]:
+        assert client.request("/api/projects", {"path": spelling}) == (200, {"path": canonical})
+        assert session.load_settings()["web_projects"]["added"] == [canonical]
+    assert calls == [raw, raw, "d:/工作 空间/项目"]
+    projects = client.request("/api/state")[1]["projects"]
+    assert [p["path"] for p in projects].count(canonical) == 1
+
+
+@pytest.mark.parametrize("raw", [
+    r"C:\Projects\app",
+    "c:/Projects/app",
+    "Z:/",
+    "C:\\",
+    r"D:\工作 空间\中文 项目",
+    "d:/工作 空间/中文 项目",
+    r"C:\O'Brien\$(draft); & project",
+    r"\\wsl$\Ubuntu\home\me\项目",
+    r"\\wsl.localhost\Ubuntu\home\me\中文 项目",
+    "//wsl.localhost/Ubuntu/home/me/中文 项目",
+])
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_windows_folder_spellings_use_the_converter(tmp_path, wsl_folder, raw, quote):
+    path, calls = wsl_folder
+    assert server.Hub(tmp_path).folder(quote + raw + quote) == path.resolve()
+    assert calls == [raw]
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("raw", ["普通 项目", r"literal\folder", r"C:\Projects\app", "C:/Projects/app",
+                                 '"C:\\Projects\\app"', "'quoted POSIX name'"])
+@pytest.mark.parametrize("is_file", [False, True])
+def test_existing_literal_project_paths_win_over_conversion(tmp_path, monkeypatch, platform, raw, is_file):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / raw
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if is_file:
+        path.write_text("")
+    else:
+        path.mkdir()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("existing POSIX names must not be converted or unquoted")
+
+    monkeypatch.setattr(inputs.sys, "platform", platform)
+    monkeypatch.setattr(inputs.subprocess, "run", unexpected)
+    hub = server.Hub(tmp_path)
+    if is_file:
+        with pytest.raises(server.ApiError, match="is not a folder") as exc:
+            hub.folder(raw)
+        assert exc.value.status == 400
+    else:
+        assert hub.folder(raw) == path.resolve()
+        assert hub.folder(str(path)) == path.resolve()
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_posix_folder_defaults_relative_paths_and_tilde_are_unchanged(tmp_path, monkeypatch, platform):
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    relative = tmp_path / "relative folder"
+    relative.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("POSIX paths need no converter")
+
+    monkeypatch.setattr(inputs.sys, "platform", platform)
+    monkeypatch.setattr(inputs.subprocess, "run", unexpected)
+    hub = server.Hub(launch)
+    assert hub.folder(None) == hub.folder("") == launch.resolve()
+    assert hub.folder("relative folder") == relative.resolve()  # relative to process cwd, not hub.cwd
+    assert hub.folder("~/relative folder") == relative.resolve()
+    assert hub.folder(str(relative)) == relative.resolve()
+
+
+@pytest.mark.parametrize("raw", ["missing", "./missing", "C:relative", r"relative\folder", r"\rooted",
+                                 '"C:\\Projects\\app', "'C:/Projects/app\"", '"/missing"'])
+def test_non_absolute_windows_inputs_are_not_converted(tmp_path, monkeypatch, raw):
+    monkeypatch.chdir(tmp_path)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("only absolute Windows inputs may run wslpath")
+
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    monkeypatch.setattr(inputs.subprocess, "run", unexpected)
+    with pytest.raises(server.ApiError, match="does not exist") as exc:
+        server.Hub(tmp_path).folder(raw)
+    assert exc.value.status == 400
+
+
+def test_converted_windows_folder_is_resolved_before_use(tmp_path, wsl_folder):
+    path, _ = wsl_folder
+    target = tmp_path / "real project"
+    target.mkdir()
+    path.rmdir()
+    path.symlink_to(target, target_is_directory=True)
+    assert server.Hub(tmp_path).folder(r"D:\工作 空间\项目") == target.resolve()
+
+
+def test_windows_folder_conversion_is_not_attempted_on_macos(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("macOS must not run wslpath")
+
+    monkeypatch.setattr(inputs.sys, "platform", "darwin")
+    monkeypatch.setattr(inputs.subprocess, "run", unexpected)
+    with pytest.raises(server.ApiError, match="does not exist") as exc:
+        server.Hub(tmp_path).folder(r"C:\Projects\app")
+    assert exc.value.status == 400
+
+
+def test_windows_project_path_with_nul_returns_the_normal_folder_error(client, monkeypatch):
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    status, error = client.request("/api/projects", {"path": "D:\\bad\0\\folder"})
+    assert status == 400 and error["error"].endswith("does not exist.")
+    assert not session.load_settings().get("web_projects")
+
+
+@pytest.mark.parametrize("failure", ["absent", "timeout", "exit", "empty", "relative", "multiline", "nul",
+                                     "decode", "missing", "file"])
+def test_unusable_windows_folder_conversion_returns_normal_api_errors(client, wsl_folder, monkeypatch, failure):
+    path, _ = wsl_folder
+    raw = r"D:\工作 空间\项目"
+    file = path / "file.txt"
+    file.write_text("")
+    run = subprocess.run
+    calls = []
+
+    def convert(args, **kwargs):
+        if args[0] != "wslpath":
+            return run(args, **kwargs)
+        assert args == ["wslpath", "-a", "-u", raw]
+        assert kwargs == {"capture_output": True, "text": True, "timeout": 2}
+        calls.append(args)
+        if failure == "absent":
+            raise FileNotFoundError("wslpath")
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if failure == "decode":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid output")
+        output = {"exit": str(path), "empty": "", "relative": "relative/project",
+                  "multiline": str(path) + "\nextra", "nul": str(path) + "\0",
+                  "missing": str(path / "missing"), "file": str(file)}[failure]
+        return subprocess.CompletedProcess(args, 1 if failure == "exit" else 0, output + "\n", "")
+
+    monkeypatch.setattr(inputs.subprocess, "run", convert)
+    status, error = client.request("/api/projects", {"path": raw})
+    assert status == 400 and error["code"] == "error"
+    assert error["error"].endswith("is not a folder." if failure == "file" else "does not exist.")
+    assert len(calls) == 1
+    assert not session.load_settings().get("web_projects")
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_windows_project_paths_do_not_bypass_folder_trust(client, wsl_folder, trusted):
+    path, _ = wsl_folder
+    raw = '"d:/工作 空间/项目"'
+    canonical = str(path.resolve())
+    assert client.request("/api/projects", {"path": raw}) == (200, {"path": canonical})
+    assert session.trust(path) is None
+    status, error = client.request("/api/sessions", {"cwd": raw})
+    assert status == 409 and error["code"] == "needs_trust" and error["project"] == canonical
+    assert not session.all_sessions()
+    assert client.request("/api/trust", {"cwd": raw, "trusted": trusted}) == (200, {"ok": True})
+    assert session.trust(path) is trusted
+    status, made = client.request("/api/sessions", {"cwd": raw})
+    assert status == 200
+    controller = client.hub.controller(made["id"])
+    assert controller.cwd == path.resolve()
+    assert controller.agent.cfg["project_instructions"] is trusted
 
 
 def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_path, client):

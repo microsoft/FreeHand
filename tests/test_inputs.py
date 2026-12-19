@@ -135,7 +135,8 @@ def test_windows_and_posix_spellings_attach_the_same_image_only_once(tmp_path, w
     assert [p for p, _ in images] == [path] and problems == []
 
 
-@pytest.mark.parametrize("failure", ["absent", "timeout", "exit", "empty", "relative", "missing", "directory"])
+@pytest.mark.parametrize("failure", ["absent", "timeout", "exit", "empty", "relative", "missing", "directory",
+                                     "multiline", "nul", "decode"])
 def test_unavailable_windows_images_do_not_crash_or_use_a_corrupted_path(tmp_path, monkeypatch, failure):
     raw = r"C:\Pictures\shot.png"
     (tmp_path / "C:Picturesshot.png").write_bytes(PNG)
@@ -148,8 +149,11 @@ def test_unavailable_windows_images_do_not_crash_or_use_a_corrupted_path(tmp_pat
             raise FileNotFoundError("wslpath")
         if failure == "timeout":
             raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if failure == "decode":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid output")
         output = {"exit": str(tmp_path / "C:Picturesshot.png"), "empty": "", "relative": "C:Picturesshot.png",
-                  "missing": str(tmp_path / "missing.png"), "directory": str(tmp_path)}[failure]
+                  "missing": str(tmp_path / "missing.png"), "directory": str(tmp_path),
+                  "multiline": str(tmp_path) + "\nextra", "nul": str(tmp_path) + "\0"}[failure]
         return subprocess.CompletedProcess(args, 1 if failure == "exit" else 0, output + "\n", "")
 
     monkeypatch.setattr(inputs.sys, "platform", "linux")
