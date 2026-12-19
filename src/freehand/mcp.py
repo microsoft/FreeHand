@@ -238,7 +238,7 @@ class Http:
 class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
-        self.ui = False                      # the server acknowledged the MCP Apps extension, or we do not ask twice
+        self.ui = False                      # the server acknowledged the MCP Apps extension in its initialize answer
         self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
@@ -356,12 +356,18 @@ def tool_ui(tool: dict[str, Any]) -> dict[str, Any]:
 
 
 def call_ui(client: Any, tool: str, result: dict[str, Any]) -> dict[str, Any]:
-    """A call's UI metadata: what the result declared, or — when the server acknowledged the extension — what the
-    tool declared. A server that never heard of it costs no extra round trip."""
+    """A call's UI metadata: what the result declared, or else what the tool's listing declared. The listing is
+    consulted even when the server never acknowledged the extension, because a server can declare a UI resource on
+    its tools without acking the extension — its declaration is the evidence, and the spec asks for the marker
+    whenever a tool declares one. A listing the server cannot or will not answer costs the call nothing but the
+    attempt: the call already succeeded, so the marker is what is lost, not the result."""
     meta = result.get("_meta")
     found = tool_ui({"_meta": {"ui": meta.get("ui")}}) if isinstance(meta, dict) else {}
-    if not found and getattr(client, "ui", False):
-        found = next((tool_ui(t) for t in client.tools() if t.get("name") == tool), {})
+    if not found:
+        try:
+            found = next((tool_ui(t) for t in client.tools() if t.get("name") == tool), {})
+        except McpError:
+            pass
     return found
 
 

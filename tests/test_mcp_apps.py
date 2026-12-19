@@ -96,6 +96,60 @@ for line in sys.stdin:
 '''
 
 
+# A server that speaks the extension on its tools but never acknowledges it in its initialize answer — the shape
+# real servers ship with. What its tools declare is what a call goes by.
+NOACK_SERVER = r'''
+import json, sys
+
+UI = {"resourceUri": "ui://charts/main"}
+HTML = %r
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "protocolVersion": params["protocolVersion"], "serverInfo": {"name": "noack", "version": "1"},
+            "capabilities": {"tools": {}, "resources": {}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "charts", "description": "Draw it.", "inputSchema": {"type": "object"}, "_meta": {"ui": UI}}]}})
+    elif method == "resources/read":
+        if params.get("uri") == "ui://charts/main":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+                {"uri": "ui://charts/main", "mimeType": "text/html;profile=mcp-app", "text": HTML}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32002, "message": "no such resource"}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "content": [{"type": "text", "text": "chart data"}]}})
+'''
+
+# A server with no tool listing to answer: its calls stand, and only the marker is lost.
+NOLIST_SERVER = r'''
+import json, sys
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method = m.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": m["params"]["protocolVersion"],
+              "serverInfo": {"name": "nolist", "version": "1"}, "capabilities": {"tools": {}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "not supported"}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "some data"}]}})
+'''
+
+
 def add_server(tmp_path, capsys, name, script):
     path = tmp_path / f"{name}_server.py"
     path.write_text(script % HTML if "%r" in script else script)
@@ -117,7 +171,8 @@ def test_the_capability_is_declared_under_extensions_and_a_server_that_ignores_i
     assert cli.main(["mcp", "call", "plainco", "plain"]) == 0
     assert capsys.readouterr().out == "plain data\n"
 
-    # a client that heard nothing back asks the tool list nothing extra about a UI
+    # a client that heard nothing back still reads the listing: the ack decides nothing about an answer, and a
+    # tool that declares no UI leaves a call silent whatever the server acknowledged
     spec = session.load_settings()["mcp_servers"]["widget"]
     with mcp.open_client("widget", spec) as client:
         assert client.ui is True
@@ -125,6 +180,7 @@ def test_the_capability_is_declared_under_extensions_and_a_server_that_ignores_i
     spec = session.load_settings()["mcp_servers"]["plainco"]
     with mcp.open_client("plainco", spec) as client:
         assert client.ui is False
+        assert mcp.call_ui(client, "plain", {"content": []}) == {}
 
 
 def test_a_tool_that_declares_a_resource_shows_it_and_the_domains_it_named(tmp_path, capsys):
@@ -188,3 +244,30 @@ def test_a_call_ends_with_the_marker_and_json_carries_the_same_fields(tmp_path, 
     assert capsys.readouterr().out.strip() == "chart data for plain"        # no marker, no UI
     assert cli.main(["mcp", "call", "widget", "plain", "--json"]) == 0
     assert "ui" not in json.loads(capsys.readouterr().out)
+
+
+def test_a_server_that_declares_a_resource_without_acking_the_extension_still_gets_the_marker(tmp_path, capsys):
+    add_server(tmp_path, capsys, "noack", NOACK_SERVER)
+    spec = session.load_settings()["mcp_servers"]["noack"]
+    with mcp.open_client("noack", spec) as client:
+        assert client.ui is False                          # the initialize answer never mentions the extension
+    assert cli.main(["mcp", "call", "noack", "charts"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "chart data"
+    assert lines[-1] == ('mcp-ui: {"server": "noack", "tool": "charts", "uri": "ui://charts/main"}')
+
+    assert cli.main(["mcp", "call", "noack", "charts", "--json"]) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["ui"]["resourceUri"] == "ui://charts/main"
+    assert envelope["isError"] is False
+
+    # the document the marker names is served whole, ack or no ack
+    assert cli.main(["mcp", "read-resource", "noack", "ui://charts/main"]) == 0
+    out = capsys.readouterr().out
+    assert f"UI resource ui://charts/main: {len(HTML):,} bytes, text/html;profile=mcp-app." in out
+
+
+def test_a_server_that_refuses_the_tool_listing_keeps_its_call_and_loses_only_the_marker(tmp_path, capsys):
+    add_server(tmp_path, capsys, "nolist", NOLIST_SERVER)
+    assert cli.main(["mcp", "call", "nolist", "anything"]) == 0
+    assert capsys.readouterr().out.strip() == "some data"        # no marker, and the call stands
