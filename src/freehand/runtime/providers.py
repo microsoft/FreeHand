@@ -1370,13 +1370,34 @@ class Anthropic:
                 it["content"] = clean(it["content"])
         return removed
 
-    def strip_reasoning(self, items: list[dict[str, Any]]) -> int:
+    def strip_reasoning(self, items: list[dict[str, Any]], *, mismatch: str | None = None) -> int:
+        """On a prefix mismatch, remove only the named thinking block and those that depend on it."""
+        first = None
+        if mismatch is not None:
+            match = re.search(r"messages\.(\d+)\.content\.(\d+): Invalid [^.]+ block\. "
+                              r"The block is bound to a different conversation", mismatch)
+            if not match:
+                return 0
+            # The error indexes the request, not the transcript. Filtering and joining keep the same block objects.
+            messages = self.joined_results(self.sendable(items))
+            try:
+                first = messages[int(match[1])]["content"][int(match[2])]
+            except (IndexError, KeyError, TypeError):
+                return 0
+        dropping = mismatch is None
         removed = 0
         for it in items:
-            if it.get("role") == "assistant" and isinstance(it.get("content"), list):
-                kept = [b for b in it["content"] if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
-                removed += len(it["content"]) - len(kept)
-                it["content"] = kept
+            if it.get("role") != "assistant" or not isinstance(it.get("content"), list):
+                continue
+            kept = []
+            for block in it["content"]:
+                if isinstance(block, dict) and block.get("type") in ("thinking", "redacted_thinking"):
+                    dropping = dropping or block is first
+                    if dropping:
+                        removed += 1
+                        continue
+                kept.append(block)
+            it["content"] = kept
         return removed
 
     @staticmethod

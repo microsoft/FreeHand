@@ -1274,6 +1274,7 @@ class Agent:
 
     def call_model(self) -> dict[str, Any]:
         force_refresh = refreshed = False
+        retried_thinking = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
         self._retry_waited = 0.0
@@ -1308,6 +1309,16 @@ class Agent:
                 last = ModelError(exc.status, exc.body)
                 if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
+                    continue
+                # Claude may reject only the thinking bound to the old history. Keep the edit pending
+                # until the retry succeeds, so any other rejection still restores the last accepted transcript.
+                if (exc.status == 400 and self.edited_pending and self._summary_request is None
+                        and not retried_thinking and self.provider.name == _providers.ANTHROPIC
+                        and self.provider.strip_reasoning(self.items, mismatch=error_detail(exc.body))):
+                    retried_thinking = True
+                    self.journal("reasoning_strip", error=exc.body[:1000])
+                    self.save_transcript()
+                    self.save_meta()
                     continue
                 if last.code in NON_RETRYABLE_CODES:
                     raise last from None
