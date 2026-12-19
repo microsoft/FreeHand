@@ -524,7 +524,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         sdir.mkdir()
         work.mkdir()
         (work / "check_token.txt").write_text("ok\n", encoding="utf-8")
-        shutil.copyfile(PROMPT, sdir / "prompt.md")
+        (sdir / "prompt.md").write_bytes(PROMPT.read_bytes().replace(b"\r\n", b"\n"))
         (sdir / "task.md").write_text(sess.context_block(work, project=False) + CHECK_TASK + "\n", encoding="utf-8")
         (sdir / "config.json").write_text(json.dumps({**run_cfg, "workdir": str(work)}), encoding="utf-8")
         agent = runtime.Agent(sdir)
@@ -648,8 +648,9 @@ def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str |
             return argv, None
         if arg.startswith("-"):
             i += 2 if arg in VALUE_OPTIONS else 1
-            if arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands:
-                i += 1                                  # its optional session ID
+            if (arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands
+                    and not any(ch.isspace() for ch in argv[i])):
+                i += 1                                  # its optional session ID (a prefix never has spaces)
             continue
         if arg in commands:
             return argv, None
@@ -851,7 +852,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION") and sys.platform != "win32":
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -942,6 +943,9 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_acp(args: argparse.Namespace) -> int:
+    if sys.platform == "win32":                      # ACP's JSON-RPC loop selects on stdin, which Windows cannot do
+        print("ACP mode requires macOS or Linux.", file=sys.stderr)
+        return 2
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                   ("provider", args.provider), ("api_base", args.api_base),
@@ -967,6 +971,12 @@ def cmd_web(args: argparse.Namespace) -> int:
         print(f"Could not listen on 127.0.0.1:{args.port} ({exc}).", file=sys.stderr)
         return 1
     url = server.address(httpd, hub)
+    if sys.platform == "win32":                      # Ctrl-Break is how a console or a test stops a Windows process
+        import signal
+        try:
+            signal.signal(signal.SIGBREAK, _stop_on_break)
+        except (AttributeError, OSError, ValueError):
+            pass
     if args.json:                                    # one line for the program that started us
         print(json.dumps({"url": url, "version": __version__}), flush=True)
     else:
@@ -1032,7 +1042,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     import stat
 
     from freehand import session
+    from freehand.runtime import procs
     ok = True
+    try:                                             # a GBK console cannot encode ✓/✗: show ? rather than fail
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
 
     def row(passed: bool | None, label: str, detail: str) -> None:
         nonlocal ok
@@ -1050,8 +1065,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         row(None, "git", "not found (/undo snapshots disabled)")
     # 2. Shell
-    shell_bin = shutil.which("bash") or shutil.which("sh")
-    row(bool(shell_bin), "shell", shell_bin or "neither bash nor sh found on PATH")
+    shell_bin = procs.find_bash()
+    missing = ("no bash found — install Git for Windows" if sys.platform == "win32"
+               else "neither bash nor sh found on PATH")
+    row(bool(shell_bin), "shell", shell_bin or missing)
     # 3. Credentials & private file permissions
     cfg = session.new_config(Path.cwd(), interactive=True)
     prob = session.credentials_problem(cfg)
@@ -1061,6 +1078,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     for fname in ("auth.json", "web.json"):
         fp = home / fname
         if fp.exists():
+            if _os.name == "nt":                     # NTFS has no POSIX mode bits to check
+                row(None, fname, "present (NTFS permissions, not checked)")
+                continue
             mode = stat.S_IMODE(fp.stat().st_mode)
             safe = (mode & 0o077) == 0
             row(safe, fname, f"mode {oct(mode)}" + ("" if safe else f" (too open; run `chmod 600 {fp}`)"))
@@ -1216,18 +1236,26 @@ def cmd_update(args: argparse.Namespace) -> int:
     return subprocess.call(cmd)
 
 
+def _stop_on_break(*_args: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _utf8_output() -> None:
+    """Windows pipes and redirections encode with the ANSI code page, which cannot carry the model's text."""
+    if os.name != "nt":
+        return
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")          # keep the console's own encoding
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
-    raw = sys.argv[1:] if argv is None else list(argv)
-    if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
-        print(
-            "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
-            "Run Freehand inside WSL2 instead:\n"
-            "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2: "
-            "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
-            file=sys.stderr,
-        )
-        return 2
+    _utf8_output()
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")

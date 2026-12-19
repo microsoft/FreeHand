@@ -358,8 +358,9 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
     import signal
     import subprocess
     import sys
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**os.environ})
+                            stderr=subprocess.PIPE, text=True, env={**os.environ}, creationflags=flags)
     try:
         started = json.loads(proc.stdout.readline())
         assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
@@ -376,7 +377,7 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                                          headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:

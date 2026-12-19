@@ -941,7 +941,8 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        # POSIX says stopped by a negative code; a Windows job ends with a positive one, so the cancel flag decides.
+        if (os.name == "nt" and cancel.is_set()) or (box and box[0].returncode is not None and box[0].returncode < 0):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
@@ -1186,7 +1187,9 @@ class Controller:
         workdir = Path(self.agent.cfg.get("workdir") or self.cwd).expanduser().resolve()
         path = Path(raw.removeprefix("file://")).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve()}
+        if os.name != "nt":                      # on Windows Path("/tmp") is <current drive>:\tmp
+            roots.add(Path("/tmp").resolve())
         if (not path.is_file() or (not any(path == r or r in path.parents for r in roots)
                                   and not workbench.in_related_worktree(workdir, path))):
             raise ApiError(404, "No such image here.")

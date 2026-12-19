@@ -385,3 +385,32 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     finally:
         controller.busy = False
     assert controller.agent.meta["model_calls"] == 0
+
+
+def test_open_folder_on_windows_uses_the_shell(client, monkeypatch):
+    from types import SimpleNamespace
+    sid = create(client)
+    cwd = client.hub.controller(sid).cwd
+    opened = []
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(workbench.os, "startfile", opened.append, raising=False)
+    assert post(client, "open-folder", sid)[0] == 200
+    assert opened == [str(cwd)]
+
+
+def test_run_starts_a_windows_cmd_shim_through_cmd_exe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    seen = []
+    monkeypatch.setattr(workbench, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(workbench.shutil, "which", lambda name: r"C:\Tools\code.cmd")
+    monkeypatch.setattr(workbench.subprocess, "run", lambda args, **kwargs: seen.append(args) or Done())
+    assert workbench.run(tmp_path, ["code", "--goto", r"C:\a b\x.py:3"]) == ""
+    assert seen[0][0].lower().endswith("cmd.exe") and seen[0][1:] == [
+        "/d", "/c", "code", "--goto", r"C:\a b\x.py:3"]
+    monkeypatch.setattr(workbench.shutil, "which", lambda name: None)      # a plain .exe is started directly
+    workbench.run(tmp_path, ["git", "status"])
+    assert seen[-1] == ["git", "status"]

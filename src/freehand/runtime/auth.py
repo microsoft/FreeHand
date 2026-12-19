@@ -76,7 +76,8 @@ def home() -> Path:
         _PRIVATE_HOMES.add(key)
         with contextlib.suppress(OSError):
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
+            getuid = getattr(os, "getuid", None)       # Windows has no st_uid to compare and no getuid
+            if path.stat().st_mode & 0o077 and getuid is not None and path.stat().st_uid == getuid():
                 path.chmod(0o700)
     return path
 

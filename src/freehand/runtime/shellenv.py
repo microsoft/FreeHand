@@ -6,10 +6,15 @@ for people who ask for that, so the model does not see them in a command's outpu
 from __future__ import annotations
 
 import fnmatch
+import os
 from typing import Any
 
 CORE_ENV = {"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ",
-            "FREEHAND_HOME", "FREEHAND_SESSION"}
+            "FREEHAND_HOME", "FREEHAND_SESSION",
+            # Windows: what Git Bash and the programs it starts expect to find in the environment
+            "APPDATA", "COMMONPROGRAMFILES", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT",
+            "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "SYSTEMDRIVE", "SYSTEMROOT",
+            "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"}
 DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
 
 
@@ -25,7 +30,11 @@ def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) ->
     if inherit == "none":
         out: dict[str, str] = {}
     elif inherit == "core":
-        out = {k: v for k, v in env.items() if k in CORE_ENV}
+        if os.name == "nt":                              # Windows spells Path and SystemRoot in mixed case
+            wanted = {name.upper() for name in CORE_ENV}
+            out = {k: v for k, v in env.items() if k.upper() in wanted}
+        else:
+            out = {k: v for k, v in env.items() if k in CORE_ENV}
     else:
         out = dict(env)
     ignore_defaults = env_policy.get("ignore_default_excludes", True)
