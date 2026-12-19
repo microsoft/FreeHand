@@ -525,3 +525,23 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def test_a_call_whose_arguments_are_not_an_object_is_announced_before_it_is_updated(peers, tmp_path):
+    # Some models double-encode a call's arguments: a JSON string instead of an object. The runtime refuses to run
+    # such a call, but still reports its start and its end.
+    bad = {"type": "function_call", "id": "fc_bash_1", "call_id": "call_bash_1", "name": "bash",
+           "arguments": json.dumps(json.dumps({"command": "ls"}))}
+    srv = FakeResponses([[bad], [say("Recovered")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        assert peer.response(peer.prompt(sid, "go"))["result"] == {"stopReason": "end_turn"}
+        announced = updates(peer, "tool_call")
+        assert [(u["title"], u["kind"], u["status"]) for u in announced] == [("bash", "execute", "in_progress")]
+        assert announced[0]["rawInput"] == json.dumps({"command": "ls"})           # what the model sent
+        assert {u["toolCallId"] for u in updates(peer, "tool_call_update")} == {announced[0]["toolCallId"]}
+    finally:
+        srv.close()
