@@ -1,0 +1,163 @@
+"""MCP Apps (SEP-1865): the capability a client declares, the UI metadata it keeps, the resource reader, and the
+marker a call prints. Against fake servers; no real API is called."""
+from __future__ import annotations
+
+import json
+import sys
+
+from freehand import cli, mcp, session
+
+HTML = "<!doctype html><title>charts</title><p>" + ("x" * 40) + "</p>"
+
+# A server that answers the extension: a tool with a UI resource, one without, and a resource to read.
+APPS_SERVER = r'''
+import json, sys
+
+UI = {"resourceUri": "ui://charts/main",
+      "csp": {"connectDomains": ["https://api.example.com"], "resourceDomains": ["https://cdn.example.com"]}}
+HTML = %r
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "protocolVersion": params["protocolVersion"], "serverInfo": {"name": "widget", "version": "1"},
+            "capabilities": {"tools": {}, "extensions": {"io.modelcontextprotocol/ui": {}}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "charts", "description": "Draw it.", "inputSchema": {"type": "object"}, "_meta": {"ui": UI}},
+            {"name": "plain", "description": "Plain.", "inputSchema": {"type": "object"}}]}})
+    elif method == "resources/read":
+        uri = params.get("uri")
+        if uri == "ui://charts/main":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+                {"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": HTML}]}})
+        elif uri == "notes://today":
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+                {"uri": uri, "mimeType": "text/plain", "text": "one note"}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32002, "message": "no such resource"}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "content": [{"type": "text", "text": "chart data for " + str(params.get("name"))}]}})
+'''
+
+# A server that has never heard of the extension, and a tool that declares nothing.
+PLAIN_SERVER = r'''
+import json, sys
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method = m.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": m["params"]["protocolVersion"],
+              "serverInfo": {"name": "plain", "version": "1"}, "capabilities": {"tools": {}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "plain", "description": "Plain.", "inputSchema": {"type": "object"}}]}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "plain data"}]}})
+'''
+
+
+def add_server(tmp_path, capsys, name, script):
+    path = tmp_path / f"{name}_server.py"
+    path.write_text(script % HTML if "%r" in script else script)
+    assert cli.main(["mcp", "add", name, "--", sys.executable, str(path)]) == 0
+    capsys.readouterr()                            # the "Added …" line is not part of what a test asserts on
+    return path
+
+
+def test_the_capability_is_declared_under_extensions_and_a_server_that_ignores_it_still_works(
+        tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    add_server(tmp_path, capsys, "plainco", PLAIN_SERVER)
+    assert cli.main(["mcp", "tools", "widget"]) == 0
+    assert capsys.readouterr().out == "charts  Draw it.\nplain  Plain.\n"
+
+    # the plain server's listing is what it always was, and calling it says nothing about a UI
+    assert cli.main(["mcp", "tools", "plainco", "plain"]) == 0
+    assert capsys.readouterr().out == "plain\nPlain.\n\nInput schema:\n{\n \"type\": \"object\"\n}\n"
+    assert cli.main(["mcp", "call", "plainco", "plain"]) == 0
+    assert capsys.readouterr().out == "plain data\n"
+
+    # a client that heard nothing back asks the tool list nothing extra about a UI
+    spec = session.load_settings()["mcp_servers"]["widget"]
+    with mcp.open_client("widget", spec) as client:
+        assert client.ui is True
+        assert mcp.call_ui(client, "plain", {"content": []}) == {}
+    spec = session.load_settings()["mcp_servers"]["plainco"]
+    with mcp.open_client("plainco", spec) as client:
+        assert client.ui is False
+
+
+def test_a_tool_that_declares_a_resource_shows_it_and_the_domains_it_named(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    assert cli.main(["mcp", "tools", "widget", "charts"]) == 0
+    out = capsys.readouterr().out
+    assert "UI resource: ui://charts/main" in out
+    assert "CSP domains — connect: https://api.example.com; resource: https://cdn.example.com" in out
+    assert "Draw it." in out and '"type": "object"' in out
+
+
+def test_a_resource_is_read_by_uri_from_the_named_server_only(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    assert cli.main(["mcp", "read-resource", "widget", "notes://today"]) == 0
+    out = capsys.readouterr().out
+    assert "one note" in out and "(text/plain)" in out
+
+    assert cli.main(["mcp", "read-resource", "widget", "ui://nope"]) == 1
+    assert "widget: no such resource" in capsys.readouterr().err
+    assert cli.main(["mcp", "read-resource", "nosuch", "notes://today"]) == 2
+
+
+def test_a_ui_resource_reports_what_it_is_and_gives_its_markup_only_to_a_file(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    assert cli.main(["mcp", "read-resource", "widget", "ui://charts/main"]) == 0
+    out = capsys.readouterr().out
+    assert f"UI resource ui://charts/main: {len(HTML):,} bytes, text/html;profile=mcp-app." in out
+    assert "<!doctype html>" not in out
+
+    target = tmp_path / "widget.html"
+    assert cli.main(["mcp", "read-resource", "widget", "ui://charts/main", "--out", str(target)]) == 0
+    assert target.read_text() == HTML
+    assert "Wrote" in capsys.readouterr().out
+
+
+def test_a_resource_past_the_ceiling_says_what_the_ceiling_is(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    session.save_setting("mcp_app_max_bytes", 16)
+    assert cli.main(["mcp", "read-resource", "widget", "ui://charts/main"]) == 1
+    err = capsys.readouterr().err
+    assert "past the 16-byte ceiling" in err and "mcp_app_max_bytes" in err
+    assert mcp.DEFAULT_APP_MAX == 15_000_000 and mcp.app_max_bytes() == 16
+    session.save_setting("mcp_app_max_bytes", 0)
+    assert mcp.app_max_bytes() == mcp.DEFAULT_APP_MAX          # not a number worth having falls back
+
+
+def test_a_call_ends_with_the_marker_and_json_carries_the_same_fields(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", APPS_SERVER)
+    assert cli.main(["mcp", "call", "widget", "charts"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "chart data for charts"
+    assert lines[-1] == ('mcp-ui: {"server": "widget", "tool": "charts", "uri": "ui://charts/main"}')
+
+    assert cli.main(["mcp", "call", "widget", "charts", "--json"]) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["server"] == "widget" and envelope["tool"] == "charts"
+    assert envelope["ui"]["resourceUri"] == "ui://charts/main"
+    assert envelope["isError"] is False
+
+    assert cli.main(["mcp", "call", "widget", "plain"]) == 0
+    assert capsys.readouterr().out.strip() == "chart data for plain"        # no marker, no UI
+    assert cli.main(["mcp", "call", "widget", "plain", "--json"]) == 0
+    assert "ui" not in json.loads(capsys.readouterr().out)

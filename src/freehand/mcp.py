@@ -41,6 +41,9 @@ from freehand.runtime import auth, osutil, pylaunch
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
+EXTENSION = "io.modelcontextprotocol/ui"     # MCP Apps (SEP-1865): a server may answer with an HTML resource
+APP_MIME = "text/html;profile=mcp-app"
+DEFAULT_APP_MAX = 15_000_000                 # a UI resource's ceiling, unless the person sets mcp_app_max_bytes
 DAEMON_IDLE_S = 300.0
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
@@ -235,14 +238,18 @@ class Http:
 class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
+        self.ui = False                      # the server acknowledged the MCP Apps extension, or we do not ask twice
         self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
 
     def __enter__(self) -> "Client":
         try:
-            hello = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
+            hello = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {
+                                                    "extensions": {EXTENSION: {"mimeTypes": [APP_MIME]}}},
                                                 "clientInfo": {"name": "freehand", "version": __version__}})
+            offered = (hello.get("capabilities") or {}).get("extensions")
+            self.ui = isinstance(offered, dict) and EXTENSION in offered
             if isinstance(self.transport, Http):
                 self.transport.version = str(hello.get("protocolVersion") or PROTOCOL)
             self.transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -294,6 +301,53 @@ class Client:
 
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return self.request("tools/call", {"name": tool, "arguments": arguments})
+
+    def read(self, uri: str) -> dict[str, Any]:
+        return _capped(self.request("resources/read", {"uri": uri}))
+
+
+def _capped(result: dict[str, Any]) -> dict[str, Any]:
+    """Refuse a resource past the ceiling: a server's markup must not fill this machine's memory."""
+    contents = [c for c in (result.get("contents") or []) if isinstance(c, dict)]
+    size = sum(len(str(c.get("text") or "")) + len(str(c.get("blob") or "")) * 3 // 4 for c in contents)
+    ceiling = app_max_bytes()
+    if size > ceiling:
+        raise McpError(f"the resource is about {size:,} bytes, past the {ceiling:,}-byte ceiling for one "
+                       "(`mcp_app_max_bytes` in config.json)")
+    return result
+
+
+def app_max_bytes() -> int:
+    """What one resource may hold: the person's own setting beside the servers, or the default."""
+    from freehand import session
+    raw = session.read_settings().get("mcp_app_max_bytes")
+    return int(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0 else DEFAULT_APP_MAX
+
+
+def tool_ui(tool: dict[str, Any]) -> dict[str, Any]:
+    """What a tool declares about a UI: the resource it names, and the domains its CSP allows."""
+    meta = tool.get("_meta")
+    ui = meta.get("ui") if isinstance(meta, dict) else None
+    uri = str(ui.get("resourceUri") or "").strip() if isinstance(ui, dict) else ""
+    if not uri:
+        return {}
+    csp = ui.get("csp")
+    return {"resourceUri": uri, "csp": csp if isinstance(csp, dict) else {}}
+
+
+def call_ui(client: Any, tool: str, result: dict[str, Any]) -> dict[str, Any]:
+    """A call's UI metadata: what the result declared, or — when the server acknowledged the extension — what the
+    tool declared. A server that never heard of it costs no extra round trip."""
+    meta = result.get("_meta")
+    found = tool_ui({"_meta": {"ui": meta.get("ui")}}) if isinstance(meta, dict) else {}
+    if not found and getattr(client, "ui", False):
+        found = next((tool_ui(t) for t in client.tools() if t.get("name") == tool), {})
+    return found
+
+
+def ui_marker(server: str, tool: str, uri: str) -> str:
+    """The last line a call prints when its tool declared a resource, for a host to find in the output."""
+    return "mcp-ui: " + json.dumps({"server": server, "tool": tool, "uri": uri}, ensure_ascii=False)
 
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
@@ -431,6 +485,8 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                             elif op == "call":
                                 reply = {"result": client.call(str(req.get("tool") or ""),
                                                                dict(req.get("arguments") or {}))}
+                            elif op == "read":
+                                reply = {"result": client.read(str(req.get("uri") or ""))}
                             elif op == "stop":
                                 _release_socket()
                                 conn.sendall(b'{"ok":true}\n')
@@ -499,6 +555,12 @@ class PersistentClient:
 
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         payload = {"op": "call", "tool": tool, "arguments": arguments, "timeout": self.timeout}
+        return dict(_sock_call(self.sock, payload, self.timeout).get("result") or {})
+
+    def read(self, uri: str) -> dict[str, Any]:
+        # The daemon holds the server, so its handshake is out of sight here; asking costs one socket round trip.
+        self.ui = True
+        payload = {"op": "read", "uri": uri, "timeout": self.timeout}
         return dict(_sock_call(self.sock, payload, self.timeout).get("result") or {})
 
 
