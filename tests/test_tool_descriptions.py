@@ -27,7 +27,7 @@ def test_tool_protocol_always_requires_description_and_returns_fresh_specs():
 @pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic"])
 @pytest.mark.parametrize("enabled", [False, True])
 def test_descriptions_survive_all_providers_and_progress_toggle_without_extra_requests(tmp_path, provider, enabled):
-    args = {"command": "printf actual-output", "description": "检查回归测试"}
+    args = {"command": "echo actual-output", "description": "检查回归测试"}
     script = {"openai-responses": [[call("bash", 1, **args)], [say("Done")]],
               "openai-chat": [{"tool_calls": [("bash", args)]}, {"content": "Done"}],
               "anthropic": [[tool_use("bash", 1, **args)], [text("Done")]]}[provider]

@@ -41,7 +41,7 @@ def test_commands_run_with_the_persons_permissions(tmp_path):
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    assert (tmp_path / "work" / ".git" / "hook").read_text() == "hook\n"
+    assert (tmp_path / "work" / ".git" / "hook").read_text(encoding="utf-8") == "hook\n"
     assert outputs(h)[0].startswith("written\n[exit 0")
     assert runtime.invalid_arguments("bash", {"command": "ls", "sandbox_permissions": "anything"}) is None
 
@@ -55,16 +55,22 @@ def test_a_new_session_records_whether_its_folder_is_trusted(tmp_path):
     trusted = session.create(tmp_path, interactive=False)
     session.set_trust(tmp_path, False)
     untrusted = session.create(tmp_path, interactive=True)
-    flags = [json.loads((d / "config.json").read_text())["project_instructions"]
+    flags = [json.loads((d / "config.json").read_text(encoding="utf-8"))["project_instructions"]
              for d in (undecided, trusted, untrusted)]
     assert flags == [False, True, False]
-    cfg = json.loads((untrusted / "config.json").read_text())
+    cfg = json.loads((untrusted / "config.json").read_text(encoding="utf-8"))
     assert not {"sandbox", "sandbox_network", "approval"} & set(cfg)
 
 
 @pytest.mark.parametrize("projects", [{"KEY": {"trusted": True}}, {"KEY": ["trusted"]}, ["KEY"], "KEY"])
 def test_a_trust_entry_edited_by_hand_into_something_else_is_asked_again(tmp_path, projects):
-    projects = json.loads(json.dumps(projects).replace("KEY", session.project_key(tmp_path)))
+    key = session.project_key(tmp_path)
+    if isinstance(projects, dict):
+        projects = {key if k == "KEY" else k: v for k, v in projects.items()}
+    elif isinstance(projects, list):
+        projects = [key if item == "KEY" else item for item in projects]
+    else:
+        projects = key if projects == "KEY" else projects
     session.save_setting("projects", projects)
     assert session.trust(tmp_path) is None
     session.create(tmp_path, interactive=True)
@@ -89,7 +95,7 @@ def test_the_trust_question_says_there_is_no_sandbox_and_records_the_answer(tmp_
 
 
 def test_an_untrusted_folders_agents_md_is_left_out(tmp_path):
-    (tmp_path / "AGENTS.md").write_text("Always answer in French.\n")
+    (tmp_path / "AGENTS.md").write_text("Always answer in French.\n", encoding="utf-8")
     assert "Always answer in French." in session.context_block(tmp_path)
     assert "Always answer in French." not in session.context_block(tmp_path, project=False)
 
@@ -97,7 +103,7 @@ def test_an_untrusted_folders_agents_md_is_left_out(tmp_path):
 def test_print_mode_in_an_undecided_folder_writes_and_leaves_its_instructions_out(tmp_path, monkeypatch, capsys):
     work = tmp_path / "work"
     work.mkdir()
-    (work / "AGENTS.md").write_text("Always answer in French.\n")
+    (work / "AGENTS.md").write_text("Always answer in French.\n", encoding="utf-8")
     srv = FakeResponses([[call("bash", 1, command="echo x > new.txt")], [say("written")]])
     try:
         session.save_setting("api_base", srv.url)
@@ -137,7 +143,7 @@ def test_looking_at_a_repository_does_not_run_its_fsmonitor(tmp_path):
     work, ran = tmp_path / "repo", tmp_path / "fsmonitor-ran"
     work.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
-    (work / "a.txt").write_text("a\n")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
     subprocess.run(["git", "config", "core.fsmonitor", f"touch {ran}; false"], cwd=work, check=True)
     subprocess.run(["git", "ls-files", "-co"], cwd=work, capture_output=True)
     if not ran.exists():

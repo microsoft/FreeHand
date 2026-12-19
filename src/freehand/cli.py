@@ -16,7 +16,8 @@ from typing import Any
 
 from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, privacy, providers
+from freehand.runtime import shell as runtime_shell
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -926,6 +927,58 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_utcp(args: argparse.Namespace) -> int:
+    """List and call configured UTCP manuals."""
+    from freehand import session, utcp
+    settings = session.read_settings()
+    known = utcp.servers(settings)
+    action = args.action or "list"
+    if action == "list":
+        for name, spec in known.items():
+            print(f"{name}  {utcp.describe(spec)}")
+        if not known:
+            print("No UTCP manuals. Add one under `utcp_servers` in config.json.")
+        return 0
+    spec = known.get(args.server)
+    if spec is None:
+        print(f"No UTCP manual is called {args.server!r}" + (f"; there are: {', '.join(known)}." if known else
+              "; none is set up (`utcp_servers` in config.json)."), file=sys.stderr)
+        return 2
+    try:
+        with utcp.Client(args.server, spec) as client:
+            if action == "call":
+                text = sys.stdin.read() if args.arguments == "-" else args.arguments
+                try:
+                    arguments = json.loads(text or "{}")
+                except ValueError as exc:
+                    print(f"The arguments are not valid JSON ({exc}).", file=sys.stderr)
+                    return 2
+                if not isinstance(arguments, dict):
+                    print("The arguments must be a JSON object.", file=sys.stderr)
+                    return 2
+                print(utcp.result_text(client.call(args.tool, arguments)))
+                return 0
+            tools = client.tools()
+            if args.json:
+                print(json.dumps(tools, ensure_ascii=False, indent=1))
+            elif args.tool:
+                tool = next((t for t in tools if t["name"] in (args.tool, f"{args.server}.{args.tool}")), None)
+                if tool is None:
+                    print(f"{args.server} has no tool {args.tool!r}.", file=sys.stderr)
+                    return 1
+                print(f"{tool['name']}\n{tool.get('description', '')}\n\nInput schema:\n"
+                      + json.dumps(tool.get("inputs") or {}, ensure_ascii=False, indent=1))
+            else:
+                for tool in tools:
+                    print(f"{tool['name']}  {str(tool.get('description') or '').strip()[:160]}")
+                if not tools:
+                    print(f"{args.server} offers no tools.")
+    except utcp.UtcpError as exc:
+        print(f"{args.server}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_acp(args: argparse.Namespace) -> int:
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
@@ -1030,13 +1083,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # 1. Git (needed for /undo snapshots and @file indexing)
     git_bin = shutil.which("git")
     if git_bin:
-        ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
+        ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=5).stdout.strip()
         row(True, "git", ver)
     else:
         row(None, "git", "not found (/undo snapshots disabled)")
     # 2. Shell
-    shell_bin = shutil.which("bash") or shutil.which("sh")
-    row(bool(shell_bin), "shell", shell_bin or "neither bash nor sh found on PATH")
+    shell_bin, _ = runtime_shell.program()
+    shell_note = runtime_shell.note()
+    row(True, "shell", f"{shell_bin} ({runtime_shell.label()})" + (f" — {shell_note}" if shell_note else ""))
     # 3. Credentials & private file permissions
     cfg = session.new_config(Path.cwd(), interactive=True)
     prob = session.credentials_problem(cfg)
@@ -1045,7 +1099,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     home = auth.home()
     for fname in ("auth.json", "web.json"):
         fp = home / fname
-        if fp.exists():
+        if not fp.exists():
+            continue
+        if privacy.IS_WINDOWS:
+            # Windows says who may reach a file with its access control list, not with mode bits.
+            safe = privacy.owner_only(fp)
+            row(safe, fname, "owner only" if safe else "others can reach it (only the owner should)")
+        else:
             mode = stat.S_IMODE(fp.stat().st_mode)
             safe = (mode & 0o077) == 0
             row(safe, fname, f"mode {oct(mode)}" + ("" if safe else f" (too open; run `chmod 600 {fp}`)"))
@@ -1201,18 +1261,22 @@ def cmd_update(args: argparse.Namespace) -> int:
     return subprocess.call(cmd)
 
 
+def utf8_output() -> None:
+    """Let the output carry every character the program prints, whatever the console's code page says.
+
+    A Windows console that has been redirected to a file or a pipe speaks the code page of the machine - cp1252
+    here - and a check mark or a dash would raise on the way out. The output is asked for in UTF-8 instead.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if (stream.encoding or "").lower().replace("-", "") != "utf8":
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
-    raw = sys.argv[1:] if argv is None else list(argv)
-    if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
-        print(
-            "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"
-            "Run Freehand inside WSL2 instead:\n"
-            "  1. PowerShell: wsl --install\n"
-            "  2. Inside WSL2: "
-            "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
-            file=sys.stderr,
-        )
-        return 2
+    utf8_output()
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")
@@ -1311,6 +1375,18 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
+    p = sub.add_parser("utcp", help="UTCP manuals configured in config.json")
+    p.set_defaults(func=cmd_utcp)
+    u = p.add_subparsers(dest="action")
+    u.add_parser("list", help="the manuals in config.json")
+    t = u.add_parser("tools", help="a manual's tools; with a tool name, its description and input schema")
+    t.add_argument("server", metavar="MANUAL")
+    t.add_argument("tool", nargs="?")
+    t.add_argument("--json", action="store_true")
+    c = u.add_parser("call", help="call a tool: `call MANUAL TOOL '{\"key\": \"value\"}'`")
+    c.add_argument("server", metavar="MANUAL")
+    c.add_argument("tool")
+    c.add_argument("arguments", nargs="?", default="{}")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")

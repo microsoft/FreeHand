@@ -104,7 +104,7 @@ def test_rejected_tier_does_not_retry_downgrade_or_switch_credentials(tmp_path, 
         srv.server_close()
     assert len(requests) == 1 and requests[0]["service_tier"] == "priority"
     assert headers == ["Bearer " + ("fixture-plan-token" if auth == "chatgpt" else "fixture-api-key")]
-    assert json.loads((h / "config.json").read_text())["service_tier"] == "priority"
+    assert json.loads((h / "config.json").read_text(encoding="utf-8"))["service_tier"] == "priority"
     assert "service_tier priority is not supported" in meta(h)["finish_summary"]
 
 

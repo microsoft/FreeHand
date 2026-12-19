@@ -31,7 +31,6 @@ import os
 import random
 import re
 import shutil
-import signal
 import socket
 import ssl
 import subprocess
@@ -45,17 +44,14 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
     from . import providers as _providers
     from . import compaction as _compaction
     from . import progress as _progress
     from . import shellenv as _shellenv
+    from . import shell as _shell
+    from . import filelock as _filelock
     from . import calltrace as _trace
     from . import imagefiles as _images
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -65,6 +61,8 @@ except ImportError:                    # run as a script (container mode): its o
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
+    import shell as _shell  # noqa: E402
+    import filelock as _filelock  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -305,15 +303,25 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
 
 
 def _tool_specs(user: str) -> list[dict[str, Any]]:
+    if _shell.is_bash():
+        description = (
+            f"Run a bash command ({_shell.label()}) as {user} in the workdir from config.json. Returns combined "
+            "stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from "
+            "config.json). For a job that should keep running, start it detached and log to a file: "
+            f"{_shell.detached_hint()}  then read LOG later."
+        )
+    else:
+        description = (
+            f"Run a shell command ({_shell.label()}) as {user} in the workdir from config.json. Returns combined "
+            "stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from "
+            f"config.json). For a job that should keep running, start it detached and log to a file: "
+            f"{_shell.detached_hint()}  then read LOG later."
+        )
     return [
     {
         "type": "function",
         "name": "bash",
-        "description": (
-            f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
-            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
-        ),
+        "description": description,
         "parameters": {
             "type": "object",
             "properties": {
@@ -327,7 +335,22 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
     ]
 
 
-TOOLS: list[dict[str, Any]] = tool_specs("root")
+_TOOLS: list[dict[str, Any]] | None = None
+
+
+def __getattr__(name: str) -> Any:
+    """The tool list, built when it is first asked for.
+
+    The description of the tool names the shell that runs the commands, so the shell is looked at before the
+    description is written. On Windows that look is a probe of the shells that are installed, which is a cost
+    no command that never runs a command should pay: the list is built on the first ask instead.
+    """
+    if name == "TOOLS":
+        global _TOOLS
+        if _TOOLS is None:
+            _TOOLS = tool_specs("root")
+        return _TOOLS
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
@@ -820,10 +843,7 @@ class Agent:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            _shell.kill_group(proc)
         if abort is not None:
             try:
                 abort()
@@ -831,7 +851,7 @@ class Agent:
                 pass
         elif resp is not None:
             try:
-                resp.fp.raw._sock.shutdown(socket.SHUT_RDWR)   # unblocks a read that is waiting on the network
+                _providers.abort_socket(resp.fp.raw._sock)   # unblocks a read that is waiting on the network
             except Exception:  # noqa: BLE001
                 try:
                     resp.close()
@@ -939,8 +959,10 @@ class Agent:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        # the API whose format transcript.json is in. Line endings are normalized so a prompt checked out with CRLF
+        # is the same prompt everywhere, and the same bytes reach the API on every platform.
+        self.prompt = (raw.decode("utf-8").replace("\r\n", "\n")
+                       .replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -1557,37 +1579,27 @@ class Agent:
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = _shell.command_argv(cmd)
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+                                 stdin=subprocess.DEVNULL, env=env, **_shell.process_group_kwargs())
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                _shell.kill_group(p)
             killed = False
             try:
                 rc = self._wait_command(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _shell.kill_group(p)
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
                 killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _shell.kill_group(p)
                 rc = p.wait()
             finally:
                 with self._cancel_lock:
@@ -1607,7 +1619,7 @@ class Agent:
                 raw = f.read(2_000_000) + f"\n…[{size - 4_000_000} bytes omitted here; full output: {outfile}]…\n".encode()
                 f.seek(size - 2_000_000)
                 raw += f.read()
-        text = raw.decode("utf-8", errors="replace")
+        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
@@ -1689,19 +1701,20 @@ class Agent:
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
         """Advisory lock per session directory so two processes (e.g. CLI and Web) cannot corrupt one session."""
-        if fcntl is None:
-            yield
-            return
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.state_dir / "session.lock", "a+") as f:
+        f = open(self.state_dir / "session.lock", "a+")
+        try:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                _filelock.take(f, blocking=False)
+            except _filelock.Busy:
+                f.close()
                 raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                _filelock.release(f)
+        finally:
+            f.close()
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:
@@ -1941,6 +1954,7 @@ class Agent:
                                      "no final answer was received")
                 self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
+                self._check_cancel()                            # a stop wins over the retry: the reply so far is kept
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,
                              attempt=empty_replies, max_retries=2, layer="empty")
                 self._sleep(RETRY_DELAY_S)

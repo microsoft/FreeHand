@@ -53,7 +53,7 @@ def test_malformed_catalog_fields_and_private_fields_do_not_escape():
 
 def test_generator_is_reproducible_offline_and_does_not_replace_snapshot_with_empty_catalog(tmp_path):
     source, output = tmp_path / "catalog.json", tmp_path / "metadata.json"
-    source.write_text(json.dumps({"p": {"models": {"coder": catalog_entry()}}}))
+    source.write_text(json.dumps({"p": {"models": {"coder": catalog_entry()}}}), encoding="utf-8")
     script = Path(__file__).resolve().parents[1] / "scripts/model-metadata.py"
     command = [sys.executable, str(script), "--source", str(source), "--output", str(output)]
     subprocess.run(command, check=True, capture_output=True)
@@ -63,7 +63,7 @@ def test_generator_is_reproducible_offline_and_does_not_replace_snapshot_with_em
     generated = json.loads(first)
     assert generated["source"] == session.DEFAULT_CATALOG_URL and len(generated["sha256"]) == 64
     assert generated["models"]["coder"]["max_output_tokens"] == 12000
-    source.write_text("{}")
+    source.write_text("{}", encoding="utf-8")
     assert subprocess.run(command, capture_output=True).returncode != 0
     assert output.read_bytes() == first
 
@@ -73,10 +73,10 @@ def test_bundle_is_shipped_as_package_data_and_contains_only_valid_metadata():
     models = modelmetadata.bundled()
     assert len(models) > 3900
     assert all(value == modelmetadata.clean(value) for value in models.values())
-    assert '"model-metadata.json"' in (root / "pyproject.toml").read_text()
-    assert "model-metadata.json" in (root / "THIRD_PARTY_NOTICES.md").read_text()
+    assert '"model-metadata.json"' in (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "model-metadata.json" in (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     assert modelmetadata.lookup("not-a-real-model-123") == {}
-    assert all(len(line) <= 120 for line in (root / "src/freehand/model-metadata.json").read_text().splitlines())
+    assert all(len(line) <= 120 for line in (root / "src/freehand/model-metadata.json").read_text(encoding="utf-8").splitlines())
 
 
 def test_cache_and_existing_tables_precede_bundle_and_sessions_respect_overrides(tmp_path, monkeypatch):

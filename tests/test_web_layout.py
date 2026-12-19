@@ -274,10 +274,10 @@ def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_pag
     sid = wb.create(client)
     cwd = client.hub.cwd
     wb.git(cwd, "init", "-b", "main")
-    (cwd / "notes.md").write_text("First draft\n")
+    (cwd / "notes.md").write_text("First draft\n", encoding="utf-8")
     wb.git(cwd, "add", ".")
     wb.git(cwd, "commit", "-m", "Initial")
-    (cwd / "notes.md").write_text("Updated draft\n")
+    (cwd / "notes.md").write_text("Updated draft\n", encoding="utf-8")
     start(chrome_page, client, sid)
     chrome_page.eval("freehandPanels.refresh({pr:false})")
     workspace_menu(chrome_page)

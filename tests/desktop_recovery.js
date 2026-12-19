@@ -12,5 +12,6 @@ try {
   recovery.ack(file, { "freehand.drafts": { a: "latest" } });
   assert.deepEqual(recovery.read(file), {});
   assert.throws(() => recovery.save(file, { credentials: "forbidden" }));
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows keeps no POSIX permissions on a file, so the mode is only checked where it means something
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

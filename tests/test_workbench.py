@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import pytest
 
+from fakes import assert_private_to_owner, terminal_print, terminal_sleep
 from freehand import session, workbench, workbench_state
 from freehand.runtime import auth
 from freehand.snapshots import SnapshotError
@@ -43,7 +44,7 @@ def post(client, route, sid=None, **data):
 def git(cwd, *args):
     return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                            "-c", "commit.gpgsign=false", *args], cwd=cwd, capture_output=True,
-                          text=True, check=True).stdout
+                          text=True, encoding="utf-8", check=True).stdout
 
 
 def test_state_survives_server_ports_and_merges_separate_drafts(client, tmp_path):
@@ -58,7 +59,7 @@ def test_state_survives_server_ports_and_merges_separate_drafts(client, tmp_path
         assert other.request("/api/workbench/state", token=False)[0] == 403
         assert other.request("/api/workbench/state", {"changes": {}}, headers={"Origin": "https://bad.test"})[0] == 403
         assert post(other, "state", changes={"not-a-preference": "x"})[0] == 400
-        assert (auth.home() / "workbench.sqlite3").stat().st_mode & 0o777 == 0o600
+        assert_private_to_owner(auth.home() / "workbench.sqlite3")
     finally:
         other.close()
     assert post(client, "state", changes={"freehand.drafts": {"a": None}})[0] == 200
@@ -89,7 +90,7 @@ def test_pdf_is_data_only_with_size_and_magic_checks(client):
     headers, data = client.raw(f"/api/sessions/{sid}/pdf?path=report.pdf")
     assert data == path.read_bytes() and headers["Content-Type"] == "application/pdf"
     assert "sandbox" in headers["Content-Security-Policy"]
-    path.write_text("<script>evil()</script>")
+    path.write_text("<script>evil()</script>", encoding="utf-8")
     assert client.request(f"/api/sessions/{sid}/pdf?path=report.pdf")[0] == 415
     path.write_bytes(b"%PDF-" + b"x" * 30_000_000)
     assert client.request(f"/api/sessions/{sid}/file-preview?path=report.pdf")[0] == 413
@@ -98,17 +99,17 @@ def test_pdf_is_data_only_with_size_and_magic_checks(client):
 def test_export_and_project_promotion_preserve_old_context(client, tmp_path):
     sid = create(client, True)
     c = client.hub.controller(sid)
-    (c.cwd / "a.txt").write_text("hello")
+    (c.cwd / "a.txt").write_text("hello", encoding="utf-8")
     old_cfg = (c.dir / "config.json").read_bytes()
     c.agent.save_transcript()
     old_transcript = (c.dir / "transcript.json").read_bytes()
     target = tmp_path / "copy.txt"
     assert post(client, "save-as", sid, path="a.txt", destination=str(target))[0] == 200
-    assert target.read_text() == "hello"
+    assert target.read_text(encoding="utf-8") == "hello"
     assert post(client, "save-as", sid, path="a.txt", destination=str(target))[0] == 409
     project = tmp_path / "promoted"
     assert post(client, "promote", sid, destination=str(project))[0] == 200
-    assert (project / "a.txt").read_text() == "hello" and (c.cwd / "a.txt").exists()
+    assert (project / "a.txt").read_text(encoding="utf-8") == "hello" and (c.cwd / "a.txt").exists()
     assert (c.dir / "config.json").read_bytes() == old_cfg
     assert (c.dir / "transcript.json").read_bytes() == old_transcript
     assert session.trust(project) is None
@@ -161,26 +162,26 @@ def test_git_operations_and_isolated_worktree(client):
     sid = create(client)
     cwd = client.hub.cwd
     git(cwd, "init", "-b", "main")
-    (cwd / "a space.txt").write_text("first\n")
+    (cwd / "a space.txt").write_text("first\n", encoding="utf-8")
     assert post(client, "git", sid, action="stage", paths=["a space.txt"])[0] == 200
     assert get(client, "git", sid)[1]["files"][0]["index"] == "A"
     assert post(client, "git", sid, action="unstage", paths=["a space.txt"])[0] == 200
     assert get(client, "git", sid)[1]["files"][0]["index"] == "?"
     git(cwd, "add", ".")
     git(cwd, "commit", "-m", "initial")
-    (cwd / "a space.txt").write_text("second\n")
+    (cwd / "a space.txt").write_text("second\n", encoding="utf-8")
     diff = get(client, "git-diff", sid, path="a space.txt")[1]
     assert "+second" in diff["patch"] and "-first" in diff["patch"]
     assert post(client, "git", sid, action="discard", paths=["a space.txt"])[0] == 400
     assert post(client, "git", sid, action="discard", paths=["a space.txt"], confirm=True)[0] == 200
-    assert (cwd / "a space.txt").read_text() == "first\n"
+    assert (cwd / "a space.txt").read_text(encoding="utf-8") == "first\n"
     assert post(client, "git", sid, action="stage", paths=["../outside"])[0] == 403
     status, new = post(client, "git", sid, action="worktree-add", branch="task-isolated")
     assert status == 200, new
     path = Path(new["path"])
     assert path.is_dir() and path != cwd
-    (path / "a space.txt").write_text("isolated\n")
-    assert (cwd / "a space.txt").read_text() == "first\n"
+    (path / "a space.txt").write_text("isolated\n", encoding="utf-8")
+    assert (cwd / "a space.txt").read_text(encoding="utf-8") == "first\n"
     assert post(client, "git", sid, action="worktree-remove", path=str(path), confirm=True)[0] == 409
     git(path, "restore", "a space.txt")
     assert post(client, "git", sid, action="worktree-remove", path=str(path), confirm=True)[0] == 200
@@ -193,15 +194,16 @@ def test_terminal_interaction_interrupt_and_owner_isolation(client):
     assert status == 200, terminal
     tid = terminal["id"]
     assert post(client, "terminal", other, action="input", id=tid, text="echo wrong\n")[0] == 404
-    assert post(client, "terminal", sid, action="input", id=tid, text="printf 'term-%s\\n' ready\n")[0] == 200
+    assert post(client, "terminal", sid, action="input", id=tid, text=terminal_print("term-ready") + "\n")[0] == 200
     def output():
         return get(client, "terminals", sid, id=tid)[1]["items"][0]["output"]
     wait_until(lambda: "term-ready" in output(), what="interactive terminal output")
     assert post(client, "terminal", sid, action="resize", id=tid, rows=40, cols=110)[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="sleep 30\n")
+    post(client, "terminal", sid, action="input", id=tid, text=terminal_sleep(30) + "\n")
     time.sleep(0.2)
     assert post(client, "terminal", sid, action="input", id=tid, text="\x03")[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="printf 'after-%s\\n' interrupt\n")
+    time.sleep(0.5)                               # the shell is still putting the interrupted line away
+    post(client, "terminal", sid, action="input", id=tid, text=terminal_print("after-interrupt") + "\n")
     wait_until(lambda: "after-interrupt" in output(), what="terminal interrupt")
     assert post(client, "terminal", sid, action="close", id=tid)[0] == 200
     assert not get(client, "terminals", sid)[1]["items"]
@@ -212,41 +214,41 @@ def test_safe_undo_preserves_other_files_and_refuses_same_file_edit(client):
     sid = create(client)
     c = client.hub.controller(sid)
     file = c.cwd / "mine.txt"
-    file.write_text("before")
+    file.write_text("before", encoding="utf-8")
     commit = c.snaps.checkpoint("turn A")
-    file.write_text("after A")
+    file.write_text("after A", encoding="utf-8")
     c.report_changes(commit)
-    (c.cwd / "external.txt").write_text("not the model")
+    (c.cwd / "external.txt").write_text("not the model", encoding="utf-8")
     assert client.request(f"/api/sessions/{sid}/undo", {})[0] == 200
-    assert file.read_text() == "before" and (c.cwd / "external.txt").read_text() == "not the model"
+    assert file.read_text(encoding="utf-8") == "before" and (c.cwd / "external.txt").read_text(encoding="utf-8") == "not the model"
     commit = c.snaps.checkpoint("another A")
-    file.write_text("A")
+    file.write_text("A", encoding="utf-8")
     c.report_changes(commit)
-    file.write_text("later editor")
+    file.write_text("later editor", encoding="utf-8")
     status, data = client.request(f"/api/sessions/{sid}/undo", {})
     assert status == 409 and "changed after" in data["error"]
-    assert file.read_text() == "later editor"
+    assert file.read_text(encoding="utf-8") == "later editor"
 
 
 def test_safe_undo_refuses_ambiguous_overlapping_turns(client):
     a, b = [client.hub.controller(create(client)) for _ in range(2)]
     ca = a.snaps.checkpoint("A start")
     cb = b.snaps.checkpoint("B start")
-    (a.cwd / "shared.txt").write_text("overlap")
+    (a.cwd / "shared.txt").write_text("overlap", encoding="utf-8")
     b.report_changes(cb)
     a.report_changes(ca)
     with pytest.raises(SnapshotError, match="overlapped"):
         a.snaps.undo()
-    assert (a.cwd / "shared.txt").read_text() == "overlap"
+    assert (a.cwd / "shared.txt").read_text(encoding="utf-8") == "overlap"
 
 
 def test_health_invalid_config_backup_and_no_model_calls(client):
-    session.settings_path().write_text("{broken")
+    session.settings_path().write_text("{broken", encoding="utf-8")
     data = get(client, "health")[1]
     assert not data["config_ok"] and data["git"]
     assert client.request("/api/sessions", {"project": None})[0] == 409
     status, done = post(client, "repair-config", confirm=True)
-    assert status == 200 and Path(done["backup"]).read_text() == "{broken"
+    assert status == 200 and Path(done["backup"]).read_text(encoding="utf-8") == "{broken"
     assert session.read_settings() == {} and get(client, "health")[1]["config_ok"]
     assert get(client, "usage")[1]["items"] == []
     assert get(client, "tasks")[1]["items"] == []
@@ -274,12 +276,12 @@ def test_out_of_order_unload_writes_cannot_replace_newer_draft():
 def test_explicit_project_move_leaves_original_context_and_empty_folder(client, tmp_path):
     sid = create(client, True)
     c = client.hub.controller(sid)
-    (c.cwd / "a.txt").write_text("move me")
+    (c.cwd / "a.txt").write_text("move me", encoding="utf-8")
     destination = tmp_path / "moved-project"
     assert post(client, "promote", sid, destination=str(destination), move=True)[0] == 400
     status, data = post(client, "promote", sid, destination=str(destination), move=True, confirm=True)
     assert status == 200 and not data["original_kept"]
-    assert (destination / "a.txt").read_text() == "move me" and c.cwd.is_dir() and not list(c.cwd.iterdir())
+    assert (destination / "a.txt").read_text(encoding="utf-8") == "move me" and c.cwd.is_dir() and not list(c.cwd.iterdir())
     assert session.info(c.dir)["cwd"] == str(c.cwd)
 
 
@@ -287,10 +289,10 @@ def test_legacy_or_unfinished_undo_is_not_assumed_to_be_this_sessions_work(clien
     sid = create(client)
     c = client.hub.controller(sid)
     c.snaps.checkpoint("no recorded turn end")
-    (c.cwd / "external.txt").write_text("unknown authorship")
+    (c.cwd / "external.txt").write_text("unknown authorship", encoding="utf-8")
     status, data = client.request(f"/api/sessions/{sid}/undo", {})
     assert status == 409 and "authorship" in data["error"]
-    assert (c.cwd / "external.txt").read_text() == "unknown authorship"
+    assert (c.cwd / "external.txt").read_text(encoding="utf-8") == "unknown authorship"
 
 
 def test_git_commit_branch_remote_configuration_and_history(client):
@@ -301,7 +303,7 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     git(cwd, "config", "user.email", "workbench@example.invalid")
     git(cwd, "config", "commit.gpgsign", "false")
     git(cwd, "config", "core.hooksPath", str(cwd / "no-hooks"))
-    (cwd / "note.txt").write_text("hello\n")
+    (cwd / "note.txt").write_text("hello\n", encoding="utf-8")
     assert post(client, "git", sid, action="stage", paths=["note.txt"])[0] == 200
     assert post(client, "git", sid, action="commit", message="Workbench commit")[0] == 200
     state = get(client, "git", sid)[1]
@@ -323,7 +325,7 @@ def test_git_commit_branch_remote_configuration_and_history(client):
 def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
     sid = create(client)
     c = client.hub.controller(sid)
-    (c.cwd / "a space.py").write_text("pass\n")
+    (c.cwd / "a space.py").write_text("pass\n", encoding="utf-8")
     calls = []
     monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20: calls.append(args) or "")
     assert post(client, "editor", sid, editor="code", path="a space.py", line=7)[0] == 200
@@ -376,7 +378,7 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     status, data = client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": config})
     assert status == 200 and data["state"]["compaction"] == config
     controller = client.hub.controller(sid)
-    assert json.loads((controller.dir / "config.json").read_text())["compaction"] == config
+    assert json.loads((controller.dir / "config.json").read_text(encoding="utf-8"))["compaction"] == config
     controller.busy = True
     try:
         controller.configure("compaction", {"enabled": False})

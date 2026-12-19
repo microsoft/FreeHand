@@ -590,13 +590,24 @@ class ShellMark(Processor):
                               display_to_source=lambda i: min(i, n) if i <= n else i - 1)
 
 
-def editor_command(path: str, text: str) -> list[str]:
-    """$VISUAL or $EDITOR (else nano or vi) on *path*, told to put the cursor at the end of *text* where its
-    command line takes a place to start at: going on from where the input left off."""
+def split_command(raw: str) -> list[str]:
+    """Split a configured command line such as $VISUAL or $EDITOR into argv."""
     import shlex
+    if os.name != "nt":
+        return shlex.split(raw)
+    # posix=True strips Windows backslashes as escapes, while posix=False keeps outer quotes around paths
+    # that subprocess.call and shutil.which expect unquoted.
+    tokens = shlex.split(raw, posix=False)
+    return [tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'") else tok for tok in tokens]
+
+
+def editor_command(path: str, text: str) -> list[str]:
+    """$VISUAL or $EDITOR (else notepad on Windows, nano or vi) on *path*, told to put the cursor at the end
+    of *text* where its command line takes a place to start at: going on from where the input left off."""
     import shutil
-    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    argv = shlex.split(raw) or ["vi"]
+    default = "notepad" if os.name == "nt" else ("nano" if shutil.which("nano") else "vi")
+    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or default
+    argv = split_command(raw) or ["notepad" if os.name == "nt" else "vi"]
     lines = text.split("\n")
     line, col = len(lines), len(lines[-1]) + 1
     found = shutil.which(argv[0])

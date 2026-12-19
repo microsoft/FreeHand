@@ -88,10 +88,10 @@ def test_without_a_wait_budget_http_errors_still_have_a_retry_count(tmp_path):
 
 
 def test_new_sessions_use_retry_counts_and_preserve_explicit_wait_caps(tmp_path):
-    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert cfg["retry_budget_s"] is session.RETRY_BUDGET_S is None
     session.save_setting("retry_budget_s", 30)
-    assert json.loads((session.create(tmp_path, interactive=False) / "config.json").read_text())["retry_budget_s"] == 30
+    assert json.loads((session.create(tmp_path, interactive=False) / "config.json").read_text(encoding="utf-8"))["retry_budget_s"] == 30
 
 
 def test_no_answer_at_all_says_so_without_a_python_repr(tmp_path):

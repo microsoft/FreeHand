@@ -77,7 +77,7 @@ def test_empty_or_malformed_suggestions_are_not_displayed(reply):
 
 def test_pending_on_service_restart_and_cancellation_before_request_do_not_retry(tmp_path):
     path = tmp_path / "suggestion.json"
-    path.write_text(json.dumps({"turn": "one", "status": "pending", "text": ""}))
+    path.write_text(json.dumps({"turn": "one", "status": "pending", "text": ""}), encoding="utf-8")
     manager = suggestions.Suggestions(path, lambda _: None)
     assert manager.request("one", {}, []) == {"turn": "one", "status": "cancelled", "text": ""}
     manager.cancel("two")
@@ -202,10 +202,10 @@ def test_enabled_setting_alone_never_starts_a_request_and_stale_events_are_suppr
     controller.invalidate_suggestion(persist=False)
     controller.publish_suggestion({"turn": turn, "status": "ready", "text": "Continue"})
     assert not any(event["type"] == "suggestion" for event in controller.buffer)
-    marker = json.loads((controller.dir / ".state" / "workbench.json").read_text())
+    marker = json.loads((controller.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
     assert marker["turn_id"] == turn
     controller.invalidate_suggestion()
-    assert "turn_id" not in json.loads((controller.dir / ".state" / "workbench.json").read_text())
+    assert "turn_id" not in json.loads((controller.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
 
 
 def test_reopened_controller_preserves_completed_turn_and_cached_prediction(client, tmp_path):

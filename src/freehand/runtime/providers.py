@@ -355,8 +355,9 @@ class Responses:
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
-        return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
+        result = check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
                                 and isinstance(d.get("output", []), list))
+        return result
 
 
     def steerable(self, agent: Any) -> bool:
@@ -498,7 +499,7 @@ def _wsclient() -> Any:
     return wsclient
 
 
-def _abort_socket(sock: Any) -> None:
+def abort_socket(sock: Any) -> None:
     """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
     if sock is None:
         return
@@ -509,6 +510,28 @@ def _abort_socket(sock: Any) -> None:
             sock.close()
         except OSError:
             pass
+    if os.name == "nt":
+        _close_handle(sock)
+
+
+def _close_handle(sock: Any) -> None:
+    """Close the socket's Windows handle even while a file object keeps the socket alive.
+
+    A Windows shutdown() does not wake a thread that is blocked in recv(), and close() only marks the socket closed
+    while a makefile() still holds it, so the reader would wait for the timeout. Closing the handle itself ends the
+    blocked read at once: it is detached from the socket object first, so that nothing closes it twice, and then
+    closed through a socket object that adopts it.
+    """
+    if not isinstance(sock, socket.socket):
+        return
+    try:
+        handle = sock.detach()
+    except OSError:
+        return
+    try:
+        socket.socket(fileno=handle).close()
+    except OSError:
+        pass
 
 
 class _SocketTracker:
@@ -525,7 +548,7 @@ class _SocketTracker:
             return sock
         with self._lock:
             if self._aborted or (hasattr(self.agent, "_cancel") and self.agent._cancel.is_set()):
-                _abort_socket(sock)
+                abort_socket(sock)
                 raise OSError("cancelled")
             self._socks.append(sock)
         return sock
@@ -535,7 +558,7 @@ class _SocketTracker:
             self._aborted = True
             live = list(self._socks)
         for sock in live:
-            _abort_socket(sock)
+            abort_socket(sock)
 
     def __enter__(self) -> _SocketTracker:
         setter = getattr(self.agent, "_set_abort", None)
@@ -657,8 +680,8 @@ class _TrackedNetStream:
         self._inner = inner
         self._track = track
         sock = getattr(inner, "_sock", None)
-        if sock is None and hasattr(inner, "get_extra_info"):
-            sock = inner.get_extra_info("socket")
+        if not isinstance(sock, socket.socket) and hasattr(inner, "get_extra_info"):
+            sock = inner.get_extra_info("socket")     # a TLS stream holds the plain stream, which holds the socket
         track(sock)
 
     def start_tls(self, *args: Any, **kwargs: Any) -> Any:

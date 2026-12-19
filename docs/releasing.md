@@ -15,8 +15,8 @@ The shared checks include:
   Chrome is required, so a missing browser fails rather than silently skipping the suite;
 - standard-library runtime imports on Python 3.9;
 - installation through `install.sh` on Linux;
-- a clean desktop `npm ci`, `npm audit` (`npm_audit.py`) including build dependencies, and
-  `npm run test:build-deps` to exercise the patched build libraries, plus `npm run test:updates` for offline
+- a clean desktop `bun install`, `bun audit` including build dependencies, and
+  `bun run test:build-deps` to exercise the patched build libraries, plus `bun run test:updates` for offline
   release discovery, installation guards, real updater architecture selection, metadata merging and draft protection;
 - a final result that rejects failed, cancelled, missing or unexpectedly skipped checks.
 
@@ -33,20 +33,20 @@ are a separate, optional nightly workflow and are not release gates.
 
 Use Node 22.12 or later, as required by the current Electron toolchain.
 
-`desktop/package-lock.json` locks cross-spawn to a patched 7.x release for
+`desktop/bun.lock` locks cross-spawn to a patched 7.x release for
 [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
 The root `overrides` entry in `desktop/package.json` replaces only affected minimatch 7.x–11.0.0 dependencies with
 patched 11.x for [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
 Older, unaffected minimatch majors are not overridden: their export shape differs from modern versions.
 
 The minimatch override crosses a major version because patched 9.x/10.x releases are not currently available.
-`npm run test:build-deps` checks electron-builder's actual inclusion/exclusion filters and the glob API used by
+`bun run test:build-deps` checks electron-builder's actual inclusion/exclusion filters and the glob API used by
 `@electron/universal`, plus cross-spawn argument handling. It also checks the build configuration against the
 builder schema and validates deb/RPM package metadata through FPM. Run it after any dependency update. Remove
 the override when the upstream consumers use patched versions themselves. Do not run `npm audit fix --force` blindly:
 it can select a different electron-builder major and change packaging/signing behaviour.
 
-`.github/scripts/npm_audit.py` runs `npm audit` and fails on every moderate or worse advisory except those in its
+`bun audit` fails on every moderate or worse advisory except reviewed advisories.
 `ACCEPTED` table. An exception is only for an advisory whose range covers installed code that does not contain the
 flaw and that no patched release or safe override can replace. It names the reviewed package versions and an expiry
 date. Remove it as soon as the dependency can be updated.
@@ -55,10 +55,10 @@ Dependabot checks npm dependencies in `/desktop` weekly. To reproduce the depend
 
 ```sh
 cd desktop
-npm ci
-python3 ../.github/scripts/npm_audit.py
-npm run test:build-deps
-npm run test:updates
+bun install
+bun audit --audit-level=moderate
+bun run test:build-deps
+bun run test:updates
 ```
 
 ## Platform targets

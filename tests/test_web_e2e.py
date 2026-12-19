@@ -315,7 +315,7 @@ def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
             "&& !view.paced.size",                    # the reply has flowed in to its end
             timeout=15,
         )
-        assert (tmp_path / "ran.txt").read_text() == "e2e-ok\n"
+        assert (tmp_path / "ran.txt").read_text(encoding="utf-8") == "e2e-ok\n"
         # Verify nested-link fix in real rendered DOM (only 1 <a> inside the reply)
         link_count = chrome_page.eval("document.querySelectorAll('.say:not(.think) a').length")
         assert link_count == 1

@@ -35,6 +35,10 @@ function installerNames(version, platform, arch, packageType) {
     if (packageType === "rpm") return [`freehand-desktop-${version}.x86_64.rpm`];
     return [`Freehand-${version}.AppImage`];
   }
+  if (platform === "win32" && arch === "x64") {
+    if (packageType === "zip") return [`Freehand-${version}-win.zip`];
+    return [`Freehand-Setup-${version}.exe`, `Freehand-${version}-win.zip`];
+  }
   return [];
 }
 
@@ -86,11 +90,14 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
   }
 
   async function manual(release, reason) {
+    const portable = platform === "win32" && packageType === "zip";
     const url = installerURL(release, platform, arch, packageType);
     const answer = await showDialog({ type: "info", message: `Freehand ${release.tag_name.slice(1)} is available`,
-      detail: `${reason}\n${url ? "Download the installer for this computer, then install it manually."
+      detail: `${reason}\n${url ? (portable ? "Download the matching zip archive, then replace the app folder."
+        : "Download the installer for this computer, then install it manually.")
         : "No matching installer was found. Open the release page to review supported platforms."}`,
-      buttons: [url ? "Open installer download" : "Open release page", "Later"], cancelId: 1 });
+      buttons: [url ? (portable ? "Open archive download" : "Open installer download") : "Open release page",
+        "Later"], cancelId: 1 });
     if (answer.response !== 0) return { message: "Update postponed." };
     await openExternal(url || `${RELEASES}/tag/${release.tag_name}`);
     return { message: "Opened the official download. Finish tasks and close Freehand before replacing the app." };
@@ -134,10 +141,17 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
     const release = latestRelease(await releases(channel), currentVersion, channel);
     if (!release) return { message: `You're up to date on the ${channel} channel.` };
     if ((platform === "darwin" && !macSigned) || (platform === "linux" && !["AppImage", "deb"].includes(packageType))
+      || (platform === "win32" && packageType === "zip")
       || !installerNames(release.tag_name.slice(1), platform, arch, packageType).length) {
-      return manual(release, platform === "darwin"
-        ? "This Mac build cannot install updates in place: a Developer ID signature is required."
-        : "This package cannot install updates in place.");
+      let reason;
+      if (platform === "darwin") {
+        reason = "This Mac build cannot install updates in place: a Developer ID signature is required.";
+      } else if (platform === "win32" && packageType === "zip") {
+        reason = "This Windows zip package cannot install updates in place.";
+      } else {
+        reason = "This package cannot install updates in place.";
+      }
+      return manual(release, reason);
     }
     try {
       failed = false;

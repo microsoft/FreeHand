@@ -16,14 +16,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
 from freehand import modelmetadata
 from freehand.runtime import auth, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.filelock import Busy, release as release_lock, take as take_lock
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -223,13 +219,14 @@ def _settings_lock() -> Iterator[None]:
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            take_lock(f)
+        except Busy:
+            pass                     # the wait is bounded, and the write it guards is atomic either way
         try:
             yield
         finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+            release_lock(f)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -753,17 +750,25 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
     # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
     # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
     (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
+    f = open(d / ".state" / "session.lock", "a+")
+    try:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            take_lock(f, blocking=False)
+        except Busy:
+            f.close()
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        # Release the lock and close the file BEFORE moving the directory.
+        # On Windows, a directory cannot be moved if any file in it is open.
+        release_lock(f)
+        f.close()
         return _move_to_trash(d)
+    except Exception:
+        # If anything goes wrong after closing, the file is already closed.
+        raise
 
 
 def _move_to_trash(d: Path) -> Path:
@@ -941,9 +946,21 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 
 
 def git_root(cwd: Path) -> Path | None:
+    """Find the git repository root for cwd. Returns None if not in a git repo or git is unavailable."""
+    # Quick check: is git available and responsive? On Windows, git can hang when run from
+    # certain subprocess contexts, so we probe with a very short timeout first.
     try:
-        out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+        # Use a 1-second timeout for the version check - if this hangs, git is not usable
+        test = subprocess.run(["git", "--version"], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=1)
+        if test.returncode != 0:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    # Git is available, now try to get the repo root with a short timeout
+    try:
+        cmd = [*GIT, "rev-parse", "--show-toplevel"]
+        out = subprocess.run(cmd, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
@@ -1076,10 +1093,13 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
-    from freehand import mcp
+    from freehand import mcp, utcp
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    utcp_names = list(utcp.servers(load_settings()))
+    if utcp_names:
+        parts.append(utcp.note(utcp_names, own_command() + " utcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 
@@ -1090,9 +1110,20 @@ def own_command() -> str:
     import shlex
     import shutil
     import sys
+    from pathlib import PureWindowsPath
+    from freehand.runtime.shell import IS_WINDOWS, is_bash
     found = shutil.which("freehand")
     if found and Path(found).resolve().parent == Path(sys.executable).parent:
         return "freehand"
+    if IS_WINDOWS:
+        if is_bash():
+            exe = shlex.quote(PureWindowsPath(sys.executable).as_posix())
+        elif any(ch in sys.executable for ch in " \t()'&;$`\""):
+            exe = "& '" + sys.executable.replace("'", "''") + "'"
+        else:
+            exe = sys.executable
+    else:
+        exe = shlex.quote(sys.executable)
     if getattr(sys, "frozen", False):
-        return shlex.quote(sys.executable)
-    return f"{shlex.quote(sys.executable)} -m freehand"
+        return exe
+    return f"{exe} -m freehand"

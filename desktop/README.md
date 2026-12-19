@@ -27,13 +27,13 @@ These actions use the shared local server API, so they also work in `freehand we
 
 ## Supported platforms
 
-Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
-macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and x86_64 RPM files.
-RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
-The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
-release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
-install them manually. See the update and release requirements below.
+Desktop builds target **macOS (Apple Silicon and Intel)**, **Linux x64**, and **Windows x64**. The release workflow
+builds on native macOS runners, Ubuntu 24.04, and Windows; Linux packaging produces AppImage, deb and x86_64 RPM
+files; Windows produces an NSIS installer (`.exe`) and a portable zip. RPM packages are intended for Fedora users;
+the build matrix does not test every Linux distribution. Linux ARM64 desktop builds are not covered by the release
+matrix. The CLI and web interface support macOS, Linux, and Windows; Linux under WSL2 works for the CLI, but WSL2
+desktop GUI builds are not a release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID
+signed/notarized; install them manually. See the update and release requirements below.
 
 ## Install the RPM on Fedora
 
@@ -52,31 +52,45 @@ installation is needed. A newer downloaded RPM can be installed with the same `d
 These are standalone release assets, not a configured dnf repository. Uninstalling the package does not delete your
 sessions and credentials in `~/.freehand`.
 
+## Install on Windows
+
+Download the `Freehand-Setup-VERSION.exe` or `Freehand-VERSION-win.zip` asset from
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases) when available, replacing `VERSION` below with
+that release's version.
+
+- **Installer (`.exe`)**: Run the installer; it adds Freehand to the Start Menu and provides an uninstaller.
+  The installer does not require Administrator rights (per-machine install is optional).
+- **Portable zip**: Extract the zip anywhere and run `Freehand.exe`. No installation is needed; update by
+  replacing the extracted folder.
+
+Both packages include the CLI; no separate Python or Node installation is needed. Uninstalling the app or
+deleting the extracted folder does not delete your sessions and credentials in `%USERPROFILE%\.freehand`.
+
 ## Run from source
 
-Needs Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal).
+Needs Bun 1.3 or later, Node 22.12 or later for Electron, and `freehand` installed (`freehand --version` works).
 
 ```bash
 cd desktop
-npm install
-npm start          # FREEHAND_BIN=/path/to/freehand npm start   uses a particular build
-npm run smoke      # loads the page in a hidden window, prints one JSON line about it, quits
+bun install
+bun start          # FREEHAND_BIN=/path/to/freehand bun start   uses a particular build
+bun run smoke      # loads the page in a hidden window, prints one JSON line about it, quits
 ```
 
-`npm start` reads UI files from this checkout's `src/freehand/web/`, including when the background service is busy
+`bun start` reads UI files from this checkout's `src/freehand/web/`, including when the background service is busy
 and still running an older build. Reopen or reload the window after UI edits. Authentication and API requests still
 go to the shared service, so running turns and terminals keep working. Packaged apps use their bundled UI snapshot;
 Python/backend edits take effect when the service can restart after its running work finishes.
 
-`FREEHAND_DESKTOP_SHOT=/path/to/window.png npm run smoke` also saves a picture of the window.
+`FREEHAND_DESKTOP_SHOT=/path/to/window.png bun run smoke` also saves a picture of the window.
 
 ## Build the app
 
 ```bash
-npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app for your system); no installer
+bun run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app for your system); no installer
 ```
 
-`npm run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
+`bun run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
 frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
 A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
 corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
@@ -86,10 +100,11 @@ team signature. A click on the card opens its session.
 
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
-build tools on its Ubuntu x64 runner.
+build tools on its Ubuntu x64 runner. Windows builds produce an NSIS installer (`.exe`) and a portable zip (`.zip`);
+no additional system tools are required on Windows.
 
 ```bash
-npm run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, in desktop/dist/
+bun run dist       # dmg and zip on macOS, AppImage, deb and rpm on Linux, NSIS installer and zip on Windows, in desktop/dist/
 ```
 
 `build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
@@ -125,19 +140,19 @@ requires uv, Node and the target OS/architecture:
 
 ```sh
 cd desktop
-npm ci
-npm run app                 # bundle CLI, then unpacked Electron app
-npm run dist                # bundle CLI, then installers
+bun install
+bun run app                 # bundle CLI, then unpacked Electron app
+bun run dist                # bundle CLI, then installers
 ```
 
 `bundle:cli` uses PyInstaller and collects only package code/resources, never a user's home or credentials.
-`npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
+`bun run app` supplies development-only signing flags via `scripts/dev-app.js`. `bun run dist` does not use them:
 release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
 
 ### Release and update channels
 
-The manual **Desktop release** workflow builds native macOS arm64/x64 and Linux artifacts. Signed macOS builds fail
-closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`, `APPLE_API_KEY_ID`, and
+The manual **Desktop release** workflow builds native macOS arm64/x64, Linux, and Windows artifacts. Signed macOS builds
+fail closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`, `APPLE_API_KEY_ID`, and
 `APPLE_API_ISSUER` secrets. The key is materialized in a restricted temporary file, not printed. The workflow verifies
 code signing and notarization before accepting signed artifacts. `allow_unsigned=true` is an explicit exception for
 **preview** builds only; stable builds cannot use it.
@@ -154,9 +169,9 @@ opt into installation on ordinary app quit.
 
 Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all three native
 builds succeed. The publishing job checks file hashes/sizes, combines both macOS architectures into `latest-mac.yml`,
-keeps AppImage, deb and RPM entries in `latest-linux.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
-checksums together. It refuses to overwrite an existing release or a tag on another commit. Review the draft, keep its
-prerelease flag consistent with `channel`, and test it before publishing. See [releasing](../docs/releasing.md).
+keeps AppImage, deb and RPM entries in `latest-linux.yml`, lists the Windows NSIS installer in `latest.yml` and copies the portable zip as a separate asset, and uploads installers, ZIPs, blockmaps, metadata and desktop checksums together. It refuses to overwrite an existing release
+or a tag on another commit. Review the draft, keep its prerelease flag consistent with `channel`, and test it before
+publishing. See [releasing](../docs/releasing.md).
 The official repository is fixed in `updates.js` and `scripts/release-updates.js`; forks must change these as well as
 `package.json` before distributing their own installers.
 
@@ -172,6 +187,8 @@ startup; development windows do not check.
   Missing/unsupported packages link to the release page, never a package for another architecture.
 - Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
 - RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
+- Windows NSIS installer builds use the native NSIS updater (in-place update). Portable zip builds offer the
+  matching zip download for manual replacement.
 - Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
   another check during the current app session, without another download. Across app restarts, electron-updater's
   cache is reused and verified after checking the feed again; the app never silently installs a cached update.

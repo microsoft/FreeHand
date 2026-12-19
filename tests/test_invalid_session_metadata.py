@@ -12,10 +12,10 @@ from freehand import session
 def test_invalid_session_record_is_skipped_without_hiding_healthy_sessions(tmp_path, bad):
     healthy = session.create(tmp_path, interactive=True)
     session.set_title(healthy, "Healthy")
-    (healthy / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
+    (healthy / "messages.json").write_text('[{"time": 1, "text": "hello"}]', encoding="utf-8")
     broken = session.sessions_dir() / "broken"
     broken.mkdir()
-    (broken / "session.json").write_text(json.dumps(bad))
+    (broken / "session.json").write_text(json.dumps(bad), encoding="utf-8")
     assert [item["id"] for item in session.all_sessions()] == [healthy.name]
 
 
@@ -23,9 +23,9 @@ def test_invalid_session_record_is_skipped_without_hiding_healthy_sessions(tmp_p
 def test_invalid_runtime_metadata_keeps_the_session_available(tmp_path, bad):
     saved = session.create(tmp_path, interactive=True)
     session.set_title(saved, "Saved")
-    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
+    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]', encoding="utf-8")
     (saved / ".state").mkdir(exist_ok=True)
-    (saved / ".state" / "meta.json").write_text(json.dumps(bad))
+    (saved / ".state" / "meta.json").write_text(json.dumps(bad), encoding="utf-8")
     item = session.info(saved)
     assert item["title"] == "Saved"
     assert item["meta"] == {}
@@ -34,10 +34,10 @@ def test_invalid_runtime_metadata_keeps_the_session_available(tmp_path, bad):
 
 def test_bare_list_transcript_keeps_title_and_forks(tmp_path):
     saved = session.create(tmp_path, interactive=True)
-    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
+    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]', encoding="utf-8")
     (saved / "transcript.json").write_text(
         json.dumps([{"role": "user", "content": "hello from a bare list"}])
-    )
+    , encoding="utf-8")
 
     assert session.first_user_text(saved) == "hello from a bare list"
     rows = session.all_sessions()
@@ -45,7 +45,7 @@ def test_bare_list_transcript_keeps_title_and_forks(tmp_path):
     assert rows[0]["title"] == "hello from a bare list"
 
     branch = session.fork(saved)
-    assert json.loads((branch / "transcript.json").read_text()) == {
+    assert json.loads((branch / "transcript.json").read_text(encoding="utf-8")) == {
         "items": [{"role": "user", "content": "hello from a bare list"}]
     }
 
@@ -61,8 +61,8 @@ def test_bare_list_transcript_keeps_title_and_forks(tmp_path):
 )
 def test_malformed_transcript_shape_does_not_crash_listing_or_fork(tmp_path, bad_transcript):
     saved = session.create(tmp_path, interactive=True)
-    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]')
-    (saved / "transcript.json").write_text(json.dumps(bad_transcript))
+    (saved / "messages.json").write_text('[{"time": 1, "text": "hello"}]', encoding="utf-8")
+    (saved / "transcript.json").write_text(json.dumps(bad_transcript), encoding="utf-8")
 
     assert session.first_user_text(saved) == ""
     rows = session.all_sessions()
@@ -75,4 +75,4 @@ def test_malformed_transcript_shape_does_not_crash_listing_or_fork(tmp_path, bad
         if isinstance(bad_transcript, list)
         else []
     )
-    assert json.loads((branch / "transcript.json").read_text()) == {"items": expected_items}
+    assert json.loads((branch / "transcript.json").read_text(encoding="utf-8")) == {"items": expected_items}

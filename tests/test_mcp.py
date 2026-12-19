@@ -56,7 +56,7 @@ for line in sys.stdin:
 @pytest.fixture()
 def stdio_server(tmp_path, monkeypatch, capsys):
     script = tmp_path / "fake_mcp.py"
-    script.write_text(STDIO_SERVER)
+    script.write_text(STDIO_SERVER, encoding="utf-8")
     monkeypatch.setenv("MY_SECRET", "secret-1")
     assert cli.main(["mcp", "add", "files", "--env", "FAKE_TOKEN=${MY_SECRET}", "--", sys.executable, str(script)]) == 0
     capsys.readouterr()
@@ -96,7 +96,7 @@ def test_a_server_that_does_not_start_or_dies_says_why(tmp_path, capsys):
     assert cli.main(["mcp", "add", "gone", "--", str(tmp_path / "no-such-command")]) == 0
     assert cli.main(["mcp", "tools", "gone"]) == 1 and "gone: could not start" in capsys.readouterr().err
     script = tmp_path / "dies.py"
-    script.write_text("import sys\nprint('missing API key', file=sys.stderr)\nsys.exit(3)\n")
+    script.write_text("import sys\nprint('missing API key', file=sys.stderr)\nsys.exit(3)\n", encoding="utf-8")
     assert cli.main(["mcp", "add", "dies", "--", sys.executable, str(script)]) == 0
     assert cli.main(["mcp", "tools", "dies"]) == 1
     err = capsys.readouterr().err
@@ -198,7 +198,7 @@ def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):
     assert "<mcp_servers>" in first and "\n- files\n" in first
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
     output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
-    assert output.startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")
+    assert output.replace("\r\n", "\n").startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")
 
 
 def test_persistent_server_timeout_and_closed_stdout_report_mcp_error(tmp_path, capsys):
@@ -220,7 +220,7 @@ def test_persistent_server_timeout_and_closed_stdout_report_mcp_error(tmp_path, 
         "        time.sleep(5)\n"
         "        print(json.dumps({'jsonrpc': '2.0', 'id': m['id'],"
         " 'result': {'content': [{'type': 'text', 'text': 'done'}]}}), flush=True)\n"
-    )
+    , encoding="utf-8")
     closes = tmp_path / "closes_mcp.py"
     closes.write_text(
         "import json, os, sys, time\n"
@@ -238,7 +238,7 @@ def test_persistent_server_timeout_and_closed_stdout_report_mcp_error(tmp_path, 
         "        else:\n"
         "            os.close(1)\n"
         "            time.sleep(15)\n"
-    )
+    , encoding="utf-8")
     assert cli.main(["mcp", "add", "slow", "--persistent", "--", sys.executable, str(slow)]) == 0
     assert cli.main(["mcp", "add", "closes", "--persistent", "--", sys.executable, str(closes)]) == 0
     capsys.readouterr()
@@ -307,3 +307,26 @@ def test_sock_call_wraps_socket_and_decode_errors_as_mcp_error():
                         mcp._sock_call(bad_sock, {"op": "ping"}, timeout=1.0)
                 finally:
                     t.join(2)
+
+
+def test_own_command_quotes_windows_paths_for_active_shell(monkeypatch):
+    import shutil
+    from freehand.runtime import shell as rt_shell
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(rt_shell, "IS_WINDOWS", True)
+
+    monkeypatch.setattr(rt_shell, "is_bash", lambda: True)
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\FreeHand\python.exe")
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert session.own_command() == "'C:/Program Files/FreeHand/python.exe' -m freehand"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert session.own_command() == "'C:/Program Files/FreeHand/python.exe'"
+
+    monkeypatch.setattr(rt_shell, "is_bash", lambda: False)
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files (x86)\FreeHand\freehand.exe")
+    assert session.own_command() == "& 'C:\\Program Files (x86)\\FreeHand\\freehand.exe'"
+
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Python312\python.exe")
+    assert session.own_command() == r"C:\Python312\python.exe -m freehand"

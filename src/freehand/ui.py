@@ -48,6 +48,21 @@ from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
+
+
+def console_present() -> bool:
+    """Whether the process has a console to draw on. Windows needs one: without it (stdout is a pipe) the
+    prompt_toolkit output cannot be built at all, and the session runs on the plain one instead."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+
+        handle = ctypes.windll.kernel32.GetStdHandle(-11)          # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except Exception:                                              # noqa: BLE001  (no console at all)
+        return False
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
     ("Conversation", {
@@ -1559,9 +1574,14 @@ class Interactive:
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
+        output = self.pt_output
+        if output is None and not console_present():
+            from prompt_toolkit.output.plain_text import PlainTextOutput
+
+            output = PlainTextOutput(sys.stdout)                 # no console to draw on: plain text it is
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
-                             needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
+                             needs_arg=NEEDS_ARG, input=self.pt_input, output=output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
@@ -1651,7 +1671,6 @@ class Interactive:
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
 
     def run(self) -> int:
-        from prompt_toolkit.patch_stdout import patch_stdout
         if self.log is not None:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
@@ -1668,7 +1687,7 @@ class Interactive:
             with self.pt_input.raw_mode():
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
-                    return self.loop(patch_stdout)
+                    return self.loop()
                 finally:
                     self.terminal_theme.close()
         finally:
@@ -1701,10 +1720,19 @@ class Interactive:
                     and g.calls and g.calls[-1]["result"] is None:
                 g.block.changed()
 
-    def loop(self, patch_stdout: Any) -> int:
+    def stdout_proxy(self) -> Any:
+        """The proxy that keeps what the workers print inside the prompt while it reads. Windows needs a console
+        screen buffer for it; without one (stdout is a pipe) the prints stay where they go."""
+        if not console_present():
+            return contextlib.nullcontext()
+        from prompt_toolkit.patch_stdout import patch_stdout
+
+        return patch_stdout(raw=True)
+
+    def loop(self) -> int:
         assert self.prompt is not None
         # inline, output from the working thread appears above the input; on the full screen it goes to the log
-        with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
+        with self.stdout_proxy() if self.log is None else contextlib.nullcontext():
             while True:
                 if self.setup_due:                      # nothing to sign a request with: offer the ways to get it
                     self.setup_due = False
@@ -2538,10 +2566,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("notepad" if os.name == "nt" else "vi")
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            argv = tui.split_command(editor) or ["notepad" if os.name == "nt" else "vi"]
+            subprocess.call(argv + [str(path)])
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2981,7 +3010,8 @@ class Interactive:
         while True:
             found = [s for s in (session.all_sessions() if everywhere else session.for_cwd(self.cwd))
                      if s["path"] != self.dir]
-            if not found and not everywhere and not [s for s in session.all_sessions() if s["path"] != self.dir]:
+            any_other = [s for s in session.all_sessions() if s["path"] != self.dir]
+            if not found and not any_other:
                 self.say("No earlier sessions.", "dim")
                 return
             keys = ("ctrl+a this folder" if everywhere else "ctrl+a every folder") + " · ctrl+r rename · ctrl+d delete"

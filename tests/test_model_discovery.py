@@ -73,7 +73,7 @@ def configure(client, service, provider="anthropic"):
 def command():
     env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
     return subprocess.run([sys.executable, "-m", "freehand", "models"],
-                          capture_output=True, text=True, env=env, timeout=12)
+                          capture_output=True, text=True, encoding="utf-8", env=env, timeout=12)
 
 
 @pytest.mark.parametrize("provider", ["anthropic", "openai-chat"])

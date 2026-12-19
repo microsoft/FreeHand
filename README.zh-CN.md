@@ -111,8 +111,8 @@ xattr -cr /Applications/Freehand.app
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # 构建 desktop/dist/mac-arm64/Freehand.app；用 `npm start` 可以不构建直接运行
+bun install
+bun run app        # 构建 desktop/dist/mac-arm64/Freehand.app；用 `bun start` 可以不构建直接运行
 ```
 
 在应用里登录，或使用 `freehand login`。更多说明见 [desktop/README.md](desktop/README.md)、

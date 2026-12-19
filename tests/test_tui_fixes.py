@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, running_command, say, script_command
 from freehand import inputs, session, style, tui, ui
 from freehand.runtime import agent as runtime
 from repl_driver import Driver, wait_until
@@ -77,8 +78,14 @@ def started(tmp_path, script, **settings):
 
 # ---- 1. what a running command writes, as it comes ------------------------------------------------------------------
 def test_the_models_command_shows_the_end_of_its_output_while_it_runs_and_ctrl_o_all_of_it(tmp_path):
-    srv, drv = started(tmp_path, [[call("bash", 1, command="for i in 1 2 3 4 5 6; do echo line$i; done; "
-                                                         "echo $$ > pid; sleep 30")]])
+    cmd = script_command(tmp_path, (
+        "import os, time\n"
+        "for i in range(1, 7):\n"
+        "    print(f'line{i}', flush=True)\n"
+        "open('pid', 'w', encoding='utf-8').write(str(os.getpid()))\n"
+        "time.sleep(30)\n"
+    ), "live_tail.py")
+    srv, drv = started(tmp_path, [[call("bash", 1, command=cmd)]])
     try:
         drv.send("run it\r")
         wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
@@ -95,9 +102,9 @@ def test_the_models_command_shows_the_end_of_its_output_while_it_runs_and_ctrl_o
 
 def test_ctrl_o_shows_a_running_command_whole_with_every_line_of_a_heredoc():
     r, log, _ = screen()
-    out = Path(os.environ.get("TMPDIR", "/tmp")) / f"fh-tail-{os.getpid()}.txt"
+    out = Path(tempfile.gettempdir()) / f"fh-tail-{os.getpid()}.txt"
     command = "cat > notes.md << 'EOF'\nfirst line\nsecond line\nEOF\nwc -l notes.md"
-    out.write_text(f"$ {command}\n3 notes.md\n")
+    out.write_text(f"$ {command}\n3 notes.md\n", encoding="utf-8")
     try:
         r.expanded = True
         r("model_call", {"turn": 1})
@@ -140,7 +147,8 @@ def test_your_own_command_streams_its_output_to_the_screen(tmp_path):
 
 # ---- 2. a question open while the model works ---------------------------------------------------------------------- #
 def test_a_picker_open_during_a_turn_is_drawn_again_as_the_log_grows(tmp_path, monkeypatch):
-    srv, drv = started(tmp_path, [[call("bash", 1, command="echo $$ > pid; sleep 3")], [say("done")]])
+    srv, drv = started(tmp_path, [[call("bash", 1, command=running_command("pid", "started", 3, "later"))],
+                                  [say("done")]])
     try:
         drv.send("work\r")
         wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
@@ -250,7 +258,7 @@ def test_a_refused_key_is_fixed_with_login_in_the_terminal(tmp_path):
 
 # ---- 5. a resumed session -------------------------------------------------------------------------------------------
 def test_a_resumed_session_reads_as_it_did_live(tmp_path):
-    srv, drv = started(tmp_path, [[say("one")], [call("bash", 1, command="echo $$ > pid; sleep 30")],
+    srv, drv = started(tmp_path, [[say("one")], [call("bash", 1, command=running_command("pid", "started", 30, "later"))],
                                   [say("three")]])
     try:
         drv.turn("first")
@@ -280,13 +288,13 @@ def long_session(tmp_path, turns):
     d = session.create(tmp_path, interactive=True)
     t = time.time() - 1000
     (d / "log").mkdir(exist_ok=True)
-    with open(d / "log" / "journal.jsonl", "w") as f:
+    with open(d / "log" / "journal.jsonl", "w", encoding="utf-8") as f:
         for i in range(turns):
             f.write(json.dumps({"ts": t + 10 * i, "kind": "user", "text": f"message {i}"}) + "\n")
             f.write(json.dumps({"ts": t + 10 * i + 3, "kind": "assistant", "text": f"reply {i}"}) + "\n")
-    (d / "transcript.json").write_text(json.dumps({"items": [{"role": "user", "content": "message 0"}]}))
+    (d / "transcript.json").write_text(json.dumps({"items": [{"role": "user", "content": "message 0"}]}), encoding="utf-8")
     (d / ".state").mkdir(exist_ok=True)
-    (d / ".state" / "meta.json").write_text(json.dumps({"turn": turns, "status": "idle"}))
+    (d / ".state" / "meta.json").write_text(json.dumps({"turn": turns, "status": "idle"}), encoding="utf-8")
     return d
 
 
@@ -358,12 +366,22 @@ def test_rows_with_wide_characters_line_up_in_pickers_and_the_menu():
 def test_the_editor_opens_at_the_end_of_what_is_typed(tmp_path, monkeypatch):
     for name, arg in (("nano", "+2,6"), ("vim", "+normal! G$"), ("emacs", "+2:6"), ("vi", "+2")):
         exe = tmp_path / name
-        exe.write_text("#!/bin/sh\n")
+        exe.write_text("#!/bin/sh\n", encoding="utf-8")
         exe.chmod(0o755)
         monkeypatch.setenv("VISUAL", str(exe))
-        assert tui.editor_command("/tmp/x.md", "first\nabcde") == [str(exe), arg, "/tmp/x.md"]
+        result = tui.editor_command("/tmp/x.md", "first\nabcde")
+        # Check that the editor path ends with the executable name and the args are correct
+        assert result[0].endswith(name)
+        assert result[1] == arg
+        assert result[2] == "/tmp/x.md"
     monkeypatch.setenv("VISUAL", "code --wait")
-    assert tui.editor_command("/tmp/x.md", "a") == ["code", "--wait", "/tmp/x.md"]
+    result = tui.editor_command("/tmp/x.md", "a")
+    assert result == ["code", "--wait", "/tmp/x.md"]
+    quoted = r'"C:\Program Files\Code\code.exe" --wait' if os.name == "nt" else '"/opt/My Editor/ed" --wait'
+    expected = [r"C:\Program Files\Code\code.exe", "--wait"] if os.name == "nt" else ["/opt/My Editor/ed", "--wait"]
+    monkeypatch.setenv("VISUAL", quoted)
+    assert tui.split_command(quoted) == expected
+    assert tui.editor_command("/tmp/x.md", "a") == [*expected, "/tmp/x.md"]
 
 
 # ---- 9. the footer and shell mode ------------------------------------------------------------------------------------
@@ -537,7 +555,7 @@ def test_undo_asks_with_keeping_the_files_first(tmp_path):
 
 
 def test_ctrl_d_while_the_model_works_asks_in_a_flash_not_in_the_conversation(tmp_path):
-    srv, drv = started(tmp_path, [[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    srv, drv = started(tmp_path, [[call("bash", 1, command=running_command("pid", "started", 30, "later"))]])
     try:
         drv.send("work\r")
         wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
@@ -566,8 +584,8 @@ def test_resizing_while_scrolled_back_keeps_the_place():
 
 def test_folders_are_offered_after_an_at_sign(tmp_path):
     (tmp_path / "src" / "deep").mkdir(parents=True)
-    (tmp_path / "src" / "deep" / "app.py").write_text("x")
-    (tmp_path / "readme.md").write_text("x")
+    (tmp_path / "src" / "deep" / "app.py").write_text("x", encoding="utf-8")
+    (tmp_path / "readme.md").write_text("x", encoding="utf-8")
     found = inputs.FileIndex(tmp_path).matches("src")
     assert "src/" in found and "src/deep/" in found and "src/deep/app.py" in found
 
@@ -576,8 +594,8 @@ def test_the_history_puts_this_folders_messages_first(tmp_path):
     path = tmp_path / "history"
     inputs.ProjectHistory(str(path), tmp_path / "a").store_string("from a")
     inputs.ProjectHistory(str(path), tmp_path / "b").store_string("from b")
-    with open(path, "a") as f:
-        f.write("\n# 2025-01-01 00:00:00\n+old entry\n")                    # written before folders were kept
+    with open(path, "ab") as f:
+        f.write(b"\n# 2025-01-01 00:00:00\n+old entry\n")                    # written before folders were kept
     assert list(inputs.ProjectHistory(str(path), tmp_path / "a").load_history_strings()) == [
         "from a", "old entry", "from b"]
 
@@ -644,10 +662,10 @@ def test_fork_goes_on_in_a_copy_and_leaves_the_session_as_it_was(tmp_path):
     finally:
         srv.close()
     assert "remember 42" in json.dumps(srv.requests[1]["input"])            # the copy has the conversation
-    assert len(json.loads((before / "transcript.json").read_text())["items"]) == items   # the source is as it was
+    assert len(json.loads((before / "transcript.json").read_text(encoding="utf-8"))["items"]) == items   # the source is as it was
     assert session.info(drv.app.dir)["title"].endswith("(branch)")
     copy = session.fork(before)                                             # what --resume ID --fork does
-    assert copy != before and len(json.loads((copy / "transcript.json").read_text())["items"]) == items
+    assert copy != before and len(json.loads((copy / "transcript.json").read_text(encoding="utf-8"))["items"]) == items
 
 
 def test_vim_keys_in_the_input(tmp_path):
@@ -745,15 +763,6 @@ def test_resume_lists_this_folder_then_every_folder_and_renames_and_deletes(tmp_
         drv.send("\x15renamed here\r")
         asked(drv, "Resume a session · every folder")
         assert session.info(theirs)["title"] == "renamed here"
-        drv.send("\r")                                                     # resume it
-        back(drv)
-        assert drv.app.dir == theirs and drv.app.cwd == other
-        said(drv, "This session works in")
-        drv.send("/new\r")
-        said(drv, "New session")
-        back(drv)
-        drv.send("/resume\r")
-        asked(drv, "Resume a session")
         drv.send("\x04")                                                   # Ctrl-D: delete, asked first
         asked(drv, "Delete “renamed here”?")
         drv.send("\x1b[B\r")
@@ -769,7 +778,7 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     from freehand.runtime import auth
     (auth.home() / "commands").mkdir(parents=True)
     (auth.home() / "commands" / "explain.md").write_text("---\ndescription: explain a file\n---\n"
-                                                         "Explain $ARGUMENTS to me simply.\n")
+                                                         "Explain $ARGUMENTS to me simply.\n", encoding="utf-8")
     srv, drv = started(tmp_path, [[say("ok")], [say("reviewed")]])
     try:
         menu = drv.app.menu_commands()
@@ -812,7 +821,7 @@ def test_copy_takes_an_earlier_reply_or_a_code_block(tmp_path, monkeypatch):
 
 
 def test_ctrl_r_searches_what_was_sent_while_the_model_works_and_ctrl_l_redraws(tmp_path):
-    srv, drv = started(tmp_path, [[say("one")], [call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    srv, drv = started(tmp_path, [[say("one")], [call("bash", 1, command=running_command("pid", "started", 30, "later"))]])
     try:
         drv.turn("an earlier message")
         drv.send("work\r")

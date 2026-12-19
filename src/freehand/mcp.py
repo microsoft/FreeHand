@@ -19,6 +19,7 @@ elicitation) are answered "not supported".
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -37,22 +38,12 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth, pylaunch
+from freehand.runtime import auth, privacy
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
 DAEMON_IDLE_S = 300.0
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib would re-send the configured headers to whatever address a redirect names; a redirect is an error."""
-
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 class McpError(Exception):
@@ -177,7 +168,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
@@ -200,11 +191,6 @@ class Http:
                     if body.strip():
                         self._take(body.decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
-            if exc.code in (301, 302, 303, 307, 308):
-                where = exc.headers.get("Location") or "another address"
-                raise McpError(f"the server redirected (HTTP {exc.code}) to {where}; redirects are not followed, "
-                               "because the configured headers are for this address only. Check the complete "
-                               "endpoint with the service provider before changing the server's url") from None
             detail = exc.read().decode("utf-8", "replace")[:500].strip()
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -299,6 +285,8 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(OSError):
+        privacy.tighten_dir(root)
     # Unix socket paths are limited (~104 bytes on macOS), so keep the basename short.
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
     path = root / f"{short}-{sig}.sock"
@@ -338,6 +326,51 @@ def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict
     return data
 
 
+def _local_call(address: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """Call a private MCP endpoint: a Unix socket path, or a loopback TCP address.
+
+    Windows has no AF_UNIX, so a session's private servers are reached over a loopback port there. The reply is one
+    line of JSON, exactly as it is over a Unix socket.
+    """
+    if isinstance(timeout, bool) or not (0 < timeout < float("inf")):
+        raise McpError("timeout must be a positive finite number")
+    body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    buf = bytearray()
+    try:
+        if address.startswith("tcp://"):
+            host, _, port = address[len("tcp://"):].rpartition(":")
+            with socket.create_connection((host, int(port)), timeout=timeout) as s:
+                s.settimeout(timeout)
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+        else:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(timeout)
+                s.connect(address)
+                s.sendall(body)
+                s.shutdown(socket.SHUT_WR)
+                while chunk := s.recv(65536):
+                    buf.extend(chunk)
+    except TimeoutError:
+        raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+    except (OSError, ValueError) as exc:
+        raise McpError(f"the session MCP proxy could not be reached ({exc})") from None
+    raw = buf.decode("utf-8", "replace").strip()
+    if not raw:
+        raise McpError("the session MCP proxy closed without answering")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise McpError("the session MCP proxy returned an invalid reply") from None
+    if not isinstance(data, dict):
+        raise McpError("the session MCP proxy returned an invalid reply")
+    if data.get("error"):
+        raise McpError(str(data["error"]))
+    return data
+
+
 def _client_alive(client: Client) -> bool:
     return client.transport.alive() if isinstance(client.transport, Stdio) else True
 
@@ -369,6 +402,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
         srv.bind(str(sock_path))
         sock_id = _socket_id(sock_path)
         os.chmod(sock_path, 0o600)
+        if privacy.IS_WINDOWS:
+            # Windows has no mode bits to narrow a socket file with, so the access control list says who may reach it.
+            with contextlib.suppress(OSError):
+                privacy.seal_file(sock_path)
     finally:
         os.umask(old_umask)
     srv.listen(16)
@@ -458,9 +495,8 @@ class PersistentClient:
             except (OSError, McpError, ValueError):
                 _unlink_socket(self.sock, sock_id)
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
-        command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
-                   else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
-        subprocess.Popen(command, env=pylaunch.child_env(),
+        prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
+        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)

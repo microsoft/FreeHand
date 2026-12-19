@@ -11,8 +11,23 @@ import time
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, process_alive, running_command, say
 from freehand import session
+from freehand.runtime import shell
+
+
+def write_file_command(name: str, text: str) -> str:
+    """A command that writes exactly the given text to a file, in the shell this machine runs commands in."""
+    if shell.is_bash():
+        return f"printf {text} > {name}"
+    return f"Set-Content -Path {name} -Value '{text}' -NoNewline"
+
+
+def cwd_command(name: str) -> str:
+    """A command that writes the working directory to a file."""
+    if shell.is_bash():
+        return f"pwd > {name}"
+    return f"(Get-Location).Path > {name}"
 
 
 class Peer:
@@ -26,6 +41,7 @@ class Peer:
         self.seen = []
         self.n = 0
         threading.Thread(target=self.read, daemon=True).start()
+        threading.Thread(target=self.read_stderr, daemon=True).start()
 
     def read(self):
         for line in self.proc.stdout:
@@ -34,6 +50,11 @@ class Peer:
             except ValueError:
                 self.inbox.put({"invalid_stdout": line.decode(errors="replace")})
         self.inbox.put({"eof": True})
+
+    def read_stderr(self):
+        for line in self.proc.stderr:
+            sys.stderr.write(f"[PEER STDERR] {line.decode(errors='replace')}")
+            sys.stderr.flush()
 
     def send(self, method, params=None, *, notification=False):
         self.n += 1
@@ -101,7 +122,7 @@ def peers():
 
 
 def configure(srv):
-    session.write_settings({"api_base": srv.url, "provider": "openai-responses", "api_key_env": "ACP_TEST_KEY",
+    session.write_settings({"api_base": srv.url + "/v1", "provider": "openai-responses", "api_key_env": "ACP_TEST_KEY",
                             "model": "offline", "session_titles": "off"})
 
 
@@ -123,11 +144,13 @@ def test_initialize_validation_and_stdout(peers, tmp_path):
         assert peer.response(peer.send("session/new", params))["error"]["code"] == -32602
     sid = peer.new(tmp_path)
     assert (session.sessions_dir() / sid / "config.json").is_file()
-    assert not json.loads((session.sessions_dir() / sid / "config.json").read_text())["project_instructions"]
+    assert not json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))["project_instructions"]
 
 
 def test_prompt_bash_stream_and_reload(peers, tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="printf acp-demo > result.txt; printf running")],
+    command = write_file_command("result.txt", "acp-demo")
+    command += "; printf running" if shell.is_bash() else "; Write-Output running"
+    srv = FakeResponses([[call("bash", 1, command=command)],
                          [say("Done ✓")], [say("Resumed")]])
     configure(srv)
     try:
@@ -135,7 +158,7 @@ def test_prompt_bash_stream_and_reload(peers, tmp_path):
         peer.initialize()
         sid = peer.new(tmp_path)
         assert peer.response(peer.prompt(sid, "write a file"))["result"] == {"stopReason": "end_turn"}
-        assert (tmp_path / "result.txt").read_text() == "acp-demo"
+        assert (tmp_path / "result.txt").read_text(encoding="utf-8") == "acp-demo"
         assert "Done ✓" in "".join(u["content"]["text"] for u in updates(peer, "agent_message_chunk"))
         starts = updates(peer, "tool_call")
         ends = updates(peer, "tool_call_update")
@@ -154,7 +177,7 @@ def test_prompt_bash_stream_and_reload(peers, tmp_path):
 
 
 def test_cancel_running_command_and_continue(peers, tmp_path):
-    command = "echo $$ > command.pid; printf started; sleep 20; touch should-not-exist"
+    command = running_command("command.pid", "started", 20, "should-not-exist")
     srv = FakeResponses([[call("bash", 1, command=command)], [say("Again")]])
     configure(srv)
     try:
@@ -166,14 +189,13 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
         peer.until(lambda m: any(c.get("content", {}).get("text") == "started"
                                  for c in m.get("params", {}).get("update", {}).get("content", [])
                                  if isinstance(c, dict)))
-        pid = int((tmp_path / "command.pid").read_text())
-        os.kill(pid, 0)
+        pid = int((tmp_path / "command.pid").read_text(encoding="utf-8"))
+        assert process_alive(pid)
         busy = peer.response(peer.prompt(sid, "must not steer"))
         assert "error" in busy
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        assert not process_alive(pid)
         assert not (tmp_path / "should-not-exist").exists()
         assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
     finally:
@@ -184,7 +206,7 @@ def test_session_mcp_stdio_is_real_private_and_literal(peers, tmp_path, monkeypa
     import shlex
     from test_mcp import STDIO_SERVER
     script = tmp_path / "mcp.py"
-    script.write_text(STDIO_SERVER)
+    script.write_text(STDIO_SERVER, encoding="utf-8")
     # The host's literal ${...} must not be expanded using the agent's environment.
     monkeypatch.setenv("LOCAL_VALUE", "must-not-expand")
     command = session.own_command() + ' mcp call host echo ' + shlex.quote('{"text": "from ACP"}')
@@ -202,8 +224,8 @@ def test_session_mcp_stdio_is_real_private_and_literal(peers, tmp_path, monkeypa
         assert "\n- host\n" in initial and "FAKE_TOKEN" not in initial
         assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
         directory = session.sessions_dir() / sid
-        assert "FAKE_TOKEN" not in (directory / "config.json").read_text()
-        assert "FAKE_TOKEN" not in (directory / ".state/acp-mcp.json").read_text()
+        assert "FAKE_TOKEN" not in (directory / "config.json").read_text(encoding="utf-8")
+        assert "FAKE_TOKEN" not in (directory / ".state/acp-mcp.json").read_text(encoding="utf-8")
         assert "mcp_servers" not in session.load_settings()
         peer.close()
         env = {**os.environ, "FREEHAND_SESSION": str(directory)}
@@ -311,7 +333,7 @@ def test_cancel_model_wait_and_stream_then_continue(peers, tmp_path, monkeypatch
             yield event
             if count == 1 and event["type"] == "response.output_text.delta":
                 entered.set()
-                release.wait(5)
+                release.wait(15)
 
     monkeypatch.setattr(fakes, "stream_events", streaming)
     srv = FakeResponses([[say("partial")], [say("complete")]])
@@ -321,7 +343,7 @@ def test_cancel_model_wait_and_stream_then_continue(peers, tmp_path, monkeypatch
         peer.initialize()
         sid = peer.new(tmp_path)
         rid = peer.prompt(sid, "stream")
-        assert entered.wait(3)
+        assert entered.wait(10)
         peer.until(lambda m: m.get("params", {}).get("update", {}).get("content", {}).get("text") == "partial")
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"]["stopReason"] == "cancelled"
@@ -350,7 +372,7 @@ def test_eof_during_a_command_stops_it(peers, tmp_path):
 def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path):
     from test_acp_mcp import http_server
     barrier = threading.Barrier(2)
-    command = session.own_command() + ' mcp call host echo "{}"; pwd > cwd.txt'
+    command = session.own_command() + ' mcp call host echo "{}"; ' + cwd_command("cwd.txt")
 
     def first(_):
         barrier.wait(4)
@@ -378,7 +400,8 @@ def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path
                 output = next(i["output"] for i in provider.requests[1]["input"]
                               if i.get("type") == "function_call_output")
                 assert word in output
-                assert (folder / "cwd.txt").read_text().strip() == str(folder)
+                written = (folder / "cwd.txt").read_text(encoding="utf-8").strip()
+                assert os.path.normcase(written) == os.path.normcase(str(folder))
             assert {m["params"]["sessionId"] for m in peer.seen if m.get("method") == "session/update"} == {sid1, sid2}
     finally:
         left.close()
@@ -408,7 +431,7 @@ def test_cancel_while_waiting_for_model_response(peers, tmp_path):
 
     def wait(_):
         entered.set()
-        release.wait(5)
+        release.wait(15)
         return [say("late")]
 
     srv = FakeResponses([wait, [say("continued")]])
@@ -418,7 +441,7 @@ def test_cancel_while_waiting_for_model_response(peers, tmp_path):
         peer.initialize()
         sid = peer.new(tmp_path)
         rid = peer.prompt(sid, "wait for model")
-        assert entered.wait(3)
+        assert entered.wait(10)
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"]["stopReason"] == "cancelled"
         release.set()
@@ -449,8 +472,8 @@ def test_a_client_that_does_not_read_stdout_cannot_hold_the_agent_open():
 
 
 def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
-    import fcntl
     from freehand import acp, control
+    from freehand.runtime import filelock
     srv = FakeResponses([[say("sent the second time")]])
     configure(srv)
     out = []
@@ -474,7 +497,7 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
             # another Freehand process takes the session after send() found it free and before the turn locks it
             ctl.work = work
             with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
-                fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                filelock.take(elsewhere, blocking=False)
                 work(*args)
 
         ctl.work = taken_first

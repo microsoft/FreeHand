@@ -41,6 +41,9 @@ const context = vm.createContext({
     if (name === "node:path") return nativePath;
     if (name === "node:os") return require(name);
     if (name === "./package.json" || name === "./recovery") return {};
+    if (name === "./cli") return {
+      discoverCli: () => null, stop: () => {}, getInstallHelp: () => "", developmentBin: () => null,
+    };
     if (name === "./notice") {
       return { createNotices: () => ({ show() {}, clear() {}, resized() {}, clicked() {}, close() {} }) };
     }

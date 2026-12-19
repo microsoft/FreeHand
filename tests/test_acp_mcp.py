@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -90,14 +91,16 @@ def test_two_sessions_same_name_http_auth_and_session_ids_are_isolated(tmp_path,
                 assert seen[-1][1]["Mcp-Session-Id"] == label
                 assert seen[-1][1]["Mcp-Protocol-Version"] == "2025-03-26"
                 for path in directory.rglob("*"):
-                    if path.is_file():
-                        text = path.read_text()
+                    # The lease file is held locked by the broker, so the OS refuses to read it; it holds nothing.
+                    if path.is_file() and path.name != acp_mcp.LEASE:
+                        text = path.read_text(encoding="utf-8")
                         assert secret1 not in text and secret2 not in text
             assert not session.settings_path().exists()
         finally:
             b1.close()
             b2.close()
-        assert not b1.root.exists() and not b2.root.exists()
+        for broker in (b1, b2):
+            assert broker.root is None or not broker.root.exists()
         with remote(one) as stale, pytest.raises(mcp.McpError, match="reconnect"):
             stale.tools()
 
@@ -165,7 +168,7 @@ for line in sys.stdin:
         result = {"protocolVersion": "2025-03-26", "capabilities": {}} if msg["method"] == "initialize" else {
             "tools": [{"name": str(os.getpid()), "inputSchema": {"type": "object"}}]}
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)
-''')
+''', encoding="utf-8")
     spec = {"name": "host", "command": sys.executable, "args": [str(script)], "env": []}
     b = acp_mcp.Broker(tmp_path, acp_mcp.validate([spec], tmp_path))
     try:
@@ -176,10 +179,29 @@ for line in sys.stdin:
     finally:
         b.close()
     assert proc.poll() is not None
-    for _ in range(50):
+
+    def _alive(pid: int) -> bool:
+        """Whether *pid* is still running. Uses signal 0 on POSIX, GetExitCodeProcess on Windows."""
+        if os.name == "nt":
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                return code.value == 259  # STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(handle)
         try:
-            os.kill(child, 0)
+            os.kill(pid, 0)
         except ProcessLookupError:
+            return False
+        return True
+
+    for _ in range(50):
+        if not _alive(child):
             break
         time.sleep(.02)
     else:
@@ -205,7 +227,7 @@ def test_global_collisions_and_invalid_binding_fail_closed(tmp_path):
         acp_mcp.validate([{"name": "host", "command": "x", "args": [], "env": []}], tmp_path)
     marker = tmp_path / acp_mcp.MARKER
     marker.parent.mkdir()
-    marker.write_text("not JSON")
+    marker.write_text("not JSON", encoding="utf-8")
     with pytest.raises(mcp.McpError, match="unreadable"):
         acp_mcp.servers(session.load_settings(), tmp_path)
 
@@ -237,6 +259,7 @@ def test_multiline_env_is_literal_but_header_injection_is_rejected(tmp_path):
             acp_mcp.validate([spec], tmp_path)
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="the private socket lives in a temporary directory")
 def test_failed_broker_setup_releases_lease_and_private_socket(tmp_path, monkeypatch):
     roots = []
     original_mkdtemp = acp_mcp.tempfile.mkdtemp

@@ -10,6 +10,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { discoverCli, stop: stopProcess, getInstallHelp, developmentBin } = require("./cli");
 
 const ICON = path.join(__dirname, "build", "icon.png");
 // macOS draws an icon as it is given, so the Dock's has the margin every Mac icon has; the full one would look large
@@ -18,7 +19,6 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
@@ -28,28 +28,15 @@ let allowedOrigin = null;                             // updated whenever keepSe
 // An app started from the Finder or a launcher does not get the shell's PATH, so the usual install locations are
 // looked at too. FREEHAND_BIN names the command outright.
 function findFreehand() {
-  if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
-  if (!app.isPackaged) {
-    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
-      process.platform === "win32" ? "freehand.exe" : "freehand");
-    try { fs.accessSync(local, fs.constants.X_OK); return local; } catch { /* use the installed CLI */ }
-  }
-  const bundled = path.join(process.resourcesPath || __dirname, "freehand", "freehand");
-  try { fs.accessSync(bundled, fs.constants.X_OK); return bundled; } catch { /* development checkout */ }
-  const chosen = readState().cli;
-  if (chosen) { try { fs.accessSync(chosen, fs.constants.X_OK); return chosen; } catch { /* moved */ } }
-  const dirs = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"),
-                "/opt/homebrew/bin", "/usr/local/bin"];
-  for (const dir of dirs) {
-    const candidate = path.join(dir, "freehand");
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // not here
-    }
-  }
-  return null;
+  const state = readState();
+  const developmentBinPath = app.isPackaged ? null : developmentBin(path.join(__dirname, ".."), process.platform);
+  return discoverCli({
+    platform: process.platform,
+    resourcesPath: process.resourcesPath || __dirname,
+    state,
+    env: { FREEHAND_BIN: process.env.FREEHAND_BIN },
+    developmentBin: developmentBinPath,
+  });
 }
 
 const statePath = () => path.join(app.getPath("userData"), "state.json");
@@ -91,8 +78,11 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
-    const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
-    const timer = setTimeout(() => { run.kill();
+    const spawnOpts = { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
+    // Windows refuses to execute .cmd/.bat CLI wrappers directly without a shell.
+    if (process.platform === "win32" && /\.(cmd|bat)$/i.test(bin)) spawnOpts.shell = true;
+    const run = spawn(bin, ["web", "--background"], spawnOpts);
+    const timer = setTimeout(() => { stopProcess(run, process.platform);
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
     run.stdout.on("data", (chunk) => { out += chunk; });
@@ -414,7 +404,8 @@ async function launchWithRecovery() {
     }
     if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
     if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
-      detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+      detail: "Released builds include the CLI. For a source checkout, install it with:\n\n"
+        + getInstallHelp(process.platform) });
   }
 }
 ipcMain.handle("file-thumbnail", async (event, file) => {
@@ -449,6 +440,11 @@ ipcMain.handle("ack-ui-state", (event, changes) => {
   recovery.ack(recoveryPath(), changes);
 });
 let installedUpdates = null;
+// An NSIS install keeps its uninstaller beside the application; a portable zip has none.
+function windowsPackageType() {
+  const uninstaller = path.join(path.dirname(app.getPath("exe")), "Uninstall Freehand.exe");
+  return fs.existsSync(uninstaller) ? "nsis" : "zip";
+}
 async function checkUpdates() {
   if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
   if (!installedUpdates) {
@@ -458,6 +454,7 @@ async function checkUpdates() {
       try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
       catch { /* unpacked Linux builds use manual downloads */ }
     }
+    if (process.platform === "win32") packageType = windowsPackageType();
     const { createUpdates, prepareMacInstall } = require("./updates");
     installedUpdates = createUpdates({ currentVersion: app.getVersion(),
       channel: metadata.freehandUpdateChannel, macSigned: metadata.freehandMacSigned === true,

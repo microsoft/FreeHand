@@ -14,7 +14,8 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import FakeResponses, call, developer_texts, load_runtime, make_session, say, transcript
+from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, process_alive, running_command,
+                   say, transcript)
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
 from freehand.runtime import agent as runtime, progress
@@ -32,11 +33,11 @@ def test_a_reply_without_tools_ends_the_turn_and_the_next_message_continues(tmp_
         assert agent.submit("create hello.txt") == ("replied", "Created hello.txt.")
     finally:
         srv.close()
-    assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
+    assert (tmp_path / "work" / "hello.txt").read_text(encoding="utf-8") == "hello\n"
     users = [i for i in transcript(h) if i.get("role") == "user"]
     assert [u["content"][0]["text"] for u in users] == ["hello", "create hello.txt"]
     assert not any("no tool was called" in t for t in developer_texts(srv.requests[1]["input"]))
-    assert json.loads((h / ".state" / "meta.json").read_text())["status"] == "idle"
+    assert json.loads((h / ".state" / "meta.json").read_text(encoding="utf-8"))["status"] == "idle"
 
 
 def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tmp_path):
@@ -57,8 +58,8 @@ def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tm
         srv.close()
     sent = json.dumps(srv.requests[2]["input"])
     assert "Remember the word BANANA." in sent and "edited transcript.json" not in sent
-    assert '"transcript_edit"' not in (h / "log" / "journal.jsonl").read_text()
-    meta = json.loads((h / ".state" / "meta.json").read_text())
+    assert '"transcript_edit"' not in (h / "log" / "journal.jsonl").read_text(encoding="utf-8")
+    meta = json.loads((h / ".state" / "meta.json").read_text(encoding="utf-8"))
     assert meta["model_calls"] == 4
     users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
     assert users == ["hello", "Remember the word BANANA.", "Which word?", "And now?"]
@@ -103,6 +104,7 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
     assert any("interrupted your previous turn" in t for t in developer_texts(sent))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the interrupt needs a signal and a process group")
 def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:
@@ -114,7 +116,7 @@ def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
             agent.submit("sleep")
     finally:
         srv.close()
-    pid = int((tmp_path / "work" / "pid").read_text())
+    pid = int((tmp_path / "work" / "pid").read_text(encoding="utf-8"))
     time.sleep(0.2)
     alive = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
     assert not alive
@@ -167,19 +169,19 @@ def test_interactive_session_layout_and_user_settings(tmp_path):
     session.save_setting("model", "gpt-6.1-sol")
     session.save_setting("reasoning_effort", "medium")
     d = session.create(tmp_path, interactive=True)
-    cfg = json.loads((d / "config.json").read_text())
+    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     assert cfg["workdir"] == str(tmp_path) and cfg["model"] == "gpt-6.1-sol" and cfg["reasoning_effort"] == "medium"
     assert cfg["max_turns"] is None and cfg["reasoning_summary"] == "auto"
     # The terminal interface and headless runs get the paper's prompt; only web and desktop sessions, which render
     # Markdown images, are told how to show one.
-    assert "## Displaying images" not in session.PROMPT.read_text()
-    assert (d / "prompt.md").read_text() == session.PROMPT.read_text() + session.INTERACTIVE_NOTE
+    assert "## Displaying images" not in session.PROMPT.read_text(encoding="utf-8")
+    assert (d / "prompt.md").read_text(encoding="utf-8") == session.PROMPT.read_text(encoding="utf-8") + session.INTERACTIVE_NOTE
     web = session.create(tmp_path, interactive=True, web=True)
-    assert (web / "prompt.md").read_text() == (session.PROMPT.read_text() + session.DISPLAY_NOTE
+    assert (web / "prompt.md").read_text(encoding="utf-8") == (session.PROMPT.read_text(encoding="utf-8") + session.DISPLAY_NOTE
                                                + session.INTERACTIVE_NOTE)
     headless = session.create(tmp_path, interactive=False)
-    assert (headless / "prompt.md").read_text() == session.PROMPT.read_text()
-    assert "max_turns" not in json.loads((headless / "config.json").read_text())
+    assert (headless / "prompt.md").read_text(encoding="utf-8") == session.PROMPT.read_text(encoding="utf-8")
+    assert "max_turns" not in json.loads((headless / "config.json").read_text(encoding="utf-8"))
 
 
 def test_project_instructions_from_repo_root_down_to_cwd(tmp_path):
@@ -187,12 +189,12 @@ def test_project_instructions_from_repo_root_down_to_cwd(tmp_path):
     sub = repo / "pkg" / "mod"
     sub.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    (repo / "AGENTS.md").write_text("root rules")
-    (repo / "pkg" / "CLAUDE.md").write_text("pkg rules")
-    (sub / "AGENTS.md").write_text("mod rules")
-    (sub / "CLAUDE.md").write_text("ignored: AGENTS.md wins in the same directory")
+    (repo / "AGENTS.md").write_text("root rules", encoding="utf-8")
+    (repo / "pkg" / "CLAUDE.md").write_text("pkg rules", encoding="utf-8")
+    (sub / "AGENTS.md").write_text("mod rules", encoding="utf-8")
+    (sub / "CLAUDE.md").write_text("ignored: AGENTS.md wins in the same directory", encoding="utf-8")
     files = session.project_files(sub)
-    assert [f.read_text() for f in files] == ["root rules", "pkg rules", "mod rules"]
+    assert [f.read_text(encoding="utf-8") for f in files] == ["root rules", "pkg rules", "mod rules"]
     block = session.context_block(sub)
     assert block.startswith("<context>\n<environment>\ncwd: ") and "git repository:" in block
     assert block.index("root rules") < block.index("pkg rules") < block.index("mod rules")
@@ -317,23 +319,36 @@ def test_typing_while_the_model_works_is_delivered_at_its_next_step(tmp_path):
 
 
 def test_esc_stops_a_running_command_and_the_session_goes_on(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")], [say("Stopped, as you asked.")]])
+    srv = FakeResponses([[call("bash", 1, command=running_command("pid", "started", 30, "later"))],
+                         [say("Stopped, as you asked.")]])
+    drv = None
+    pid = 0
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.send("run the long job\r")
-        wait_until(lambda: (tmp_path / "pid").exists() and (tmp_path / "pid").read_text().strip(), what="the command")
+        wait_until(lambda: (tmp_path / "pid").exists() and (tmp_path / "pid").read_text(encoding="utf-8").strip(),
+                   what="the command")
+        pid = int((tmp_path / "pid").read_text(encoding="utf-8").strip())
         t0 = time.time()
         drv.send("\x1b")
         drv.wait_idle()
         assert time.time() - t0 < 5
         assert "Interrupted" in drv.out
-        pid = int((tmp_path / "pid").read_text())
-        wait_until(lambda: subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode != 0,
-                   what="the command's process to exit")
+        wait_until(lambda: not process_alive(pid), what="the command's process to exit")
+        assert not (tmp_path / "later").exists()
         drv.turn("ok, what happened?")
-        drv.quit()
     finally:
+        if drv is not None:
+            try:
+                drv.quit()
+            except Exception:  # noqa: BLE001  -- what failed is the test's own failure, not the driver's exit
+                pass
+        if pid and process_alive(pid):          # a command that outlived the test must not
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+            else:
+                os.kill(pid, signal.SIGKILL)
         srv.close()
     sent = srv.requests[1]["input"]
     outputs = [i["output"] for i in sent if i.get("type") == "function_call_output"]

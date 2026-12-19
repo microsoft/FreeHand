@@ -73,8 +73,9 @@ from a red badge alone:
 - A test assertion needs investigation; a passing rerun is evidence of instability, not proof of a fix.
 - Browser startup or communication errors need the failure diagnostics and runner timings. Do not solve them by
   disabling assertions or endlessly increasing waits.
-- A failed npm audit is a dependency issue. Do not omit build dependencies or run `npm audit fix --force` blindly.
-  Accept an advisory in `.github/scripts/npm_audit.py` only after confirming that the installed code is unaffected
+- A failed Bun audit is a dependency issue. Do not omit build dependencies or run `bun audit fix` blindly. The
+  reviewed `GHSA-c6wh-w8c3-cv3g` exception is passed explicitly in CI because electron-builder still requires glob 7.
+  Pass a Bun audit exception only after confirming that the installed code is unaffected
   (see `docs/releasing.md`).
 - A green shared CI followed by a red publishing job is a **release** failure. PyPI `invalid-publisher` requires the
   maintainer to configure the matching trusted publisher/environment in PyPI. Linux deb packaging requires valid

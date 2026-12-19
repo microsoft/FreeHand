@@ -4,7 +4,6 @@ from __future__ import annotations
 import io
 import os
 import re
-import termios
 import threading
 from types import SimpleNamespace
 
@@ -24,6 +23,8 @@ from freehand import session, style, tui, ui
 from freehand.terminal_theme import ColorParser, TerminalTheme
 from pty_driver import Pty, environment
 from repl_driver import Driver, wait_until
+
+termios = pytest.importorskip("termios")       # a pseudo-terminal needs macOS or Linux
 
 
 @pytest.mark.parametrize("reply,expected", [

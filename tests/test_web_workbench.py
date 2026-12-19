@@ -24,10 +24,10 @@ def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd
     git(cwd, "init", "-b", "main")
-    (cwd / "data.csv").write_text('name,value\n"A,B","<img src=x onerror=alert(1)>"\n')
+    (cwd / "data.csv").write_text('name,value\n"A,B","<img src=x onerror=alert(1)>"\n', encoding="utf-8")
     git(cwd, "add", ".")
     git(cwd, "commit", "-m", "initial")
-    (cwd / "data.csv").write_text('name,value\n"A,B","new"\n')
+    (cwd / "data.csv").write_text('name,value\n"A,B","new"\n', encoding="utf-8")
     start(chrome_page, client, sid)
     chrome_page.eval("freehandWorkbench.open('files')")
     chrome_page.wait_for("Boolean(document.querySelector('.file-row'))")
@@ -121,7 +121,7 @@ def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, ch
 
 
 def test_native_and_page_search_use_the_same_switcher():
-    source = (Path(server.__file__).parent / "web" / "app.js").read_text()
+    source = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     native = source[source.index('desktop.onCommand((name, value)'):]
     assert 'else if (name === "find") commandPalette();' in native
 
@@ -168,10 +168,10 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     git(cwd, "init", "-b", "main")
     for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false")):
         git(cwd, "config", key, value)
-    (cwd / "a.txt").write_text("1\n")
+    (cwd / "a.txt").write_text("1\n", encoding="utf-8")
     git(cwd, "add", ".")
     git(cwd, "commit", "-m", "initial")
-    (cwd / "a.txt").write_text("2\n")
+    (cwd / "a.txt").write_text("2\n", encoding="utf-8")
     start(chrome_page, client, sid)
     # No remote: overview offers a commit with a message started from the files it touches.
     chrome_page.eval("freehandPanels.refresh({pr:false});")
@@ -235,10 +235,10 @@ def test_a_commit_message_being_written_survives_staging_and_goes_once_committed
     git(cwd, "init", "-b", "main")
     git(cwd, "config", "user.email", "a@b.c")
     git(cwd, "config", "user.name", "A")
-    (cwd / "notes.md").write_text("one\n")
+    (cwd / "notes.md").write_text("one\n", encoding="utf-8")
     git(cwd, "add", ".")
     git(cwd, "commit", "-m", "initial")
-    (cwd / "notes.md").write_text("two\n")
+    (cwd / "notes.md").write_text("two\n", encoding="utf-8")
     start(chrome_page, client, sid)
     chrome_page.eval("freehandWorkbench.open('git')")
     chrome_page.wait_for("Boolean(document.querySelector('.git-files input[type=checkbox]'))")
@@ -259,7 +259,7 @@ def test_a_commit_message_being_written_survives_staging_and_goes_once_committed
     wait_until(lambda: git(cwd, "log", "-1", "--format=%s").strip() == "Say two", what="the commit")
     chrome_page.eval("freehandWorkbench.open('git')")
     chrome_page.wait_for("document.querySelector('.git-content')?.textContent.includes('Working tree clean')")
-    (cwd / "notes.md").write_text("three\n")
+    (cwd / "notes.md").write_text("three\n", encoding="utf-8")
     chrome_page.eval("freehandWorkbench.open('git')")
     chrome_page.wait_for(f"Boolean({field})")
     assert chrome_page.eval(f"{field}.querySelector('input, textarea').value") == ""      # committed: let go
@@ -270,7 +270,7 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     sid = create(client)
     cwd = client.hub.cwd
     (cwd / "src").mkdir()
-    (cwd / "src" / "app.js").write_text("export const one = 1;\n")
+    (cwd / "src" / "app.js").write_text("export const one = 1;\n", encoding="utf-8")
     start(chrome_page, client, sid)
     chrome_page.eval("freehandPanels.openPanel('files')")
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")

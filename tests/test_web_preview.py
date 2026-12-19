@@ -58,7 +58,7 @@ def load_preview(client, chrome_page):
     sid = client.request('/api/sessions', {})[1]['id']
     cwd = client.hub.cwd
     (cwd / 'report.pdf').write_bytes(sample_pdf())
-    (cwd / 'notes.md').write_text('# Preview notes\n\n' + 'A little room for the work.\n\n' * 100)
+    (cwd / 'notes.md').write_text('# Preview notes\n\n' + 'A little room for the work.\n\n' * 100, encoding="utf-8")
     (cwd / 'budget.xlsx').write_bytes(b'Not read as text or opened automatically')
     (cwd / 'figure.png').write_bytes(base64.b64decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='))
@@ -125,7 +125,7 @@ def test_tabs_keep_pdf_mounted_scroll_refresh_and_keyboard(preview, launches):
     assert page.eval('pdfFrame.isConnected && pdfFrame.contentWindow === pdfWindow && !activeFile.panel.hidden')
     page.eval("document.querySelectorAll('.tab-name')[1].click()")
     assert page.eval('activeFile.panel.scrollTop') == 320
-    (cwd / 'notes.md').write_text('# Updated notes\n\n' + 'Changed on disk.\n\n' * 100)
+    (cwd / 'notes.md').write_text('# Updated notes\n\n' + 'Changed on disk.\n\n' * 100, encoding="utf-8")
     page.eval("document.querySelector('.preview-toolbar [aria-label=Refresh]').click()")
     page.wait_for("document.querySelector('.file-preview:not([hidden]) h1')?.textContent === 'Updated notes'")
     assert page.eval('activeFile.panel.scrollTop') == 320

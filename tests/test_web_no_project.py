@@ -16,7 +16,7 @@ chrome_page = e2e.chrome_page
 
 
 def test_no_project_browser_turn_navigation_and_restore(tmp_path, chrome_page, isolated_home):
-    api = FakeResponses([[call("bash", 1, command="printf hello > hello.txt")], [say("Saved hello.txt.")],
+    api = FakeResponses([[call("bash", 1, command="echo hello > hello.txt")], [say("Saved hello.txt.")],
                          [say("A second session.")]])
     httpd, hub = server.make_server(tmp_path, 0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -39,7 +39,7 @@ def test_no_project_browser_turn_navigation_and_restore(tmp_path, chrome_page, i
                              "log.textContent.includes('Saved hello.txt.')")
         sid = chrome_page.eval("view.session")
         workdir = Path(chrome_page.eval("view.state.cwd"))
-        assert workdir != tmp_path and (workdir / "hello.txt").read_text() == "hello"
+        assert workdir != tmp_path and (workdir / "hello.txt").read_text(encoding="utf-8").strip() == "hello"
         assert not (tmp_path / "hello.txt").exists()
         assert chrome_page.eval("view.cwd") is None
         assert chrome_page.eval("document.getElementById('crumb').textContent") == "No project"

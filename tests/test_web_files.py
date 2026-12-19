@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from html import escape
+import os
 import subprocess
 import threading
 from types import SimpleNamespace
@@ -261,8 +262,10 @@ def test_programs_cannot_be_opened_and_html_downloads_cannot_execute(client, lau
     sid = client.request("/api/sessions", {})[1]["id"]
     at = f"/api/sessions/{sid}"
     for name in ("run.sh", "run.command", "evil.app", "evil.desktop", "evil.html", "macro.docm", "exec.pdf"):
+        if name == "exec.pdf" and os.name == "nt":
+            continue      # Windows has no executable bit: there a pdf is opened like any other file
         path = client.hub.cwd / name
-        path.write_text("<script>alert(1)</script>")
+        path.write_text("<script>alert(1)</script>", encoding="utf-8")
         if name == "exec.pdf":
             path.chmod(0o755)
         info = client.request(at + "/file-info?path=" + name)[1]

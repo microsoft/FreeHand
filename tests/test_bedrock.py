@@ -28,7 +28,7 @@ def login(monkeypatch, *args):
 
 
 def new_config(tmp_path):
-    return json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    return json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
 
 
 def test_login_bedrock_saves_the_key_and_reaches_claude_in_the_region_named(tmp_path, monkeypatch, capsys):
