@@ -411,6 +411,7 @@ class Controller:
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
+                "service_tier": cfg.get("service_tier"), "speed": cfg.get("speed"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
@@ -1209,8 +1210,9 @@ class Controller:
                 "path": str(self.dir / "transcript.json")}
 
     def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
+        """The model, the reasoning effort, or the provider's fast mode of this session (the model and effort also
+        for new ones). Chosen while the model works, it is set when the turn is over: a turn does not change model
+        halfway."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
@@ -1226,6 +1228,12 @@ class Controller:
                 value = validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
+        elif key == "service_tier":
+            if value is not None and (not isinstance(value, str) or not value or any(c.isspace() for c in value)):
+                raise ControlError("A service tier is a nonempty name, or null to leave it unspecified.")
+        elif key == "speed":
+            if value not in (None, "fast"):
+                raise ControlError("The speed is fast, or null to leave it unspecified.")
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
@@ -1253,5 +1261,7 @@ class Controller:
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
             session.save_session_setting(self.agent.cfg, key, value)
+        elif key in ("service_tier", "speed"):
+            pass                                      # /fast changes this conversation, not new ones
         else:
             session.save_setting(key, value)

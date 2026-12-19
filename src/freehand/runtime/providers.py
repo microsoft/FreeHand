@@ -1175,6 +1175,9 @@ class Chat:
 # safety classifier stops ends the turn (agent.handle_refusal); it is never retried on another model.
 MAX_TOKENS = 128000                    # max_output_tokens null = the model's maximum
 CACHE_BREAKPOINTS = 4                  # the API's limit per request, the top-level automatic breakpoint included
+# Responses processing tiers that ask for faster processing, and the Anthropic beta that enables speed="fast".
+FAST_TIERS = ("priority", "fast", "ultrafast")
+FAST_BETA = "fast-mode-2026-02-01"
 # Models that take mid-conversation system messages; the others get harness notes as user text.
 SYSTEM_MESSAGES = ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5",
                    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-mythos")
@@ -1504,6 +1507,8 @@ class Anthropic:
             params["output_config"] = {"effort": effort}
         if not cfg.get("parallel_tool_calls", True):
             params["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+        if cfg.get("speed") == "fast":                 # /fast; the beta that accepts the field goes with the call
+            params["speed"] = "fast"
         return params
 
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
@@ -1525,8 +1530,9 @@ class Anthropic:
         try:
             with _SocketTracker(agent) as tracker:
                 _hook_httpx_sockets(client, tracker)
+                beta = {"betas": [FAST_BETA]} if params.get("speed") == "fast" else {}
                 started = time.monotonic()  # generation time counts against the cache lifetime
-                with client.beta.messages.stream(**wire) as stream:
+                with client.beta.messages.stream(**wire, **beta) as stream:
                     agent._response_started = True
                     agent._resp = stream
                     try:
