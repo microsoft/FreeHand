@@ -169,6 +169,90 @@ def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolat
         httpd.server_close()
 
 
+# A view that renders from structuredContent — as open-artifacts' view does — and reports what it got: its message
+# lands in the composer, where the test can read it.
+RECORDING_WIDGET = """<!doctype html><title>recorder</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) {
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  } else if (m.method === "ui/notifications/tool-result") {
+    post({ jsonrpc: "2.0", id: 2, method: "ui/message",
+      params: { role: "user", content: { text: "sc:" + JSON.stringify((m.params || {}).structuredContent || null) } } });
+  }
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize",
+  params: { protocolVersion: "2026-01-26", appCapabilities: {}, appInfo: { name: "recorder", version: "1" } } });
+</script>"""
+
+# A server whose answer is JSON both as its text and as structuredContent — the shape a real server like
+# open-artifacts answers with, and what `freehand mcp call` prints.
+PAYLOAD = {"kind": "library", "title": "Open Artifacts", "view_url": "http://127.0.0.1:4800/a/art_x"}
+JSON_SERVER = r'''
+import json, sys
+
+PAYLOAD = %r
+HTML = %r
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": params["protocolVersion"],
+              "serverInfo": {"name": "jsonco", "version": "1"},
+              "capabilities": {"tools": {}, "extensions": {"io.modelcontextprotocol/ui": {}}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "show", "description": "Show it.", "inputSchema": {"type": "object"},
+             "_meta": {"ui": {"resourceUri": "ui://recorder/main"}}}]}})
+    elif method == "resources/read":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+            {"uri": params.get("uri"), "mimeType": "text/html;profile=mcp-app", "text": HTML}]}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "content": [{"type": "text", "text": json.dumps(PAYLOAD, separators=(",", ":"))}],
+            "structuredContent": PAYLOAD}})
+'''
+
+
+def test_a_json_answer_rides_to_the_view_as_structured_content(tmp_path, isolated_home, page):
+    """The page holds the call's answer as text; a view that renders structuredContent gets it when the text is JSON."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "json_server.py"
+    script.write_text(JSON_SERVER % (PAYLOAD, RECORDING_WIDGET))
+    session.save_setting("mcp_servers", {"jsonco": {"command": sys.executable, "args": [str(script)]}})
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page.navigate(server.address(httpd, hub))
+        page.wait_for("Boolean(view.overview && view.overview.version)")
+        answer = json.dumps(PAYLOAD, separators=(",", ":"))
+        command = "freehand mcp call jsonco show '" + answer + "'"
+        output = answer + "\nmcp-ui: " + json.dumps({"server": "jsonco", "tool": "show",
+                                                     "uri": "ui://recorder/main"})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        # The recorder reports what the view received: the structured answer, riding along with the text.
+        page.wait_for('document.querySelector("#input").value.startsWith("sc:")')
+        assert page.eval("document.querySelector('#input').value") == "sc:" + answer
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_the_ceiling_is_the_persons_own_setting(client):
     from freehand import mcp
 

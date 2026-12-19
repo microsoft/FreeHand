@@ -1023,8 +1023,15 @@ class WidgetBridge {
     } else if (method === "ui/notifications/initialized") {
       // Nothing goes to the view before this. After it: what the call was given, and what it answered.
       this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: this.arguments } });
-      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result",
-                  params: { content: [{ type: "text", text: this.result }] } });
+      const result = { content: [{ type: "text", text: this.result }] };
+      // A call's answer reaches the page as the text the command printed. When that text is the server's own JSON
+      // answer, ride it along as structuredContent too: views that render from it (open-artifacts') wait for it,
+      // and the text is all the page holds. Text that is not JSON stays content alone.
+      try {
+        const parsed = JSON.parse(this.result);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) result.structuredContent = parsed;
+      } catch { /* the call said something else: content is what it said */ }
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
     } else if (method === "ui/notifications/size-changed") {
       const height = Number((message.params || {}).height);
       if (height > 0) this.frame.style.height = `${Math.min(height, WIDGET_MAX_HEIGHT)}px`;
