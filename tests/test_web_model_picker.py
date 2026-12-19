@@ -46,6 +46,24 @@ def choose(page, model):
     page.wait_for(f"modelNow() === {json.dumps(model)} && !document.querySelector('.pop.models')")
 
 
+def test_persistent_is_a_choice_only_for_astra_63(client, chrome_page, monkeypatch):
+    models = ["gpt-6.3-astra", "gpt-6.2-astra"]
+    monkeypatch.setattr(ui, "models_now", lambda cfg: models)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    picker(page)
+    choose(page, models[0])
+    picker(page)
+    option = "[...document.querySelectorAll('.efforts button')].find(b => b.textContent === 'Persistent')"
+    page.eval(f"{option}.click()")
+    page.wait_for("view.state.reasoning_effort === 'persistent'")
+    picker(page)
+    choose(page, models[1])
+    picker(page)
+    assert not page.eval(f"Boolean({option})")
+    assert page.eval("effortNow()") == "high"
+
+
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
 @pytest.mark.parametrize("provider", ["anthropic", "openai-chat"])
 def test_recent_and_favorites_follow_the_conversations_connection(client, chrome_page, monkeypatch, existing, provider):
