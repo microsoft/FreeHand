@@ -403,13 +403,19 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
+    key = None
+    if mode in ("auto", "api_key") and env:
+        try:
+            key = providers.api_key(env)      # a key no header can carry is reported here, not by http.client
+        except ValueError as exc:
+            return str(exc)
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
         return None
     if name == providers.RESPONSES and mode in ("auto", "chatgpt") and auth.Store().has_login():
         return None                         # (only OpenAI's own address gets the sign-in: agent.plan_signs)
-    if mode in ("auto", "api_key") and providers.api_key(env):
+    if key:
         return None
     if name == providers.ANTHROPIC:
         return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {env}.\n"

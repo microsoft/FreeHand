@@ -1940,13 +1940,21 @@ def key_env(cfg: dict[str, Any], provider: Any) -> str | None:
 
 def api_key(env_name: str | None) -> str | None:
     """The key named *env_name*: from the environment, else the one saved under that name with `freehand login
-    <provider>` (auth.json)."""
+    <provider>` (auth.json). Surrounding whitespace is not part of a key (it comes from a file's line ending). A
+    control character raises: no key has one, a header cannot carry it, and the header error echoes the key."""
     if not env_name:
         return None
     if os.environ.get(env_name):
-        return os.environ[env_name]
-    try:
-        return _auth.Store().api_keys().get(env_name)
-    except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
-        return None
+        key = os.environ[env_name]
+    else:
+        try:
+            key = _auth.Store().api_keys().get(env_name)
+        except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
+            return None
+        if key is None:
+            return None
+    key = key.strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        raise ValueError(f"The API key in {env_name} contains characters not allowed in an HTTP header")
+    return key
 
