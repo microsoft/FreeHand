@@ -734,13 +734,24 @@ def cmd_sessions(args: argparse.Namespace) -> int:
             else:
                 print(text)
             return 0
-        if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
-            return 1
+        if not args.yes:
+            title = session.info(d).get("title") or "untitled"
+            try:
+                if input(f"Delete session {d.name} ({title})? [y/N] ").lower() != "y":
+                    return 1
+            except EOFError:
+                print("No answer; nothing was deleted (use -y).", file=sys.stderr)
+                return 1
         from freehand.runtime import calltrace
-        safepath.remove(session.sessions_dir(), d)
-        trace = calltrace.trace_dir(d)
-        with contextlib.suppress(OSError):
-            safepath.remove(trace.parent, trace)
+        try:
+            with session.locked(d):
+                safepath.remove(session.sessions_dir(), d)
+                trace = calltrace.trace_dir(d)
+                with contextlib.suppress(OSError):
+                    safepath.remove(trace.parent, trace)
+        except (OSError, RuntimeError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Deleted {d.name}")
         return 0
     rows = session.all_sessions()
