@@ -747,6 +747,9 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
         return True, fill_empty
     if setting in (False, "off", "false", "never"):
         return False, False
+    if host == "mistral.ai" or host.endswith(".mistral.ai"):
+        # Mistral rejects reasoning_content and reasoning_details even for hosted DeepSeek/GLM models.
+        return False, False
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
