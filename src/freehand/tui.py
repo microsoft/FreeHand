@@ -567,7 +567,7 @@ def copy_to_clipboard(text: str, output: Any) -> None:
     for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
+                subprocess.run(cmd, input=text.encode(), timeout=2, check=True, capture_output=True)
                 return
             except (OSError, subprocess.SubprocessError):
                 break
