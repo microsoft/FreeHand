@@ -34,7 +34,10 @@ MAX_FILE_BYTES = 1024 * 1024
 ALWAYS_LEFT_OUT = ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".mypy_cache/", ".pytest_cache/",
                    ".ruff_cache/", ".tox/", ".DS_Store"]
 # The project's own .git/config is read by rev-parse here, and core.fsmonitor there would run a command it names.
-GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false")   # paths as they are: 说明.md, not "\350…"
+# core.autocrlf: Git for Windows would otherwise write LF files back as CRLF when undo restores them.
+# core.quotePath: paths as they are: 说明.md, not "\350…".
+GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false",
+       "-c", "core.autocrlf=false", "-c", "core.safecrlf=false")
 IDENTITY = ["-c", "user.name=freehand", "-c", "user.email=freehand@localhost", "-c", "commit.gpgsign=false"]
 
 

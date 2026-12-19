@@ -89,7 +89,9 @@ def local_data(raw: str, workdir: Path, home: Path | None = None, limit: int = M
     if "\x00" in raw:
         raise ValueError("local image path contains a NUL byte.")
     path = (workdir / Path(raw).expanduser()).resolve()
-    roots = [workdir, Path(tempfile.gettempdir()), Path("/tmp")]
+    roots = [workdir, Path(tempfile.gettempdir())]
+    if os.name != "nt":                          # on Windows Path("/tmp") is <current drive>:\tmp
+        roots.append(Path("/tmp"))
     if home and not (home / "images").is_symlink():
         roots.append(home / "images")
     if not any(root.resolve() in path.parents for root in roots):
@@ -183,7 +185,7 @@ def capture(agent: Any) -> list[dict[str, Any]]:
     def freeze(url: str) -> str | None:
         if url[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
             return None
-        workdir = Path(agent.cfg.get("workdir") or "/app")
+        workdir = Path(agent.cfg.get("workdir") or (os.getcwd() if os.name == "nt" else "/app"))
         cap = agent.cfg.get("image_max_bytes")
         limit = min(cap, MAX_BYTES) if type(cap) is int and cap > 0 else MAX_BYTES
         return _store(agent.h, local_data(url, workdir, agent.h, limit))

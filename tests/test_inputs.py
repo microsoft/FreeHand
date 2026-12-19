@@ -272,15 +272,12 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes
 
 
-def test_stop_shell_without_killpg_terminates_the_command_itself(monkeypatch):
-    # Windows has no os.killpg (and no SIGKILL): the command is ended by terminating its own process.
+def test_stop_shell_on_windows_ends_the_command_through_its_job(monkeypatch):
+    # Windows has no os.killpg and no SIGTERM: the job object (or the process itself) is ended, then waited for.
     calls = []
 
     class Proc:
         pid = 4242
-
-        def terminate(self):
-            calls.append("terminate")
 
         def kill(self):
             calls.append("kill")
@@ -289,6 +286,36 @@ def test_stop_shell_without_killpg_terminates_the_command_itself(monkeypatch):
             calls.append(("wait", timeout))
             return 0
 
-    monkeypatch.delattr(inputs.os, "killpg", raising=False)
+    monkeypatch.setattr(inputs.procs, "windows", lambda: True)
     inputs.stop_shell(Proc())
-    assert calls[0] == "terminate"
+    assert calls == ["kill", ("wait", 2)]
+
+
+def test_stop_shell_on_windows_ends_the_whole_job_when_there_is_one(monkeypatch):
+    calls = []
+
+    class Job:
+        def kill(self):
+            calls.append("job")
+            return True
+
+    class Proc:
+        pid = 4242
+        _freehand_job = Job()
+
+        def kill(self):
+            calls.append("kill")
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    monkeypatch.setattr(inputs.procs, "windows", lambda: True)
+    inputs.stop_shell(Proc())
+    assert calls == ["job", ("wait", 2)]
+
+
+def test_run_shell_without_a_shell_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(inputs.procs, "shell_argv", lambda command: None)
+    rc, output = inputs.run_shell("echo hi", tmp_path)
+    assert rc == 127 and "no bash" in output
