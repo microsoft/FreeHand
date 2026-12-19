@@ -1703,13 +1703,19 @@ class Agent:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
-    def status_line(self) -> str:
+    def status_line(self, response_start: int | None = None) -> str:
         m = self.meta
         cost = f" | ${m['cost_usd']:.2f}" if m.get("cost_known", True) else ""
         window = f" / {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
         used = m["last_context_tokens"]
         if self.cfg.get("provider") == _providers.COPILOT and self.context_est is not None:
             used = self.context_est
+        elif window and response_start is not None and self.provider.name == _providers.RESPONSES:
+            # Reported input excludes the new reply and tool results. An edit can invalidate the whole prefix.
+            if self.edited_pending or not used:
+                used = _compaction.context_tokens(self)
+            else:
+                used += _compaction.estimate(self.items[response_start:])
         return (f"[harness] turn {m['turn']} | context {used:,}{window} tokens | total in {m['input_tokens']:,} "
                 f"(cached {m['cached_tokens']:,}) out {m['output_tokens']:,}{cost} | "
                 f"{(now() - m['t0']) / 60:.1f} min elapsed")
@@ -1988,7 +1994,7 @@ class Agent:
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
-                self.append_note(self.status_line())
+                self.append_note(self.status_line(response_start))
             self.save_transcript()
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")

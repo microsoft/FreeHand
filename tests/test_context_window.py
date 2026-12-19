@@ -8,18 +8,27 @@ import pytest
 
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
+from freehand.runtime.compaction import estimate
 from test_runtime import serve
 
 
-def test_the_model_sees_the_window_in_its_status_line(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="true")], [say("ok")]])
+def test_status_line_counts_tool_output_once_and_reflects_a_mid_turn_edit(tmp_path):
+    edit = """echo '{"items":[{"role":"user","content":"short"}]}' > "$FREEHAND_SESSION"/transcript.json"""
+    srv = FakeResponses([[call("bash", 1, command="printf '%032000d' 0")],
+                         [call("bash", 2, command=edit)], [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url, context_window=500000)
-        assert load_runtime(h).Agent(h).run() == 0
+        agent = load_runtime(h).Agent(h)
+        assert agent.run() == 0
     finally:
         srv.close()
-    status = [t for t in developer_texts(transcript(h)) if "[harness] turn 1" in t][0]
-    assert "context 1,000 / 500,000 tokens" in status
+    first, grown, shrunk = [r["input"] for r in srv.requests]
+    large = 1000 + estimate(grown[len(first):-1])
+    small = estimate(agent.prompt) + estimate(agent.tools) + estimate(shrunk[:-1])
+    assert large > 9000 and small < 2000
+    assert f"context {large:,} / 500,000 tokens | total in 1,000" in developer_texts(grown)[-1]
+    assert f"context {small:,} / 500,000 tokens | total in 2,001" in developer_texts(shrunk)[-1]
+    assert agent.meta["last_context_tokens"] == 1002 and agent.meta["input_tokens"] == 3003
 
 
 def test_benchmark_sessions_without_a_window_keep_the_old_status_line(tmp_path):
