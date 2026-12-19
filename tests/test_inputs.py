@@ -69,6 +69,17 @@ def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_pat
     assert inputs.image_path(f"{tmp_path}/Screenshot\\ 2026-11-03\\ at\\ 11.27.37\u202fAM.png", tmp_path) is not None
 
 
+@pytest.mark.parametrize("trailing", [
+    ", what is this", "，这是什么", "。", "？", "！", "；下一张", "：说明", "、另一张",
+    "（看看）", "）", "「标注」", "」", "『标注』", "』",
+])
+def test_images_followed_by_fullwidth_punctuation_are_found(tmp_path, trailing):
+    path = tmp_path / "shot.png"
+    path.write_bytes(PNG)
+    images, problems = inputs.find_images(f"look at {path}{trailing}", tmp_path)
+    assert [p for p, _ in images] == [path] and problems == []
+
+
 @pytest.fixture
 def wsl_image(tmp_path, monkeypatch):
     # The converter owns the mount layout; it need not be /mnt/c or even the C drive.
