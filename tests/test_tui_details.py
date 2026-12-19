@@ -2,10 +2,14 @@
 hidden behind a long paste, cache files offered for @, and your own command's output folded like the model's."""
 from __future__ import annotations
 
+import base64
+import io
 import json
 import subprocess
+import threading
 import time
 
+from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 from rich.text import Text
 
@@ -292,3 +296,130 @@ def test_a_model_name_the_service_does_not_list_is_asked_about_not_saved(tmp_pat
         drv.quit()
     finally:
         srv.close()
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+
+def _activity_plain(app: ui.Interactive) -> str:
+    return "".join(text for _, text in app.activity())
+
+
+def test_activity_line_shows_image_count_for_queued_images(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=80))
+    app.turn_t0 = time.time() - 5
+    app.queued = ["[Image #1] check this", "also two.png"]
+    app.queued_labels = [["[Image #1] clipboard · 68 B"], ["one.png · 68 B", "two.png · 68 B"]]
+    lines = _activity_plain(app).split("\n")
+    assert lines[1] == " │  ↳ [Image #1] check this · 1 image · at the next step"
+    assert lines[2] == " │  ↳ also two.png · 2 images · at the next step · ↑ takes it back"
+
+
+def test_duplicate_queued_text_keeps_attachment_labels_aligned(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=80))
+    app.turn_t0 = time.time() - 5
+    app.queued = ["look at this", "look at this"]
+    app.queued_labels = [["one.png · 68 B"], ["one.png · 68 B", "two.png · 68 B"]]
+
+    lines = _activity_plain(app).split("\n")
+    assert "1 image · at the next step" in lines[1]
+    assert "2 images · at the next step" in lines[2]
+
+    app._pop_queued(0)
+    assert "2 images · at the next step" in _activity_plain(app)
+
+
+def test_queued_image_message_is_delivered_mid_turn(tmp_path):
+    img = tmp_path / "shot.png"
+    img.write_bytes(PNG)
+    srv = FakeResponses([[call("bash", 1, command="sleep 1.2; echo slept")], [say("Saw the screenshot.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("run the job\r")
+        wait_until(lambda: drv.app.busy and srv.requests, what="the first model call")
+        drv.send(f"{img} look at this\r")
+        wait_until(lambda: drv.app.queued == [f"{img} look at this"], what="the image message to queue")
+        assert drv.app.queued_labels[0]
+        assert "1 image · at the next step" in _activity_plain(drv.app)
+        assert drv.app.prompt.buffer.text == ""
+        drv.wait_idle()
+        drv.quit()
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    second = srv.requests[1]["input"]
+    user_parts = [c for item in second if item.get("role") == "user" for c in item["content"]]
+    assert any(part.get("type") == "input_text" and "look at this" in part.get("text", "") for part in user_parts)
+    assert any(part.get("type") == "input_image" and base64.b64encode(PNG).decode() in part.get("image_url", "")
+               for part in user_parts)
+    assert "Saw the screenshot." in drv.out
+
+
+def test_queued_image_message_runs_as_next_turn_after_final_reply(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_first(_req):
+        entered.set()
+        release.wait(10)
+        return [say("First reply.")]
+
+    srv = FakeResponses([slow_first, [say("Second reply.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("first question\r")
+        assert entered.wait(10)
+        drv.app.images[1] = ("clipboard", PNG)
+        drv.send("[Image #1] follow-up screenshot\r")
+        wait_until(lambda: drv.app.queued == ["[Image #1] follow-up screenshot"], what="the follow-up to queue")
+        release.set()
+        drv.wait_idle()
+        drv.quit()
+    finally:
+        release.set()
+        srv.close()
+    assert len(srv.requests) == 2
+    second = srv.requests[1]["input"]
+    user_parts = [c for item in second if item.get("role") == "user" for c in item["content"]]
+    assert any(part.get("type") == "input_text" and "follow-up screenshot" in part.get("text", "")
+               for part in user_parts)
+    assert any(part.get("type") == "input_image" and base64.b64encode(PNG).decode() in part.get("image_url", "")
+               for part in user_parts)
+    assert "Second reply." in drv.out
+
+
+def test_up_and_esc_return_queued_image_message_to_input(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")], [say("done")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        buffer = drv.app.prompt.buffer
+        drv.send("run the long job\r")
+        wait_until(lambda: (tmp_path / "pid").exists() and (tmp_path / "pid").read_text().strip(), what="the command")
+        drv.app.images[1] = ("clipboard", PNG)
+        drv.send("[Image #1] inspect this\r")
+        wait_until(lambda: drv.app.queued == ["[Image #1] inspect this"], what="the image message to queue")
+        drv.send("\x1b[A")                                          # ↑ on empty input takes it back
+        wait_until(lambda: buffer.text == "[Image #1] inspect this", what="the message to return via ↑")
+        assert drv.app.queued == [] and drv.app.queued_labels == []
+        drv.send("\r")                                              # re-queue and then cancel with Esc
+        wait_until(lambda: drv.app.queued == ["[Image #1] inspect this"], what="the image message to re-queue")
+        drv.send("\x1b")
+        drv.wait_idle()
+        wait_until(lambda: buffer.text == "[Image #1] inspect this", what="the message to return via Esc")
+        assert drv.app.queued == [] and drv.app.queued_labels == []
+        assert "back in the input" in drv.out
+        started = drv.app.turns_started
+        drv.send("\r")
+        wait_until(lambda: drv.app.turns_started > started, what="the returned image message to send")
+        drv.wait_idle()
+        drv.quit()
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    second = srv.requests[1]["input"]
+    assert any(part.get("type") == "input_image" and base64.b64encode(PNG).decode() in part.get("image_url", "")
+               for item in second if item.get("role") == "user" for part in item["content"])
