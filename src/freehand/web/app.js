@@ -1096,8 +1096,12 @@ function addWidget(tool, data) {
   actions.hidden = host.hidden = true;
   clip.type = "button";
   clip.addEventListener("click", () => {
-    clip.disabled = true;
-    clip.textContent = "Shown in preview";
+    const shown = fileTabs.find((tab) => tab.host === host);
+    if (shown) {                                            // it is in the preview already: this is the way back
+      activeFile = shown;
+      drawFilePreview();
+      return;
+    }
     clipWidget(meta, host, clip, card);
   });
   actions.append(clip);
@@ -1140,13 +1144,22 @@ function clipWidget(meta, host, clip, card) {
                   widget: host.widget, host, clip });
   activeFile = fileTabs.at(-1);
   host.widget = null;
+  clip.textContent = "Shown in preview";        // and it stays a way back to the tab, not a dead end
   drawFilePreview();
 }
 
-// Closing a widget's tab takes its frame with it; the card is where it belongs again, mounted when it is opened.
+// Closing a widget's tab gives its frame back to the card: the frame is moved, never made twice, so a widget keeps
+// one life and one set of authority whichever drawer it is in.
 function backToCard(tab) {
-  if (tab.host) { tab.host.dataset.mounted = ""; tab.host.hidden = true; }
-  if (tab.clip) { tab.clip.disabled = false; tab.clip.textContent = "Show in preview"; }
+  const widget = tab.widget;
+  tab.widget = null;
+  if (widget && tab.host) {
+    tab.host.replaceChildren(widget.frame);
+    tab.host.widget = widget;
+    tab.host.hidden = false;
+    tab.host.dataset.mounted = "1";
+  }
+  if (tab.clip) tab.clip.textContent = "Show in preview";
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the

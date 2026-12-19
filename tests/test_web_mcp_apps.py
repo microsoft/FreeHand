@@ -149,6 +149,21 @@ def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolat
         page.wait_for("view.drawer === 'files'")
         assert page.eval("Boolean(document.querySelector('.widget-document .widget-frame'))")
         assert page.eval("document.querySelectorAll('.widget-frame').length") == 1
+        # Closing the drawer leaves the widget in its tab, and the card is the way back to it.
+        page.eval("closeDrawer()")
+        page.wait_for("view.drawer === null")
+        assert page.eval("document.querySelector('.widget-actions button').textContent") == "Shown in preview"
+        page.eval("document.querySelector('.widget-actions button').click()")
+        page.wait_for("view.drawer === 'files' && Boolean(document.querySelector('.widget-document'))")
+        # Closing the tab gives the frame back to the card, and the card can clip it again.
+        page.eval("""document.querySelector('#drawer-tools button[aria-label^="Close"]').click()""")
+        page.wait_for("view.drawer === null")
+        assert page.eval("Boolean(document.querySelector('.widget-card .widget-frame'))")
+        assert page.eval("document.querySelectorAll('.widget-frame').length") == 1
+        assert page.eval("document.querySelector('.widget-actions button').textContent") == "Show in preview"
+        page.eval("document.querySelector('.widget-actions button').click()")
+        page.wait_for("view.drawer === 'files'")
+        assert page.eval("document.querySelectorAll('.widget-frame').length") == 1
     finally:
         httpd.shutdown()
         httpd.server_close()
