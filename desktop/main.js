@@ -5,7 +5,7 @@
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
 // shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
 // ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen, Notification } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -297,7 +297,7 @@ ipcMain.on("focus", (event) => {                     // a notification of the pa
   win.focus();
 });
 // A turn ended out of sight, with notifications on: Freehand's own card (notice.js), which needs no signature.
-const notices = createNotices({ BrowserWindow, screen, platform: process.platform, onOpen(id) {
+const notices = createNotices({ BrowserWindow, screen, Notification, icon: ICON, platform: process.platform, onOpen(id) {
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.show();
