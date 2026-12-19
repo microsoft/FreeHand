@@ -325,7 +325,7 @@ What still keeps a mistake small:
   `{"ignore_default_excludes": false}` to leave out every `*KEY*`, `*SECRET*` and `*TOKEN*` variable
   ([config.md](config.md)).
 - **Hooks.** A `pre_bash` hook in `config.json` sees every command first and can refuse it, which is where a policy
-  of your own goes (for example, no `git push`).
+  of your own goes (for example, no `git push`). [hooks.md](hooks.md) has the events and a policy example.
 
 See the [security model](security.md).
 
