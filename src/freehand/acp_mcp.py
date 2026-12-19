@@ -6,7 +6,6 @@ A separate process group per server lets cancellation stop HTTP requests as well
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import queue
@@ -21,6 +20,11 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
+
+try:
+    import fcntl
+except ImportError:                  # ACP's file leases are POSIX-only; Windows never reaches them
+    fcntl = None  # type: ignore[assignment]
 
 from freehand import mcp, session
 from freehand.runtime import pylaunch

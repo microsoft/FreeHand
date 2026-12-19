@@ -14,6 +14,8 @@ import pytest
 from fakes import FakeResponses, call, say
 from freehand import session
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="ACP selects on stdin, which Windows cannot do")
+
 
 class Peer:
     def __init__(self):
