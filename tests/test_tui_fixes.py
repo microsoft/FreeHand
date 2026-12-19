@@ -878,3 +878,33 @@ def test_the_model_list_is_kept_and_fetched_again_behind_it_when_old(monkeypatch
     ui.warm_models(other)
     wait_until(lambda: ui.models_key(other) in ui._models_seen, what="the warm fetch")
     assert len(calls) == 3
+def test_drag_selection_does_not_drift_when_output_arrives():
+    """Holding the mouse button freezes the viewport so appended output does not move the selection."""
+    log = tui.ScreenLog()
+    for i in range(20):
+        log.write(f"line {i:02d}\n")
+    log.view(10)
+    assert log.top == 10
+
+    log.press(5, 0)
+    assert log.sel == ((15, 0), (15, 0))
+
+    for i in range(20, 25):
+        log.write(f"line {i:02d}\n")
+    log.view(10)
+    assert log.top == 10
+    assert log.offset == 5
+
+    log.drag(5, 6)
+    assert log.sel == ((15, 0), (15, 6))
+    assert log.selected() == "line 15"
+
+    # Partial line without trailing newline also keeps the view anchored while dragging
+    log.write("partial")
+    log.view(10)
+    assert log.top == 10
+    log.drag(5, 6)
+    assert log.selected() == "line 15"
+
+    log.release()
+    assert log._dragging is False

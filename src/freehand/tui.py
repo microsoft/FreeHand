@@ -181,15 +181,17 @@ class ScreenLog:
         self.found: Pos | None = None          # the match moved to last
         self.marks: Callable[[], list[int]] = lambda: []   # the lines your messages start on (LogConsole)
         self._pressed = (0.0, (-1, -1))        # the last press, to tell a double click
+        self._dragging = False                 # button held: hold the view still while lines arrive
 
     # a file for rich's Console
     def write(self, text: str) -> int:
         with self.lock:
+            before = self._count()
             parts = text.split("\n")
             self.lines[-1] += parts[0]
             self.lines.extend(parts[1:])
-            if self.offset:                    # reading earlier output: keep it where it is
-                self.offset += len(parts) - 1
+            if self.offset or self._dragging:  # reading earlier output or selecting: keep it where it is
+                self.offset += self._count() - before
         self.on_change()
         return len(text)
 
@@ -211,8 +213,8 @@ class ScreenLog:
             before = len(self.lines)
             self.lines = self.lines[:start] + text.split("\n")
             if whole:
-                self.offset, self.sel = 0, None
-            elif self.offset:
+                self.offset, self.sel, self._dragging = 0, None, False
+            elif self.offset or self._dragging:
                 self.offset = max(0, self.offset + len(self.lines) - before)
         self.on_change()
 
@@ -363,7 +365,7 @@ class ScreenLog:
         with self.lock:
             at = (self.top + row, col)
             last, self._pressed = self._pressed, (time.time(), at)
-            self.sel, self.word = (at, at), False
+            self.sel, self.word, self._dragging = (at, at), False, True
             if self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
                 text = self.plain(at[0])               # a double click: the word under it
                 for m in WORD.finditer(text):
@@ -387,11 +389,12 @@ class ScreenLog:
 
     def release(self) -> None:
         text = self.selected()
+        with self.lock:
+            self._dragging = False
+            if not text:
+                self.sel = None
         if text:
             self.on_copy(text)
-        else:
-            with self.lock:
-                self.sel = None
         self.on_change()
 
     def selected(self) -> str:
