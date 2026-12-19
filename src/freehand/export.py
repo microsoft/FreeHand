@@ -87,6 +87,39 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
+_KIND_FIRST = re.compile(rb'\A\s*\{\s*"kind"\s*:\s*"([^"\\]*)"')
+_KIND_JOURNAL = re.compile(
+    rb'\A\s*\{\s*"ts"\s*:\s*[^,}\s]+\s*,\s*(?:"turn"\s*:\s*[^,}\s]+\s*,\s*)?"kind"\s*:\s*"([^"\\]*)"')
+
+
+def asked_count(d: Path) -> int:
+    """How many messages the person sent as turns, without rebuilding the timeline."""
+    count = 0
+    try:
+        stream = (d / "log" / "journal.jsonl").open("rb")
+    except FileNotFoundError:
+        return 0
+    with stream:
+        for raw in stream:
+            # Skip huge tool/reply records without parsing them when their kind is written up front.
+            m = _KIND_JOURNAL.match(raw) or _KIND_FIRST.match(raw)
+            if m and m.group(1) not in (b"user", b"rewind"):
+                continue
+            try:
+                ev = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                continue
+            kind = ev.get("kind")
+            if kind == "user":
+                if not ev.get("context_only") and not ev.get("queued"):
+                    count += 1
+            elif kind == "rewind":
+                n = max(0, int(ev.get("users") or 0))
+                if n < count:
+                    count = n
+    return count
+
+
 def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""

@@ -658,7 +658,7 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
+        self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -713,6 +713,10 @@ class Controller:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
+    def asked_count(self) -> int:
+        """How many messages the person sent as turns, without rebuilding the timeline."""
+        return export.asked_count(self.dir)
+
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
         try:
             message: str | None = text
@@ -733,7 +737,7 @@ class Controller:
                         entry = self.forget_waiting(message, mode)
                         self.emit({"type": "user", "text": message, "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
-                                   "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
+                                   "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
                     else:
                         break
         finally:
@@ -1033,10 +1037,10 @@ class Controller:
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
-        shown, records = self.asked(), self.messages()
-        if not 0 <= n < len(shown):
+        count, records = self.asked_count(), self.messages()
+        if not 0 <= n < count:
             raise ControlError("There is no such message to go back to.")
-        at = n - (len(shown) - len(records))
+        at = n - (count - len(records))
         record = records[at] if 0 <= at < len(records) else None
         if self._last_snap is not None and not self._last_snap.is_set():
             return {"files": [],
