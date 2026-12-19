@@ -741,6 +741,7 @@ class InputArea:
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
                  log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
@@ -932,11 +933,23 @@ class InputArea:
             inside = [c for c in self.commands if before[1:] and before[1:] in c[1:] and c not in starts]
             return [(c, c, self.commands[c]) for c in starts + inside]
         word = before.split()[-1] if before and not before[-1].isspace() else ""
+        if word.startswith("/") and len(before) > len(word) and not before.startswith("/"):
+            # in the middle of a message only skills complete, and one already named is not offered again
+            named = {w.lower() for w in before.split()}
+            starts = [c for c in self.skills if c.startswith(word.lower()) and c not in named]
+            inside = [c for c in self.skills if len(word) > 1 and word[1:].lower() in c[1:] and c not in starts
+                      and c not in named]
+            return [(c, c, self.commands.get(c, "")) for c in starts + inside]
         if word.startswith("@") and self.files is not None:
             # a folder goes in without the space after it, and the menu stays open on what is inside it
             return [("@" + p + ("" if p.endswith("/") else " "), p, "folder" if p.endswith("/") else "")
                     for p in self.files.matches(word[1:], 30)]
         return []
+
+    @staticmethod
+    def mid_slash(before: str) -> bool:
+        words = before.split()
+        return bool(words) and not before[-1].isspace() and words[-1].startswith("/") and not before.startswith("/")
 
     def menu_visible(self) -> bool:
         return bool(self.menu) and not self.menu_closed
@@ -944,7 +957,7 @@ class InputArea:
     def _accept_menu(self) -> str:
         insert = self.menu[self.menu_at][0]
         before = self.buffer.document.text_before_cursor
-        token = before if insert.startswith("/") else before.split()[-1]
+        token = before if insert.startswith("/") and not self.mid_slash(before) else before.split()[-1]
         self.buffer.delete_before_cursor(len(token))
         self.buffer.insert_text(insert)
         self.menu_closed = not insert.endswith("/")

@@ -69,7 +69,7 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
     """The message a `/name words` stands for, or None when no such command is here."""
     head, _, rest = text.strip().partition(" ")
     if not head.startswith("/"):
-        return None
+        return expand_inline(cwd, text, project, taken) if text.strip() else None
     name, args = head[1:].lower(), rest.strip()
     command = next((c for c in available(cwd, project, taken) if c["name"] == name), None)
     if command is None:
@@ -88,6 +88,34 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
     elif args:
         body = body.rstrip() + "\n\n" + args
     return body.strip()
+
+
+INLINE = re.compile(r"(?<=\s)/([a-z0-9][a-z0-9_-]{0,39})(?![\w/.-])", re.I)
+
+
+def inline_names(text: str) -> list[str]:
+    """The `/NAME` words after the start of *text*, outside fenced code, in order, each once."""
+    names: list[str] = []
+    fenced = False
+    for i, line in enumerate(text.split("\n")):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for m in INLINE.finditer(line if i else " " + line):
+            if m.group(1).lower() not in names:
+                names.append(m.group(1).lower())
+    return names
+
+
+def expand_inline(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str:
+    """A message with `/NAME` in the middle: each one that names a skill adds the line a leading `/NAME` sends. The
+    text stays as written. Anything else is left alone."""
+    skills = {c["name"]: c for c in available(cwd, project, taken) if c["kind"] == "skill"}
+    notes = [f"Use the `{n}` skill: read {skills[n]['path']} first and follow it."
+             for n in inline_names(text) if n in skills]
+    return text.rstrip() + "\n\n" + "\n".join(notes) if notes else text
 
 
 def _without_front_matter(text: str) -> str:

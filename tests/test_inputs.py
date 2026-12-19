@@ -270,3 +270,15 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
     parts = srv.requests[0]["input"][-1]["content"]
     assert parts[0]["text"].endswith("what is in shot.png?") and parts[1]["type"] == "input_image"
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes
+
+
+def test_menu_in_the_middle_of_a_message_offers_skills_only(tmp_path):
+    from freehand import tui
+    area = tui.InputArea.__new__(tui.InputArea)
+    area.commands = {"/model": "m", "/deploy": "ship"}
+    area.skills = ["/deploy", "/debug"]
+    area.files = None
+    assert [m[0] for m in area._suggest("run /de")] == ["/deploy", "/debug"]
+    assert [m[0] for m in area._suggest("use /deploy then /de")] == ["/debug"]
+    assert area._suggest("run /mo") == []
+    assert [m[0] for m in area._suggest("/mo")] == ["/model"]

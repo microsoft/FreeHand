@@ -1713,6 +1713,9 @@ class Interactive:
                 prefill, self.prefill = self.prefill, ""
                 try:
                     self.prompt.commands = self.menu_commands()
+                    self.prompt.skills = [
+                        "/" + c["name"] for c in usercommands.available(self.cwd, self.trusted(), COMMANDS)
+                        if c["kind"] == "skill"]
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
                 try:
@@ -1819,6 +1822,9 @@ class Interactive:
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
+        if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
