@@ -965,6 +965,185 @@ function endTool(tool, data) {
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = data.ok === false;
+  addWidget(tool, data);
+}
+
+// ---- MCP Apps ------------------------------------------------------------------------------------
+// A widget's document lives on the previews origin, behind the proxy SEP-1865 asks a web host for. This is the other
+// half: the page answers the widget, and never holds its markup or lends it this session's token.
+const UI_PROTOCOL = "2026-01-26";
+const WIDGET_MAX_HEIGHT = 600;              // what a flexible widget is told about, and the most it grows to
+
+const widgetIn = (output) => {
+  const line = String(output || "").match(/^mcp-ui: (.+)$/m);
+  if (!line) return null;
+  try {
+    const meta = JSON.parse(line[1]);
+    return meta && meta.server && meta.uri ? meta : null;
+  } catch {
+    return null;                            // a line that is not ours stays ordinary text
+  }
+};
+
+// The arguments are not in the marker; the command that ran is the only place they are, so they are read back from
+// it. A widget that gets none starts without them rather than guessing.
+const widgetArguments = (command) => {
+  const quoted = String(command || "").match(/mcp call \S+ \S+ '(\{.*\})'/s);
+  try {
+    const found = quoted ? JSON.parse(quoted[1]) : null;
+    return found && typeof found === "object" && !Array.isArray(found) ? found : {};
+  } catch {
+    return {};
+  }
+};
+
+class WidgetBridge {
+  constructor(frame, meta, arguments_, result) {
+    this.frame, this.meta, this.arguments, this.result = frame, meta, arguments_, result;
+    this.receive = (event) => this.onMessage(event);
+    window.addEventListener("message", this.receive);
+  }
+
+  send(message) { this.frame.contentWindow?.postMessage(message, "*"); }
+
+  reply(id, result, code, error) {
+    this.send({ jsonrpc: "2.0", id, ...(error ? { error: { code, message: error } } : { result: result || {} }) });
+  }
+
+  onMessage(event) {
+    if (event.source !== this.frame.contentWindow) return;        // only the frame this bridge mounted
+    const message = event.data;
+    if (!message || typeof message !== "object") return;
+    const method = String(message.method || "");
+    if (method === "ui/notifications/sandbox-proxy-ready") {
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/sandbox-resource-ready", params: { url: "view" } });
+    } else if (method === "ui/notifications/initialized") {
+      // Nothing goes to the view before this. After it: what the call was given, and what it answered.
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: this.arguments } });
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result",
+                  params: { content: [{ type: "text", text: this.result }] } });
+    } else if (method === "ui/notifications/size-changed") {
+      const height = Number((message.params || {}).height);
+      if (height > 0) this.frame.style.height = `${Math.min(height, WIDGET_MAX_HEIGHT)}px`;
+    } else if (message.id === undefined) {
+      return;                                                     // a notification this change does not build
+    } else if (method === "ui/initialize") {
+      this.reply(message.id, {
+        protocolVersion: UI_PROTOCOL, hostCapabilities: {},
+        hostInfo: { name: "freehand", version: view.state?.version || "" },
+        hostContext: { toolInfo: { tool: { name: this.meta.tool } },
+                       theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT } } });
+    } else if (method === "tools/call") {
+      void this.call(message);
+    } else if (method === "ui/message") {
+      this.suggest(message);
+    } else {
+      this.reply(message.id, null, -32601, `${method} is not supported`);
+    }
+  }
+
+  async call(request) {
+    const params = request.params || {};
+    const body = { session: view.session, from: this.meta.server, server: this.meta.server,
+                   tool: String(params.name || ""), arguments: params.arguments || {} };
+    let result;
+    try {
+      result = (await api("/api/mcp/call", body)).result;
+    } catch (err) {
+      // Another server is the person's to allow, and only they can: the server refuses it until they do.
+      if (err.httpStatus !== 403) return this.reply(request.id, null, -32000, err.message);
+      if (!await confirmDialog("A widget asks for another server", err.message, "Allow this server")) {
+        return this.reply(request.id, null, -32000, "The person did not allow it");
+      }
+      try {
+        await api("/api/mcp/allow", { session: view.session, from: body.from, server: body.server });
+        result = (await api("/api/mcp/call", body)).result;
+      } catch (again) {
+        return this.reply(request.id, null, -32000, again.message);
+      }
+    }
+    this.reply(request.id, result || {});
+  }
+
+  suggest(request) {
+    const params = request.params || {};
+    const text = params.content && typeof params.content === "object" ? String(params.content.text || "") : "";
+    if (String(params.role || "user") !== "user" || !text.trim()) {
+      return this.reply(request.id, null, -32602, "A widget's message must be text from the person");
+    }
+    $("input").value = text;                     // in the box, for the person to send: never on the widget's word
+    $("input").focus();
+    $("input").dispatchEvent(new Event("input", { bubbles: true }));
+    toast("A widget suggests a message; it is in the box for you to send.");
+    this.reply(request.id, {});
+  }
+}
+
+function addWidget(tool, data) {
+  const meta = widgetIn(data.output);
+  if (!meta) return;
+  const arguments_ = widgetArguments(tool.command);
+  const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
+  const card = el("details", "widget-card");
+  const summary = el("summary");
+  summary.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
+  const actions = el("div", "widget-actions"), clip = el("button", "btn", "Show in preview");
+  const host = el("div", "widget-host");
+  actions.hidden = host.hidden = true;
+  clip.type = "button";
+  clip.addEventListener("click", () => {
+    clip.disabled = true;
+    clip.textContent = "Shown in preview";
+    clipWidget(meta, host, clip, card);
+  });
+  actions.append(clip);
+  card.addEventListener("toggle", () => {
+    if (!card.open) return;
+    actions.hidden = host.hidden = false;
+    if (host.dataset.mounted) return;
+    host.dataset.mounted = "1";
+    void mountWidget(meta, host, arguments_, result);
+  });
+  card.append(summary, actions, host);
+  tool.box.after(card);
+}
+
+async function mountWidget(meta, host, arguments_, result) {
+  let data;
+  try {
+    data = await api(`/api/mcp/resource?server=${encodeURIComponent(meta.server)}`
+      + `&uri=${encodeURIComponent(meta.uri)}`);
+  } catch (err) {
+    host.replaceChildren(el("p", "preview-error", err.message));
+    return;
+  }
+  const frame = el("iframe", "widget-frame");
+  frame.title = `${meta.tool} — ${meta.server}`;
+  // The proxy, on the previews origin: that is why the document inside it can carry a real CSP header.
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.referrerPolicy = "no-referrer";
+  frame.src = data.url;
+  host.replaceChildren(frame);
+  host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result) };
+}
+
+// The clip moves the one live frame into the preview drawer rather than mounting a second one, so a widget keeps one
+// set of authority. Reparenting a frame reloads its document, and the bridge meets it again.
+function clipWidget(meta, host, clip, card) {
+  if (!host.widget) return;
+  fileTabs.push({ sid: view.session, path: meta.uri, id: ++fileTabSequence, loading: false, panel: null,
+                  data: { kind: "widget", name: `${meta.tool} — ${meta.server}` },
+                  widget: host.widget, host, clip });
+  activeFile = fileTabs.at(-1);
+  host.widget = null;
+  drawFilePreview();
+}
+
+// Closing a widget's tab takes its frame with it; the card is where it belongs again, mounted when it is opened.
+function backToCard(tab) {
+  if (tab.host) { tab.host.dataset.mounted = ""; tab.host.hidden = true; }
+  if (tab.clip) { tab.clip.disabled = false; tab.clip.textContent = "Show in preview"; }
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -2392,10 +2571,10 @@ function drawFilePreview() {
   available.forEach((t, i) => {
     const item = el("span", "file-tab" + (t === tab ? " current" : ""));
     const select = el("button", "tab-name");
-    select.innerHTML = fileIcon(t.path);
-    select.append(el("span", "file-name", baseName(t.path)));
+    select.innerHTML = t.data?.kind === "widget" ? "" : fileIcon(t.path);
+    select.append(el("span", "file-name", t.data?.name || baseName(t.path)));
     select.type = "button";
-    select.title = t.path;
+    select.title = t.data?.name || t.path;
     select.setAttribute("role", "tab");
     select.id = `file-tab-${t.id}`;
     select.setAttribute("aria-controls", `file-preview-panel-${t.id}`);
@@ -2403,6 +2582,7 @@ function drawFilePreview() {
     select.tabIndex = t === tab ? 0 : -1;
     select.addEventListener("click", () => previewFile(t.sid, t.path));
     select.addEventListener("contextmenu", (event) => {
+      if (t.data?.kind === "widget") return;               // a widget has no path to act on
       event.preventDefault(); void fileMenu(select, t.sid, t.path);
     });
     select.addEventListener("keydown", (event) => {
@@ -2420,6 +2600,7 @@ function drawFilePreview() {
       savePreviewScroll();
       fileTabs.splice(fileTabs.indexOf(t), 1);
       t.panel?.remove();
+      if (t.data?.kind === "widget") backToCard(t);
       if (t === activeFile) activeFile = available[i + 1] || available[i - 1] || null;
       if (activeFile) {
         drawFilePreview();
@@ -2458,7 +2639,7 @@ function drawFilePreview() {
   if (tab.info?.can_browse) {
     tools.append(previewIcon("external", "Open in browser", () => fileAction(tab.sid, tab.path, "browser")));
   }
-  tools.append(refresh, more);
+  if (tab.data?.kind !== "widget") tools.append(refresh, more);   // a widget has no path to refresh or act on
   toolbar.append(files, breadcrumb, tools);
   if (!tab.panel || tab.panelLoading !== tab.loading) {
     tab.panelLoading = tab.loading;
@@ -2499,6 +2680,10 @@ function drawFilePreview() {
       frame.src = tab.data.preview_url;
       panel.classList.add("html-document");
       panel.append(frame);
+    } else if (tab.data.kind === "widget") {
+      if (tab.widget?.frame) panel.append(tab.widget.frame);      // the live frame, moved rather than mounted twice
+      else panel.append(el("p", "preview-error", "This widget is no longer mounted."));
+      panel.classList.add("widget-document");
     } else if (tab.data.kind === "pdf") {
       const frame = el("iframe", "preview-pdf");
       frame.title = tab.data.name;
@@ -6499,6 +6684,20 @@ async function openSettings(tab = null, adding = null) {
       },
       mcp() {
         pane.append(el("h3", "", "Servers"));
+        // A widget is a document a server sends; this is how large one may be before it is refused.
+        const ceiling = el("label", "wb-field"), ceilingNode = el("input");
+        const words = el("span", "", "Largest one widget may be");
+        words.append(el("small", "", "Bytes of HTML a server's resource may hold. A ceiling, not a target."));
+        ceilingNode.type = "number";
+        ceilingNode.min = "1";
+        ceilingNode.spellcheck = false;
+        ceilingNode.value = String(data.mcp_app_max_bytes ?? 15000000);
+        ceilingNode.addEventListener("change", () => {
+          const bytes = Number(ceilingNode.value);
+          if (bytes > 0) void post("/api/mcp", { app_max_bytes: bytes });
+        });
+        ceiling.append(words, ceilingNode);
+        pane.append(ceiling);
         for (const server of data.mcp) {
           const tools = el("div", "tools");
           const check = el("button", "btn", "Check");

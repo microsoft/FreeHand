@@ -602,6 +602,7 @@ class Hub:
                 "values": {k: s.get(k) for k in SETTINGS},
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
+                "mcp_app_max_bytes": mcp.app_max_bytes(),
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
                 "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())}}
@@ -1334,6 +1335,12 @@ class Handler(BaseHTTPRequestHandler):
             hub.html_previews.drop_widget(str(data.get("url") or ""))
             return {"ok": True}
         if parts == ["api", "mcp"]:
+            if "app_max_bytes" in data:                 # the ceiling one widget's document may hold
+                ceiling = data.get("app_max_bytes")
+                if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
+                    raise ApiError(400, "The ceiling for one widget is a number of bytes.")
+                session.save_setting("mcp_app_max_bytes", ceiling)
+                return hub.settings(hub.location(data))
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):

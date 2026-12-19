@@ -2,6 +2,7 @@
 asks for. Both are refused without the page's token, and a widget may only call the server it came from."""
 from __future__ import annotations
 
+import json
 import sys
 from urllib.parse import quote, urlsplit
 
@@ -33,6 +34,18 @@ def client(tmp_path, widget_server):
 
 
 URI = "ui://charts/main"
+
+
+@pytest.fixture()
+def page(chrome_binary):
+    """A real headless Chromium, as the e2e tests drive one. Skipped without a browser unless --require-browser."""
+    from test_web_e2e import CDPPage
+
+    browser = CDPPage(chrome_binary)
+    try:
+        yield browser
+    finally:
+        browser.close()
 
 
 def resource(client, server="widget", uri=URI):
@@ -93,3 +106,54 @@ def test_a_resource_past_the_ceiling_is_not_minted(client, monkeypatch):
     monkeypatch.setattr(mcp, "app_max_bytes", lambda: 8)
     status, body = resource(client)
     assert status == 413 and "ceiling" in body["error"]
+
+
+def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolated_home, page):
+    """The page mounts the previews-origin proxy and can read nothing inside it. Needs a browser; no model is called."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "widget_server.py"
+    script.write_text(APPS_SERVER % HTML)
+    session.save_setting("mcp_servers", {"widget": {"command": sys.executable, "args": [str(script)]}})
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        page.navigate(server.address(httpd, hub))
+        page.wait_for("Boolean(view.overview && view.overview.version)")
+        # What a `freehand mcp call` of a tool with a widget leaves in the command's output.
+        command = "freehand mcp call widget charts '{" + '"range": "week"' + "}'"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+
+        assert page.eval("document.querySelector('.widget-frame').getAttribute('sandbox')") \
+            == "allow-scripts allow-same-origin"                 # the proxy, on the previews origin
+        assert page.eval("new URL(document.querySelector('.widget-frame').src).origin !== location.origin")
+        assert page.eval("document.querySelector('.widget-frame').contentDocument === null")
+        assert page.eval("document.querySelector('.widget-frame').referrerPolicy") == "no-referrer"
+        # The card is where a clipped widget comes back to, and the clip moves the one live frame.
+        assert page.eval("Boolean(document.querySelector('.widget-actions button'))")
+        page.eval("document.querySelector('.widget-actions button').click()")
+        page.wait_for("view.drawer === 'files'")
+        assert page.eval("Boolean(document.querySelector('.widget-document .widget-frame'))")
+        assert page.eval("document.querySelectorAll('.widget-frame').length") == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_the_ceiling_is_the_persons_own_setting(client):
+    from freehand import mcp
+
+    status, data = client.request("/api/settings")
+    assert status == 200 and data["mcp_app_max_bytes"] == mcp.DEFAULT_APP_MAX
+    assert client.request("/api/mcp", {"app_max_bytes": 4096})[1]["mcp_app_max_bytes"] == 4096
+    assert session.read_settings()["mcp_app_max_bytes"] == 4096
+    assert client.request("/api/mcp", {"app_max_bytes": 0})[0] == 400
+    assert client.request("/api/mcp", {"app_max_bytes": True})[0] == 400
