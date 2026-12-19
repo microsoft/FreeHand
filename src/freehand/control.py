@@ -1152,9 +1152,7 @@ class Controller:
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)
-        journal = self.dir / "log" / "journal.jsonl"
-        if journal.exists():
-            shutil.copy2(journal, d / "log" / "journal.jsonl")
+        session.copy_journal(self.dir, d)
         if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),

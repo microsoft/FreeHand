@@ -698,6 +698,23 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def copy_journal(src: Path, new: Path) -> None:
+    """*src*'s journal into *new*, whole lines only and written in one step: another process may be appending to
+    it, and a trailing line caught mid-write would otherwise join the next record written here onto itself."""
+    try:
+        data = (src / "log" / "journal.jsonl").read_bytes()
+    except FileNotFoundError:
+        return
+    end = data.rfind(b"\n") + 1                    # a line without its newline is one still being written
+    if not end:
+        return
+    target = new / "log" / "journal.jsonl"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_bytes(data[:end])
+    os.replace(tmp, target)
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
          rewind_users: int | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
@@ -719,8 +736,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
-    if (d / "log" / "journal.jsonl").exists():
-        shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
+    copy_journal(d, new)
     meta = {}
     try:
         meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))

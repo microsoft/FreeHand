@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from fakes import FakeResponses, call, meta, say
+from fakes import FakeResponses, call, meta, say, transcript
 from repl_driver import Driver, wait_until
 from freehand import cli, session
 from freehand.runtime import auth, providers
@@ -236,6 +236,98 @@ def test_print_mode_continues_the_last_session_of_the_directory(tmp_path, monkey
     assert len(found) == 1 and found[0]["meta"]["status"] == "idle"
 
     assert cli.main(["--resume", "no-such-session", "-p", "x"]) == 2
+
+
+@pytest.mark.parametrize("flag", ["--resume", "-c"])
+def test_print_mode_fork_goes_on_in_a_copy_and_leaves_the_session_as_it_was(tmp_path, monkeypatch, capsys, flag):
+    srv = FakeResponses([[say("first done")], [say("second answer")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task"]) == 0
+        capsys.readouterr()
+        found = session.for_cwd(tmp_path, interactive_only=False)
+        assert len(found) == 1
+        original = found[0]["path"]
+        before = (original / "transcript.json").read_bytes()
+        flags = [flag, original.name] if flag == "--resume" else ["-c"]
+        assert cli.main([*flags, "--fork", "-p", "second task"]) == 0
+    finally:
+        srv.close()
+    out, err = capsys.readouterr()
+    assert out == "second answer\n"
+    assert f"Forked {original.name} into " in err
+    assert (original / "transcript.json").read_bytes() == before          # the session picked is left as it was
+    assert "second task" not in json.dumps(transcript(original))
+    branches = [s["path"] for s in session.for_cwd(tmp_path, interactive_only=False) if s["path"] != original]
+    assert len(branches) == 1
+    branch = branches[0]
+    assert session.info(branch)["title"].endswith("(branch)")
+    assert "first task" in json.dumps(transcript(branch)) and "second task" in json.dumps(transcript(branch))
+    users = [i["content"][0]["text"] for i in srv.requests[1]["input"] if i.get("role") == "user"]
+    assert any(t.endswith("first task\n") for t in users) and users[-1] == "second task"
+
+
+def test_print_mode_fork_json_names_the_copy(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("first done")], [say("second answer")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task", "--json"]) == 0
+        first = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        original = session.find(first[0]["id"])
+        before = (original / "transcript.json").read_bytes()
+        assert cli.main(["--resume", first[0]["id"], "--fork", "-p", "second task", "--json"]) == 0
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    assert events[0]["id"] != first[0]["id"] and events[0]["resumed"] is True
+    assert events[-1]["status"] == "replied" and events[-1]["session"] == events[0]["path"]
+    assert (original / "transcript.json").read_bytes() == before
+
+
+def test_print_mode_fork_works_while_the_session_is_running_elsewhere(tmp_path, monkeypatch, capsys):
+    from freehand.runtime.agent import Agent
+    srv = FakeResponses([[say("first done")], [say("branch answer")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task"]) == 0
+        capsys.readouterr()
+        original = session.for_cwd(tmp_path, interactive_only=False)[0]["path"]
+        with Agent(original)._session_lock():
+            assert cli.main(["--resume", original.name, "--fork", "-p", "branch task"]) == 0
+    finally:
+        srv.close()
+    out, err = capsys.readouterr()
+    assert out == "branch answer\n" and f"Forked {original.name} into " in err
+    assert "branch task" not in json.dumps(transcript(original))
+
+
+def test_print_mode_fork_copies_only_whole_journal_lines(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("first done")], [say("branch answer")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task"]) == 0
+        capsys.readouterr()
+        original = session.for_cwd(tmp_path, interactive_only=False)[0]["path"]
+        journal = original / "log" / "journal.jsonl"
+        with open(journal, "ab") as f:
+            f.write(b'{"ts": 1, "kind": "assistant", "text": "written by another turn')   # caught mid-write
+        before = journal.read_bytes()
+        assert cli.main(["--resume", original.name, "--fork", "-p", "second task"]) == 0
+    finally:
+        srv.close()
+    out, err = capsys.readouterr()
+    assert out == "branch answer\n" and f"Forked {original.name} into " in err
+    assert journal.read_bytes() == before                        # the source keeps its unfinished line
+    branch = next(s["path"] for s in session.for_cwd(tmp_path, interactive_only=False) if s["path"] != original)
+    lines = (branch / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]               # every line is a whole record
+    assert any(r.get("kind") == "user" and r.get("text") == "second task" for r in records)
+    assert not any("written by another turn" in line for line in lines)
+    assert not any(name.endswith(".tmp") for name in (p.name for p in (branch / "log").iterdir()))
 
 
 @pytest.mark.parametrize("previous_calls", [1, 2, 3])
