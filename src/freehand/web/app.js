@@ -793,6 +793,7 @@ function feed(p, delta) {
   p.closed = false;
   view.paced.add(p);
   p.raw += delta;
+  if (document.hidden) { flushPaced(); return; }
   if (view.replaying || calm()) p.shown = p.raw.length;
   pace();
 }
@@ -800,11 +801,30 @@ function feed(p, delta) {
 // *now*: shown in full at once, as when a reply is stopped
 function closePaced(p, now = false) {
   p.closed = true;
-  if (now || view.replaying || calm()) {
+  if (now || view.replaying || calm() || document.hidden) {
+    const hidden = document.hidden && !view.replaying, stick = hidden && nearBottom();
     view.paced.delete(p);
     p.shown = p.drawn = p.raw.length;
     p.end();
+    if (hidden) { if (stick) toBottom(); else syncLatest(); }     // no frame will run to keep the log at its end
   } else pace();
+}
+
+// Browsers suspend requestAnimationFrame while a tab is hidden; draw what arrived without waiting for a frame.
+function flushPaced() {
+  if (!view.paced.size) return;
+  const stick = nearBottom();
+  for (const p of [...view.paced]) {
+    if (!p.node.isConnected) { view.paced.delete(p); continue; }
+    p.shown = p.raw.length;
+    if (p.closed) { view.paced.delete(p); p.drawn = p.shown; p.end(); }
+    else if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw); }
+  }
+  if (stick) toBottom(); else syncLatest();
+  if (!view.paced.size) {
+    if (pacer) { cancelAnimationFrame(pacer); pacer = 0; }
+    pacedAt = 0;
+  }
 }
 
 function pace() {
@@ -823,7 +843,8 @@ function paceFrame(now) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
     if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
-    if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
+    const skip = view.replaying || calm() || document.hidden || p.node.closest("details:not([open])");
+    if (behind > 0 && skip) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
       const step = Math.floor(p.budget);
@@ -6677,6 +6698,7 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
 
 // Back to the page: the session open is seen now (the tab's mark goes), and what changed meanwhile is drawn.
 document.addEventListener("visibilitychange", () => {
+  flushPaced();
   if (!document.hidden && view.overview) drawSessions();
 });
 

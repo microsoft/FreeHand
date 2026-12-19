@@ -242,6 +242,56 @@ def test_a_reply_flows_in_at_a_pace_a_person_can_read(page, tmp_path):
     assert page.eval(f"{reply}.textContent.includes('THE END') && !view.paced.size")
 
 
+def test_a_reply_arriving_while_hidden_is_drawn_without_waiting_for_a_frame(page, tmp_path):
+    # Browsers suspend requestAnimationFrame while a tab is hidden; text received in the background is drawn at once
+    # rather than held back until the person returns.
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    session(page, tmp_path)
+    page.eval("""(() => {
+      const realRAF = window.requestAnimationFrame.bind(window);
+      const realCAF = window.cancelAnimationFrame.bind(window);
+      let hidden = false, nextId = 1;
+      const queued = new Map();
+      Object.defineProperty(document, 'hidden', {configurable: true, get: () => hidden});
+      window.requestAnimationFrame = (cb) => {
+        if (!hidden) return realRAF(cb);
+        const id = nextId++;
+        queued.set(id, cb);
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => { if (!queued.delete(id)) realCAF(id); };
+      window._setHidden = (value) => {
+        hidden = value;
+        document.dispatchEvent(new Event('visibilitychange'));
+        if (!hidden) {
+          const pending = [...queued.values()];
+          queued.clear();
+          for (const cb of pending) realRAF(cb);
+        }
+      };
+      return true;
+    })()""")
+    burst = "word " * 240 + "THE END"
+    reply = "[...log.querySelectorAll('.say:not(.think)')].pop()"
+
+    page.eval("_setHidden(true); true")
+    page.eval(f"""showEvent({{type: "model_call"}}); showEvent({{type: "text", delta: {json.dumps(burst)}}}); true""")
+    assert page.eval(f"{reply}.textContent.includes('THE END')")
+    page.eval('showEvent({type: "block_end"}); true')
+    assert page.eval(f"!view.paced.size && Boolean({reply}.querySelector('.copy-all'))")
+
+    # A reply that started pacing in the foreground finishes drawing when the tab moves to the background.
+    page.eval("_setHidden(false); true")
+    page.eval(f"""showEvent({{type: "model_call"}}); showEvent({{type: "text", delta: {json.dumps(burst)}}}); true""")
+    page.eval("new Promise((done) => setTimeout(done, 150))")
+    assert 0 < page.eval("view.text.shown") < len(burst)
+    page.eval("_setHidden(true); true")
+    assert page.eval(f"{reply}.textContent.includes('THE END')")
+    page.eval('showEvent({type: "block_end"}); true')
+    assert page.eval(f"!view.paced.size && Boolean({reply}.querySelector('.copy-all'))")
+    page.eval("_setHidden(false); true")
+
+
 DRAG = """((type) => {
   const transfer = new DataTransfer();
   transfer.items.add(new File(['bytes'], 'notes.txt', {type: 'text/plain'}));
