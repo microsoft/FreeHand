@@ -90,19 +90,24 @@ class Trace:
             self.seen.add(h)
         return h
 
-    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None) -> int:
-        """Record a request about to be sent (its items unmarked, *cache_points* beside them); returns its number for
-        response()."""
+    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None,
+                *, encoded_body: bytes | None = None) -> int:
+        """Record a request and return its number for response(). Use the HTTP payload for verification when supplied.
+
+        Store items without the prompt-cache markers described by *cache_points*.
+        """
         hs = [self.put(it) for it in body.get(key) or []]
         keep = 0
         while keep < min(len(hs), len(self.last)) and hs[keep] == self.last[keep]:
             keep += 1
-        sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
-        raw = json.dumps(sent).encode("utf-8")
+        if encoded_body is None:
+            sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
+            encoded_body = json.dumps(sent).encode("utf-8")
         self.n += 1
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
-                     "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw),
+                     "keep": keep, "add": hs[keep:], "items": len(hs),
+                     "sha": _sha(encoded_body), "bytes": len(encoded_body),
                      **({"cache_points": list(cache_points)} if cache_points else {})})
         self.last = hs
         return self.n

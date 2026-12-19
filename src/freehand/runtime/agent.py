@@ -1367,10 +1367,11 @@ class Agent:
             retries += 1
         raise self._gave_up(last)
 
-    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
+    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None,
+                *, encoded_body: bytes | None = None) -> None:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
-        self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+        self._req = self.trace.request(body, key, self.meta["turn"], cache_points, encoded_body=encoded_body)
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:

@@ -337,11 +337,17 @@ class Responses:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
-        agent.sending(body, "input")
+        # Trace once before trying WebSocket so an HTTP fallback can reuse the traced bytes.
+        encoded_body: bytes | None = _encode_and_trace(agent, body, "input")
         if self.steerable(agent):
             ws = _wsclient()
+
+            def release_http_body() -> None:
+                nonlocal encoded_body
+                encoded_body = None
+
             try:
-                return self.send_ws(agent, url, headers, body)
+                return self.send_ws(agent, url, headers, body, on_sent=release_http_body)
             except ws.HandshakeError as exc:
                 if exc.status in (401, 429) or exc.status >= 500:
                     raise HTTPStatusError(exc.status, exc.body, _retry_after(exc.headers)) from None
@@ -352,7 +358,8 @@ class Responses:
                 agent.fallback_http(f"WebSocket connection failed ({exc}).")
         agent._last_transport = "http"
         agent._response_started = False
-        out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
+        out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream),
+                    encoded_body=encoded_body)
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
         return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
@@ -374,7 +381,8 @@ class Responses:
         slug = str(cfg.get("model") or "").split("/")[-1].lower()
         return host == "api.openai.com" and bool(re.match(r"gpt-(?:[6-9]|\d{2,})(?:[.\-]|$)", slug))
 
-    def send_ws(self, agent: Any, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
+    def send_ws(self, agent: Any, url: str, headers: dict[str, str], body: dict[str, Any],
+                *, on_sent: Callable[[], None]) -> dict[str, Any]:
         """One model call over a WebSocket, steerable while it runs. A message the person sends meanwhile goes out as
         `response.steer`; once accepted, the service ends the response at its current item and continues in a new
         one that has the message. The responses of such a chain come back as one: their output items in order, with
@@ -419,6 +427,7 @@ class Responses:
             try:
                 agent._steer = steer                          # before the request: a message typed at once is not lost
                 ws.send_json(request)
+                on_sent()  # Drop the fallback payload before waiting for a potentially long response.
                 watch.start()
                 while True:
                     try:
@@ -690,9 +699,19 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
         backend.connect_tcp = connect_tcp
 
 
-def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
+def _encode_and_trace(agent: Any, body: dict[str, Any], trace_key: str | None) -> bytes:
+    encoded_body = json.dumps(body).encode("utf-8")
+    if trace_key is not None:
+        agent.sending(body, trace_key, encoded_body=encoded_body)
+    return encoded_body
+
+
+def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any,
+          *, trace_key: str | None = None, encoded_body: bytes | None = None) -> dict[str, Any]:
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
+    if encoded_body is None:
+        encoded_body = _encode_and_trace(agent, body, trace_key)
+    req = urllib.request.Request(url, data=encoded_body, method="POST", headers=headers)
     if not req.has_header("User-agent"):
         req.add_header("User-Agent", agent.user_agent)
     try:
@@ -1046,15 +1065,14 @@ class Chat:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
-        agent.sending(body, "messages")
         try:
-            out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+            out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent), trace_key="messages")
         except HTTPStatusError as exc:
             if exc.status == 400 and "stream_options" in exc.body and body.get("stream_options"):
                 agent._no_stream_options = True
                 body = self.body(agent)
-                agent.sending(body, "messages")
-                out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+                out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent),
+                            trace_key="messages")
             else:
                 raise
         if isinstance(out, dict) and "output" in out and "usage" in out:   # assembled by read_stream
