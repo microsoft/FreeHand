@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import copy
 import json
 import os
 import queue
@@ -17,10 +18,13 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import __version__, acp_mcp, control, mcp, session
-from freehand.runtime.agent import image_part
+from freehand import __version__, acp_mcp, connections, control, mcp, session, ui
+from freehand.runtime.agent import SessionBusy, image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+# ACP reserves -32000 for auth_required and -32002 for resource_not_found; keep session state errors distinct.
+ERR_BUSY = -32003
+ERR_CONFLICT = -32004
 
 
 class RpcError(Exception):
@@ -83,6 +87,15 @@ def content(blocks: Any) -> tuple[str, list[tuple[str, bytes]]]:
     return text, images
 
 
+def clean_models(models: list[Any], current: str = "") -> list[str]:
+    """De-duplicate valid single-line model IDs, keeping the session's current model selectable."""
+    clean: list[str] = []
+    for name in ([current] if current and current not in models else []) + list(models):
+        if isinstance(name, str) and name and not any(ord(c) < 32 or ord(c) == 127 for c in name) and name not in clean:
+            clean.append(name)
+    return clean
+
+
 class Conversation:
     def __init__(self, ctl: control.Controller, broker: acp_mcp.Broker, write: Callable[[dict], None]):
         self.ctl, self.broker, self.write = ctl, broker, write
@@ -96,6 +109,12 @@ class Conversation:
         self.tool: str | None = None
         self.output = ""
         self.finished: threading.Thread | None = None
+        self.models: list[str] = []
+        self.efforts: list[str] = []
+        self.discover_key: tuple[str, ...] | None = None
+        self.published = False
+        self.closed = False
+        self.config_bytes: bytes | None = None
         ctl.listeners.append(self.event)
 
     def update(self, **update: Any) -> None:
@@ -148,7 +167,7 @@ class Conversation:
         text, images = content(blocks)
         with self.lock:
             if self.active:
-                raise RpcError(-32000, "A prompt is already running in this session.")
+                raise RpcError(ERR_BUSY, "A prompt is already running in this session.")
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
@@ -171,9 +190,9 @@ class Conversation:
                     reasons = {"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal",
                                "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}
                     if self.not_sent:
-                        # -32000 as for the busy check in prompt(): nothing was recorded, so the client may resend
-                        reply = {"error": {"code": -32000, "message": "Session is running in another Freehand "
-                                                                      "process; the prompt was not sent."}}
+                        # ERR_BUSY as for the busy check in prompt(): nothing was recorded, so the client may resend
+                        reply = {"error": {"code": ERR_BUSY, "message": "Session is running in another Freehand "
+                                                                        "process; the prompt was not sent."}}
                     elif self.cancelled or self.status == "interrupted":
                         reply = {"result": {"stopReason": "cancelled"}}
                     elif self.status in reasons:
@@ -200,6 +219,81 @@ class Conversation:
         finally:
             self.cancel_done.set()
 
+    def snapshot_config(self) -> None:
+        self.config_bytes = (self.ctl.dir / "config.json").read_bytes()
+
+    def align_effort(self, *, locked: bool = False) -> None:
+        """Pin offered efforts for this session and persist a fitted effort when the catalog narrowed them."""
+        cfg = self.ctl.agent.cfg
+        offered = session.model_efforts(cfg)
+        self.efforts = list(offered)
+        if not offered:
+            return
+        fitted = session.fit_effort(cfg.get("reasoning_effort"), offered)
+        if fitted == cfg.get("reasoning_effort"):
+            return
+        try:
+            self.ctl.configure("reasoning_effort", fitted, save_default=False, locked=locked, efforts=offered)
+        except control.ControlError:
+            raise RpcError(ERR_BUSY, "Session is running in another Freehand process.") from None
+
+    def config_options(self) -> list[dict[str, Any]]:
+        cfg = self.ctl.agent.cfg
+        options: list[dict[str, Any]] = []
+        model = cfg.get("model")
+        if isinstance(model, str) and model:
+            models = self.models if model in self.models else [model, *self.models]
+            options.append({"id": "model", "name": "Model", "category": "model", "type": "select",
+                            "currentValue": model, "options": [{"value": name, "name": name} for name in models]})
+        if self.efforts:
+            current = cfg.get("reasoning_effort")
+            if current not in self.efforts:
+                current = session.fit_effort(current, self.efforts)
+            options.append({"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+                            "type": "select", "currentValue": current,
+                            "options": [{"value": effort, "name": ui.effort_label(effort, self.efforts)}
+                                        for effort in self.efforts]})
+        return options
+
+    def set_config_option(self, option: str, value: str, rid: Any,
+                          finish: Callable[[Any, dict], None]) -> None:
+        if option not in ("model", "reasoning_effort"):
+            raise RpcError(-32602, "Unknown configId.")
+        with self.ctl.lock, self.lock:
+            if self.closed or self.active or self.ctl.busy:
+                raise RpcError(ERR_BUSY, "Cannot change session options while a prompt is running.")
+            try:
+                with self.ctl.agent._session_lock():
+                    try:
+                        disk = (self.ctl.dir / "config.json").read_bytes()
+                    except OSError:
+                        disk = None
+                    if self.config_bytes is not None and disk != self.config_bytes:
+                        raise RpcError(ERR_CONFLICT,
+                                       "Session configuration changed in another process; reload with session/load.")
+                    cfg = self.ctl.agent.cfg
+                    if option == "model":
+                        allowed = set(self.models) | ({cfg["model"]} if isinstance(cfg.get("model"), str) else set())
+                        if value not in allowed:
+                            raise RpcError(-32602, "Unknown model for this session.")
+                    else:
+                        if not self.efforts:
+                            raise RpcError(-32602, "Reasoning effort cannot be set for the current model.")
+                        if value not in self.efforts:
+                            raise RpcError(-32602, "Unsupported reasoning effort for the current model.")
+                    if value != cfg.get(option):
+                        self.ctl.configure(option, value, save_default=False, locked=True,
+                                           efforts=self.efforts if option == "reasoning_effort" else None)
+                        if option == "model":
+                            self.align_effort(locked=True)
+                        self.snapshot_config()
+            except SessionBusy:
+                raise RpcError(ERR_BUSY, "Session is running in another Freehand process.") from None
+            except control.ControlError:
+                raise RpcError(ERR_CONFLICT, "Cannot switch this session to the requested model.") from None
+            # Enqueue the response under the session lock so async config_option_update frames stay strictly ordered.
+            finish(rid, {"result": {"configOptions": self.config_options()}})
+
     def replay(self) -> None:
         for event in control.history(self.ctl.dir):
             kind = event["type"]
@@ -217,14 +311,17 @@ class Conversation:
 
     def close(self) -> None:
         self.cancel()
-        self.ctl.closed = True
+        with self.lock:
+            self.closed = True
+            self.ctl.closed = True
         self.ctl.suggestions.cancel()
         if self.ctl.tail:
             self.ctl.tail.set()
         if self.finished:
             self.finished.join(10)
         self.broker.close()
-        self.ctl.listeners.remove(self.event)
+        if self.event in self.ctl.listeners:
+            self.ctl.listeners.remove(self.event)
 
 
 class Server:
@@ -233,6 +330,9 @@ class Server:
         self.initialized = False
         self.sessions: dict[str, Conversation] = {}
         self.pending: set[Any] = set()
+        self.discovered: dict[tuple[str, ...], list[str]] = {}
+        self.discovering: set[tuple[str, ...]] = set()
+        self.closed = False
         self.lock = threading.Lock()
 
     def finish(self, rid: Any, reply: dict[str, Any]) -> None:
@@ -267,15 +367,17 @@ class Server:
             if not isinstance(params, dict):
                 raise RpcError(-32602, "params must be an object.")
             result = self.dispatch(method, params, rid)
-            if method == "session/prompt":
+            if method in ("session/prompt", "session/new", "session/load", "session/set_config_option"):
                 return
             reply = {"result": result}
         except RpcError as exc:
             reply = {"error": {"code": exc.code, "message": exc.message}}
+        except acp_mcp.SessionBusyError:
+            reply = {"error": {"code": ERR_BUSY, "message": "This session is already connected to another ACP client."}}
         except ValueError:
             reply = {"error": {"code": -32602, "message": "Invalid session or MCP configuration."}}
         except control.ControlError:
-            reply = {"error": {"code": -32000, "message": "Session is busy or unavailable."}}
+            reply = {"error": {"code": ERR_BUSY, "message": "Session is busy or unavailable."}}
         except Exception:
             # Client MCP values and provider errors may carry secrets. Protocol diagnostics must not echo them.
             reply = {"error": {"code": -32603, "message": "Freehand could not complete the request."}}
@@ -298,8 +400,8 @@ class Server:
         if not self.initialized:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
-            return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+            return self.open(params, rid, load=method == "session/load")
+        if method not in ("session/prompt", "session/cancel", "session/set_config_option"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
@@ -307,11 +409,16 @@ class Server:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
         if method == "session/cancel":
             conv.cancel()
+        elif method == "session/set_config_option":
+            kind = params.get("type")
+            if kind is not None and kind != "select":
+                raise RpcError(-32602, "Only select config options are supported.")
+            conv.set_config_option(string(params, "configId"), string(params, "value"), rid, self.finish)
         else:
             conv.prompt(rid, params.get("prompt"), self.finish)
         return {}
 
-    def open(self, params: dict[str, Any], *, load: bool) -> dict[str, Any]:
+    def open(self, params: dict[str, Any], rid: Any, *, load: bool) -> dict[str, Any]:
         if len(self.sessions) >= 64 and (not load or params.get("sessionId") not in self.sessions):
             raise RpcError(-32001, "Too many open sessions; start another ACP connection.")
         cwd = Path(string(params, "cwd"))
@@ -319,6 +426,7 @@ class Server:
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()
         specs = acp_mcp.validate(params.get("mcpServers"), cwd)
+        old: Conversation | None = None
         if load:
             sid = string(params, "sessionId")
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", sid):
@@ -326,47 +434,136 @@ class Server:
             directory = session.sessions_dir() / sid
             if directory.is_symlink() or not (directory / "config.json").is_file():
                 raise RpcError(-32602, "Session not found.")
-            config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
-            if Path(config["workdir"]).resolve() != cwd:
-                raise RpcError(-32602, "cwd does not match the saved session directory.")
             old = self.sessions.get(sid)
-            if old:
-                if old.active:
-                    raise RpcError(-32000, "Cannot load a session while a prompt is running.")
-                old.close()
-                del self.sessions[sid]
+            if old and old.active:
+                raise RpcError(ERR_BUSY, "Cannot load a session while a prompt is running.")
         else:
             directory = session.create(cwd, interactive=True, overrides=self.overrides)
-        broker = acp_mcp.Broker(directory, specs)
+        conv: Conversation | None = None
+        broker: acp_mcp.Broker | None = None
         try:
-            ctl = control.Controller(directory, cwd)
-            if ctl.locked_elsewhere():
-                ctl.closed = True
-                raise RpcError(-32000, "Session is running in another Freehand process.")
-            known = acp_mcp.servers(session.load_settings(), directory)
-            names = [name for name, spec in known.items() if not spec.get("_acp_removed")]
-            ctl.mcp_names = names
-            if load and not ctl.fresh:
-                ctl.mcp_refresh = ("<context>\nMCP connections have been refreshed for this session. "
-                                   "The current server list replaces the earlier list.\n"
-                                   + (mcp.note(names, session.own_command() + " mcp") if names else "No MCP servers.")
-                                   + "\n</context>")
-            conv = Conversation(ctl, broker, self.write)
+            # Acquire the session lock before closing an existing session, writing MCP markers or starting Agent
+            # (Agent.start() repairs unpaired tool calls on disk, which must never run during another turn).
+            with control.session_lock(directory):
+                if load:
+                    config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+                    if Path(config["workdir"]).resolve() != cwd:
+                        raise RpcError(-32602, "cwd does not match the saved session directory.")
+                    if old is not None:
+                        with self.lock:
+                            self.sessions.pop(sid, None)
+                        old.close()
+                broker = acp_mcp.Broker(directory, specs)
+                ctl = control.Controller(directory, cwd, locked=True)
+                try:
+                    known = acp_mcp.servers(session.load_settings(), directory)
+                    names = [name for name, spec in known.items() if not spec.get("_acp_removed")]
+                    ctl.mcp_names = names
+                    if load and not ctl.fresh:
+                        ctl.mcp_refresh = ("<context>\nMCP connections have been refreshed for this session. "
+                                           "The current server list replaces the earlier list.\n"
+                                           + (mcp.note(names, session.own_command() + " mcp") if names
+                                              else "No MCP servers.") + "\n</context>")
+                    conv = Conversation(ctl, broker, self.write)
+                    conv.align_effort(locked=True)
+                    conv.snapshot_config()
+                    conv.models, conv.discover_key = self.initial_models(ctl.agent.cfg)
+                except Exception:
+                    if conv is None:
+                        ctl.closed = True
+                        ctl.suggestions.cancel()
+                    raise
             if load:
                 conv.replay()
-            self.sessions[directory.name] = conv
+            with conv.ctl.lock, conv.lock:
+                options = conv.config_options()
+                result = {"configOptions": options} if load else {"sessionId": directory.name, "configOptions": options}
+                with self.lock:
+                    if self.closed:
+                        raise RpcError(ERR_BUSY, "ACP server is closing.")
+                    self.sessions[directory.name] = conv
+                    conv.published = True
+                    self.write({"jsonrpc": "2.0", "id": rid, "result": result})
+                    self.pending.discard(rid)
+        except SessionBusy:
+            raise RpcError(ERR_BUSY, "Session is running in another Freehand process.") from None
         except Exception:
-            if "ctl" in locals():
-                ctl.closed = True
-                ctl.suggestions.cancel()
-            broker.close()
+            if conv is not None:
+                conv.close()
+            elif broker is not None:
+                broker.close()
             raise
-        return {} if load else {"sessionId": directory.name}
+        self.start_discovery(conv)
+        return {}
+
+    def initial_models(self, cfg: dict[str, Any]) -> tuple[list[str], tuple[str, ...] | None]:
+        """Models available without network I/O, plus a discovery key when live listing should run off-thread."""
+        current = cfg.get("model") if isinstance(cfg.get("model"), str) else ""
+        saved = connections.saved_models(cfg)
+        if saved is not None:
+            return clean_models(saved, current), None
+        key = ui.models_key(cfg)
+        with self.lock:
+            cached = self.discovered.get(key)
+        if cached is not None:
+            return clean_models(cached, current), None
+        fallback = ([name for name in cfg["model_options"] if isinstance(name, str) and name]
+                    if isinstance(cfg.get("model_options"), dict) else [])
+        discover = key if session.credentials_problem(cfg) is None else None
+        return clean_models(fallback, current), discover
+
+    def _apply_discovered(self, conv: Conversation, key: tuple[str, ...], found: list[str]) -> None:
+        with conv.ctl.lock, conv.lock:
+            if conv.closed or conv.ctl.closed or not conv.published or conv.discover_key != key:
+                return
+            current = conv.ctl.agent.cfg.get("model")
+            updated = clean_models(found, current if isinstance(current, str) else "")
+            if updated != conv.models:
+                conv.models = updated
+                conv.update(sessionUpdate="config_option_update", configOptions=conv.config_options())
+
+    def start_discovery(self, conv: Conversation) -> None:
+        """Discover provider models off the stdio loop so slow endpoints cannot delay session/cancel."""
+        emit_now: tuple[Conversation, tuple[str, ...], list[str]] | None = None
+        with self.lock:
+            key = conv.discover_key
+            if self.closed or key is None or conv.closed:
+                return
+            if key in self.discovered:
+                emit_now = (conv, key, list(self.discovered[key]))
+            elif key not in self.discovering:
+                self.discovering.add(key)
+                cfg = copy.deepcopy(conv.ctl.agent.cfg)
+            else:
+                return
+        if emit_now is not None:
+            self._apply_discovered(*emit_now)
+            return
+
+        def fetch() -> None:
+            try:
+                found = clean_models(ui.list_models(cfg))
+            except Exception:  # noqa: BLE001  (discovery failure must not break open sessions or echo errors)
+                found = []
+            with self.lock:
+                self.discovering.discard(key)
+                if self.closed or not found:
+                    return
+                self.discovered[key] = found
+                targets = [c for c in self.sessions.values() if c.published and c.discover_key == key]
+            for target in targets:
+                self._apply_discovered(target, key, found)
+
+        threading.Thread(target=fetch, name="freehand-acp-models", daemon=True).start()
 
     def close(self) -> None:
-        for conv in self.sessions.values():
+        with self.lock:
+            self.closed = True
+            convs = list(self.sessions.values())
+            self.sessions.clear()
+        for conv in convs:
             conv.cancel()
-        for conv in self.sessions.values():
+        for conv in convs:
             conv.close()
 
 

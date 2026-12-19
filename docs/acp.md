@@ -23,10 +23,10 @@ Set defaults through Freehand's normal configuration, or put per-process overrid
 freehand --provider openai-chat --api-base http://localhost:8000/v1 --model local-model acp
 ```
 
-Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. ACP model/mode
-selectors are not exposed in this version. Clients launched outside a terminal may have a different `PATH` and
-environment; use an absolute executable path and arrange for any required API-key environment variable to be
-inherited. Do not put keys in command-line arguments.
+Overrides apply to new sessions, not to global defaults or the configuration of a loaded session. Model and
+reasoning effort can be changed per session through ACP Session Config Options; session modes are not exposed.
+Clients launched outside a terminal may have a different `PATH` and environment; use an absolute executable path and
+arrange for any required API-key environment variable to be inherited. Do not put keys in command-line arguments.
 
 ### Zed
 
@@ -81,14 +81,20 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
 ## Supported protocol surface
 
 - `initialize`: negotiates protocol version 1 and declares only implemented capabilities.
-- `session/new`: creates a normal Freehand session in an existing absolute `cwd`.
+- `session/new`: creates a normal Freehand session in an existing absolute `cwd` and returns its initial
+  `configOptions` (`model` and, when supported by the model, `reasoning_effort`). When a connection has no saved model
+  list, provider discovery runs off the stdio loop and publishes discovered models via `config_option_update`.
+- `session/set_config_option`: switches a session's `model` or `reasoning_effort` between turns and returns the
+  updated `configOptions`. Changes stay scoped to that session, do not overwrite global defaults, and are rejected
+  while a turn is running or if another process modified the session's configuration.
 - `session/prompt`: streams assistant text, reasoning when provided by the model, tool starts, running command output
   and final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected.
   A retry notice separates restarted model output; already-streamed partial text cannot be retracted over ACP.
 - `session/cancel`: stops the model request and running command, including an active session MCP request. The original
   prompt resolves as `cancelled` after turn cleanup. A later prompt can continue the session.
-- `session/load`: uses an exact Freehand session ID, replays saved messages and tools, and binds the client's current
-  MCP servers. The supplied `cwd` must match the saved working directory. History is replayed, not re-executed.
+- `session/load`: uses an exact Freehand session ID, replays saved messages and tools, binds the client's current
+  MCP servers, and returns the session's `configOptions`. The supplied `cwd` must match the saved working directory.
+  History is replayed, not re-executed.
 
 Text, resource links, embedded UTF-8 resources and supported images are accepted. Resource links are passed to the
 model as references; the adapter does not fetch arbitrary URLs. Binary resources other than supported images and
@@ -147,8 +153,9 @@ Native Windows execution is not added by this adapter.
 ## Verification
 
 Offline subprocess tests run the actual `freehand acp` entry point against fake model and MCP servers: streaming,
-file writes, cancellation during model wait/stream/commands, restart/load, session MCP isolation, HTTP authentication
-and SSE responses, endpoint replacement, malformed input, slow clients and resource cleanup. No real model API or
+file writes, model and reasoning-effort config options (including non-blocking discovery and gateway API switches),
+cancellation during model wait/stream/commands, restart/load, session MCP isolation, HTTP authentication and SSE
+responses, endpoint replacement, malformed input, slow clients and resource cleanup. No real model API or
 personal Freehand home is used.
 
 For an independent check with the official Python SDK (optional, pinned, not a production dependency):
@@ -157,8 +164,9 @@ For an independent check with the official Python SDK (optional, pinned, not a p
 uv run --no-sync --with agent-client-protocol==0.8.1 python tests/acp_sdk_smoke.py
 ```
 
-This exercises initialization, a prompt, tool updates, actual long-command cancellation, process restart, history
-load and another prompt. It does not skip cancellation and is not ACP certification.
+This exercises initialization, config options (`session/set_config_option` and persistence across reload), a prompt,
+tool updates, actual long-command cancellation, process restart, history load and another prompt. It does not skip
+cancellation and is not ACP certification.
 
 The initial implementation was verified locally on macOS with these tests and the SDK check. **Interactive Zed,
 JetBrains, Chrome ACP/OpenBot and WSL acceptance remain unverified.** Before claiming a particular client works, use
