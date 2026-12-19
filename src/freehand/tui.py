@@ -710,6 +710,11 @@ class InputBuffer(Buffer):
         start, _ = self.span(*ranges[0])
         return Document("".join(remaining), start), ClipboardData(text, kind)
 
+    def selected(self) -> str:
+        """What a selection takes, placeholder tokens whole, as `cut_tokens` would take them."""
+        return "\n".join(self.text[start:end] for start, end in
+                         (self.span(*r) for r in self.document.selection_ranges() if r[0] != r[1]))
+
     def copy_selection(self, _cut: bool = False) -> ClipboardData:
         document, data = self.cut_tokens(self.document)
         if _cut:
@@ -732,6 +737,26 @@ class InputBuffer(Buffer):
         deleted = self.text[start:end]
         self.restore_document(Document(self.text[:start] + self.text[end:], start))
         return deleted
+
+
+def _copy_nowhere(text: str) -> None:
+    """Where a copy goes until the input area sets its own (a plain function: a lambda on the class would be
+    bound as a method and be handed (self, text))."""
+
+
+class InputControl(BufferControl):
+    """The input's mouse: prompt_toolkit's own selection, and then the selected text goes to the system clipboard,
+    the way a drag in the log does."""
+
+    on_copy: Callable[[str], None] = _copy_nowhere
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> Any:
+        result = super().mouse_handler(mouse_event)
+        if result is None and mouse_event.event_type == MouseEventType.MOUSE_UP:
+            selected = self.buffer.selected()      # type: ignore[attr-defined]
+            if selected:
+                self.on_copy(selected)
+        return result
 
 
 class InputArea:
@@ -771,7 +796,7 @@ class InputArea:
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
                 self.flash(f"Copied {len(text)} characters", 2.0)
-            log.on_copy = copied
+            log.on_copy = self.input_control.on_copy = copied
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()
@@ -1267,8 +1292,9 @@ class InputArea:
                 return [("class:placeholder", "Write to the model; it reads this before its next step")]
             return [("class:placeholder", "Ask anything · / commands · @ files")]
 
-        control = BufferControl(buffer=self.buffer, input_processors=[ConditionalProcessor(
+        control = InputControl(buffer=self.buffer, input_processors=[ConditionalProcessor(
             AfterInput(placeholder), filter=Condition(lambda: not self.buffer.text)), ShellMark()])
+        self.input_control = control
         self.input_window = Window(control, height=Dimension(min=1, max=12), wrap_lines=True,
                                    get_line_prefix=prefix, dont_extend_height=True)
         self.find_window = Window(BufferControl(buffer=self.find), height=1,
