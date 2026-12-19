@@ -1103,13 +1103,26 @@ class Agent:
         p = self.h / "transcript.json"
         if p.exists():
             raw = p.read_bytes()
-            try:
-                self.items = json.loads(raw.decode("utf-8"))["items"]
-                self.transcript_sha = sha(raw)
-            except Exception:  # noqa: BLE001
-                good = self.state_dir / "transcript.last_good.json"
-                self.items = json.loads(good.read_text(encoding="utf-8"))["items"]
-                self.transcript_sha = ""
+            raw_sha = sha(raw)
+            saved_sha = self.meta.get("transcript_sha") or ""
+            good = self.state_dir / "transcript.last_good.json"
+            good_raw = good.read_bytes() if good.is_file() else b""
+            # An edit made while stopped leaves meta["transcript_sha"] behind; load last_good so the edit stays
+            # provisional until the API accepts it, unless transcript.json already matches last_good.
+            edited_offline = bool(saved_sha and raw_sha != saved_sha and (not good_raw or raw_sha != sha(good_raw)))
+            if edited_offline and good_raw:
+                self.items = json.loads(good_raw.decode("utf-8"))["items"]
+                self.saved_bytes = len(good_raw)
+                self.transcript_sha = saved_sha
+            else:
+                try:
+                    self.items = json.loads(raw.decode("utf-8"))["items"]
+                    self.saved_bytes = len(raw)
+                    self.transcript_sha = saved_sha if edited_offline else raw_sha
+                except Exception:  # noqa: BLE001
+                    self.items = json.loads(good_raw.decode("utf-8"))["items"] if good_raw else []
+                    self.saved_bytes = len(good_raw)
+                    self.transcript_sha = ""
             self.saved_len = len(self.items)
         return True
 

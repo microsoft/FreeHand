@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import freehand
+from freehand.runtime import calltrace
 from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
                    say, send_sse, transcript)
 
@@ -348,6 +349,110 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert len([item for item in journal if item["kind"] == "transcript_revert"]) == 1
     assert "; retrying in " not in (h / "log" / "harness.log").read_text()
+
+
+def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path):
+    requests = []
+    seen_during_reject = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(request)
+            if any(i.get("call_id") == "orphan" for i in request["input"]):
+                seen_during_reject.append((resumed.edited_pending,
+                                           json.loads(good.read_text())["items"]))
+                reply(self, 400, {"error": {
+                    "code": "validation_error",
+                    "message": "No tool call found for function call output with call_id orphan.",
+                }})
+            else:
+                reply(self, 200, {"id": f"resp{len(requests)}", "status": "completed", "output": [say("ok")],
+                                  "usage": {"input_tokens": 10, "output_tokens": 1}})
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, max_turns=4)
+        good = h / ".state" / "transcript.last_good.json"
+        mod = load_runtime(h)
+        first = mod.Agent(h)
+        first.start()
+        assert first.submit("first") == ("replied", "ok")
+        p = h / "transcript.json"
+        t = json.loads(p.read_text())
+        t["items"].append({"type": "function_call_output", "call_id": "orphan", "output": "invalid"})
+        p.write_text(json.dumps(t))
+        resumed = mod.Agent(h)
+        resumed.start()
+        status = resumed.submit("after offline edit")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert status == ("replied", "ok")
+    assert len(requests) == 3
+    assert len(seen_during_reject) == 1
+    assert seen_during_reject[0][0] is True
+    assert not any(i.get("call_id") == "orphan" for i in seen_during_reject[0][1])
+    assert not any(i.get("call_id") == "orphan" for i in json.loads(good.read_text())["items"])
+    assert not any(i.get("call_id") == "orphan" for i in transcript(h))
+    assert any("last accepted transcript was restored" in txt for txt in developer_texts(requests[2]["input"]))
+    assert meta(h)["transcript_edits"] == 1 and meta(h)["transcript_edit_pending"] is False
+    assert len(calltrace.Reader(calltrace.trace_dir(h)).edits) == 1
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert [item["kind"] for item in journal].count("transcript_edit") == 1
+    assert [item["kind"] for item in journal].count("transcript_revert") == 1
+
+
+def test_add_user_context_before_restart_is_not_treated_as_offline_edit(tmp_path):
+    srv = FakeResponses([[say("ok")], [say("after")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=4)
+        mod = load_runtime(h)
+        first = mod.Agent(h)
+        first.start()
+        assert first.submit("first") == ("replied", "ok")
+        first.add_user_context("I ran this command myself:\n$ true")
+        resumed = mod.Agent(h)
+        resumed.start()
+        assert resumed.submit("second") == ("replied", "after")
+    finally:
+        srv.close()
+
+    assert len(srv.requests) == 2
+    assert any("$ true" in json.dumps(item) for item in srv.requests[1]["input"])
+    assert meta(h)["transcript_edits"] == 0 and meta(h)["transcript_edit_pending"] is False
+    assert len(calltrace.Reader(calltrace.trace_dir(h)).edits) == 0
+
+
+def test_accepted_offline_transcript_edit_updates_last_good(tmp_path):
+    srv = FakeResponses([[say("ok")], [say("after")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=4)
+        good = h / ".state" / "transcript.last_good.json"
+        mod = load_runtime(h)
+        first = mod.Agent(h)
+        first.start()
+        assert first.submit("first") == ("replied", "ok")
+        p = h / "transcript.json"
+        t = json.loads(p.read_text())
+        t["items"].append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "offline"}]})
+        p.write_text(json.dumps(t))
+        resumed = mod.Agent(h)
+        resumed.start()
+        assert not any("offline" in json.dumps(item) for item in resumed.items)
+        assert resumed.submit("second") == ("replied", "after")
+    finally:
+        srv.close()
+
+    assert len(srv.requests) == 2
+    assert any("offline" in json.dumps(item) for item in srv.requests[1]["input"])
+    assert any("offline" in json.dumps(item) for item in json.loads(good.read_text())["items"])
+    assert meta(h)["transcript_edits"] == 1 and meta(h)["transcript_edit_pending"] is False
+    assert len(calltrace.Reader(calltrace.trace_dir(h)).edits) == 1
 
 
 # ---- runner and failure handling ------------------------------------------------------------------------------------- #
