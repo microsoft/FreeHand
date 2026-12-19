@@ -480,7 +480,7 @@ class Workbench:
                 service = cred["id"]
                 if service == active == "opencode-go":
                     provider = providers.get(settings.get("provider"))
-                    key_env = settings.get("api_key_env") or provider.api_key_env
+                    key_env = providers.key_env(settings, provider) or session.SERVICES[service]["api_key_env"]
                     found = limits.read(service, fresh, key_env=key_env)
                 else:
                     found = limits.read(service, fresh) if cred["present"] else None

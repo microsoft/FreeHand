@@ -155,8 +155,8 @@ def test_model_lists_are_asked_for_with_freehands_name_not_urllibs(monkeypatch):
     def urlopen(request, timeout=None):
         seen["agent"] = request.get_header("User-agent")
         return Reply(json.dumps(LISTING).encode())
-    monkeypatch.setattr(auth.urllib.request, "urlopen", urlopen)
-    assert auth.list_models(KEY, GO) and seen["agent"] == "freehand"
+    monkeypatch.setattr(auth, "api_opener", lambda: SimpleNamespace(open=urlopen))
+    assert auth.list_models(KEY, GO) and seen["agent"] == auth.USER_AGENT
 
 
 class Reply(io.BytesIO):
@@ -178,7 +178,7 @@ def test_go_allowances_become_three_windows_read_with_the_saved_key(monkeypatch)
     def urlopen(request, timeout=None):
         seen.update(url=request.full_url, auth=request.get_header("Authorization"))
         return Reply(json.dumps(USAGE).encode())
-    monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(auth, "api_opener", lambda: SimpleNamespace(open=urlopen))
     assert limits.opencode_go(None)["state"] == "error" and not seen       # no key: nothing is asked
     auth.Store().set_api_key("OPENCODE_API_KEY", KEY)
     got = limits.read("opencode-go", fresh=True)
@@ -193,7 +193,7 @@ def test_go_allowances_become_three_windows_read_with_the_saved_key(monkeypatch)
 def test_go_forbidden_is_shown_only_for_the_active_go_connection(client, monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", KEY)
     monkeypatch.setattr(limits, "_cache", {})
-    real = limits.urllib.request.urlopen
+    real = auth.api_opener().open
     requests = []
 
     def urlopen(request, timeout=None):
@@ -204,7 +204,7 @@ def test_go_forbidden_is_shown_only_for_the_active_go_connection(client, monkeyp
                                              io.BytesIO(b'{"error": {"type": "EntitlementError"}}'))
             return Reply(json.dumps(USAGE).encode())
         return real(request, timeout=timeout)
-    monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(auth, "api_opener", lambda: SimpleNamespace(open=urlopen))
     zen = {"provider": providers.CHAT, "api_base": ZEN, "api_key_env": "OPENCODE_API_KEY"}
     session.write_settings(zen)
     assert not any(r["id"] == "opencode-go" for r in test_workbench.get(client, "limits")[1]["items"])
@@ -227,14 +227,14 @@ def test_go_session_and_limits_use_the_plan_for_every_format(client, monkeypatch
     from test_no_project import record
 
     monkeypatch.setattr(limits, "_cache", {})
-    real = limits.urllib.request.urlopen
+    real = auth.api_opener().open
 
     def urlopen(request, timeout=None):
         if getattr(request, "full_url", "") == limits.OPENCODE_USAGE:
             assert request.get_header("Authorization") == f"Bearer {KEY}"
             return Reply(json.dumps(USAGE).encode())
         return real(request, timeout=timeout)
-    monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(auth, "api_opener", lambda: SimpleNamespace(open=urlopen))
     config = {"provider": provider, "api_base": base, "model": "claude-haiku-5-5"}
     status, result = test_workbench.post(client, "connection", name="Go", config=config, key=KEY, default=True)
     assert status == 200, result
@@ -249,15 +249,27 @@ def test_go_session_and_limits_use_the_plan_for_every_format(client, monkeypatch
 
 
 def test_the_limits_page_shows_go_once_a_key_is_there(client, monkeypatch):
-    real = limits.urllib.request.urlopen
+    real = auth.api_opener().open
 
     def urlopen(request, timeout=None):                  # the page's own requests reach the test server
         if getattr(request, "full_url", "") == limits.OPENCODE_USAGE:
             return Reply(json.dumps(USAGE).encode())
         return real(request, timeout=timeout)
-    monkeypatch.setattr(limits.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(auth, "api_opener", lambda: SimpleNamespace(open=urlopen))
     assert not any(r["id"] == "opencode-go" for r in test_workbench.get(client, "limits")[1]["items"])
     monkeypatch.setenv("OPENCODE_API_KEY", KEY)
     rows = {r["id"]: r for r in test_workbench.get(client, "limits", fresh=1)[1]["items"]}
     assert rows["opencode-go"]["name"] == "OpenCode Go" and "plan" not in rows["opencode-go"]
     assert "opencode" not in rows                                          # Zen bills a balance: no allowances
+
+
+@pytest.mark.parametrize("provider, base", GO_FORMATS)
+def test_go_usage_never_defaults_to_the_provider_key(client, monkeypatch, provider, base):
+    monkeypatch.setenv(providers.get(provider).api_key_env, "provider-only")
+    monkeypatch.setenv("OPENCODE_API_KEY", KEY)
+    monkeypatch.setattr(limits, "_cache", {})
+    seen = []
+    monkeypatch.setattr(limits, "opencode_go", lambda key: seen.append(key) or {"state": "ok"})
+    session.write_settings({"provider": provider, "api_base": base})
+    test_workbench.get(client, "limits")
+    assert seen == [KEY]

@@ -26,7 +26,6 @@ import subprocess
 import threading
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
@@ -182,11 +181,8 @@ def opencode_go(key: str | None) -> dict[str, Any]:
     base = {"source": "OpenCode Go usage API", "manage": OPENCODE_CONSOLE, "service": "OpenCode Go plan"}
     if not key:
         return {**base, "state": "error", "detail": "No OpenCode API key is saved or set."}
-    request = urllib.request.Request(OPENCODE_USAGE, headers={
-        "Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": f"freehand/{__version__}"})
     try:
-        with urllib.request.urlopen(request, timeout=OPENCODE_TIMEOUT_S) as response:
-            data = json.loads(response.read())
+        data = auth.get_json(OPENCODE_USAGE, key, timeout=OPENCODE_TIMEOUT_S)
     except urllib.error.HTTPError as exc:
         if exc.code == 403:
             return {**base, "state": "error", "status": 403,

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from freehand import limits
 from freehand.runtime import auth, providers
 from test_runtime import reply, serve
 
@@ -81,3 +82,13 @@ def test_anthropic_transport_stops_at_redirects(api):
 def test_anthropic_remote_transport_uses_the_same_policy():
     with providers.anthropic_client("", "https://example.invalid") as client:
         assert client._client.follow_redirects is False
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_go_usage_stops_at_redirects(api, monkeypatch, status):
+    url, paths = api
+    paths.clear()
+    monkeypatch.setattr(limits, "OPENCODE_USAGE", f"{url}/{status}")
+    result = limits.opencode_go("test-only")
+    assert result["state"] == "error" and result["detail"] == f"HTTP {status}"
+    assert paths == [f"/{status}"]
