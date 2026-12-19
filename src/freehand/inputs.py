@@ -36,13 +36,21 @@ def existing(raw: str, cwd: Path) -> Path | None:
     before AM/PM also finds the file macOS wrote with a narrow no-break space there, and the other way round."""
     path = Path(raw).expanduser()
     path = path if path.is_absolute() else cwd / path
-    if path.is_file():
+    if _is_file(path):
         return path
     for a, b in ((" ", "\u202f"), ("\u202f", " ")):
         other = Path(re.sub(a + r"(?=[AP]M\.\w+$)", b, str(path)))
-        if other != path and other.is_file():
+        if other != path and _is_file(other):
             return other
     return None
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        # A disconnected drive or network share can fail while checking a typed attachment path.
+        return False
 
 
 def _image_file(raw: str, cwd: Path, *, shell_escaped: bool) -> Path | None:
