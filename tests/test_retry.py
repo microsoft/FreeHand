@@ -82,6 +82,16 @@ def test_terminal_errors_do_not_retry_even_with_server_advice(runner, code, stat
     assert len(sends) == 1 and waits == []
 
 
+def test_empty_credit_balance_in_the_stream_is_not_retried(runner):
+    mod, agent, waits, events, sends, script = runner
+    error = {"message": "You have no credits remaining.", "type": "insufficient_quota", "code": "credit_balance_exhausted"}
+    script([mod.StreamFailure(error["code"], json.dumps({"error": error}))])
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert len(sends) == 1 and waits == []
+    text = agent.failure_text(failed.value)
+    assert "no credit or quota left" in text and "could not be read" not in text
+
 @pytest.mark.parametrize("error", [ConnectionError("offline"), urllib.error.URLError(socket.gaierror("DNS"))])
 def test_remote_network_waits_past_stream_limit_and_eventually_recovers(runner, error):
     mod, agent, waits, events, sends, script = runner
