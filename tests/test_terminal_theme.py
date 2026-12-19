@@ -426,3 +426,98 @@ def test_other_keyboard_mouse_and_cursor_input_is_unchanged(data):
             current.feed(data[split:])
             current.flush()
         assert [(k.key, k.data) for k in keys] == [(k.key, k.data) for k in expected]
+
+
+CATPPUCCIN_MOCHA = {
+    "base": "dark",
+    "accent": "#cba6f7",
+    "text": "#cdd6f4",
+    "dim": "#9399b2",
+    "rule": "#585b70",
+    "ok": "#a6e3a1",
+    "err": "#f38ba8",
+    "warn": "#f9e2af",
+    "code": "#89b4fa",
+    "shell": "#f5c2e7",
+    "str": "#a6e3a1",
+    "num": "#fab387",
+    "add_bg": "#1e3226",
+    "del_bg": "#3b1f2b",
+    "add": "#a6e3a1",
+    "del": "#f38ba8",
+    "band": "#313244",
+    "spectrum": ["#f9e2af", "#fab387", "#f38ba8", "#f5c2e7", "#cba6f7", "#b4befe", "#89b4fa", "#74c7ec"],
+}
+
+
+def _write_theme(home, name, payload):
+    import json
+    themes = home / "themes"
+    themes.mkdir(parents=True, exist_ok=True)
+    path = themes / f"{name}.json"
+    path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_custom_themes_load_inherit_and_skip_invalid(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    monkeypatch.setattr(style, "_asked", ["dark"])
+    _write_theme(tmp_path, "catppuccin-mocha", CATPPUCCIN_MOCHA)
+    _write_theme(tmp_path, "minimal-light", {"base": "light", "accent": "#123456"})
+    _write_theme(tmp_path, "auto", {"accent": "#ffffff"})
+    _write_theme(tmp_path, "dark", {"accent": "#ffffff"})
+    _write_theme(tmp_path, "light", {"accent": "#ffffff"})
+    _write_theme(tmp_path, "bad-json", "{not json")
+    _write_theme(tmp_path, "bad-color", {"accent": "not-a-hex"})
+    _write_theme(tmp_path, "bad-base", {"base": "sepia", "accent": "#111111"})
+    _write_theme(tmp_path, "bad-spectrum", {"spectrum": ["#111111", "#222222"]})
+    _write_theme(tmp_path, "has space", {"accent": "#111111"})
+
+    loaded = style.custom_palettes()
+    assert list(loaded) == ["catppuccin-mocha", "minimal-light"]
+    assert loaded["catppuccin-mocha"]["accent"] == "#cba6f7"
+    assert loaded["catppuccin-mocha"]["s1"] == "#f9e2af"
+    assert loaded["catppuccin-mocha"]["s8"] == "#74c7ec"
+    assert loaded["minimal-light"]["accent"] == "#123456"
+    assert loaded["minimal-light"]["text"] == style.PALETTES["light"]["text"]
+    assert style.themes() == ("auto", "dark", "light", "catppuccin-mocha", "minimal-light")
+    assert style.detect("catppuccin-mocha") == "catppuccin-mocha"
+    assert style.detect("deleted-theme") == "dark"
+    # Rich, Pygments, and prompt_toolkit must accept the loaded palette cleanly.
+    assert style.rich_theme(loaded["catppuccin-mocha"]) is not None
+    assert style.syntax_theme(loaded["catppuccin-mocha"]) is not None
+    assert style.pt_style(loaded["catppuccin-mocha"]) is not None
+
+
+def test_theme_command_picks_applies_and_reloads_custom_theme(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    monkeypatch.setattr(style, "_asked", ["dark"])
+    theme_file = _write_theme(tmp_path, "catppuccin-mocha", CATPPUCCIN_MOCHA)
+    drv = Driver(configure(tmp_path, "dark"), tmp_path)
+    try:
+        drv.send("/theme\r")
+        wait_until(lambda: drv.app.asking is not None)
+        # Filterable picker lets the user type to select the custom theme.
+        drv.send("catppuccin\r")
+        wait_until(lambda: "Theme: catppuccin-mocha" in drv.out)
+        assert drv.app.renderer.theme == "catppuccin-mocha"
+        assert drv.app.renderer.p["accent"] == "#cba6f7"
+        assert drv.app.renderer.p["band"] == "#313244"
+        assert session.load_settings()["theme"] == "catppuccin-mocha"
+        # Appearance notifications must not override an explicit custom theme.
+        drv.send("\x1b[?997;2n")
+        drv.send("hello")
+        wait_until(lambda: drv.app.prompt.buffer.text == "hello")
+        assert drv.app.renderer.theme == "catppuccin-mocha"
+        drv.send("\x05\x15")
+        wait_until(lambda: not drv.app.prompt.buffer.text)
+        # Editing the file and re-applying reloads the updated palette.
+        updated = {**CATPPUCCIN_MOCHA, "accent": "#89b4fa"}
+        theme_file.write_text(__import__("json").dumps(updated), encoding="utf-8")
+        drv.send("/theme catppuccin-mocha\r")
+        wait_until(lambda: drv.app.renderer.p["accent"] == "#89b4fa")
+    finally:
+        if drv.app.asking:
+            drv.send("\x1b")
+            wait_until(lambda: drv.app.asking is None)
+        drv.quit()
