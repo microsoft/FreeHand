@@ -88,6 +88,22 @@ def test_html_export_has_messages_commands_output_and_images(tmp_path):
     assert "data:image/png;base64," in page and "Model calls" in page
 
 
+def test_html_export_of_an_asterisk_heavy_reply_uses_memory_in_proportion_to_its_length():
+    import tracemalloc
+
+    def peak(repeats):
+        tracemalloc.start()
+        try:
+            export._md("*a " * repeats)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    export._md("warm")                                                    # leave the one-time import out of it
+    # twice the text should take about twice the memory; markdown-it-py before 4.1 takes four times (1.2 GB at 60 KB)
+    assert peak(10_000) < 3 * peak(5_000)
+
+
 def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
     import json
     long_reply = "很长的回答。" * 400                                         # far past the old 3000-character cut
