@@ -127,3 +127,9 @@ def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
         other.busy = False
     c.save_messages([])
     assert 'No saved file checkpoint' in preview(project, c)['off']
+
+
+def test_a_malformed_checkpoint_number_is_refused_not_a_server_error(project):
+    c = conversation(project)
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind-preview?n=abc')
+    assert status == 409, data

@@ -285,12 +285,24 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 def stop_shell(proc: Any) -> None:
     import signal
+    killpg = getattr(os, "killpg", None)
+    if killpg is None:                            # Windows: no process groups, and no SIGKILL to send
+        try:
+            proc.terminate()
+            proc.wait(2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        proc.wait()
+        return
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
+        killpg(proc.pid, signal.SIGTERM)
         proc.wait(2)
     except (OSError, subprocess.TimeoutExpired):
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
     proc.wait()

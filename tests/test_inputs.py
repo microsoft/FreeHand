@@ -270,3 +270,25 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
     parts = srv.requests[0]["input"][-1]["content"]
     assert parts[0]["text"].endswith("what is in shot.png?") and parts[1]["type"] == "input_image"
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes
+
+
+def test_stop_shell_without_killpg_terminates_the_command_itself(monkeypatch):
+    # Windows has no os.killpg (and no SIGKILL): the command is ended by terminating its own process.
+    calls = []
+
+    class Proc:
+        pid = 4242
+
+        def terminate(self):
+            calls.append("terminate")
+
+        def kill(self):
+            calls.append("kill")
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    monkeypatch.delattr(inputs.os, "killpg", raising=False)
+    inputs.stop_shell(Proc())
+    assert calls[0] == "terminate"
