@@ -193,4 +193,7 @@ def test_desktop_package_builds_a_windows_nsis_installer():
     assert build["win"]["target"] == [{"target": "nsis", "arch": ["x64"]}]
     assert build["win"]["artifactName"] == "Freehand-${version}-win-${arch}.${ext}"
     assert build["nsis"]["oneClick"] is False and build["nsis"]["shortcutName"] == "Freehand"
+    assert build["nsis"]["include"] == "build/installer.nsh"
+    acl = (Path(__file__).resolve().parents[1] / "desktop" / "build" / "installer.nsh").read_text()
+    assert "S-1-15-2-1" in acl and "icacls" in acl
     assert package["scripts"]["bundle:cli"] == "node scripts/bundle-cli.js"

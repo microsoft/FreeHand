@@ -67,7 +67,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Freehand"
+      "shortcutName": "Freehand",
+      "include": "build/installer.nsh"
     },
     "linux": {
       "icon": "build/icon.png",

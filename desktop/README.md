@@ -88,7 +88,8 @@ team signature. A click on the card opens its session.
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
 build tools on its Ubuntu x64 runner. Windows builds need uv, Node and Git for Windows on the machine; no extra
-packaging tools are needed.
+packaging tools are needed. The NSIS installer grants `ALL APPLICATION PACKAGES` read access to its
+folder, so installing to a custom location such as `E:\apps\Freehand` works with Electron's sandbox.
 
 ```bash
 npm run dist       # dmg and zip on macOS, AppImage/deb/rpm on Linux, NSIS .exe on Windows, in desktop/dist/
