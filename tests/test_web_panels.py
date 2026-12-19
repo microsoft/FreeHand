@@ -102,3 +102,70 @@ def test_diff_lines_carry_their_numbers_and_file_for_a_review_comment_and_are_co
     assert numbers == [3, 4, 4, 5]                    # kept 3; old line 4 removed; new lines 4 and 5 added
     assert '<span class="t-c"># changed</span>' in html                     # coloured as Python
     assert "d-ctx" in html and not html.rstrip().endswith('<span class="d-num">0</span>')
+
+
+def test_model_override_hidden_fields_follow_the_row_across_renames_and_removals():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    source = (WEB / "workbench.js").read_text(encoding="utf-8")
+    start = source.index("      const modelRows = [];")
+    end = source.index("      const connectionState = () =>", start)
+    save_at = source.index("const save = button(profile ?", end)
+    loop_start = source.index("        const overrides = Object.create(null);", save_at)
+    loop_end = source.index("        for (const [name, node] of Object.entries(fields))", loop_start)
+    rows_js = source[start:end]
+    save_js = "(() => {\n" + source[loop_start:loop_end] + "\nreturn overrides; })()"
+    runner = "\n".join([
+        'const vm = require("node:vm");',
+        'const makeNode = () => ({ isConnected: true, value: "", handlers: {}, children: [],',
+        '  setAttribute() {}, addEventListener(k, fn) { this.handlers[k] = fn; },',
+        '  prepend() {}, append() {}, insertBefore(n) { this.children.push(n); },',
+        '  remove() { this.isConnected = false; }, replaceWith() {}, dispatchEvent() {},',
+        '  querySelector() { return makeNode(); } });',
+        'const ctx = {',
+        '  Object, JSON, Number, Event: class Event {},',
+        '  tr: (en) => en,',
+        '  el: () => makeNode(),',
+        '  field: (_, value = "") => { const input = makeNode(); input.value = String(value);',
+        '    return { wrap: makeNode(), input }; },',
+        '  tierSelect: (value = "") => { const input = makeNode(); input.value = value || ""; return input; },',
+        '  showTiers: () => {},',
+        '  button: (label, fn) => ({ label, fn, click: fn }),',
+        '  modelOptions: makeNode(), tierRows: [], scopedLimits: new Set(), manualLimits: new Set(),',
+        '  automaticLimits: new Map(), removedModelLimits: new Set(),',
+        '  fields: { model: { value: "" } }, provider: { value: "openai-chat" }, refreshLimits: () => {},',
+        '  values: { model_options: {',
+        '    "alias-a": { reasoning_effort_field: "reasoning", image_max_bytes: 500000, reasoning_effort: "high" },',
+        '    "alias-b": { reasoning_effort_field: "none", reasoning_effort: "low" },',
+        '    "alias-c": { reasoning_effort: "medium" },',
+        '  } },',
+        '};',
+        'vm.createContext(ctx);',
+        f'vm.runInContext({json.dumps(rows_js)}, ctx);',
+        f'const collect = () => vm.runInContext({json.dumps(save_js)}, ctx);',
+        'vm.runInContext(`',
+        '  modelRows[0].id.value = "alias-renamed";',
+        '  modelRows[1].box.remove();',
+        '  addModel();',
+        '  modelRows[3].id.value = "alias-b";',
+        '  modelRows[3].inputs.reasoning_effort.value = "max";',
+        '  modelRows[2].id.value = "alias-a";',
+        '`, ctx);',
+        'const first = collect();',
+        'const snapshot = JSON.parse(JSON.stringify(first));',
+        'first["alias-renamed"].reasoning_effort_field = "mutated";',
+        'const second = collect();',
+        'process.stdout.write(JSON.stringify({ first: snapshot, second }));',
+    ])
+    out = subprocess.run([node, "-e", runner], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    data = json.loads(out.stdout)
+    expected = {
+        "alias-renamed": {"reasoning_effort_field": "reasoning", "image_max_bytes": 500000,
+                          "reasoning_effort": "high"},
+        "alias-b": {"reasoning_effort": "max"},
+        "alias-a": {"reasoning_effort": "medium"},
+    }
+    assert data["first"] == expected
+    assert data["second"] == expected

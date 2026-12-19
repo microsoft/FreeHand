@@ -2316,7 +2316,12 @@
           box.dispatchEvent(new Event("input", { bubbles: true }));
           modelOptions.dispatchEvent(new Event("input", { bubbles: true }));
         }));
-        modelRows.push({ box, id: idField.input, inputs });
+        // Bind hidden fields to the row so renames move them and removed IDs do not revive them.
+        const preserved = {};
+        for (const key of ["image_max_bytes", "reasoning_effort_field"]) {
+          if (values?.[key]) preserved[key] = values[key];
+        }
+        modelRows.push({ box, id: idField.input, inputs, preserved });
         modelOptions.insertBefore(box, addOverride);
       };
       const addOverride = el("div", "override-add");
@@ -2389,11 +2394,7 @@
           const id = entry.id.value.trim();
           if (!id || Object.hasOwn(overrides, id)) throw new Error(tr(
             "Each override needs a unique model ID.", "每项覆盖需要填写不重复的模型 ID。"));
-          overrides[id] = {};
-          const bytes = values.model_options?.[id]?.image_max_bytes;
-          if (bytes) overrides[id].image_max_bytes = bytes;
-          const effortField = values.model_options?.[id]?.reasoning_effort_field;
-          if (effortField) overrides[id].reasoning_effort_field = effortField;
+          overrides[id] = { ...entry.preserved };
           for (const [key, input] of Object.entries(entry.inputs)) {
             const value = input.value.trim();
             if (!value || (key === "service_tier" && provider.value !== "openai-responses")) continue;
