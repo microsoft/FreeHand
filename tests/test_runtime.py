@@ -455,6 +455,86 @@ def test_a_tool_call_left_without_a_result_is_repaired_on_resume(tmp_path):
     assert any("1 tool call(s) had no result" in t for t in developer_texts(sent))
 
 
+def test_a_completed_tool_result_is_on_disk_before_the_next_step(tmp_path):
+    """After a normal turn, a process killed mid-batch leaves the finished call's result; the resume reads it."""
+    srv = FakeResponses([[say("ready")],
+                         [call("bash", 1, command="printf witness > effect.txt"), call("bash", 2, command="true")],
+                         [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_end":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        assert (tmp_path / "work" / "effect.txt").read_text() == "witness"
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[-1]["input"]
+    results = {i["call_id"]: i["output"] for i in sent if i.get("type") == "function_call_output"}
+    assert "[exit 0" in results["call_bash_1"] and "[harness]" not in results["call_bash_1"]
+    assert results["call_bash_2"].startswith("[harness] this tool call has no result")
+
+
+def test_tool_calls_reach_the_transcript_before_any_of_them_runs(tmp_path):
+    srv = FakeResponses([[say("ready")], [call("bash", 1, command="printf witness > effect.txt")], [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_start":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        assert not (tmp_path / "work" / "effect.txt").exists()
+        assert "function_call" in [i.get("type") for i in transcript(h)]
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    sent = srv.requests[-1]["input"]
+    results = [i for i in sent if i.get("type") == "function_call_output"]
+    assert len(results) == 1 and results[0]["output"].startswith("[harness] this tool call has no result")
+
+
+def test_opening_a_session_running_elsewhere_leaves_its_transcript_alone(tmp_path):
+    """A second window's start() must not repair open calls of the turn still running elsewhere."""
+    srv = FakeResponses([[say("ready")], [call("bash", 1, command="true"), call("bash", 2, command="true")],
+                         [say("resumed")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+        agent = mod.Agent(h)
+
+        def die(kind, data):
+            if kind == "tool_end":
+                raise SystemExit(73)
+
+        agent.observer = die
+        with pytest.raises(SystemExit):
+            agent.run()
+        before = transcript(h)
+        holder = mod.Agent(h)
+        with holder._session_lock():
+            mod.Agent(h).start()
+        assert transcript(h) == before
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+
+
 def test_a_reply_without_a_tool_call_ends_a_headless_run(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="true")], [say("all done")], [say("never asked")]])
     try:
