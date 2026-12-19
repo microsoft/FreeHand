@@ -2523,13 +2523,21 @@
           || file.name.replace(/\.md$/i, "").replace(/^SKILL$/i, "");
         upload.value = "";
       }));
+      // a skill folder linked in from another directory is listed, but kept read-only: it is edited where it lives
+      const linkedBadge = () => {
+        const badge = el("span", "pill", tr("Linked", "链接"));
+        badge.title = tr("A link to a folder kept elsewhere. Edit it there; it is read-only here.",
+          "链接到别处保存的文件夹。请在那里编辑，此处只读。");
+        return badge;
+      };
       const rows = data.items.map((skill) => card(skill.name, about(skill.text) || short(skill.path),
-        button(tr("Edit", "编辑"), () => edit(skill)),
-        button(tr("Remove…", "移除…"), async () => {
-          if (await danger("Remove skill?", skill.name, "Remove")) {
-            await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
-          }
-        }, "danger")));
+        ...(skill.linked ? [linkedBadge()] : [
+          button(tr("Edit", "编辑"), () => edit(skill)),
+          button(tr("Remove…", "移除…"), async () => {
+            if (await danger("Remove skill?", skill.name, "Remove")) {
+              await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
+            }
+          }, "danger")])));
       const nameRow = card(tr("Name", "名称"), tr("Letters, digits and dashes", "字母、数字和连字符"), name);
       sheet.append(el("h3", "", tr("Write a skill", "编写技能")), nameRow, content.wrap,
         actions(tr("Review a skill before you save it: conversations follow it.", "保存前请检查：会话会照做。"),
