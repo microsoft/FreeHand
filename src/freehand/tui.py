@@ -564,13 +564,26 @@ def copy_to_clipboard(text: str, output: Any) -> None:
     import base64
     import shutil
     import subprocess
-    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
-        if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
-            try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
-                return
-            except (OSError, subprocess.SubprocessError):
-                break
+    import sys
+
+    # XWayland exposes both displays; prefer the native clipboard, then fall back to X11.
+    commands = []
+    if not os.environ.get("SSH_CONNECTION"):
+        if sys.platform == "darwin":
+            commands.append(["pbcopy"])
+        if os.environ.get("WAYLAND_DISPLAY"):
+            commands.append(["wl-copy"])
+        if os.environ.get("DISPLAY"):
+            commands.append(["xclip", "-selection", "clipboard"])
+    for cmd in commands:
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            subprocess.run(cmd, input=text.encode(), stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=2, check=True)
+            return
+        except (OSError, subprocess.SubprocessError):
+            continue
     output.write_raw("\x1b]52;c;" + base64.b64encode(text.encode()).decode() + "\x07")
     output.flush()
 
