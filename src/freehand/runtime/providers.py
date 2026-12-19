@@ -747,6 +747,9 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
         return True, fill_empty
     if setting in (False, "off", "false", "never"):
         return False, False
+    if host == "mistral.ai" or host.endswith(".mistral.ai"):
+        # Mistral-hosted DeepSeek and GLM reject replay fields despite their model names.
+        return False, False
     return interleaved or "openrouter.ai" in host, fill_empty
 
 

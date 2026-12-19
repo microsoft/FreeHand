@@ -544,6 +544,32 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["context_window"] == 1048576
 
 
+@pytest.mark.parametrize(("host", "model", "setting", "replay"), [
+    ("api.mistral.ai", "deepseek-v4-1-flash-1017", "auto", False),
+    ("api.mistral.ai", "glm-5-latest", "auto", False),
+    ("api.mistral.ai", "glm-5-latest-short", "auto", False),
+    ("api.deepseek.com", "deepseek-v4-1-flash-1017", "auto", True),
+    ("api.z.ai", "glm-5-latest", "auto", True),
+    ("notmistral.ai", "glm-5-latest", "auto", True),
+    ("api.mistral.ai", "glm-5-latest", "on", True),
+])
+def test_chat_reasoning_replay_respects_the_host(host, model, setting, replay):
+    stored = {
+        "role": "assistant", "content": "",
+        "reasoning_content": "first step", "reasoning_details": [{"type": "reasoning.text", "text": "first step"}],
+        "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}],
+    }
+    agent = SimpleNamespace(
+        cfg={"api_base": f"https://{host}/v1", "model": model, "send_reasoning": setting},
+        prompt="sys", tools=[], items=[stored, {"role": "tool", "tool_call_id": "c1", "content": "ok"}],
+    )
+    _, assistant, result = providers.Chat().body(agent)["messages"]
+    assert ("reasoning_content" in assistant) == replay
+    assert ("reasoning_details" in assistant) == replay
+    assert assistant["tool_calls"][0]["id"] == result["tool_call_id"]
+    assert stored["reasoning_content"] == "first step"
+
+
 def test_vendor_request_fields_and_thinking_switches():
     p = providers.Chat()
 
