@@ -14,7 +14,8 @@ add model tools, change messages, or introduce automatic agent workflows.
   stopping or a failed turn returns unstarted follow-ups to the input.
 - Attach up to eight PNG, JPEG, GIF or WebP images per message, up to 20 MB each. The browser, desktop and
   terminal keep images within the 4 MB sending budget byte-for-byte. Larger images are optimized locally without
-  changing the file on disk. Hover over the thumbnail to see the before and after sizes.
+  changing the file on disk. Terminal resizing requires Python 3.11 or newer. On Python 3.10, use a smaller
+  image or attach it in the browser. Hover over the thumbnail to see the before and after sizes.
   Resizing accepts up to 40 megapixels, preserves aspect ratio and limits the longest edge to 4096 pixels.
   JPEG stays JPEG; other resized images become PNG (only the first frame of an animation is sent).
   For a service with a smaller limit, set `image_max_bytes` in the connection configuration or in its
