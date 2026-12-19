@@ -29,6 +29,8 @@ except ImportError as exc:      # not a dependency of freehand-ai: only benchmar
                       "`pip install harbor` (Python 3.12 or later) in the environment that runs `harbor run`") from exc
 
 import freehand
+from freehand import session
+from freehand.runtime.agent import DEFAULT_CONFIG
 
 log = logging.getLogger("freehand.harbor")
 PKG = Path(__file__).resolve().parents[1]
@@ -74,12 +76,7 @@ class FreehandAgent(BaseAgent):
 
     # ------------------------------------------------------------------ #
     def _config(self) -> dict[str, Any]:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("freehand_runtime_defaults", RUNTIME / "agent.py")
-        mod = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(mod)
-        cfg = json.loads(json.dumps(mod.DEFAULT_CONFIG))
+        cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         # Benchmark runs keep a fixed transport: one JSON response, no prompt_cache_key, and the key from the
         # environment (or none behind a proxy).
         cfg.update(stream=False, prompt_cache_key=False, auth="api_key")
@@ -92,6 +89,9 @@ class FreehandAgent(BaseAgent):
                 cfg[key] = _coerce(raw if isinstance(raw, (dict, list)) else str(raw), cfg[key])
             else:
                 self.logger.warning("freehand: ignoring unknown agent kwarg %s", key)
+        # Use the final model and the same bundled limits on every benchmark host.
+        if "context_window" not in self.overrides:
+            cfg["context_window"] = session.context_window(cfg["model"], cache={})
         return cfg
 
     # The in-container harness is pure stdlib, so an image without python3 only needs the distro package: the harness

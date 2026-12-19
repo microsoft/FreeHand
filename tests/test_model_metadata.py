@@ -87,6 +87,7 @@ def test_cache_and_existing_tables_precede_bundle_and_sessions_respect_overrides
     assert session.context_window("catalog-coder") == 96000
     assert session.context_window("vendor/catalog-coder") == 96000
     assert session.context_window("gpt-6-astra") == 272000
+    assert session.context_window("openai/gpt-6.3-astra") == 1050000
     assert session.model_metadata("catalog-coder")["max_output_tokens"] == 12000
     session._atomic_write_json(auth.home() / "models.json", {"models": {
         "catalog-coder": {"context_window": 42000, "max_output_tokens": 4000, "reasoning": False, "secret": "omit"}}})

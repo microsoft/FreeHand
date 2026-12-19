@@ -21,4 +21,9 @@ The adapter fixes a few settings so that runs are comparable with each other:
 - flat prices for the cost in the model's status line ($10 / $1 / $50 per million input / cached input / output
   tokens), whatever the built-in price table says.
 
-A benchmark session has no context window recorded, so the status line shows the context size without `/ <window>`.
+For known models, the status line shows context use and capacity, for example `context 12,000 / 272,000 tokens`.
+Harbor uses the limits shipped with Freehand, so the host's local model cache cannot change a run.
+The runtime also uses this limit for its [compaction fallback](config.md#optional-context-compaction).
+
+Use `--ak context_window=131072` to match a deployment's limit. For unknown models the status line shows only
+the current size. Use `--ak context_window=null` to reproduce that behavior on a known model.

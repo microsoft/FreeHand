@@ -554,6 +554,25 @@ def test_harbor_adapter_points_at_the_packaged_runtime():
     assert adapter.FreehandAgent.name() == "freehand"
 
 
+def test_harbor_resolves_the_final_model_window_without_the_host_cache(tmp_path, monkeypatch):
+    pytest.importorskip("harbor")
+    from freehand import session
+    from freehand.integrations.harbor import FreehandAgent
+
+    monkeypatch.setattr(session, "models_cache", lambda: pytest.fail("read host model settings"))
+
+    def window(name, **kwargs):
+        return FreehandAgent(tmp_path, model_name=name, **kwargs)._config()["context_window"]
+
+    assert window("openai/gpt-6.3-astra") == 1050000
+    assert window("anthropic/claude-opus-5-5") == 1000000
+    assert window("google/gemini-4-neon") == 1048576
+    assert window("proxy/not-a-real-model-123") is None
+    assert window("google/gemini-4-neon", model="gpt-6-astra") == 272000
+    assert window("google/gemini-4-neon", context_window="32768") == 32768
+    assert window("google/gemini-4-neon", context_window=None) is None
+
+
 def test_the_context_estimate_after_an_edit_counts_images_not_their_bytes(tmp_path):
     mod = load_runtime(tmp_path / "s")
     text = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "x" * 4000}]}]
