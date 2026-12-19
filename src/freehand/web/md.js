@@ -878,14 +878,16 @@ function markdown(source) {
     if ((j === i ? rest : lines[j]).slice(end + close.length).trim()) return { end: j, text: !bare };
     return { end: j, html: mathHtml(body.join("\n") + (bare ? close : ""), true, true) };
   };
+  // CommonMark closing fence: same char, at least as long as the opener, followed only by whitespace.
+  const fenceClose = (open) => new RegExp(`^\\s*${open[0]}{${open.length},}\\s*$`);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fence = line.match(/^\s*(```+|~~~+)\s*([\w+#.-]*)/);
     const display = displayMath(i);
     if (fence) {
       flush();
-      const body = [];
-      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      const body = [], close = fenceClose(fence[1]);
+      for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
       out.push(codeBlock(body.join("\n"), fence[2]));
     } else if (display && display.html) {
       flush();
@@ -926,8 +928,8 @@ function markdown(source) {
           if (!(/^\s+/.test(lines[i]) && stack.length)) break;
           const inner = lines[i].match(/^(\s*)(```+|~~~+)\s*([\w+#.-]*)/);
           if (inner) {                                // a code block in an item, indented with it
-            const body = [];
-            for (i++; i < lines.length && !lines[i].trim().startsWith(inner[2]); i++) {
+            const body = [], close = fenceClose(inner[2]);
+            for (i++; i < lines.length && !close.test(lines[i]); i++) {
               body.push(lines[i].startsWith(inner[1]) ? lines[i].slice(inner[1].length) : lines[i].trimStart());
             }
             html += codeBlock(body.join("\n"), inner[3]);

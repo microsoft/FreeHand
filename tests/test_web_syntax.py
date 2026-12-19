@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from test_web_math import markdown
 from test_web_panels import run
 
 
@@ -97,3 +98,28 @@ def test_file_previews_and_diffs_use_the_same_language_selection():
         "latex", "bibtex", "json", "cpp", "xml", "ts"]
     patch = "diff --git a/paper.tex b/paper.tex\n@@ -1 +1 @@\n+\\section{Related Work}"
     assert token("k", r"\section") in run(f"diffHtml({json.dumps(patch)})", "md.js")
+
+
+def test_fenced_code_blocks_close_only_on_a_bare_matching_fence():
+    # A line with an info string (such as ```python inside a markdown sample) must not end the outer block.
+    nested = markdown("```markdown\n```python\nprint(1)\n```\n```")
+    assert "<code>```python\nprint(1)</code>" in nested
+    assert "<p>print(1)</p>" not in nested
+
+    in_list = markdown("- item\n  ```md\n  ```js\n  x\n  ```")
+    assert "<code>```js\nx</code>" in in_list
+    assert "<br>x" not in in_list
+
+    tilde = markdown("~~~\n~~~ x\nbody\n~~~")
+    assert "<code>~~~ x\nbody</code>" in tilde
+    assert "<p>body</p>" not in tilde
+
+    longer = markdown("```\na\n````\nafter")
+    assert "<code>a</code>" in longer and "<p>after</p>" in longer
+
+    shorter = markdown("````\n```\ninside\n````")
+    assert "<code>```\ninside</code>" in shorter
+    assert "<p>inside</p>" not in shorter
+
+    # Unclosed fences still render to the end while a reply is streaming.
+    assert "<code>x = 1</code>" in markdown("```\nx = 1")
