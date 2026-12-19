@@ -733,3 +733,32 @@ def test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes():
     c.print("[link=https://x.example]linked[/link] words")                 # a hyperlink from anywhere else
     shown = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines if line.strip()]
     assert shown == ["See the docs (https://example.com/docs) now.", "linked words"]
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_local_links_show_unicode_paths_in_live_and_resumed_replies(replay):
+    text = "[Web 模板](./模板仓库/template-python-web/README.md#L1) 和 [Batch](../%E6%A8%A1%E6%9D%BF/批次.md#L2)"
+    r, buf = renderer(width=120, live=True)
+    if replay:
+        r.replay({"kind": "assistant", "text": text})
+    else:
+        r.write(text, "text")
+        r.close_line()
+    assert "Web 模板 (./模板仓库/template-python-web/README.md#L1) 和 Batch (../模板/批次.md#L2)" in buf.getvalue()
+
+
+def test_unicode_link_paths_in_tables_do_not_change_literal_code():
+    r, buf = renderer()
+    r.reply("| File | Code |\n|---|---|\n| [docs](/tmp/資料/설명.md) | `/tmp/%E8%B3%87%E6%96%99` |")
+    assert "docs (/tmp/資料/설명.md)" in buf.getvalue()
+    assert "/tmp/%E8%B3%87%E6%96%99" in buf.getvalue()
+
+
+@pytest.mark.parametrize("href", [
+    "https://example.com/%E4%B8%AD", "//example.com/%E4%B8%AD", "mailto:%E4%B8%AD@example.com",
+    "docs%2Ffile%20%23%25.md?q=%E4%B8%AD#%E4%B8%AD", "./%FF/%1B%5B2J%0A%09%C2%9B/%E2%80%AE.md",
+])
+def test_link_addresses_keep_external_urls_delimiters_and_unsafe_bytes_escaped(href):
+    r, buf = renderer()
+    r.reply(f"[docs]({href})")
+    assert f"docs ({href})" in buf.getvalue()
