@@ -9,7 +9,7 @@ removed, so the model must not be able to look it up there. Two files:
          "items": 43, "sha": ..., "bytes": ...}
         {"n": 7, "kind": "response", "ts": ..., "ok": true, "latency_s": ..., "output": [h, ...], "usage": {...}}
         {"n": 8, "kind": "response", "ts": ..., "ok": false, "status": 429, "error": "<the whole error body>"}
-                     per context edit, the hashes it removed, added (what the model wrote) and the list after it:
+                     per context edit, the hashes it removed or added (one per occurrence) and the list after it:
         {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
                      and notes about a request, such as a streamed reasoning summary:
         {"n": 7, "kind": "summary", "ts": ..., "text": "**Checking the tests** ..."}
@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -118,10 +119,19 @@ class Trace:
 
     def edit(self, turn: int, when: str, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
         """A context edit: the items before it (`old`, without this turn's tail) and after it (`new`)."""
+        def unmatched(hashes: list[str], other: list[str]) -> list[str]:
+            remaining = Counter(other)
+            result = []
+            for h in hashes:
+                if remaining[h]:
+                    remaining[h] -= 1
+                else:
+                    result.append(h)
+            return result
+
         before, after = [self.put(it) for it in old], [self.put(it) for it in new]
-        in_before, in_after = set(before), set(after)
         self._write({"kind": "edit", "ts": round(time.time(), 3), "turn": turn, "when": when,
-                     "removed": [h for h in before if h not in in_after], "added": [h for h in after if h not in in_before],
+                     "removed": unmatched(before, after), "added": unmatched(after, before),
                      "after": after})
 
     def _write(self, rec: dict[str, Any]) -> None:
