@@ -19,8 +19,8 @@ const context = vm.createContext({
 });
 vm.runInContext(main.slice(main.indexOf("const isFolder ="), main.indexOf("// Resolves to the page's address")),
                 context);
-vm.runInContext(main.split("\n").filter((line) => line.startsWith("ipcMain.") && line.includes("folder")).join("\n"),
-                context);
+vm.runInContext(main.split("\n")
+  .filter((line) => /^ipcMain\.(handle|on)\("(pick-folder|last-folder|folder)"/.test(line)).join("\n"), context);
 const cwd = () => vm.runInContext("lastFolder()", context);
 assert.throws(() => handlers["last-folder"]({}), /Untrusted/);
 assert.throws(() => handlers["pick-folder"]({}), /Untrusted/);

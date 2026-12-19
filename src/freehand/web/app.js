@@ -6101,6 +6101,42 @@ async function openSettings(tab = null, adding = null) {
           row.querySelector(".what span")?.classList.add("mono");
           pane.append(row);
         }
+        if (window.freehandDesktop?.dataFolder) {
+          const change = el("button", "btn", "Change…");
+          change.type = "button";
+          change.addEventListener("click", async () => {
+            change.disabled = true;
+            try {
+              const result = await window.freehandDesktop.chooseDataFolder();
+              if (result?.error) toast(result.error);
+            } catch (error) { toast(error?.message || String(error)); }
+            finally { change.disabled = false; }
+          });
+          const open = el("button", "btn", "Open folder");
+          open.type = "button";
+          open.addEventListener("click", () => window.freehandDesktop.openDataFolder()
+            .catch((error) => toast(error?.message || String(error))));
+          const row = card("Data folder", short(data.home), change, open);
+          row.querySelector(".what span")?.classList.add("mono");
+          pane.append(row);
+          window.freehandDesktop.dataFolder().then((info) => {
+            if (!row.isConnected) return;
+            const span = row.querySelector(".what span");
+            if (info?.path && span) span.textContent = short(info.path);
+            if (!info?.custom) return;
+            const reset = el("button", "btn", "Use default");
+            reset.type = "button";
+            reset.addEventListener("click", async () => {
+              reset.disabled = true;
+              try {
+                const result = await window.freehandDesktop.resetDataFolder();
+                if (result?.error) toast(result.error);
+              } catch (error) { toast(error?.message || String(error)); }
+              finally { reset.disabled = false; }
+            });
+            row.append(reset);
+          }).catch(() => {});
+        }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "
           + "here, freehand --resume picks one."));
       },

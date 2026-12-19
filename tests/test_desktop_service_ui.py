@@ -42,3 +42,39 @@ def test_pending_desktop_update_notice_in_the_real_page(client, chrome_page, lan
         assert not chrome_page.exceptions
     finally:
         controller.busy = False
+
+
+@pytest.fixture()
+def page(chrome_binary):
+    p = e2e.CDPPage(chrome_binary)
+    try:
+        yield p
+    finally:
+        p.close()
+
+
+def test_desktop_data_folder_in_about(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    stub = (
+        r"window.__calls = []; window.freehandDesktop = { platform: 'win32',"
+        r" dataFolder: () => Promise.resolve({ path: 'E:\\freehand-data',"
+        r" default: 'C:\\Users\\me\\.freehand', custom: true }),"
+        r" chooseDataFolder: () => { window.__calls.push('choose'); return Promise.resolve({ changed: false }); },"
+        r" resetDataFolder: () => { window.__calls.push('reset'); return Promise.resolve({ changed: false }); },"
+        r" openDataFolder: () => { window.__calls.push('open'); return Promise.resolve(); } };"
+    )
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    try:
+        page.eval("void openSettings('about')")
+        page.wait_for("dialog.open && [...dialog.querySelectorAll('.card')].some(c => "
+                      "c.textContent.includes('Data folder') && c.textContent.includes('E:\\\\freehand-data'))")
+        row = "[...dialog.querySelectorAll('.card')].find(c => c.textContent.includes('Data folder'))"
+        assert page.eval(f"{row}.querySelectorAll('button').length") == 3
+        page.eval(f"{row}.querySelectorAll('button')[0].click()")
+        page.eval(f"{row}.querySelectorAll('button')[1].click()")
+        page.eval(f"{row}.querySelectorAll('button')[2].click()")
+        page.wait_for("window.__calls.length === 3")
+        assert page.eval("window.__calls.join(',')") == "choose,open,reset"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)

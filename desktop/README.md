@@ -193,6 +193,9 @@ The app offers startup retry, a development CLI picker, data-folder access, and 
 The server stores drafts/preferences independently of the HTTP port. Desktop changes also have a private local
 write-ahead backup until the service acknowledges them. Service restart preserves saved conversations and drafts,
 refuses to interrupt model turns, and closes integrated terminals. The recovery copy is in Electron's user-data
-folder; ordinary session/credential data remains under `FREEHAND_HOME` (normally `~/.freehand`).
+folder; ordinary session/credential data lives under `FREEHAND_HOME` (normally `~/.freehand`), or the folder chosen
+under **Settings → About → Data folder** (`Change…` restarts the local service and can copy conversations, settings and
+credentials into an empty folder; running terminals, git worktrees and the old folder stay behind). That choice
+belongs to the desktop app; the CLI in a terminal still reads `FREEHAND_HOME`.
 
 See [the workbench guide](../docs/workbench.md) for all panels and their safety/compatibility boundaries.

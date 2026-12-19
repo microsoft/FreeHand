@@ -483,7 +483,7 @@
     "Ask the server which tools it offers": "询问服务器提供哪些工具", "Asking…": "正在询问…",
     "It answers, and offers no tools.": "它有响应，但没有提供工具。",
     "From this project": "来自此项目", "Instructions for every conversation": "每个会话的说明",
-    "Where things are": "文件位置",
+    "Where things are": "文件位置", "Data folder": "数据目录", "Open folder": "打开文件夹", "Use default": "使用默认",
     "The terminal has the same conversations: freehand -c continues the latest one here, freehand --resume picks one.":
       "终端里是同样的会话：freehand -c 继续最近的一个，freehand --resume 选择一个。",
     "No changes yet": "还没有改动", "Nothing changed": "没有改动", "Changes are not tracked here": "这里不跟踪改动",

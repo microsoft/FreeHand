@@ -3,8 +3,8 @@
 // The shell has no agent logic. It asks the bundled (or development) CLI for the browser interface's server running
 // in the background (`freehand web --background`, which starts one when there is none), and shows its page. The
 // server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
-// shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
-// ~/.freehand.
+// shows them. The server ends by itself once idle. Sessions, settings and credentials live in Freehand's data
+// folder: ~/.freehand (or $FREEHAND_HOME), or the folder chosen under Settings > About > Data folder.
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -90,6 +90,49 @@ const selectedFolder = () => {
 const lastFolder = () => selectedFolder() || os.homedir();
 const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) remember({ folder }); };
 
+// Freehand's data folder (sessions, settings, credentials). The terminal's FREEHAND_HOME names it; the app can
+// remember a folder of its own, passed to every service it starts. null in the state means the default.
+const envDataHome = () => {
+  const value = process.env.FREEHAND_HOME;
+  return typeof value === "string" && value && path.isAbsolute(value) ? path.normalize(value) : null;
+};
+const defaultDataHome = () => envDataHome() || path.join(os.homedir(), ".freehand");
+const samePath = (a, b) => {
+  const norm = (p) => process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p);
+  return norm(a) === norm(b);
+};
+function dataHome() {
+  const { home } = readState();
+  if (typeof home === "string" && home && path.isAbsolute(home)) return path.normalize(home);
+  return defaultDataHome();
+}
+const dataHomeIsCustom = () => {
+  const { home } = readState();
+  return typeof home === "string" && home && path.isAbsolute(home) && !samePath(home, defaultDataHome());
+};
+// What a copy leaves behind: the old server's registration, locks and logs, and git worktrees, whose files point
+// at absolute paths under the old folder. Copying never deletes the old folder.
+const NOT_COPIED = new Set(["web.json", "web.json.tmp", "web.log", "config.lock", "worktrees"]);
+const withinFolder = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+async function folderIsEmpty(folder) {
+  try { return (await fs.promises.readdir(folder)).length === 0; }
+  catch (error) { if (error.code === "ENOENT") return true; throw error; }
+}
+async function copyDataHome(from, to) {
+  let entries;
+  try { entries = await fs.promises.readdir(from, { withFileTypes: true }); }
+  catch (error) { if (error.code === "ENOENT") return; throw error; }
+  await fs.promises.mkdir(to, { recursive: true });
+  for (const entry of entries) {
+    if (NOT_COPIED.has(entry.name) || /^web\.log\.\d+$/.test(entry.name)) continue;
+    await fs.promises.cp(path.join(from, entry.name), path.join(to, entry.name),
+      { recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true });
+  }
+}
+
 // Resolves to the page's address and whether a busy older build is still serving it.
 function startServer(bin) {
   return new Promise((resolve, reject) => {
@@ -98,7 +141,8 @@ function startServer(bin) {
     const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
     const run = spawn(shim ? process.env.ComSpec || "cmd.exe" : bin,
       shim ? ["/d", "/c", bin, "web", "--background"] : ["web", "--background"],
-      { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        env: { ...process.env, FREEHAND_HOME: dataHome() } });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
@@ -367,7 +411,7 @@ async function replayRecovery() {
     recovery.ack(recoveryPath(), changes);
   }
 }
-async function restartService(stop = true, bin = serviceBin) {
+async function restartService(stop = true, bin = serviceBin, beforeStart = null) {
   if (restarting) return restarting;
   restarting = (async () => {
     const hash = win ? new URL(win.webContents.getURL()).hash : readState().session || "";
@@ -378,6 +422,7 @@ async function restartService(stop = true, bin = serviceBin) {
       await callService("/api/shutdown", {});
       await new Promise((resolve) => setTimeout(resolve, 750));
     }
+    if (beforeStart) await beforeStart();               // the old service is stopped: safe to copy its data
     const server = await startServer(bin);
     serviceStale = server.stale;
     if (server.stale && server.url === address) {
@@ -410,18 +455,26 @@ async function launchWithRecovery() {
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
+    const custom = dataHomeIsCustom();
+    const buttons = ["Retry", "Choose CLI…", "Open data folder", "Installation help",
+      ...(custom ? ["Use default data folder"] : []), "Quit"];
+    const quit = buttons.length - 1;
     const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
       message: "The local service could not start",
-      detail: error + "\n\nConversations and credentials were not removed.",
-      buttons: ["Retry", "Choose CLI…", "Open data folder", "Installation help", "Quit"], defaultId: 0, cancelId: 4 });
-    if (answer.response === 4) { app.quit(); return; }
+      detail: error + "\n\nConversations and credentials were not removed.\nData folder: " + dataHome(),
+      buttons, defaultId: 0, cancelId: quit });
+    if (answer.response === quit) { app.quit(); return; }
     if (answer.response === 1) {
       const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
       if (!chosen.canceled && chosen.filePaths[0]) remember({ cli: chosen.filePaths[0] });
     }
-    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
+    if (answer.response === 2) {
+      await fs.promises.mkdir(dataHome(), { recursive: true }).catch(() => {});
+      await shell.openPath(dataHome());
+    }
     if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
       detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+    if (custom && answer.response === 4) remember({ home: null });
   }
 }
 ipcMain.handle("file-thumbnail", async (event, file) => {
@@ -446,6 +499,89 @@ ipcMain.handle("restart-service", async (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   await restartService(true);
   return { ok: true };
+});
+function rememberDataHome(folder) {
+  remember({ home: folder === null || samePath(folder, defaultDataHome()) ? null : path.normalize(folder) });
+}
+async function switchDataHome(folder, copy) {
+  const current = dataHome();
+  const target = path.normalize(folder);
+  if (samePath(current, target)) return { changed: false, path: current };
+  if (restarting) throw new Error("The local service is already restarting. Try again in a moment.");
+  if (address) {
+    let busy = false;
+    try { busy = (await callService("/api/ping")).busy === true; } catch { /* an unreachable service can go */ }
+    if (busy) throw new Error("A task or terminal is running. Finish it before changing the data folder.");
+  }
+  if (copy) {
+    if (withinFolder(target, current) || withinFolder(current, target))
+      throw new Error("Choose a folder that is outside the current data folder.");
+    if (!(await folderIsEmpty(target)))
+      throw new Error("That folder is not empty. Choose an empty folder to copy into, or switch without copying.");
+  }
+  const previous = readState().home;
+  let touched = false;
+  try {
+    const before = async () => {
+      touched = true;
+      if (copy) await copyDataHome(current, target);
+      rememberDataHome(target);
+    };
+    await restartService(true, undefined, before);
+  } catch (error) {
+    if (!touched) throw error;                        // shutdown was refused: the running service is untouched
+    if (readState().home !== previous) remember({ home: previous });
+    try { await restartService(false); } catch { /* the recovery loop speaks on the next start */ }
+    throw error;
+  }
+  return { changed: true, path: dataHome() };
+}
+async function changeDataFolder(action) {
+  try { return await action(); }
+  catch (error) {
+    const message = error?.message || String(error);
+    await dialog.showMessageBox(win, { type: "error", title: "Freehand data folder",
+      message: "The data folder was not changed.", detail: message });
+    return { changed: false, path: dataHome(), error: message };
+  }
+}
+ipcMain.handle("data-folder", (event) => {
+  assertTrusted(event);
+  return { path: dataHome(), default: defaultDataHome(), custom: dataHomeIsCustom() };
+});
+ipcMain.handle("open-data-folder", async (event) => {
+  assertTrusted(event);
+  const folder = dataHome();
+  await fs.promises.mkdir(folder, { recursive: true });
+  const error = await shell.openPath(folder);
+  if (error) throw new Error(error);
+});
+ipcMain.handle("choose-data-folder", async (event) => {
+  assertTrusted(event);
+  const current = dataHome();
+  const picked = await dialog.showOpenDialog(win, { title: "Choose Freehand's data folder", defaultPath: current,
+    properties: ["openDirectory", "createDirectory"] });
+  if (picked.canceled || !picked.filePaths?.length) return { changed: false, path: current };
+  const target = path.normalize(picked.filePaths[0]);
+  if (samePath(target, current)) return { changed: false, path: current };
+  const answer = await dialog.showMessageBox(win, { type: "question", title: "Freehand data folder",
+    message: "Use this folder for Freehand's data?",
+    detail: `Current: ${current}\nNew: ${target}\n\nCopying brings your conversations, settings and credentials. `
+      + "Running terminals and git worktrees stay behind, and the current folder is kept.",
+    buttons: ["Copy data and switch", "Switch without copying", "Cancel"], defaultId: 0, cancelId: 2 });
+  if (answer.response !== 0 && answer.response !== 1) return { changed: false, path: current };
+  return changeDataFolder(() => switchDataHome(target, answer.response === 0));
+});
+ipcMain.handle("reset-data-folder", async (event) => {
+  assertTrusted(event);
+  const current = dataHome(), fallback = defaultDataHome();
+  if (samePath(current, fallback)) return { changed: false, path: current };
+  const answer = await dialog.showMessageBox(win, { type: "question", title: "Freehand data folder",
+    message: "Switch back to the default data folder?",
+    detail: `${fallback}\n\nConversations in the current folder (${current}) are not copied; the folder is kept.`,
+    buttons: ["Switch to default", "Cancel"], defaultId: 0, cancelId: 1 });
+  if (answer.response !== 0) return { changed: false, path: current };
+  return changeDataFolder(() => switchDataHome(fallback, false));
 });
 ipcMain.handle("save-ui-state", (event, changes) => {
   if (!trusted(event)) throw new Error("Untrusted window");
