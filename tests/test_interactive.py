@@ -4,12 +4,14 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import threading
 import time
 
 import pytest
+import sys
 from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
@@ -457,3 +459,215 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     finally:
         srv.close()
     assert len(srv.requests) == 2
+
+
+def _hook_cmd(tmp_path):
+    log_file = tmp_path / "hooks.jsonl"
+    hook_script = tmp_path / "log_hook.py"
+    hook_script.write_text(
+        f"import sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n",
+        encoding="utf-8",
+    )
+    cmd = (subprocess.list2cmdline([sys.executable, str(hook_script)]) if os.name == "nt"
+           else shlex.join([sys.executable, str(hook_script)]))
+    return log_file, cmd
+
+
+@pytest.mark.parametrize("exit_keys", ["/quit\r", "/exit\r", "\x04"])
+def test_on_session_end_emits_once_on_terminal_exit_and_not_on_turn_end(tmp_path, exit_keys):
+    log_file, cmd = _hook_cmd(tmp_path)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("hooks", {
+            "on_session_start": [cmd],
+            "on_session_end": [cmd],
+            "post_turn": [cmd],
+        })
+        d = session.create(tmp_path, interactive=True)
+        drv = Driver(d, tmp_path)
+        drv.turn("hi")
+        wait_until(
+            lambda: any(json.loads(line)["event"] == "post_turn" for line in log_file.read_text().splitlines()),
+            what="post_turn hook",
+        )
+        mid = [json.loads(line) for line in log_file.read_text().splitlines()]
+        assert not any(r["event"] == "on_session_end" for r in mid)
+        drv.send(exit_keys)
+        drv.thread.join(20)
+        drv._pipe.__exit__(None, None, None)
+        assert drv.rc == 0, f"exit code {drv.rc}"
+    finally:
+        srv.close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    ends = [r for r in records if r["event"] == "on_session_end"]
+    assert ends == [{"event": "on_session_end", "session": d.name, "cwd": str(tmp_path)}]
+
+
+def test_on_session_end_emits_before_new_session_start_on_new_and_resume(tmp_path, monkeypatch):
+    log_file, cmd = _hook_cmd(tmp_path)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("hooks", {
+            "on_session_start": [cmd],
+            "on_session_end": [cmd],
+        })
+        d1 = session.create(tmp_path, interactive=True)
+        drv = Driver(d1, tmp_path)
+        drv.turn("hi")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != d1, what="/new session")
+        d2 = drv.app.dir
+        wait_until(lambda: drv.app.prompt.app.is_running, what="prompt after /new")
+        monkeypatch.setattr(drv.app, "select", lambda *a, **kw: 0)
+        drv.send("/resume\r")
+        wait_until(lambda: drv.app.dir != d2, what="/resume session")
+        d3 = drv.app.dir
+        drv.wait_idle()
+        drv.quit()
+    finally:
+        srv.close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert [(r["event"], r["session"]) for r in records] == [
+        ("on_session_start", d1.name),
+        ("on_session_end", d1.name),
+        ("on_session_start", d2.name),
+        ("on_session_end", d2.name),
+        ("on_session_start", d3.name),
+        ("on_session_end", d3.name),
+    ]
+    assert all(r["cwd"] == str(tmp_path) for r in records)
+
+
+def test_on_session_end_emits_with_zero_turns_and_repeated_end_session_is_idempotent(tmp_path):
+    log_file, cmd = _hook_cmd(tmp_path)
+    srv = FakeResponses([])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("hooks", {"on_session_start": [cmd], "on_session_end": [cmd]})
+        d = session.create(tmp_path, interactive=True)
+        drv = Driver(d, tmp_path)
+        drv.quit()
+        drv.app.end_session()
+        drv.app.end_session()
+        assert drv.rc == 0
+    finally:
+        srv.close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert records == [
+        {"event": "on_session_start", "session": d.name, "cwd": str(tmp_path)},
+        {"event": "on_session_end", "session": d.name, "cwd": str(tmp_path)},
+    ]
+
+
+def test_on_session_end_not_emitted_when_resume_cancelled(tmp_path, monkeypatch):
+    log_file, cmd = _hook_cmd(tmp_path)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d_prev = session.create(tmp_path, interactive=True)
+        a = runtime.Agent(d_prev)
+        a.start()
+        a.submit("first task")
+        session.save_setting("hooks", {"on_session_start": [cmd], "on_session_end": [cmd]})
+        d = session.create(tmp_path, interactive=True)
+        drv = Driver(d, tmp_path)
+        called = threading.Event()
+
+        def cancel_select(*_a, **_kw):
+            called.set()
+            return None
+
+        monkeypatch.setattr(drv.app, "select", cancel_select)
+        drv.send("/resume\r")
+        assert called.wait(10), "resume select was not called"
+        wait_until(lambda: drv.app.prompt.app.is_running, what="prompt after cancelled /resume")
+        mid = [json.loads(line) for line in log_file.read_text().splitlines()]
+        assert mid == [{"event": "on_session_start", "session": d.name, "cwd": str(tmp_path)}]
+        drv.quit()
+    finally:
+        srv.close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert records == [
+        {"event": "on_session_start", "session": d.name, "cwd": str(tmp_path)},
+        {"event": "on_session_end", "session": d.name, "cwd": str(tmp_path)},
+    ]
+
+
+def test_on_session_end_emits_once_when_quitting_during_active_turn(tmp_path):
+    from http.server import BaseHTTPRequestHandler
+    from test_runtime import serve
+
+    log_file, cmd = _hook_cmd(tmp_path)
+    hold = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'event: response.created\ndata: {"type": "response.created", "response": {}}\n\n')
+            self.wfile.flush()
+            hold.wait(10)
+
+    server, url = serve(Handler)
+    try:
+        session.save_setting("api_base", url)
+        session.save_setting("hooks", {"on_session_start": [cmd], "on_session_end": [cmd]})
+        d = session.create(tmp_path, interactive=True)
+        drv = Driver(d, tmp_path)
+        drv.send("think hard\r")
+        wait_until(lambda: drv.app.busy and drv.app.agent._resp is not None, what="the open response")
+        wait_until(lambda: drv.app.prompt.app.is_running, what="prompt while busy")
+        drv.send("/quit\r")
+        drv.thread.join(20)
+        drv._pipe.__exit__(None, None, None)
+        assert drv.rc == 0
+        assert not drv.app.busy
+    finally:
+        hold.set()
+        server.shutdown()
+        server.server_close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert records == [
+        {"event": "on_session_start", "session": d.name, "cwd": str(tmp_path)},
+        {"event": "on_session_end", "session": d.name, "cwd": str(tmp_path)},
+    ]
+
+
+def test_on_session_end_and_start_use_respective_cwds_on_cross_folder_resume(tmp_path, monkeypatch):
+    log_file, cmd = _hook_cmd(tmp_path)
+    dir_a = tmp_path / "dir_a"
+    dir_b = tmp_path / "dir_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d_a = session.create(dir_a, interactive=True)
+        a = runtime.Agent(d_a)
+        a.start()
+        a.submit("task in a")
+        session.save_setting("hooks", {"on_session_start": [cmd], "on_session_end": [cmd]})
+        d_b = session.create(dir_b, interactive=True)
+        drv = Driver(d_b, dir_b)
+        picks = iter([("all", None), 0])
+        monkeypatch.setattr(drv.app, "select", lambda *a, **kw: next(picks))
+        drv.send("/resume\r")
+        wait_until(lambda: drv.app.dir == d_a, what="resumed cross-folder session")
+        drv.wait_idle()
+        drv.quit()
+    finally:
+        srv.close()
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert records == [
+        {"event": "on_session_start", "session": d_b.name, "cwd": str(dir_b)},
+        {"event": "on_session_end", "session": d_b.name, "cwd": str(dir_b)},
+        {"event": "on_session_start", "session": d_a.name, "cwd": str(dir_a)},
+        {"event": "on_session_end", "session": d_a.name, "cwd": str(dir_a)},
+    ]
