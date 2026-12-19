@@ -731,6 +731,7 @@ class Agent:
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
         self.saved_bytes: int = 0           # its size
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
+        self.edited_base_len: int | None = None  # length of the edited prefix; items after it are kept on revert
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -963,6 +964,7 @@ class Agent:
         self.request_ends = []
         self._last_wire, self._keepalive_off = None, False
         self.edited_pending = False
+        self.edited_base_len = None
         if before:
             self.notes.append(f"[harness] the person switched the model from {previous} to {model}. "
                               f"{self.h / 'transcript.json'} was converted to the "
@@ -1020,6 +1022,10 @@ class Agent:
         if hasattr(self, "provider"):
             self.items = _images.capture(self)
         self.meta["transcript_edit_pending"] = self.edited_pending
+        if self.edited_pending and self.edited_base_len is not None:
+            self.meta["transcript_edit_base_len"] = self.edited_base_len
+        else:
+            self.meta.pop("transcript_edit_base_len", None)
         raw = write_json(self.h / "transcript.json", {"items": self.items})
         self.saved_bytes = len(raw)
         self.transcript_sha = sha(raw)
@@ -1055,6 +1061,7 @@ class Agent:
         self.items = items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
+        self.edited_base_len = len(items)
         self.meta["transcript_edits"] += 1
         kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
@@ -1100,6 +1107,11 @@ class Agent:
             return False
         self.meta.update(meta)
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
+        base_len = self.meta.get("transcript_edit_base_len")
+        self.edited_base_len = (
+            base_len if self.edited_pending and isinstance(base_len, int) and not isinstance(base_len, bool)
+            and base_len >= 0 else None
+        )
         p = self.h / "transcript.json"
         if p.exists():
             raw = p.read_bytes()
@@ -1110,6 +1122,7 @@ class Agent:
                 good = self.state_dir / "transcript.last_good.json"
                 self.items = json.loads(good.read_text(encoding="utf-8"))["items"]
                 self.transcript_sha = ""
+                self.edited_base_len = None
             self.saved_len = len(self.items)
         return True
 
@@ -1522,6 +1535,7 @@ class Agent:
         self.meta.pop("compaction_usage", None)
         self.context_est = _compaction.context_tokens(self)
         self.edited_pending = True
+        self.edited_base_len = len(replacement)
         self.save_transcript()
         self.save_meta()
         self.compaction_event("compaction", tokens_before=before, estimated_tokens_after=self.context_est,
@@ -1866,12 +1880,15 @@ class Agent:
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 last_good = self.state_dir / "transcript.last_good.json"
                 if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
+                    tail = (self.items[self.edited_base_len:]
+                            if self.edited_base_len is not None and self.edited_base_len <= len(self.items) else [])
+                    self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"] + tail
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
                     self.journal("transcript_revert", error=exc.body[:1500])
                     self.edited_pending = False
+                    self.edited_base_len = None
                     self.save_transcript()
                     self.save_meta()
                     continue
@@ -1916,6 +1933,7 @@ class Agent:
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
             self.edited_pending = False      # the API accepted what we sent
+            self.edited_base_len = None
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
