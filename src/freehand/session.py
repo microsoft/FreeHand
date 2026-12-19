@@ -46,12 +46,12 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question", "send_reasoning", "image_max_bytes",
+                 "next_question", "send_reasoning", "reasoning_effort_field", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "reasoning_effort_field",
+                     "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
 PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
@@ -286,7 +286,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     else:
         defaults = config.get("model_defaults") or {}
         changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
-                                                "request_extra", "service_tier")}
+                                                "request_extra", "reasoning_effort_field", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
         if not routed and not changed.get("context_window"):
@@ -565,7 +565,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
                                 ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
-                                 "request_extra", "service_tier")}
+                                 "request_extra", "reasoning_effort_field", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})

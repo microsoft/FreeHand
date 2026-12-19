@@ -288,3 +288,44 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_reasoning_effort_field_scoping_overrides_and_validation(client, tmp_path):
+    session.save_setting("provider", "openai-chat")
+    session.save_setting("reasoning_effort_field", "reasoning_effort")
+    assert session.new_config(client.hub.cwd, interactive=True)["reasoning_effort_field"] == "reasoning_effort"
+    for other in ("openai-responses", "anthropic"):
+        cfg = session.new_config(client.hub.cwd, interactive=True, overrides={"provider": other})
+        assert "reasoning_effort_field" not in cfg
+    cfg = {"provider": "openai-chat", "api_base": "http://localhost:9000/v1", "auth": "none", "model": "alias-a",
+           "reasoning_effort_field": "reasoning_effort",
+           "model_options": {"alias-a": {"reasoning_effort_field": "none"},
+                             "alias-b": {"reasoning_effort_field": "reasoning"}}}
+    add(client, config=cfg, default=True)
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+    assert c.agent.cfg["reasoning_effort_field"] == "none"
+    for model, expected in [("alias-b", "reasoning"), ("other", "reasoning_effort"), ("alias-a", "none")]:
+        c.configure("model", model)
+        assert c.agent.cfg["reasoning_effort_field"] == expected
+    assert c.agent.cfg["model_defaults"]["reasoning_effort_field"] == "reasoning_effort"
+    assert wb.get(client, "advanced")[1]["values"]["reasoning_effort_field"] == "reasoning_effort"
+    for bad in ("invalid", "", True, 123, []):
+        before = session.read_settings()
+        assert wb.post(client, "advanced", values={"reasoning_effort_field": bad})[0] == 400
+        assert post(client, name="Bad", config={"provider": "openai-chat",
+                                                "reasoning_effort_field": bad})[0] == 400
+        assert session.read_settings() == before
+    from freehand.runtime import agent as runtime
+    sdir = session.create(tmp_path, interactive=False, overrides={"provider": "openai-chat",
+                                                                  "reasoning_effort_field": "reasoning"})
+    a = runtime.Agent(sdir)
+    a.load_config()
+    assert a.cfg["reasoning_effort_field"] == "reasoning"
+    cfg_path = sdir / "config.json"
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    data["reasoning_effort_field"] = "bogus"
+    cfg_path.write_text(json.dumps(data), encoding="utf-8")
+    a.load_config()
+    assert a.cfg["reasoning_effort_field"] == "reasoning"
+    assert any("reasoning_effort_field" in note for note in a.notes)

@@ -292,7 +292,8 @@ def save_scripts(project: str, items: Any) -> list[dict]:
 
 
 ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
-            "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
+            "request_extra", "reasoning_effort_field", "bash_timeout_s", "retry_budget_s",
+            "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
             "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier"}
 
@@ -328,6 +329,10 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
+        elif key == "reasoning_effort_field":
+            from freehand.runtime import providers
+            require(value in providers.CHAT_EFFORT_FIELDS,
+                    "reasoning_effort_field must be auto, reasoning_effort, reasoning or none.")
         elif key == "service_tier":
             require(isinstance(value, str) and 0 < len(value) <= 100 and not any(c.isspace() for c in value),
                     "Service tier must be a nonempty name, or null to leave it unspecified.")
@@ -339,7 +344,7 @@ def validate_advanced(values: dict) -> None:
         elif key == "model_options":
             require(isinstance(value, dict) and len(value) <= 200, "Model options must be an object of model IDs.")
             allowed = {"context_window", "max_output_tokens", "image_max_bytes", "reasoning_effort",
-                       "request_extra", "service_tier"}
+                       "request_extra", "reasoning_effort_field", "service_tier"}
             for model, options in value.items():
                 require(isinstance(model, str) and 0 < len(model) <= 1000 and isinstance(options, dict)
                         and set(options) <= allowed, "Invalid model options.")
