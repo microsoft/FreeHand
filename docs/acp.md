@@ -95,6 +95,13 @@ model as references; the adapter does not fetch arbitrary URLs. Binary resources
 audio are not supported. Image handling reuses Freehand's existing PNG/JPEG/GIF/WebP support, with up to eight images
 per prompt; the selected model must also support images.
 
+Clients that see `agentCapabilities._meta.freehandTextSteer` may explicitly send `_freehand/steer` with the
+running `sessionId` and a `prompt` array of text blocks. This is a Freehand extension, not a second ACP turn.
+`{"queued": true}` means queued, not heard. It does not interrupt the current request or command. The agent loads
+transcript edits, appends the queued input and saves `transcript.json` before the next model call. If the response
+finishes first, the controller processes a follow-up. Cancellation can discard pending input. An idle session
+returns `-32000` without queuing. Do not resubmit on a lost response.
+
 Different sessions can run concurrently in one process. A second prompt in an already-busy session is rejected, not
 silently turned into a steering message. One ACP process owns each session's client MCP binding at a time. Closing
 the connection cancels active turns and releases its MCP resources; saved history remains on disk.

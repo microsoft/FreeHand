@@ -525,3 +525,79 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def test_steer_after_edit_before_next_call(peers, tmp_path):
+    # Hold an old snapshot across the incoming steer: a concurrent transcript writer would lose it.
+    command = """python3 - <<'PY'
+import json, os, time
+from pathlib import Path
+p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'
+t = json.loads(p.read_text())
+Path('read').write_text(str(p))
+while not Path('release').exists(): time.sleep(.02)
+t['items'][0]['content'].append({'type': 'input_text', 'text': 'edit survived'})
+p.write_text(json.dumps(t))
+PY"""
+    on_disk = []
+
+    def inspect_call(request):
+        # Read before returning a response. A save at the end of the turn would be too late.
+        path = (tmp_path / "read").read_text()
+        with open(path, encoding="utf-8") as f:
+            on_disk.append(json.load(f)["items"])
+        return [say("done")]
+
+    srv = FakeResponses([[call("bash", 1, command=command)], inspect_call])
+    configure(srv)
+    try:
+        peer = peers()
+        assert peer.initialize()["agentCapabilities"]["_meta"]["freehandTextSteer"]
+        sid = peer.new(tmp_path)
+        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "correction"}]}
+        assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
+        rid = peer.prompt(sid, "first")
+        deadline = time.monotonic() + 12
+        while not (tmp_path / "read").exists() and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert (tmp_path / "read").exists()
+        assert "error" in peer.response(peer.prompt(sid, "not a steer"))
+        assert peer.request("_freehand/steer", params) == {"queued": True}
+        assert len(srv.requests) == 1
+        (tmp_path / "release").touch()
+        assert peer.response(rid)["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 2 and len(on_disk) == 1
+        for items in [on_disk[0], srv.requests[1]["input"]]:
+            texts = [p.get("text") for m in items if m.get("role") == "user" for p in m["content"]]
+            assert texts[-2:] == ["edit survived", "correction"] and texts.count("correction") == 1
+    finally:
+        (tmp_path / "release").touch()
+        srv.close()
+
+
+def test_steer_while_finishing_becomes_follow_up(peers, tmp_path):
+    in_flight, release = threading.Event(), threading.Event()
+
+    def finish(request):
+        in_flight.set()
+        release.wait(12)
+        return [say("first reply")]
+
+    srv = FakeResponses([finish, [say("second reply")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        rid = peer.prompt(sid, "first")
+        assert in_flight.wait(12)
+        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "one more"}]}
+        assert peer.request("_freehand/steer", params) == {"queued": True}
+        release.set()
+        assert peer.response(rid)["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 2
+        assert json.dumps(srv.requests[1]["input"]).count("one more") == 1
+        assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
+    finally:
+        release.set()
+        srv.close()
