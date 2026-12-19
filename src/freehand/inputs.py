@@ -15,6 +15,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
 from freehand import attachments
+from freehand.runtime import procs
 from freehand.runtime.agent import truncate_middle
 from freehand.session import GIT
 
@@ -91,7 +92,7 @@ class FileIndex:
         try:
             # NUL delimiters preserve names that Git otherwise quotes, including tabs, quotes and backslashes.
             out = subprocess.run([*GIT, "ls-files", "-z", "-co", "--exclude-standard"],
-                                 cwd=self.root, capture_output=True, text=True, timeout=5)
+                                 cwd=self.root, capture_output=True, text=True, timeout=5, **procs.no_window())
             if out.returncode == 0:
                 return [f for f in out.stdout.split("\0") if f and not GENERATED.search(f)][:MAX_FILES]
         except (OSError, subprocess.SubprocessError):
@@ -257,8 +258,10 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
-    proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+    argv = procs.shell_argv(command)
+    if argv is None:
+        return 127, procs.no_shell()
+    proc = procs.spawn(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     if started:
         started(proc)
     chunks = output if output is not None else []
@@ -273,6 +276,8 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     except BaseException:                         # Ctrl-C in the terminal: the command goes with it
         stop_shell(proc)
         raise
+    finally:
+        procs.release(proc)
     return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
 
 
@@ -285,6 +290,14 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 def stop_shell(proc: Any) -> None:
     import signal
+    if procs.windows():                           # Windows: no SIGTERM; the job object ends the whole command
+        procs.kill(proc)
+        try:
+            proc.wait(2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(2)

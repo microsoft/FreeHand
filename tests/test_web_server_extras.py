@@ -215,6 +215,9 @@ def test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project(tm
             _listed(session.create(crowded, interactive=True), f"more {i}", 500.0 + i)
         first = state()
         assert len(first["projects"]) == server.MAX_LISTED and first["projects_total"] == server.MAX_LISTED + 3
+        # a negative or malformed count is not a request for one project: both fall back to the default list
+        assert len(state("?projects=-1")["projects"]) == server.MAX_LISTED
+        assert len(state("?projects=many")["projects"]) == server.MAX_LISTED
         every = state(f"?projects=1000&all={crowded}")
         assert len(every["projects"]) == server.MAX_LISTED + 3
         full = next(p for p in every["projects"] if p["path"] == str(crowded))

@@ -135,6 +135,7 @@ def test_update_uses_the_installer(tmp_path):
     assert cli.update_command(tmp_path, Path(freehand.__file__)) is None     # this source checkout
 
 
+@pytest.mark.skipif(os.name != "posix", reason="install.sh runs in a POSIX shell")
 def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path(tmp_path):
     # uv's installer puts its directory on PATH for new shells only; "next: freehand login" in this one would fail.
     import os
@@ -155,6 +156,7 @@ def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path
     assert "not on" not in run(f"{fake}:{tools}:/usr/bin:/bin")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="install.sh runs in a POSIX shell")
 def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path):
     # Freehand is not on PyPI yet, so the one-line install must not ask uv for a package it cannot find there.
     import os
@@ -174,3 +176,24 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+
+
+def test_install_ps1_installs_the_github_source_with_uv():
+    """The PowerShell one-liner must point at the same source as install.sh, not at a package PyPI does not have."""
+    script = Path(__file__).resolve().parents[1] / "install.ps1"
+    text = script.read_text(encoding="utf-8")
+    assert "git+https://github.com/microsoft/FreeHand" in text
+    assert "FREEHAND_INSTALL_SPEC" in text and "uv tool install --upgrade --python 3.12" in text
+    assert "freehand login" in text
+
+
+def test_desktop_package_builds_a_windows_nsis_installer():
+    package = json.loads((Path(__file__).resolve().parents[1] / "desktop" / "package.json").read_text())
+    build = package["build"]
+    assert build["win"]["target"] == [{"target": "nsis", "arch": ["x64"]}]
+    assert build["win"]["artifactName"] == "Freehand-${version}-win-${arch}.${ext}"
+    assert build["nsis"]["oneClick"] is False and build["nsis"]["shortcutName"] == "Freehand"
+    assert build["nsis"]["include"] == "build/installer.nsh"
+    acl = (Path(__file__).resolve().parents[1] / "desktop" / "build" / "installer.nsh").read_text()
+    assert "S-1-15-2-1" in acl and "icacls" in acl
+    assert package["scripts"]["bundle:cli"] == "node scripts/bundle-cli.js"

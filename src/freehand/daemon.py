@@ -109,8 +109,13 @@ def ensure(cwd: Path) -> dict[str, Any]:
     with os.fdopen(log_fd, "ab") as log:
         command = ([sys.executable, "web", "--daemon"] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "web", "--daemon"))
-        subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+        if sys.platform == "win32":              # Windows has no sessions: detached, in its own console-less group
+            subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
+                             stdout=log, stderr=log,
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
+                             stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()
@@ -155,7 +160,8 @@ def serve(cwd: Path) -> int:
     threading.Thread(target=watch, name="freehand-idle", daemon=True).start()
     hub.on_shutdown = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
     import signal
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    for sig in [signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else []):
+        signal.signal(sig, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     try:
         httpd.serve_forever()
     finally:

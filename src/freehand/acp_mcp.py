@@ -6,7 +6,6 @@ A separate process group per server lets cancellation stop HTTP requests as well
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import queue
@@ -22,8 +21,13 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+try:
+    import fcntl
+except ImportError:                  # ACP's file leases are POSIX-only; Windows never reaches them
+    fcntl = None  # type: ignore[assignment]
+
 from freehand import mcp, session
-from freehand.runtime import pylaunch
+from freehand.runtime import procs, pylaunch
 
 MAX_BYTES = 16 * 1024 * 1024
 MARKER = ".state/acp-mcp.json"
@@ -189,7 +193,8 @@ class Slot:
                                else pylaunch.module_command("freehand.acp_mcp"))
                     self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                                                 stderr=subprocess.DEVNULL, start_new_session=True,
+                                                 **procs.no_window())
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 

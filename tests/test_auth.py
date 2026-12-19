@@ -179,3 +179,11 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
     assert stat.S_IMODE(old.stat().st_mode) == 0o700
+
+
+def test_the_home_does_not_need_getuid_to_be_tightened(tmp_path, monkeypatch):
+    # Windows has neither os.getuid nor a meaningful st_uid; home() must still create and return the folder.
+    home = tmp_path / "no-uid"
+    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    monkeypatch.delattr(auth.os, "getuid", raising=False)
+    assert auth.home() == home and home.is_dir()

@@ -358,8 +358,9 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
     import signal
     import subprocess
     import sys
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**os.environ})
+                            stderr=subprocess.PIPE, text=True, env={**os.environ}, creationflags=flags)
     try:
         started = json.loads(proc.stdout.readline())
         assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
@@ -376,7 +377,7 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                                          headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
@@ -1282,6 +1283,19 @@ def test_overview_advertises_supported_message_modes(client):
     status, state = client.request("/api/state")
     assert status == 200
     assert state["message_modes"] == ["steer", "queue"]
+
+
+def test_overview_runs_git_once_for_trust_project_and_git(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(session, "git_root", lambda cwd: calls.append(cwd) or None)
+    hub = server.Hub(tmp_path)
+    session.set_trust(tmp_path, True)
+    calls.clear()
+    state = hub.overview(tmp_path)
+    assert calls == [tmp_path.resolve()], "the polled state endpoint starts git once, not for each field"
+    assert state["trust"] is True
+    assert state["project"] == str(tmp_path.resolve())
+    assert state["git"] is False
 
 
 def test_invalid_message_mode_is_rejected(project):

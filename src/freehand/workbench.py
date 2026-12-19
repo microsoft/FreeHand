@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, attachments, limits, safepath, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, procs
 from freehand.terminals import Terminal
 
 
@@ -75,11 +75,19 @@ def all_records(trash: bool = False) -> list[dict]:
 
 
 def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+    command = args
+    if sys.platform == "win32":
+        found = shutil.which(args[0])
+        if found and found.lower().endswith((".cmd", ".bat")):
+            # An editor's CLI is a .cmd shim on Windows, which CreateProcess cannot start directly: cmd.exe
+            # resolves it through PATH the way a terminal would.
+            command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *args]
     try:
-        result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"},
+                                **procs.no_window())
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
@@ -105,7 +113,8 @@ def filters(cwd: Path) -> list[str]:
     try:
         out = subprocess.run([*GIT, "config", "-z", "--includes", "--get-regexp", r"^filter\."], cwd=cwd,
                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-                             timeout=5, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+                             timeout=5, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                             **procs.no_window())
     except (OSError, subprocess.SubprocessError):
         return []
     names = set()
@@ -706,7 +715,13 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if sys.platform == "win32":
+                try:
+                    os.startfile(str(cwd))        # the shell's folder window, as server.linked_file_action opens files
+                except OSError:
+                    raise WorkbenchError("Could not open the folder.", 409) from None
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
@@ -722,7 +737,8 @@ class Workbench:
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and Path(raw).expanduser().is_absolute(),
+                    "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)

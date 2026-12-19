@@ -394,7 +394,7 @@ const when = (ts) => {
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
+const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || "/";
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
 const effortName = (effort, offered) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
@@ -6100,6 +6100,42 @@ async function openSettings(tab = null, adding = null) {
           const row = card(label, short(path), button);
           row.querySelector(".what span")?.classList.add("mono");
           pane.append(row);
+        }
+        if (window.freehandDesktop?.dataFolder) {
+          const change = el("button", "btn", "Change…");
+          change.type = "button";
+          change.addEventListener("click", async () => {
+            change.disabled = true;
+            try {
+              const result = await window.freehandDesktop.chooseDataFolder();
+              if (result?.error) toast(result.error);
+            } catch (error) { toast(error?.message || String(error)); }
+            finally { change.disabled = false; }
+          });
+          const open = el("button", "btn", "Open folder");
+          open.type = "button";
+          open.addEventListener("click", () => window.freehandDesktop.openDataFolder()
+            .catch((error) => toast(error?.message || String(error))));
+          const row = card("Data folder", short(data.home), change, open);
+          row.querySelector(".what span")?.classList.add("mono");
+          pane.append(row);
+          window.freehandDesktop.dataFolder().then((info) => {
+            if (!row.isConnected) return;
+            const span = row.querySelector(".what span");
+            if (info?.path && span) span.textContent = short(info.path);
+            if (!info?.custom) return;
+            const reset = el("button", "btn", "Use default");
+            reset.type = "button";
+            reset.addEventListener("click", async () => {
+              reset.disabled = true;
+              try {
+                const result = await window.freehandDesktop.resetDataFolder();
+                if (result?.error) toast(result.error);
+              } catch (error) { toast(error?.message || String(error)); }
+              finally { reset.disabled = false; }
+            });
+            row.append(reset);
+          }).catch(() => {});
         }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "
           + "here, freehand --resume picks one."));

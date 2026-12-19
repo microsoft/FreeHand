@@ -5,12 +5,13 @@ each takes it on a file descriptor of its own.
 """
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import threading
 
 import pytest
+
+fcntl = pytest.importorskip("fcntl")           # the session lock is a POSIX flock
 from rich.console import Console
 
 from fakes import FakeResponses, call, say, transcript
