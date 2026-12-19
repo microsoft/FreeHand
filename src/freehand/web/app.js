@@ -812,6 +812,10 @@ function pace() {
   if (!pacer) pacer = requestAnimationFrame(paceFrame);
 }
 
+document.addEventListener("selectionchange", () => {
+  if ([...view.paced].some((p) => p.closed || p.drawn < p.raw.length)) pace();
+});
+
 function paceFrame(now) {
   pacer = 0;
   // a frame long in coming (a tab in the background) does not turn into a burst
@@ -822,8 +826,9 @@ function paceFrame(now) {
   let more = false;
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
+    // Let selectionchange resume drawing without polling every frame while someone reads or copies text.
+    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) continue;
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
     if (behind > 0 && (skipPacing() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;

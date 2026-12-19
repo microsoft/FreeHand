@@ -7,6 +7,7 @@
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
+  const responsePacingKey = "freehand.responsePacing";
   // The active language may change after the startup preferences were loaded.
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
@@ -2548,7 +2549,11 @@
     },
     async appearance(body) {
       body.replaceChildren();
-      // the theme is kept by the server (every page and window shares it); the rest below is this browser's
+      const pacing = toggle(document.documentElement.dataset.responsePacing !== "off", (on) => {
+        keep(responsePacingKey, on);
+        applyResponsePacing(on);
+      }, tr("Response text pacing", "回复文字节奏"));
+      pacing.id = "response-pacing";
       const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
         ? document.documentElement.dataset.theme : "system";
       const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };
@@ -2577,9 +2582,7 @@
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),
         card(tr("Response text pacing", "回复文字节奏"),
-          tr("Turn off to show response text as it arrives", "关闭后即时显示收到的回复文字"),
-          toggle(prefs.responsePacing !== false, (on) => change("responsePacing", on),
-            tr("Response text pacing", "回复文字节奏"))),
+          tr("Turn off to show response text as it arrives", "关闭后即时显示收到的回复文字"), pacing),
         el("h3", "", tr("Language", "语言")),
         card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
           language));
@@ -2695,11 +2698,15 @@
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
+  function applyResponsePacing(on) {
+    document.documentElement.dataset.responsePacing = on ? "on" : "off";
+    $("response-pacing")?.setAttribute("aria-checked", String(on));
+    if (!on && view.paced.size) pace();
+  }
   function applyAppearance() {
     document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
-    document.documentElement.dataset.responsePacing = prefs.responsePacing === false ? "off" : "on";
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
     const translations = { "#new span": ["New conversation", "新建会话"], "#settings span": ["Settings", "设置"],
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
@@ -2736,6 +2743,17 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),
     })) };
+  // Preserve preferences saved before pacing got its own key.
+  if (recall(responsePacingKey, null) === null && typeof prefs.responsePacing === "boolean") {
+    keep(responsePacingKey, prefs.responsePacing);
+  }
+  delete prefs.responsePacing;
+  applyResponsePacing(recall(responsePacingKey, true) !== false);
+  addEventListener("storage", (event) => {
+    if (event.storageArea === localStorage && event.key === responsePacingKey) {
+      applyResponsePacing(recall(responsePacingKey, true) !== false);
+    }
+  });
   applyAppearance();
   syncKeys();
 })();
