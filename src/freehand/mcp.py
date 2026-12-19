@@ -97,20 +97,23 @@ class Stdio:
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        for raw in self.proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            try:
-                message = json.loads(line)
-                if isinstance(message, dict):
-                    self.inbox.put(message)
-                else:
+        try:
+            for raw in self.proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                    if isinstance(message, dict):
+                        self.inbox.put(message)
+                    else:
+                        self.errors.append(line)
+                # Something else on stdout is not a message; neither is JSON nested past the parser's recursion limit.
+                except (ValueError, RecursionError):
                     self.errors.append(line)
-            except ValueError:                       # a server that prints something else on stdout: not a message
-                self.errors.append(line)
-        self._broken = True
-        self.inbox.put(None)
+        finally:                                     # a reader that dies must not leave a transport that looks alive
+            self._broken = True
+            self.inbox.put(None)
 
     def _drain(self) -> None:
         assert self.proc.stderr is not None
@@ -213,7 +216,7 @@ class Http:
     def _take(self, text: str) -> None:
         try:
             parsed = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):         # unreadable, or nested past the parser's recursion limit
             return
         self.inbox.extend(m for m in (parsed if isinstance(parsed, list) else [parsed]) if isinstance(m, dict))
 
