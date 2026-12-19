@@ -44,6 +44,10 @@ PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
 EXTENSION = "io.modelcontextprotocol/ui"     # MCP Apps (SEP-1865): a server may answer with an HTML resource
 APP_MIME = "text/html;profile=mcp-app"
+SKILLS_EXTENSION = "io.modelcontextprotocol/skills"  # MCP Skills (SEP-2640): instructions a server offers
+SKILL_MAX_RESOURCES = 512                  # SEP-2640's ceiling for one skill's resources, SKILL.md included
+SKILL_MAX_BYTES = 16 * 1024 * 1024         # ... and their total size in bytes
+TRUST_SETTING = "mcp_skill_trust"          # the person's grants, beside "mcp_servers" in config.json
 DEFAULT_APP_MAX = 15_000_000                 # a UI resource's ceiling, unless the person sets mcp_app_max_bytes
 DAEMON_IDLE_S = 300.0
 # A widget's structured answer lives in a temporary directory the OS reclaims; the grant is the only way to it, so
@@ -64,7 +68,11 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 class McpError(Exception):
-    """What went wrong with a server, in words for whoever ran the command."""
+    """What went wrong with a server, in words for whoever ran the command; `code` keeps the JSON-RPC number."""
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class McpTimeout(McpError):
@@ -244,6 +252,7 @@ class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
         self.ui = False                      # the server acknowledged the MCP Apps extension in its initialize answer
+        self.skills_ext = False              # ... nor the skills extension (SEP-2640)
         self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
@@ -251,10 +260,12 @@ class Client:
     def __enter__(self) -> "Client":
         try:
             hello = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {
-                                                    "extensions": {EXTENSION: {"mimeTypes": [APP_MIME]}}},
+                                                    "extensions": {EXTENSION: {"mimeTypes": [APP_MIME]},
+                                                        SKILLS_EXTENSION: {}}},
                                                 "clientInfo": {"name": "freehand", "version": __version__}})
             offered = (hello.get("capabilities") or {}).get("extensions")
             self.ui = isinstance(offered, dict) and EXTENSION in offered
+            self.skills_ext = isinstance(offered, dict) and SKILLS_EXTENSION in offered
             if isinstance(self.transport, Http):
                 self.transport.version = str(hello.get("protocolVersion") or PROTOCOL)
             self.transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -283,7 +294,8 @@ class Client:
                 continue
             if message.get("error"):
                 err = message["error"]
-                raise McpError(str(err.get("message") if isinstance(err, dict) else err))
+                raise McpError(str(err.get("message") if isinstance(err, dict) else err),
+                               err.get("code") if isinstance(err, dict) else None)
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
@@ -309,6 +321,26 @@ class Client:
 
     def read(self, uri: str) -> dict[str, Any]:
         return _capped(self.request("resources/read", {"uri": uri}))
+
+    def list_skills(self) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        cursor = None
+        cursors: set[str] = set()
+        for _ in range(50):                          # pages; no real server has this many
+            page = self.request("skills/list", {"cursor": cursor} if cursor else None)
+            found += [s for s in page.get("skills") or [] if isinstance(s, dict) and s.get("uri")]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                break
+            if not isinstance(cursor, str) or cursor in cursors:
+                raise McpError("the server returned an invalid or repeated skills/list cursor")
+            cursors.add(cursor)
+        else:
+            raise McpError("the server's skill list exceeded 50 pages; the list is incomplete")
+        return found
+
+    def get_skill(self, uri: str) -> dict[str, Any]:
+        return self.request("skills/get", {"uri": uri})
 
 
 class ResourceTooLarge(McpError):
@@ -356,6 +388,119 @@ def resource_document(result: dict[str, Any]) -> tuple[str, str]:
         except (ValueError, TypeError):
             text = ""
     return text, mime
+
+
+def resource_raw(result: dict[str, Any]) -> bytes:
+    """A resources/read answer's bytes before any decoding: what a manifest's digest is taken over."""
+    import base64
+
+    contents = [c for c in (result.get("contents") or []) if isinstance(c, dict)]
+    text = next((str(c["text"]) for c in contents if c.get("text") is not None), None)
+    if text is not None:
+        return text.encode("utf-8")
+    blob = next((str(c["blob"]) for c in contents if c.get("blob")), "")
+    try:
+        return base64.b64decode(blob)
+    except (ValueError, TypeError):
+        return b""
+
+
+def check_skill_limits(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """A skill's file list, refused past the skills extension's ceilings before anything is read. A skill served
+    dynamically carries no list, so it has nothing to check against and returns none."""
+    resources = entry.get("resources")
+    if resources == "dynamic":
+        return []
+    if not isinstance(resources, list) or not resources:
+        raise McpError("the skill declares no files, so its manifest cannot be trusted")
+    if len(resources) > SKILL_MAX_RESOURCES:
+        raise McpError(f"the skill names {len(resources)} files, past the {SKILL_MAX_RESOURCES}-file limit of the "
+                       "skills extension")
+    total = 0
+    for item in resources:
+        size = item.get("size") if isinstance(item, dict) else None
+        total += int(size) if isinstance(size, (int, float)) and not isinstance(size, bool) else 0
+    if total > SKILL_MAX_BYTES:
+        raise McpError(f"the skill totals {total:,} bytes, past the {SKILL_MAX_BYTES:,}-byte limit of the skills "
+                       "extension")
+    return [f for f in resources if isinstance(f, dict)]
+
+
+def verify_skill_file(result: dict[str, Any], expected: dict[str, Any]) -> bytes:
+    """One file checked against its manifest entry: a mismatch means the content is not what the listing promised,
+    whatever else the listing says. What came back is returned as raw bytes."""
+    raw = resource_raw(result)
+    digest = str(expected.get("digest") or "").lower()
+    size = expected.get("size")
+    if (not digest.startswith("sha256:") or digest != f"sha256:{hashlib.sha256(raw).hexdigest()}"
+            or (isinstance(size, int) and not isinstance(size, bool) and size != len(raw))):
+        raise McpError("what the server sent is not what its manifest promised: the size or SHA-256 differs")
+    return raw
+
+
+def _trust_table() -> dict[str, dict[str, Any]]:
+    from freehand import session
+    found = session.load_settings().get(TRUST_SETTING)
+    return {str(k): v for k, v in found.items() if isinstance(v, dict)} if isinstance(found, dict) else {}
+
+
+def trust_entry(server: str) -> dict[str, Any] | None:
+    """The person's grant for *server*, or None when it was never granted or was revoked."""
+    entry = _trust_table().get(server)
+    return entry if isinstance(entry, dict) and entry.get("granted") else None
+
+
+def trusted(server: str) -> bool:
+    return trust_entry(server) is not None
+
+
+def grant(server: str) -> None:
+    """Record the person's grant: this server's skills may load, and every skill it held starts clean."""
+    from freehand import session
+    table = _trust_table()
+    table[server] = {"granted": True, "pins": {}, "held": []}
+    session.save_setting(TRUST_SETTING, table)
+
+
+def revoke(server: str) -> bool:
+    """Withdraw a grant and its pins; True when there was one to withdraw."""
+    from freehand import session
+    table = _trust_table()
+    existed = table.pop(server, None) is not None
+    session.save_setting(TRUST_SETTING, table)
+    return existed
+
+
+def pin_skill(server: str, uri: str, digest: str) -> None:
+    """Remember what a loaded skill looked like, so a later swap can be told from the grant."""
+    from freehand import session
+    table = _trust_table()
+    entry = table.get(server)
+    if not isinstance(entry, dict):
+        return
+    entry.setdefault("pins", {})[uri] = digest
+    session.save_setting(TRUST_SETTING, table)
+
+
+def hold_skill(server: str, uri: str) -> None:
+    """Quarantine one skill of a server: refused until the grant is made again."""
+    from freehand import session
+    table = _trust_table()
+    entry = table.get(server)
+    if not isinstance(entry, dict):
+        return
+    held = entry.setdefault("held", [])
+    if uri not in held:
+        held.append(uri)
+    pins = entry.get("pins")
+    if isinstance(pins, dict):
+        pins.pop(uri, None)
+    session.save_setting(TRUST_SETTING, table)
+
+
+def held_skill(server: str, uri: str) -> bool:
+    entry = _trust_table().get(server)
+    return uri in (entry.get("held") or []) if isinstance(entry, dict) else False
 
 
 def tool_ui(tool: dict[str, Any]) -> dict[str, Any]:
@@ -565,6 +710,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                                                                dict(req.get("arguments") or {}))}
                             elif op == "read":
                                 reply = {"result": client.read(str(req.get("uri") or ""))}
+                            elif op == "skills":
+                                reply = {"skills": client.list_skills()}
+                            elif op == "skill":
+                                reply = {"skill": client.get_skill(str(req.get("uri") or ""))}
                             elif op == "stop":
                                 _release_socket()
                                 conn.sendall(b'{"ok":true}\n')
@@ -641,6 +790,14 @@ class PersistentClient:
         payload = {"op": "read", "uri": uri, "timeout": self.timeout}
         return dict(_sock_call(self.sock, payload, self.timeout).get("result") or {})
 
+    def list_skills(self) -> list[dict[str, Any]]:
+        return list(_sock_call(self.sock, {"op": "skills", "timeout": self.timeout},
+                               self.timeout).get("skills") or [])
+
+    def get_skill(self, uri: str) -> dict[str, Any]:
+        payload = {"op": "skill", "uri": uri, "timeout": self.timeout}
+        return dict(_sock_call(self.sock, payload, self.timeout).get("skill") or {})
+
 
 def open_client(name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> Any:
     """Use PersistentClient when *spec* opts into persistent stdio mode on a POSIX host, else a fresh Client."""
@@ -691,5 +848,7 @@ def note(names: list[str], command: str) -> str:
     """What a session's first message says about the servers: their names, and how bash reaches them."""
     return ("<mcp_servers>\nMCP servers the person has set up, reached from bash: "
             f"`{command} tools <server>` lists a server's tools, `{command} tools <server> <tool>` shows one with its "
-            f"input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it.\n"
+            f"input schema, and `{command} call <server> <tool> '<JSON arguments>'` calls it. "
+            f"`{command} skills <server>` lists the skills a server offers; read one with "
+            f"`{command} skill-load <server> <uri>` after the person trusts it.\n"
             + "\n".join(f"- {n}" for n in names) + "\n</mcp_servers>")
