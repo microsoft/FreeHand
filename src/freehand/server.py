@@ -66,6 +66,7 @@ TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
+FILE_MAX = 25_000_000                   # one attached file, base64 still fits the 64 MB message envelope
 FILES_MAX = 20000              # files looked through for an @ mention
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
@@ -78,6 +79,20 @@ SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None
             "next_question": (None, False, True)}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
+
+
+def store_attachment(folder: Path, name: str, data: bytes) -> Path:
+    """Save an attached file in the session's folder under a cleaned name, never overwriting an earlier one."""
+    base = "".join(ch for ch in Path(name.replace("\\", "/")).name if ch.isprintable() and ch not in '<>:"|?*')
+    base = base.strip(". ")[:120] or "file"
+    stem, ext = os.path.splitext(base)
+    folder.mkdir(parents=True, exist_ok=True)
+    candidate, n = folder / f"{stem}{ext}", 1
+    while candidate.exists():
+        candidate = folder / f"{stem}-{n}{ext}"
+        n += 1
+    candidate.write_bytes(data)
+    return candidate
 
 
 class ApiError(Exception):
@@ -1211,6 +1226,15 @@ class Handler(BaseHTTPRequestHandler):
                 url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}
+            if action == "files":
+                name = str(data.get("name") or "file")
+                try:
+                    raw = base64.b64decode(str(data.get("data") or ""), validate=True)
+                except (binascii.Error, ValueError, AttributeError):
+                    raise ApiError(400, "The file could not be read.") from None
+                if len(raw) > FILE_MAX:
+                    raise ApiError(413, f"{name} is larger than {FILE_MAX // 1_000_000} MB.")
+                return {"path": str(store_attachment(c.dir / "files", name, raw))}
             if action == "message":
                 images = []
                 for img in (data.get("images") or [])[:IMAGES_MAX]:

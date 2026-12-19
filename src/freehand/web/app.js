@@ -4009,6 +4009,21 @@ function drawThumbs() {
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
+    if (file.data !== undefined) {
+      const chip = el("span", "file");
+      chip.title = `${file.name} · ${fileSize(file.size)}, sent with the message`;
+      const type = el("span", "attachment-type");
+      type.innerHTML = fileIcon(file.name);
+      chip.append(type, el("span", "", file.name),
+                  el("small", "sub", `Uploads with the message · ${fileSize(file.size)}`));
+      const remove = el("button", "", "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
+      remove.addEventListener("click", () => { view.files.splice(i, 1); drawThumbs(); input.focus(); });
+      chip.append(remove);
+      box.append(chip);
+      return;
+    }
     const chip = el("span", "file");
     chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
     const type = el("span", "attachment-type");
@@ -4104,6 +4119,7 @@ function localFileCard(file, index) {
 
 // A browser cannot tell the page where a binary file lives. Desktop references never read it as text or upload it.
 const TEXT_MAX = 200_000;
+const FILE_MAX = 25_000_000;                 // the server stores a file attachment up to this size
 const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|"
   + "scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|m|mm|php|pl|lua|r|sql|sh|bash|"
   + "zsh|fish|ps1|bat|vue|svelte|tex|bib|diff|patch|proto|graphql|gradle|make|mk|cmake|dockerfile|gitignore|lock)$",
@@ -4210,9 +4226,21 @@ function attach(files, asPaths = false) {
         }
         continue;
       }
-      attachmentReads.push({ key, name: file.name, error: "Requires a local file path" });
-      toast(`${file.name}: only images and text files go with a message here. Put it in the project and mention `
-        + "it with @, or attach it as a local file in the desktop app");
+      // A browser cannot tell the page where a file lives: the page uploads it with the session and sends its
+      // path, so the model opens it with its own tools as the desktop app does with local files.
+      const read = { key, name: file.name || "file", image: false };
+      attachmentReads.push(read);
+      if (file.size > FILE_MAX) { read.error = `Too large · limit ${fileSize(FILE_MAX)}`; continue; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (read.cancelled) return;
+        texts.push({ name: read.name, size: file.size, data: String(reader.result).split(",", 2)[1] || "" });
+        draftFiles[key] = texts;
+        attachmentReads.splice(attachmentReads.indexOf(read), 1);
+      };
+      reader.onerror = () => { if (!read.cancelled) read.error = "Could not read this file"; };
+      reader.onloadend = () => { saveDrafts(); if (draftKey() === key) drawThumbs(); };
+      reader.readAsDataURL(file);
       continue;
     }
     const read = { key, name: file.name || "image", image };
@@ -4455,6 +4483,12 @@ async function send(mode = "steer") {
   try {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
+    for (const file of files) {
+      if (file.path || file.data === undefined) continue;
+      const uploaded = await api(at("files"), { name: file.name, data: file.data });
+      file.path = uploaded.path;
+      delete file.data;
+    }
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;

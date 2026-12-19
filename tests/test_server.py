@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -1358,3 +1359,35 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_an_attached_file_is_stored_with_the_session_and_sent_as_a_path(project):
+    srv = FakeResponses([[say("Read it.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid, seen = project.request("/api/sessions", {})[1]["id"], []
+        at = f"/api/sessions/{sid}"
+        project.events(sid, seen)
+        raw = "spreadsheet bytes".encode()
+        payload = {"name": "../月度 报表.xlsx", "data": base64.b64encode(raw).decode()}
+        status, stored = project.request(at + "/files", payload)
+        assert status == 200
+        path = Path(stored["path"])
+        assert path.parent == project.hub.controller(sid).dir / "files" and path.name == "月度 报表.xlsx"
+        assert path.read_bytes() == raw                                   # no part of the name escaped the folder
+        status, again = project.request(at + "/files", {"name": "月度 报表.xlsx", "data": base64.b64encode(raw).decode()})
+        assert status == 200 and Path(again["path"]).name == "月度 报表-1.xlsx"
+        assert path.read_bytes() == raw and Path(again["path"]).read_bytes() == raw     # never overwritten
+        assert project.request(at + "/files", {"name": "x.bin", "data": "not base64!"})[0] == 400
+        status, empty = project.request(at + "/files", {"name": "empty.bin", "data": ""})
+        assert status == 200 and Path(empty["path"]).read_bytes() == b""
+        big = base64.b64encode(b"x" * (server.FILE_MAX + 1)).decode()
+        assert project.request(at + "/files", {"name": "big.bin", "data": big})[0] == 413
+        # the path the client puts in the message is what the model reads, with quotes only when it has spaces
+        quote = f'"{path}"' if " " in str(path) else str(path)
+        assert project.request(at + "/message", {"text": f"Read this: {quote}"}) == (200, {"result": "started"})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn")
+        assert json.dumps(quote, ensure_ascii=False)[1:-1] in json.dumps(srv.requests[0]["input"], ensure_ascii=False)
+    finally:
+        srv.close()

@@ -375,7 +375,6 @@
     "Wait for the attached files to finish reading": "请等待附件读取完成",
     "Some attachments could not be added. Remove or reattach the failed files before sending.":
       "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
-    "Requires a local file path": "需要本地文件路径",
     "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
     "This is the folder Freehand was opened in: it stays": "这是 Freehand 启动时所在的文件夹，会一直保留",
     "This session was deleted (moved to Freehand's trash folder)": "该会话已删除（已移入 Freehand 的废纸篓）",

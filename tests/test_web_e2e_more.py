@@ -410,7 +410,7 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
 
 
-def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
+def test_text_files_go_with_a_message_and_other_files_are_saved_and_sent_as_paths(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("read it")]])
     notes = tmp_path / "notes.py"
     notes.write_text("print('```')\n")
@@ -422,18 +422,16 @@ def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_pa
         node = page.call("DOM.querySelector", {"nodeId": doc, "selector": "#file"})["nodeId"]
         page.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(notes), str(pdf)]})
         page.wait_for("document.querySelectorAll('#thumbs .file').length === 2")
-        page.wait_for("$('toasts').textContent.includes('only images and text files')")
         send(page, "look at this")
-        page.wait_for("$('notice').textContent.includes('Remove or reattach')")
-        assert not srv.requests
-        assert page.eval("input.value") == "look at this"
-        page.eval("$('thumbs').querySelector('.bad button').click(); send()")
         page.wait_for("document.body.innerText.includes('read it')")
+        sid = page.eval("view.session")
     finally:
         stop(httpd, srv)
     sent = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert sent.endswith("look at this\n\nnotes.py:\n````py\nprint('```')\n````")   # a fence longer than its own
-
+    saved = hub.controller(sid).dir / "files" / "paper.pdf"
+    assert saved.read_bytes() == b"%PDF-1.4 binary"
+    quote = f'"{saved}"' if " " in str(saved) else str(saved)
+    assert sent.endswith(f"look at this\n\nnotes.py:\n````py\nprint('```')\n````\n\n{quote}")
 
 def test_older_desktop_bridges_show_file_cards_without_native_previews(tmp_path, isolated_home, page):
     srv = FakeResponses([])

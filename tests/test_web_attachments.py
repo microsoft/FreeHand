@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -236,23 +237,17 @@ def test_failed_attachment_blocks_click_enter_and_queue_without_losing_draft(att
     assert 'bad.txt' not in sent
 
 
-def test_browser_office_document_stays_visible_as_failed_and_blocks_send(attachments):
+def test_browser_office_document_uploads_with_the_session_and_sends_its_path(attachments):
     page, model = attachments
     page.eval("desktop.pathFor = () => ''; setInput('Read the document'); grow(); "
-              "attach([new File([new Uint8Array([80,75,3,4,0])], 'paper.docx', "
+              "attach([new File([new Uint8Array([80,75,3,4,5,6])], 'paper.docx', "
               "{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})])")
-    page.wait_for("Boolean(document.querySelector('#thumbs .bad'))")
-    assert 'Requires a local file path' in page.eval("$('thumbs').textContent")
-    page.eval("send()")
-    assert page.eval("view.session") is None
-    assert page.eval("input.value") == 'Read the document'
-    assert not model.requests
-    # An error in another conversation must not block this draft.
-    page.eval("keepDraft(); view.session = 'other'; bringDraft(); "
-              "attach([new File([new Uint8Array([0])], 'bad.txt', {type:'text/plain'})])")
-    page.wait_for("Boolean(document.querySelector('#thumbs .bad'))")
-    page.eval("keepDraft(); view.session = null; bringDraft()")
-    click(page, '#thumbs .bad button')
+    page.wait_for("view.files.length === 1 && !pendingAttachments().length && !view.files[0].path")
+    assert 'paper.docx' in page.eval("$('thumbs').textContent")
     page.eval("send()")
     page.wait_for("document.body.textContent.includes('Read the file reference.')")
-    assert model.requests[0]["input"][0]["content"][0]["text"].endswith('Read the document')
+    sent = model.requests[0]["input"][0]["content"][0]["text"]
+    quoted = sent.split("Read the document\n\n", 1)[1].strip()
+    path = Path(json.loads(quoted) if quoted.startswith('"') else quoted)
+    assert path.name == "paper.docx" and path.read_bytes() == bytes([80, 75, 3, 4, 5, 6])
+    assert path.parent.name == "files" and path.parent.parent.name == page.eval("view.session")
