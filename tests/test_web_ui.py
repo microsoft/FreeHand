@@ -247,6 +247,41 @@ def diff_fixture():
             "patch": patch, "label": "Improve the interface"}
 
 
+@pytest.mark.parametrize("drawer", [False, True])
+def test_quick_command_refreshes_changes_once(page, drawer):
+    page.eval(f"window.changeData={json.dumps(diff_fixture())}; view.session='fixture'; "
+              "window.requests=[]; window.realApi=api; api=async (path, ...args)=>{"
+              "if (!path.endsWith('/changes')) return realApi(path, ...args);"
+              "requests.push(path); return changeData; }")
+    if drawer:
+        page.eval("showChanges()")
+        page.eval("document.querySelector('.d-file').open=false; requests.length=0; "
+                  "changeData.label='Update the project'")
+    page.eval("show({type:'tool_end'}); show({type:'changes',files:changeData.files}); "
+              "show({type:'idle',state:{busy:false,cwd:'demo'}})")
+    page.wait_for("view.changes?.files.length === 3")
+    # Let the original delayed tool refresh fire if the immediate refresh did not cancel it.
+    page.eval("new Promise(resolve=>setTimeout(resolve, 800))")
+    assert page.eval("requests.length") == 1
+    if drawer:
+        assert "Update the project" in page.eval("$('drawer-title').textContent")
+        assert not page.eval("document.querySelector('.d-file').open")
+    page.eval("api=realApi; view.session=null")
+
+
+def test_late_overview_refresh_does_not_replace_a_turn_diff(page):
+    page.eval(f"window.changeData={json.dumps(diff_fixture())}; view.session='fixture'; "
+              "window.realApi=api; api=async()=>changeData; showChanges()")
+    page.eval("api=async path=>path.includes('?commit=') ? {...changeData, label:'past'} : "
+              "new Promise(resolve=>window.releaseChanges=resolve); window.pending=refreshChanged(); "
+              "showChanges('abcdef0')")
+    page.eval("releaseChanges(changeData); pending")
+    assert page.eval("view.changes.files.length") == 3
+    assert page.eval("view.drawerCommit") == "abcdef0"
+    assert page.eval("diffData.data.label") == "past"
+    page.eval("api=realApi; view.session=null")
+
+
 def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     data = diff_fixture()
     page.eval(f"window.changeData={json.dumps(data)}; window.realApi=api; "
