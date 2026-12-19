@@ -300,6 +300,18 @@ def test_summary_cost_can_stop_the_main_request(tmp_path):
         server.close()
 
 
+def test_an_unknown_price_stops_a_cost_limited_turn_instead_of_running_uncapped(tmp_path):
+    server = FakeResponses([[call("bash", 1, command="true")], [say("should not be reached")]])
+    try:
+        a, _ = agent(tmp_path, server.url, max_cost_usd=0.00001, pricing_per_token=None,
+                     compaction={"enabled": False})
+        status, summary = a.run_turn(interactive=True)
+        assert status == "stopped_max_cost" and "pricing_per_token" in summary
+        assert len(server.requests) == 1 and a.meta["cost_known"] is False
+    finally:
+        server.close()
+
+
 def test_summary_request_isolated_from_live_context_but_cancel_reaches_transport(tmp_path):
     a, _ = agent(tmp_path)
     original, original_cfg, original_prompt = a.items, a.cfg, a.prompt

@@ -1811,6 +1811,19 @@ class Agent:
         self.save_transcript()
         self.save_meta()
 
+    def _cost_limit(self) -> tuple[str, str] | None:
+        """The max_cost_usd stop, or None. An unknown price stops too: a limit that cannot be enforced must not
+        quietly spend without it."""
+        limit = self.cfg.get("max_cost_usd")
+        if not limit:
+            return None
+        if not self.meta.get("cost_known", True):
+            return "stopped_max_cost", (f"max_cost_usd={limit} cannot be enforced: the price of "
+                                        f"{self.cfg.get('model')!r} is unknown; set pricing_per_token")
+        if self.meta["cost_usd"] >= float(limit):
+            return "stopped_max_cost", f"max_cost_usd={limit} reached"
+        return None
+
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
@@ -1824,8 +1837,9 @@ class Agent:
             m = self.meta
             if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
                 return "stopped_max_turns", f"max_turns={self.cfg.get('max_turns')} reached"
-            if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
-                return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
+            stop = self._cost_limit()
+            if stop:
+                return stop
             self._check_cancel()
             self.load_transcript_if_edited()
             # Older histories and offline edits may still refer to local files. Freeze them before the first send.
@@ -1841,8 +1855,9 @@ class Agent:
             m["turn"] += 1
             if not overflow_compacted:
                 self.compact_context()
-            if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
-                return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
+            stop = self._cost_limit()
+            if stop:
+                return stop
             if progress is not None:
                 note = progress.note()
                 if note:
