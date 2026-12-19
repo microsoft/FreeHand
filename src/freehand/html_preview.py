@@ -49,6 +49,9 @@ window.addEventListener("message", (event) => {
     if (event.data && event.data.method === "ui/notifications/sandbox-resource-ready" && params.url) {
       view.src = new URL(String(params.url), location.href).href;
     }
+    // Everything the host says goes to the view: the answer to its initialize, then the call's arguments and
+    // result. Only the proxy's own notifications stay here, above.
+    view.contentWindow?.postMessage(event.data, "*");
   }
 });
 </script></body></html>"""

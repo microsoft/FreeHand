@@ -9,6 +9,33 @@ from freehand import cli, mcp, session
 
 HTML = "<!doctype html><title>charts</title><p>" + ("x" * 40) + "</p>"
 
+# A widget that speaks the bridge protocol: it introduces itself, waits for the host, and only then asks the host
+# to resize it and to put a message in the person's box. Nothing else about a mounted widget is visible from the
+# page — the view is on another origin — so these two effects are what a test can see.
+HANDSHAKE = """<!doctype html><title>charts</title><p id="out">waiting</p><script>
+const post = (message) => window.parent.postMessage(message, "*");
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (!message || message.jsonrpc !== "2.0") return;
+  if (message.id === 1 && message.result) {
+    // The host's answer to our initialize, matched by id: a reply carries no method. Only now may the widget
+    // speak, and it says so with `initialized`.
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  } else if (message.method === "ui/notifications/tool-input") {
+    document.getElementById("out").textContent = "input " + String(message.params.arguments.range || "");
+  } else if (message.method === "ui/notifications/tool-result") {
+    // Only after the host has said it is ready: what came before this point is the host's silence, and a widget
+    // that speaks first is a widget the host never answered.
+    post({ jsonrpc: "2.0", id: 2, method: "ui/message",
+      params: { role: "user", content: { text: "Explain this chart." } } });
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 190 } });
+  }
+  document.getElementById("out").textContent = String(message.method || "reply");
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize",
+  params: { protocolVersion: "2026-01-26", appCapabilities: {}, appInfo: { name: "test-widget", version: "1" } } });
+</script>"""
+
 # A server that answers the extension: a tool with a UI resource, one without, and a resource to read.
 APPS_SERVER = r'''
 import json, sys

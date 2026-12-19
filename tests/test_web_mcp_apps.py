@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 import pytest
 
 from freehand import session
-from test_mcp_apps import APPS_SERVER, HTML
+from test_mcp_apps import APPS_SERVER, HANDSHAKE, HTML
 from test_server import Client
 
 
@@ -115,7 +115,7 @@ def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolat
     from freehand import server
 
     script = tmp_path / "widget_server.py"
-    script.write_text(APPS_SERVER % HTML)
+    script.write_text(APPS_SERVER % HANDSHAKE)              # a widget that speaks the protocol, not a stub
     session.save_setting("mcp_servers", {"widget": {"command": sys.executable, "args": [str(script)]}})
     session.set_trust(tmp_path, True)
     httpd, hub = server.make_server(tmp_path, 0)
@@ -137,6 +137,12 @@ def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolat
         assert page.eval("new URL(document.querySelector('.widget-frame').src).origin !== location.origin")
         assert page.eval("document.querySelector('.widget-frame').contentDocument === null")
         assert page.eval("document.querySelector('.widget-frame').referrerPolicy") == "no-referrer"
+        # The handshake, end to end: the view loaded inside the proxy, answered the host, and asked to be resized.
+        # A bridge that never took hold leaves a frame with nothing in it, and this wait is what says so.
+        page.wait_for("Boolean(document.querySelector('.widget-frame').style.height)")
+        assert page.eval("document.querySelector('.widget-frame').style.height") == "190px"
+        # A widget's message is in the box for the person to send, not sent.
+        page.wait_for('document.querySelector("#input").value === "Explain this chart."')
         # The card is where a clipped widget comes back to, and the clip moves the one live frame.
         assert page.eval("Boolean(document.querySelector('.widget-actions button'))")
         page.eval("document.querySelector('.widget-actions button').click()")

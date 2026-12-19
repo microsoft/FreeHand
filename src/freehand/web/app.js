@@ -999,7 +999,10 @@ const widgetArguments = (command) => {
 
 class WidgetBridge {
   constructor(frame, meta, arguments_, result) {
-    this.frame, this.meta, this.arguments, this.result = frame, meta, arguments_, result;
+    this.frame = frame;
+    this.meta = meta;
+    this.arguments = arguments_;
+    this.result = result;
     this.receive = (event) => this.onMessage(event);
     window.addEventListener("message", this.receive);
   }
