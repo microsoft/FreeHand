@@ -986,14 +986,19 @@ const widgetIn = (output) => {
 };
 
 // The arguments are not in the marker; the command that ran is the only place they are, so they are read back from
-// it. A widget that gets none starts without them rather than guessing.
+// it. Single quotes are the form the CLI's help shows; a double-quoted argument holds the same JSON with shell
+// escapes, so those come out before parsing. Null says the command carried none, which is not the same as {} it
+// passed on purpose: the card says so rather than leaving the view blank without a reason.
 const widgetArguments = (command) => {
-  const quoted = String(command || "").match(/mcp call \S+ \S+ '(\{.*\})'/s);
+  const text = String(command || "");
+  const single = text.match(/mcp call \S+ \S+ '(\{.*\})'/s);
+  const double = single ? null : text.match(/mcp call \S+ \S+ "((?:\\.|[^"\\])*)"/s);
+  const raw = single ? single[1] : double ? double[1].replace(/\\(["\\])/g, "$1") : null;
   try {
-    const found = quoted ? JSON.parse(quoted[1]) : null;
-    return found && typeof found === "object" && !Array.isArray(found) ? found : {};
+    const found = raw ? JSON.parse(raw) : null;
+    return found && typeof found === "object" && !Array.isArray(found) ? found : null;
   } catch {
-    return {};
+    return null;
   }
 };
 
@@ -1127,7 +1132,8 @@ class WidgetBridge {
 function addWidget(tool, data) {
   const meta = widgetIn(data.output);
   if (!meta) return;
-  const arguments_ = widgetArguments(tool.command);
+  const recovered = widgetArguments(tool.command);
+  const arguments_ = recovered || {};
   const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
   const card = el("details", "widget-card");
   const summary = el("summary");
@@ -1153,7 +1159,9 @@ function addWidget(tool, data) {
     host.dataset.mounted = "1";
     void mountWidget(meta, host, arguments_, result);
   });
-  card.append(summary, actions, host);
+  const note = recovered ? null : el("p", "widget-note", "The command carried no JSON arguments the page can read,"
+    + " so the view starts without them; put them in single quotes after the tool's name to give them to it.");
+  card.append(summary, ...(note ? [note] : []), actions, host);
   tool.box.after(card);
 }
 

@@ -379,3 +379,78 @@ def test_a_view_with_the_setting_keeps_a_real_origin(tmp_path, isolated_home, pa
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# A widget that hands back the one argument the host pushed it, so a test can see what the page recovered from the
+# command rather than inferring it from the card's shape.
+ARG_WIDGET = """<!doctype html><title>charts</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  else if (m.method === "ui/notifications/tool-input")
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message",
+      params: { role: "user", content: { text: "range " + String(m.params.arguments.range) } } });
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize",
+  params: { protocolVersion: "2026-01-26", appCapabilities: {}, appInfo: { name: "arg-widget", version: "1" } } });
+</script>"""
+
+
+def _card_page(tmp_path, page, html=HANDSHAKE):
+    """A running page with a widget server registered, so a test can hand addWidget a command of its own."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "widget_server.py"
+    script.write_text(APPS_SERVER % html)
+    session.save_setting("mcp_servers", {"widget": {"command": sys.executable, "args": [str(script)]}})
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    page.navigate(server.address(httpd, hub))
+    page.wait_for("Boolean(view.overview && view.overview.version)")
+    return httpd
+
+
+def test_a_double_quoted_call_gives_the_view_its_arguments(tmp_path, isolated_home, page):
+    """Shell double quotes hold the same JSON as single ones, escapes and all; the page unescapes them rather than
+    reporting the call as carrying nothing. Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page, ARG_WIDGET)
+    try:
+        command = 'freehand mcp call widget charts "{\\"range\\": \\"week\\"}"'
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        assert page.eval("Boolean(document.querySelector('.widget-note'))") is False
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        # The view names the argument it was given: a call the page read as carrying none would say "range undefined".
+        page.wait_for('document.querySelector("#input").value === "range week"')
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_call_with_no_arguments_the_page_can_read_says_so(tmp_path, isolated_home, page):
+    """A command that pipes its JSON on stdin leaves the view nothing to draw. The card says so, because an empty
+    frame with no reason reads as a broken widget. Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        command = "freehand mcp call widget charts - < args.json"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        note = page.eval("(document.querySelector('.widget-note') || {}).textContent || ''")
+        assert "single quotes" in note
+        # Under the card's own title, not above it: the note is part of the card, not a header of its own.
+        order = page.eval("[...document.querySelector('.widget-card').children]"
+                          ".map((e) => e.tagName + ':' + e.className).join('|')")
+        assert order == "SUMMARY:|P:widget-note|DIV:widget-actions|DIV:widget-host"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
