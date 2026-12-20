@@ -214,6 +214,10 @@ Pour l'installation et la configuration, consultez [Exécuter les benchmarks](do
 |---|---|
 | OpenAI (par défaut) | `freehand login`, avec un abonnement ChatGPT Plus ou Pro, ou `freehand login openai` avec une clé API |
 | Anthropic | `freehand login anthropic`, puis `freehand --provider anthropic` |
+| GitHub Copilot (expérimental) | [Installez le SDK facultatif](docs/copilot.md), puis `freehand login copilot` |
+| Amazon Bedrock | Avec une clé API Bedrock et une région : `freehand login bedrock` (Claude) ou `freehand login bedrock-openai` |
+| Azure OpenAI, Claude dans Microsoft Foundry | Avec une clé API, la ressource et le déploiement : `freehand login azure` ou `freehand login azure-claude` |
+| Google Vertex AI | Installez `pip install 'freehand-ai[vertex]'` et exécutez `gcloud auth application-default login`, puis `freehand login vertex` (Gemini) ou `freehand login vertex-claude` avec le projet |
 | Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
 | Une passerelle comme LiteLLM, pour GPT, Claude et Gemini derrière une seule clé | [docs/gateway.md](docs/gateway.md) |
 
