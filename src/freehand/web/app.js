@@ -2783,10 +2783,9 @@ function setState(state) {
 function drawTitle() {
   const st = view.state;
   const rows = sessionGroups(view.overview).flatMap((p) => p.sessions);
-  const looking = (id) => id === view.session && !document.hidden;
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
-  const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
+  const unseen = rows.some(unreadRow);
   document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
 }
 
@@ -3056,9 +3055,12 @@ function unmarkSeen(id, at) {
   try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
 }
 
-// what sessionRow is about to show: a session met for the first time, or open in sight, counts as seen
-const unreadRow = (s) => !s.busy && s.id in seen && s.updated > seen[s.id] + 1
-  && !(s.id === view.session && !document.hidden);
+// A manual reminder, unlike a completion in the background, survives redraws of the open session.
+// Opening it again or marking it reviewed replaces this sentinel with a timestamp via markSeen.
+const MANUAL_UNREAD = -1;
+const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
+const unreadRow = (s) => !s.busy && s.id in seen && !readingSession(s.id)
+  && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
 function hasDraft(id) {
@@ -3073,8 +3075,8 @@ function orderSessions(sessions) {
 }
 
 function sessionRow(s, meta) {
-  if (!(s.id in seen) || (s.id === view.session && !document.hidden)) markSeen(s.id, s.updated);
-  const unread = !s.busy && s.updated > seen[s.id] + 1;
+  if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
+  const unread = unreadRow(s);
   const drafted = !s.busy && !unread && hasDraft(s.id);
   const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
     + (s.pinned ? " pinned" : ""));
@@ -3086,7 +3088,7 @@ function sessionRow(s, meta) {
     const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
     if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "finished since you last looked";
+    dot.title = s.busy ? "working" : "Needs review";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3146,10 +3148,10 @@ function sessionRow(s, meta) {
   return row;
 }
 
-// When the rows are out of sight, working takes priority over finished but unread, as in Activity.
+// When the rows are out of sight, working takes priority over finished but unread.
 function addFoldedDot(label, sessions) {
   const working = sessions.filter((s) => s.busy).length;
-  const fresh = sessions.filter((s) => !s.busy && s.id in seen && s.updated > seen[s.id] + 1).length;
+  const fresh = sessions.filter(unreadRow).length;
   if (!working && !fresh) return;
   const dot = el("span", "dot " + (working ? "working" : "unread"));
   if (working) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
@@ -3381,25 +3383,28 @@ function setupSection(id) {
   head.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
-// Activity, in the navigation, counts what may want a look: conversations working, or finished since they were
-// seen. With none it says nothing.
+// Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
-  const ids = new Set();
-  let busy = false;
+  const counted = new Set();
+  let running = 0, unread = 0;
   for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
-    if (s.busy || (s.id in seen && s.updated > seen[s.id] + 1)) ids.add(s.id);
-    busy ||= Boolean(s.busy);
+    if (counted.has(s.id)) continue;
+    counted.add(s.id);
+    if (s.busy) running++;
+    else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
-  let badge = link.querySelector(".badge");
-  if (!badge) { badge = el("span", "badge"); link.append(badge); }
-  badge.textContent = ids.size > 99 ? "99+" : String(ids.size || "");
-  badge.hidden = !ids.size;
-  link.classList.toggle("quiet-nav", !ids.size);
-  // something working: the logo's colours flow along the trace and round the count; only finished ones waiting to
-  // be read: green and still, as their dots in the sidebar
-  link.classList.toggle("live", busy);
-  link.classList.toggle("unread", !busy && ids.size > 0);
+  link.classList.toggle("quiet-nav", !running && !unread);
+  link.classList.toggle("live", running > 0);
+  const badge = (kind, label, count) => {
+    const node = link.querySelector(`.badge.${kind}`);
+    node.hidden = !count;
+    node.textContent = count > 99 ? "99+" : String(count || "");
+    node.title = `${label}: ${count}`;
+    node.setAttribute("aria-label", node.title);
+  };
+  badge("running", "Running", running);
+  badge("unread", "Needs review", unread);
 }
 
 // Archived sessions stay out of both lists until restored from their menu.
@@ -3413,10 +3418,18 @@ const showArchived = guard(async (p) => {
 });
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
+  const unread = unreadRow(flags);
+  const toggleRead = () => {
+    if (unread) markSeen(id);
+    else unmarkSeen(id, MANUAL_UNREAD);
+    drawSessions();
+    dispatchEvent(new Event("freehand-read-change"));
+  };
   return [
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
+    ...(flags.archived || atWork(flags) ? [] : [[unread ? "Mark as read" : "Mark as unread", toggleRead]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,

@@ -149,21 +149,14 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
 .primary-nav kbd { margin-left: auto; color: var(--faint); font-size: 11px; }
 .primary-nav .i { width: 16px; height: 16px; color: var(--muted); }
-.nav-action .badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; font-size: 11px;
-  text-align: center; background: var(--press); color: var(--ink); font-variant-numeric: tabular-nums; }
-.nav-action .badge[hidden] { display: none; }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
-/* Activity's count: the bare number, no pill, so it reads first and the colours stay a hint beside it */
-#inbox .badge { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 500;
-  line-height: 18px; background: none; }
-/* Activity while something works: the trace in the logo's colours, flowing along it, and a dot in the same colours
-   before the count, breathing as a recording light does; with only finished conversations waiting to be read, the
-   dot is green and still, as their dots in the sidebar */
+#inbox > span:first-of-type { margin-right: auto; }
 #inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
-#inbox:is(.live, .unread) .badge { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 0; }
-#inbox:is(.live, .unread) .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--ok); }
-#inbox.live .badge::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);
+/* Only the running dot breathes; the green reminder stays still even while other sessions work. */
+#inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; height: 18px;
+  color: var(--ink); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#inbox .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+#inbox .badge.running::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);
   animation: activity-breathe 1.6s ease-in-out infinite; }
 @keyframes activity-breathe { 50% { transform: scale(.7); opacity: .55; } }
 /* The sections give no box of their own, so each heading sticks within the whole list: stacked at the top or the

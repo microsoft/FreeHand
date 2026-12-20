@@ -1013,6 +1013,9 @@
         // opened with nothing running, it shows what finished since it was looked at: what its badge counted
         if (first && !items.some((s) => s.busy) && items.some(unread)) filter = "unread";
         first = false;
+        draw();
+      };
+      const draw = () => {
         const shown = items.filter(tests[filter]);
         const ids = new Set(shown.map((s) => s.id));
         for (const [id, card] of cards) if (!ids.has(id)) { leave(card); cards.delete(id); }
@@ -1047,9 +1050,15 @@
       all.addEventListener("click", () => review(items.filter(tests[filter]).map((s) => s.id)));
       await load();
       if (!active(body)) return;
+      // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
+      addEventListener("freehand-read-change", draw);
       let tick = 0;
       const timer = setInterval(() => {
-        if (!active(body)) { clearInterval(timer); return; }
+        if (!active(body)) {
+          removeEventListener("freehand-read-change", draw);
+          clearInterval(timer);
+          return;
+        }
         for (const card of cards.values()) {
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
