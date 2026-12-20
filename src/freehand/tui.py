@@ -19,6 +19,7 @@ from typing import Any, Callable, Protocol
 from prompt_toolkit.application import Application
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.clipboard import ClipboardData
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import EditingMode
 from prompt_toolkit.filters import Condition, vi_navigation_mode, vi_waiting_for_text_object_mode
@@ -173,6 +174,7 @@ class ScreenLog:
         self.on_change = on_change
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
+        self.on_press: Callable[[], None] = lambda: None
         self.lock = threading.RLock()
         self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
         self.word = False                      # a double click's word: one cell is a selection too
@@ -360,6 +362,7 @@ class ScreenLog:
         return first, (last[0], last[1] + 1)
 
     def press(self, row: int, col: int) -> None:
+        self.on_press()
         with self.lock:
             at = (self.top + row, col)
             last, self._pressed = self._pressed, (time.time(), at)
@@ -739,21 +742,45 @@ class InputBuffer(Buffer):
         return deleted
 
 
-def _copy_nowhere(text: str) -> None:
-    """Where a copy goes until the input area sets its own (a plain function: a lambda on the class would be
-    bound as a method and be handed (self, text))."""
-
-
 class InputControl(BufferControl):
-    """The input's mouse: prompt_toolkit's own selection, and then the selected text goes to the system clipboard,
-    the way a drag in the log does."""
+    """Keep prompt_toolkit's selection, but only copy gestures that started in the draft."""
 
-    on_copy: Callable[[str], None] = _copy_nowhere
+    buffer: InputBuffer
+    on_copy: Callable[[str], None] | None = None
+    _press: Point | None = None
+    _click: Point | None = None
+
+    def cancel_mouse(self) -> None:
+        self._press = self._click = None
+
+    def reset(self) -> None:
+        super().reset()
+        self.cancel_mouse()
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
+        kind, button, at = mouse_event.event_type, mouse_event.button, mouse_event.position
+        if kind == MouseEventType.MOUSE_DOWN:
+            if button != MouseButton.LEFT:
+                self.cancel_mouse()
+                return NotImplemented
+            self._press = at
+        elif kind == MouseEventType.MOUSE_MOVE:
+            if self._press is None or button != MouseButton.LEFT:
+                return NotImplemented
+        elif kind == MouseEventType.MOUSE_UP:
+            # Legacy terminals identify the button only on press.
+            if self._press is None or button not in (MouseButton.LEFT, MouseButton.UNKNOWN):
+                self.cancel_mouse()
+                return NotImplemented
+            # BufferControl treats any two quick releases as a double click, even after a drag.
+            click = at if self._press == at and self.buffer.selection_state is None else None
+            if click is None or click != self._click:
+                self._last_click_timestamp = None
+            self._click, self._press = click, None
+
         result = super().mouse_handler(mouse_event)
-        if result is None and mouse_event.event_type == MouseEventType.MOUSE_UP:
-            selected = self.buffer.selected()      # type: ignore[attr-defined]
+        if result is None and kind == MouseEventType.MOUSE_UP and self.on_copy:
+            selected = self.buffer.selected()
             if selected:
                 self.on_copy(selected)
         return result
@@ -797,6 +824,7 @@ class InputArea:
                 copy_to_clipboard(text, self.app.output)
                 self.flash(f"Copied {len(text)} characters", 2.0)
             log.on_copy = self.input_control.on_copy = copied
+            log.on_press = self.input_control.cancel_mouse
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()

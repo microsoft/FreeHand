@@ -1,30 +1,26 @@
 """Regressions from operating the terminal: atomic pastes, failed queues, literal commands and small screens."""
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler
-from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import set_app
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.key_binding.vi_state import InputMode
-from prompt_toolkit.layout import Window
-from prompt_toolkit.layout.layout import Layout
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
-from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.selection import SelectionState
 
 from fakes import say, send_json, send_sse, stream_events
 from freehand import session, style, tui
 from repl_driver import Driver, wait_until
 from test_runtime import serve
-from test_tui_fixes import started, plain
+from test_tui_fixes import DARK, Sized, host, plain, started
 
 
 @pytest.mark.parametrize("keys", ["\x17", "\x01\x04", "\x1b[D" * 10 + "\x1bd"])
@@ -111,43 +107,88 @@ def test_cutting_a_partial_selection_copies_the_whole_token_for_yank():
     assert buffer.text == " [Image #2]"
 
 
-def test_a_selection_in_the_input_reaches_the_clipboard_like_a_drag_in_the_log():
-    """A mouse-up in the input hands the selected text to the copy the log already uses (issue #800)."""
+@pytest.fixture
+def input_mouse(monkeypatch):
     copied = []
-    control = tui.InputControl(buffer=tui.InputBuffer(document=Document("hello world", 0), multiline=True))
-    control.on_copy = copied.append
-    control._last_get_processed_line = lambda y: SimpleNamespace(display_to_source=lambda x: x,
-                                                                source_to_display=lambda x: x)
-    app = Application(layout=Layout(Window(control), focused_element=control), output=DummyOutput(),
-                      input=create_pipe_input().__enter__())
+    monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))
+    with create_pipe_input() as inp:
+        area = tui.InputArea(host(footer_parts=lambda: ("m", None, "")), commands={}, files=None,
+                             history=InMemoryHistory(), style=style.pt_style(DARK), input=inp,
+                             output=Sized(80), log=tui.ScreenLog())
+        area.buffer.reset(Document("hello world", 0))
+        with set_app(area.app):
+            renderer = area.app.renderer
 
-    def mouse(kind, row, col):
-        return MouseEvent(position=Point(x=col, y=row), event_type=kind, button=MouseButton.LEFT,
-                          modifiers=frozenset())
+            async def render():
+                renderer.render(area.app, area.app.layout)
+                area.app.layout.update_parents_relations()
 
-    with set_app(app):
-        control.mouse_handler(mouse(MouseEventType.MOUSE_DOWN, 0, 0))
-        for col in range(1, 12):
-            control.mouse_handler(mouse(MouseEventType.MOUSE_MOVE, 0, col))
-        control.mouse_handler(mouse(MouseEventType.MOUSE_UP, 0, 11))
-        assert copied == ["hello world"]
-        assert control.buffer.text == "hello world"                        # a copy, not a cut
+            asyncio.run(render())
+            origin = renderer.last_rendered_screen.get_cursor_position(area.input_window)
 
-        copied.clear()
-        control._last_click_timestamp = None                               # a click, not a double click
-        control.buffer.set_document(Document("hello", 0))
-        control.mouse_handler(mouse(MouseEventType.MOUSE_DOWN, 0, 2))
-        control.mouse_handler(mouse(MouseEventType.MOUSE_UP, 0, 2))
-        assert copied == []                                                # a click on one cell copies nothing
+            def mouse(kind, col, button=MouseButton.LEFT, *, log=False):
+                at = Point(x=origin.x + col, y=0 if log else origin.y)
+                event = MouseEvent(position=at, event_type=kind, button=button, modifiers=frozenset())
+                renderer.mouse_handlers.mouse_handlers[at.y][at.x](event)
+
+            yield mouse, area.buffer, copied
 
 
-def test_the_input_and_the_log_copy_through_the_same_callback():
-    dark = style.PALETTES["dark"]
-    area = tui.InputArea(SimpleNamespace(busy=False, palette=dark, activity=lambda: [],
-                                         footer_parts=lambda: ("m", None, "")),
-                         commands={}, files=None, history=InMemoryHistory(), style=style.pt_style(dark),
-                         input=create_pipe_input().__enter__(), output=DummyOutput(), log=tui.ScreenLog())
-    assert area.log.on_copy is area.input_control.on_copy
+def test_input_drag_then_quick_click_does_not_replace_the_copy(input_mouse):
+    mouse, buffer, copied = input_mouse
+    mouse(MouseEventType.MOUSE_DOWN, 0)
+    mouse(MouseEventType.MOUSE_MOVE, 5)
+    mouse(MouseEventType.MOUSE_UP, 5)
+    assert copied == ["hello"] and buffer.text == "hello world"
+    assert list(buffer.document.selection_ranges()) == [(0, 5)]
+    mouse(MouseEventType.MOUSE_DOWN, 8)
+    mouse(MouseEventType.MOUSE_UP, 8)
+    assert copied == ["hello"] and buffer.selection_state is None
+
+
+def test_only_two_clicks_on_the_same_cell_copy_a_word(input_mouse):
+    mouse, buffer, copied = input_mouse
+    for col in (2, 8):
+        mouse(MouseEventType.MOUSE_DOWN, col)
+        mouse(MouseEventType.MOUSE_UP, col)
+    assert copied == []
+    mouse(MouseEventType.MOUSE_DOWN, 8)
+    mouse(MouseEventType.MOUSE_UP, 8)
+    assert copied == ["world"] and buffer.text == "hello world"
+    assert list(buffer.document.selection_ranges()) == [(6, 11)]
+
+
+@pytest.mark.parametrize("button", [MouseButton.RIGHT, MouseButton.MIDDLE])
+def test_other_mouse_buttons_do_not_copy_the_draft(input_mouse, button):
+    mouse, _, copied = input_mouse
+    mouse(MouseEventType.MOUSE_DOWN, 0, button)
+    mouse(MouseEventType.MOUSE_MOVE, 5, button)
+    mouse(MouseEventType.MOUSE_UP, 5, button)
+    assert copied == []
+
+
+def test_legacy_release_without_button_copies_only_after_a_left_press(input_mouse):
+    mouse, _, copied = input_mouse
+    mouse(MouseEventType.MOUSE_DOWN, 11)
+    mouse(MouseEventType.MOUSE_MOVE, 6)
+    mouse(MouseEventType.MOUSE_UP, 6, MouseButton.UNKNOWN)
+    mouse(MouseEventType.MOUSE_UP, 6, MouseButton.UNKNOWN)
+    assert copied == ["world"]
+
+
+def test_a_drag_from_the_log_never_copies_the_draft(input_mouse):
+    mouse, buffer, copied = input_mouse
+    mouse(MouseEventType.MOUSE_DOWN, 0, log=True)
+    mouse(MouseEventType.MOUSE_MOVE, 5)
+    mouse(MouseEventType.MOUSE_UP, 5)
+    assert copied == [] and buffer.selection_state is None
+    # A release outside the input must not leave it armed for the next drag from the log.
+    mouse(MouseEventType.MOUSE_DOWN, 0)
+    mouse(MouseEventType.MOUSE_UP, 0, log=True)
+    mouse(MouseEventType.MOUSE_DOWN, 0, log=True)
+    mouse(MouseEventType.MOUSE_MOVE, 5)
+    mouse(MouseEventType.MOUSE_UP, 5)
+    assert copied == []
 
 
 def test_returning_a_paste_before_a_pasted_draft_preserves_both_placeholders(tmp_path):
