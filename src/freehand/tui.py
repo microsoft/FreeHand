@@ -1321,7 +1321,8 @@ class InputArea:
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
-            ConditionalContainer(Window(FormattedTextControl(self._status_row), height=1, wrap_lines=False),
+            ConditionalContainer(Window(FormattedTextControl(self._status_row), dont_extend_height=True,
+                                        wrap_lines=False),
                                  filter=Condition(lambda: bool(self._status_line())
                                                   and not self.menu_visible() and not self.help)),
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
@@ -1402,19 +1403,28 @@ class InputArea:
         return [("class:dim", "? for shortcuts")]
 
     def _status_line(self) -> str | None:
-        """The user's status-line command output, if any (one row above the footer)."""
+        """The user's status-line command output, if any (shown above the footer)."""
         fn = getattr(self.host, "status_line_text", None)
         text = fn() if callable(fn) else None
         return text if isinstance(text, str) and text else None
 
     def _status_row(self) -> Fragments:
-        """Render the user status line above the footer, keeping ANSI colors and clipping to terminal width."""
-        line = self._status_line()
-        if line is None:
+        """Render the user status line above the footer: one row per line it printed, ANSI colors kept, each row
+        clipped to the terminal width. A short terminal gives up rows from the bottom of the output: the input box
+        and the built-in footer always stay."""
+        raw = self._status_line()
+        if raw is None:
             return []
-        text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
-        frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
-        return _clip_fragments(frags, self._width())
+        lines = [line for line in raw.replace("\r\n", "\n").split("\n") if line.strip()]
+        rows = max(1, _rows(self.app) - 6)
+        width = self._width()
+        out: Fragments = []
+        for line in lines[:rows]:
+            if out:
+                out.append(("", "\n"))
+            text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
+            out.extend(_clip_fragments([(st, t) for st, t, *_ in to_formatted_text(ANSI(text))], width))
+        return out
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first

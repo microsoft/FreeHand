@@ -1505,7 +1505,7 @@ class Interactive:
         }
 
     def status_line_text(self) -> str | None:
-        """The latest line the user's status-line command printed, shown above the footer."""
+        """The latest output the user's status-line command printed, shown above the footer."""
         return self.status_cmd.line()
 
     def interrupt(self) -> None:

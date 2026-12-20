@@ -381,10 +381,13 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
-| `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
+| `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30, "max_lines": 5}` | none | user-only shell command whose non-empty stdout lines are shown above the footer (ANSI colors kept, each row clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
 Set `refresh_s` to a positive number to refresh periodically while idle (minimum 1 second). Omit it or set it to
 zero to refresh only on events.
+
+The command may print several lines: each non-empty line becomes its own row above the footer, up to `max_lines`
+(default `5`, at most `10`). A short terminal shows fewer of them rather than pushing the input box up.
 
 The command receives a JSON object on stdin: `session`, `cwd`, `model`, `provider`, `effort`,
 `last_context_tokens`, `context_window`, `input_tokens`, `output_tokens`, `cost_usd`, `elapsed_s` and
