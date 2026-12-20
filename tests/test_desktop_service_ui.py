@@ -78,3 +78,24 @@ def test_desktop_data_folder_in_about(tmp_path, isolated_home, page):
         assert not page.exceptions, page.exceptions
     finally:
         stop(httpd)
+
+
+def test_dark_theme_paints_select_lists_and_tells_the_desktop(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    stub = ("window.__themes = []; window.freehandDesktop = { platform: 'win32',"
+            " setTheme: (theme) => { window.__themes.push(theme); } };")
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    try:
+        page.eval("applyTheme('dark')")
+        page.wait_for("document.documentElement.dataset.theme === 'dark'")
+        assert page.eval("window.__themes.at(-1)") == "dark"
+        page.eval("(() => { const s = document.createElement('select'); s.id = 'theme-test';"
+                  " s.innerHTML = '<option>one</option>'; document.body.append(s); })()")
+        assert page.eval("getComputedStyle(document.getElementById('theme-test')).colorScheme") == "dark"
+        assert page.eval("getComputedStyle(document.getElementById('theme-test').options[0])"
+                         ".backgroundColor") == "rgb(24, 24, 28)"
+        page.eval("applyTheme('system')")
+        assert page.eval("window.__themes.at(-1)") == "system"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)

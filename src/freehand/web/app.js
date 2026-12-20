@@ -412,8 +412,11 @@ function fitEffort(effort, offered) {
 }
 
 function applyTheme(theme = "dark") {
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  const choice = theme === "light" || theme === "dark" ? theme : "system";
+  if (choice === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
+  // Electron draws select lists, menus and scrollbars with the native theme, not the page's CSS; keep them in step.
+  window.freehandDesktop?.setTheme?.(choice);
 }
 
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.

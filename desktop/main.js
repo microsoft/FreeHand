@@ -340,6 +340,11 @@ function createWindow(url) {
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
 ipcMain.handle("last-folder", (event) => { assertTrusted(event); return selectedFolder(); });
+ipcMain.handle("set-theme", (event, theme) => {       // native menus and select lists follow the page's theme
+  assertTrusted(event);
+  if (theme === "light" || theme === "dark" || theme === "system") nativeTheme.themeSource = theme;
+  return nativeTheme.shouldUseDarkColors;
+});
 ipcMain.on("folder", (event, folder) => { if (trusted(event)) rememberFolder(folder); });
 ipcMain.on("focus", (event) => {                     // a notification of the page was clicked
   if (!trusted(event) || !win) return;

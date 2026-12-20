@@ -10,6 +10,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function harness(userData, env) {
   const h = { events: [], starts: [], opened: [], questions: [], answers: [], nextPick: null, busy: false };
+  const nativeTheme = { themeSource: "system", shouldUseDarkColors: false };
   const renderer = vm.createContext({
     document: { body: { inert: false }, documentElement: { lang: "en" } }, notice() {},
     keepDraft() { h.events.push("keep"); }, saveDrafts() {},
@@ -56,6 +57,7 @@ function harness(userData, env) {
         app: { isPackaged: true, getPath: () => userData, requestSingleInstanceLock: () => false,
                quit() {}, setAppUserModelId() {} },
         BrowserWindow: FakeWindow,
+        nativeTheme,
         ipcMain: { handle(name, fn) { handlers[name] = fn; }, on() {} },
         dialog: {
           async showOpenDialog() { return h.nextPick || { canceled: true, filePaths: [] }; },
@@ -92,6 +94,7 @@ function harness(userData, env) {
   });
   vm.runInContext(source, context, { timeout: 1000 });
   h.handlers = handlers;
+  h.nativeTheme = nativeTheme;
   h.launch = () => context.launchWithRecovery();
   h.event = () => ({ sender: h.window.webContents,
     senderFrame: { url: vm.runInContext("allowedOrigin", context) + "/" } });
@@ -118,6 +121,12 @@ async function main() {
 
     const h = harness(userData, { FREEHAND_BIN: "/fake/freehand", FREEHAND_HOME: oldHome });
     await h.launch();
+    assert.equal(h.nativeTheme.themeSource, "system");
+    await h.handlers["set-theme"](h.event(), "dark");
+    assert.equal(h.nativeTheme.themeSource, "dark");
+    assert.throws(() => h.handlers["set-theme"]({}, "light"), /Untrusted window/);
+    await h.handlers["set-theme"](h.event(), "purple");
+    assert.equal(h.nativeTheme.themeSource, "dark", "an unknown theme is ignored");
     assert.equal(h.starts[0].env.FREEHAND_HOME, oldHome, "a service inherits FREEHAND_HOME when no folder is saved");
     assert.deepEqual(plain(await h.handlers["data-folder"](h.event())),
       { path: oldHome, default: oldHome, custom: false });
