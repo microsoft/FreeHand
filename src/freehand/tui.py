@@ -45,7 +45,7 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
-from freehand import meter
+from freehand import meter, usercommands
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -759,6 +759,7 @@ class InputArea:
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
                  log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
@@ -950,6 +951,16 @@ class InputArea:
             inside = [c for c in self.commands if before[1:] and before[1:] in c[1:] and c not in starts]
             return [(c, c, self.commands[c]) for c in starts + inside]
         word = before.split()[-1] if before and not before[-1].isspace() else ""
+        if word.startswith("/") and len(before) > len(word) and not before.startswith("!"):
+            visible = usercommands.prose(before)
+            if not visible.endswith(word):
+                return []
+            # in the middle of a message only skills complete, and one already named is not offered again
+            named = {"/" + m[1].lower() for m in usercommands.INLINE.finditer(visible[:-len(word)])}
+            starts = [c for c in self.skills if c.startswith(word.lower()) and c not in named]
+            inside = [c for c in self.skills if len(word) > 1 and word[1:].lower() in c[1:] and c not in starts
+                      and c not in named]
+            return [(c, c, self.commands.get(c, "")) for c in starts + inside]
         if word.startswith("@") and self.files is not None:
             # a folder goes in without the space after it, and the menu stays open on what is inside it
             return [("@" + p + ("" if p.endswith("/") else " "), p, "folder" if p.endswith("/") else "")
@@ -962,7 +973,7 @@ class InputArea:
     def _accept_menu(self) -> str:
         insert = self.menu[self.menu_at][0]
         before = self.buffer.document.text_before_cursor
-        token = before if insert.startswith("/") else before.split()[-1]
+        token = before.split()[-1]
         self.buffer.delete_before_cursor(len(token))
         self.buffer.insert_text(insert)
         self.menu_closed = not insert.endswith("/")
@@ -1043,9 +1054,11 @@ class InputArea:
         def _(event: Any) -> None:
             insert = self.menu[self.menu_at][0]
             if insert.startswith("/"):
-                if insert in self.needs_arg:
+                before = self.buffer.document.text_before_cursor
+                if insert in self.needs_arg or len(before) > len(before.split()[-1]):
                     self._accept_menu()
-                    self.buffer.insert_text(" ")
+                    if not self.buffer.document.text_after_cursor[:1].isspace():
+                        self.buffer.insert_text(" ")
                     return
                 self._accept_menu()
                 self._submit()
