@@ -130,6 +130,19 @@ def test_side_chat_opens_an_independent_window(tmp_path, isolated_home, page):
         stop(httpd)
 
 
+def test_side_chat_web_url_preserves_origin(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page,
+                        before="window.freehandDesktop = { platform: 'win32' };")
+    try:
+        url = page.eval("sideChatURL('abc')")
+        assert url.endswith("#abc")
+        assert url.startswith(page.eval("location.origin"))
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
 def test_side_chat_branches_from_the_current_reply(tmp_path, isolated_home, page):
     from test_web_e2e_more import serve, stop
     stub = ("window.__side = []; window.__branch = []; window.freehandDesktop = { platform: 'win32',"

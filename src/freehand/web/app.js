@@ -5646,9 +5646,15 @@ const branch = guard(async (n) => {
 
 // A side chat is a second, independent session in its own window: it gets the copied transcript but its own stream,
 // queue and busy state. It never shares the main conversation's EventSource, so the two can be used side by side.
+function sideChatURL(id) {
+  const url = new URL(location.href);
+  url.hash = `#${encodeURIComponent(String(id))}`;
+  return url.href;
+}
+
 function openSideChatWindow(id) {
   if (window.freehandDesktop?.openSessionWindow) return window.freehandDesktop.openSessionWindow(String(id));
-  return window.open(`${location.pathname}#${encodeURIComponent(String(id))}`, "_blank", "noopener");
+  return window.open(sideChatURL(id), "_blank", "noopener");
 }
 
 const sideChat = guard(async (n) => {
@@ -5660,7 +5666,7 @@ const sideChat = guard(async (n) => {
     loadOverview();
     if (popup) {
       try { popup.opener = null; } catch { /* the browser may already have cut it */ }
-      popup.location.href = `${location.pathname}#${encodeURIComponent(done.id)}`;
+      popup.location.href = sideChatURL(done.id);
     } else {
       await openSideChatWindow(done.id);
     }
