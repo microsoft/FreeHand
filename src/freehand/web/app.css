@@ -1660,6 +1660,19 @@ dialog.settings .account-row { min-height: 52px; padding: 6px 16px; border-botto
 dialog.settings .account-row .index { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 dialog.settings .account-row bdi { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 dialog.settings .account-row .btn { flex: none; }
+dialog.settings .account-row .icon { width: 32px; height: 32px; flex: none; margin-right: -6px; }
+dialog.settings .account-row .icon[aria-expanded=true] { background: var(--fill); }
+dialog.settings .signin-pending { margin-bottom: 20px; }
+dialog.settings .signin-pending .settings-actions { justify-content: flex-start; }
+dialog.settings .signin-pending a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+dialog.settings .account-list .signout-all { margin: 0 8px 10px; padding-inline: 8px; color: var(--danger, #e06f72); }
+dialog.stacked .account-replacement { display: grid; gap: 8px; margin: 16px 0; font-size: 13px; }
+dialog.stacked .account-replacement select { min-width: 0; width: 100%; padding: 8px; border-radius: 8px;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--hair); font: inherit; }
+@media (max-width: 520px) {
+  dialog.settings .account-row { gap: 6px; padding-inline: 12px; }
+  dialog.settings .account-row .btn { padding-inline: 8px; }
+}
 dialog.settings .account-note { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: 14px; color: var(--soft); }
 dialog.settings .models-hero .eyebrow { display: block; font-size: 12px; color: var(--muted); }

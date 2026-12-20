@@ -517,7 +517,7 @@ function popMenu(anchor, rows, cls = "", point = null) {
     }
   });
   // A context menu must live inside its modal; the rest of the page is inert.
-  const parent = point && anchor.closest("dialog");
+  const parent = anchor.closest("dialog");
   (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   watchMenu(pop, point ? null : anchor);
@@ -619,6 +619,7 @@ function openDialog(build, cls = "") {
 function cancelling(box, done) {
   return (event) => {
     event.preventDefault();
+    if (box.querySelector(".pop")) { leaveMenu(); return; }
     const field = document.activeElement;
     // a key half pasted into a field: Esc leaves the field, a second Esc the dialog
     if (field && box.contains(field) && field.tagName === "INPUT" && field.value
@@ -5843,7 +5844,7 @@ async function openSettings(tab = null, adding = null) {
         const modelSettings = el("div", "settings-more model-settings");
         pane.append(modelSettings);
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
-          accounts: data.chatgpt_accounts,
+          accounts: data.chatgpt_accounts, signin: data.signin,
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;
           data = await api(settingsUrl);

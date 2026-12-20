@@ -78,6 +78,10 @@ add model tools, change messages, or introduce automatic agent workflows.
   opens the ChatGPT sign-in page and makes the new account active. Expand **Connected accounts** and choose
   **Select** to switch back. The choice applies to the next model request in every ChatGPT conversation,
   including existing chats. Requests already in flight finish with the account they started with.
+  If you close the sign-in tab, choose **Cancel** in Models to stop waiting and try again.
+- To disconnect one ChatGPT account, open its **⋯** menu and choose **Sign out**. When signing out of the
+  active account, choose which remaining account to use. With multiple accounts connected, **Sign out of
+  all accounts** disconnects them together after confirmation. Chats and API keys stay on this device.
 
 - **Conversations** lists sessions without a project directly, separate from **Projects**, which contains only
   folders and their sessions. Its **+** starts a conversation without selecting a folder. Archived conversations

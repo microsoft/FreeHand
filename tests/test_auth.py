@@ -191,3 +191,22 @@ def test_new_sign_in_without_plan_access_keeps_the_working_account(fake_auth, is
     with pytest.raises(auth.AuthError, match="plan access"):
         auth.login(store, new_account=True, port=0, open_browser=browser(fake_auth), notify=lambda s: None)
     assert store.load() == original
+
+
+def test_cancel_during_token_exchange_cannot_replace_the_active_grant(fake_auth, isolated_home, monkeypatch):
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    initial = store.load()
+    attempt = auth.LoginAttempt()
+    exchange = auth.post_form
+
+    def cancel_after_exchange(*args, **kwargs):
+        result = exchange(*args, **kwargs)
+        assert attempt.cancel()
+        return result
+
+    monkeypatch.setattr(auth, "post_form", cancel_after_exchange)
+    with pytest.raises(auth.AuthError, match="cancelled"):
+        auth.login(store, new_account=True, port=0, open_browser=browser(fake_auth), notify=lambda s: None,
+                   attempt=attempt)
+    assert fake_auth.forms and store.load() == initial

@@ -302,13 +302,40 @@ def _apply_token_response(acct: dict[str, Any], token: dict[str, Any]) -> None:
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
+class LoginAttempt:
+    """Wake a pending browser sign-in and serialize cancellation with the final credential write."""
+
+    def __init__(self) -> None:
+        self.ready = threading.Event()
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._saved = False
+
+    def cancel(self) -> bool:
+        with self._lock:
+            if self._saved:
+                return False
+            self._cancelled = True
+            self.ready.set()
+            return True
+
+    def check(self) -> None:
+        if self._cancelled:
+            raise AuthError("Sign-in cancelled.")
+
+    def save(self, store: Store, data: dict[str, Any]) -> None:
+        with self._lock:
+            self.check()  # the token exchange may have finished after cancellation
+            store.save(data)
+            self._saved = True
+
+
 class _Callback:
     """Loopback listener for the browser redirect. It is started before the browser opens."""
 
-    def __init__(self, state: str, port: int) -> None:
+    def __init__(self, state: str, port: int, ready: threading.Event) -> None:
         self.state = state
         self.result: dict[str, str] = {}
-        self.done = threading.Event()
         cb = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -341,7 +368,7 @@ class _Callback:
                 else:
                     self._page(200, "Signed in. You can close this window and return to the terminal.")
                 cb.result = q
-                cb.done.set()
+                ready.set()
 
         try:
             self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -382,7 +409,7 @@ def check_id_token(id_token: str, client_id: str, nonce: str) -> dict[str, Any]:
 
 def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
           open_browser: Callable[[str], Any] | None = None, notify: Callable[[str], Any] = print,
-          timeout: float = 600) -> tuple[dict[str, Any], bool]:
+          timeout: float = 600, attempt: LoginAttempt | None = None) -> tuple[dict[str, Any], bool]:
     """Run the browser sign-in. Returns (account record, first_sign_in)."""
     host_id = store.host_id()
     existing = None if new_account else store.active()
@@ -390,7 +417,8 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
     client_id = existing["client_id"] if reauth else DYNAMIC_CLIENT_ID
     verifier = b64url(secrets.token_bytes(32))
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    cb = _Callback(state, port)
+    attempt = attempt or LoginAttempt()
+    cb = _Callback(state, port, attempt.ready)
     try:
         params = {"client_id": client_id, "response_type": "code", "redirect_uri": cb.redirect_uri,
                   "scope": SCOPE, "resource": RESOURCE, "state": state, "nonce": nonce,
@@ -407,11 +435,12 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
             import webbrowser
             open_browser = webbrowser.open
         open_browser(url)
-        if not cb.done.wait(timeout):
+        if not attempt.ready.wait(timeout):
             raise AuthError("timed out waiting for the browser sign-in")
         result = cb.result
     finally:
         cb.close()
+    attempt.check()
     if result.get("error"):
         raise AuthError(f"ChatGPT sign-in was not completed ({result['error']})")
     issued = result.get("client_id")
@@ -445,8 +474,49 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
             raise AuthError("This account did not grant ChatGPT plan access.")
         data["accounts"][claims["sub"]] = acct
         data["active"] = claims["sub"]
-        store.save(data)
+        attempt.save(store, data)
     return acct, first
+
+
+def disconnect(store: Store, subjects: set[str], replacement: str | None, *, all_accounts: bool) -> list[dict[str, Any]]:
+    """Clear grants atomically, retaining registrations. Never sign out a profile absent from the confirmation."""
+    with store._locked():
+        data = store.load()
+        accounts = data["accounts"]
+        connected = {s for s, a in accounts.items() if store.connected(a)}
+        if not subjects or not subjects <= connected or (all_accounts and subjects != connected):
+            raise AuthError("The account list changed. Reopen Settings and try again.")
+        remaining = connected - subjects
+        if data["active"] in subjects:
+            if (remaining and replacement not in remaining) or (not remaining and replacement is not None):
+                raise AuthError("Select another connected account before signing out.")
+            data["active"] = replacement
+        elif replacement is not None:
+            raise AuthError("The active account changed. Reopen Settings and try again.")
+        grants = [accounts[s].copy() for s in subjects]
+        for subject in subjects:
+            _clear_tokens(accounts[subject])
+        store.save(data)
+        return grants
+
+
+def revoke_grant(acct: dict[str, Any], *, retries: int = 3, timeout: float = 60) -> bool:
+    revoked = False
+    for attempt in range(retries):
+        try:
+            endpoint = get_json(f"{auth_base()}/.well-known/openid-configuration", timeout=timeout)["revocation_endpoint"]
+            post_form(endpoint, {"token": acct["refresh_token"], "token_type_hint": "refresh_token",
+                                 "client_id": acct["client_id"]}, timeout=timeout)
+            revoked = True
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500:
+                break
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, KeyError):
+            pass
+        if attempt + 1 < retries:
+            time.sleep(1.0 * (attempt + 1))
+    return revoked
 
 
 def logout(store: Store) -> bool:
@@ -456,20 +526,7 @@ def logout(store: Store) -> bool:
     acct = data["accounts"].get(data["active"]) if data["active"] else None
     if not acct or not acct.get("refresh_token"):
         return True
-    revoked = False
-    for attempt in range(3):
-        try:
-            endpoint = get_json(f"{auth_base()}/.well-known/openid-configuration")["revocation_endpoint"]
-            post_form(endpoint, {"token": acct["refresh_token"], "token_type_hint": "refresh_token",
-                                 "client_id": acct["client_id"]})
-            revoked = True
-            break
-        except urllib.error.HTTPError as exc:
-            if exc.code < 500:
-                break
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, KeyError):
-            pass
-        time.sleep(1.0 * (attempt + 1))
+    revoked = revoke_grant(acct)
     with store._locked():
         latest = store.load()
         current = latest["accounts"].get(data["active"])

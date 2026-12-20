@@ -1485,3 +1485,83 @@ def test_add_chatgpt_account_uses_new_registration_and_rejects_concurrent_change
             assert store.load()["accounts"]["original"] == dict(first, subject="original")
     finally:
         issuer.close()
+
+
+def test_cancel_chatgpt_signin_allows_immediate_retry_and_ignores_stale_cancel(client, isolated_home, monkeypatch):
+    from fakes import signed_in_store
+    from freehand.runtime import auth
+
+    signed_in_store(isolated_home)
+    initial = auth.Store().load()
+    login = auth.login
+    monkeypatch.setattr(auth, "login", lambda *a, **kw: login(*a, port=0, timeout=10, **kw))
+    params = {"service": "chatgpt", "new_account": True}
+    cancel = "/api/login/cancel"
+    first = client.request("/api/login", params)[1]["signin"]
+    old = client.hub.signin
+    assert client.request(cancel, {"id": first["id"]}, token=False)[0] == 403
+    assert client.request(cancel, {"id": first["id"]})[0] == 200
+    second = client.request("/api/login", params)[1]["signin"]
+    assert first["id"] != second["id"]
+    assert client.request(cancel, {"id": first["id"]})[0] == 409
+    assert client.request("/api/settings")[1]["signin"]["id"] == second["id"]
+    assert client.request(cancel, {"id": second["id"]})[0] == 200
+    wait_until(lambda: old.get("error"))
+    assert auth.Store().load() == initial
+
+
+def test_chatgpt_sign_out_targets_one_grant_then_all(client, isolated_home, monkeypatch):
+    from fakes import FakeAuth, signed_in_store
+    from freehand.runtime import auth
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    for i in (2, 3, 4):
+        data["accounts"][str(i)] = dict(store.active(), subject=str(i), refresh_token=f"refresh-{i}")
+    data["api_keys"] = {"fixture": "keep"}
+    store.save(data)
+    issuer = FakeAuth()
+    monkeypatch.setenv("FREEHAND_AUTH_BASE", issuer.url)
+    path = "/api/chatgpt/disconnect"
+    first, second, third, fourth = [row["id"] for row in client.hub.chatgpt_accounts()]
+    try:
+        assert client.request(path, {"id": second}, token=False)[0] == 403
+        assert client.request(path, {"id": first})[0] == 409
+        assert client.request(path, {"all": True, "ids": [first, second]})[0] == 409
+        assert client.request(path, {"all": True})[0] == 409
+        assert store.load() == data and not issuer.revoked
+        assert client.request(path, {"id": second}) == (200, {"revoked": True})
+        assert store.active() == data["accounts"]["user-1"]
+        assert [grant["token"] for grant in issuer.revoked] == ["refresh-2"]
+        assert client.request(path, {"id": first, "replacement": third})[0] == 200
+        assert store.active() == data["accounts"]["3"]
+        assert client.request(path, {"all": True, "ids": [third, fourth]}) == (200, {"revoked": True})
+        assert not store.active() and not client.hub.chatgpt_accounts()
+        assert store.load()["api_keys"] == data["api_keys"]
+        assert sorted(g["token"] for g in issuer.revoked) == ["refresh-0", "refresh-2", "refresh-3", "refresh-4"]
+        for account in store.load()["accounts"].values():
+            assert account["client_id"] and not {"refresh_token", "access_token", "id_token"}.intersection(account)
+    finally:
+        issuer.close()
+
+
+def test_chatgpt_sign_out_all_clears_local_grants_even_when_revocation_fails(client, isolated_home, monkeypatch):
+    from fakes import signed_in_store
+    from freehand.runtime import auth
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["second"] = dict(store.active(), subject="second")
+    store.save(data)
+    seen = []
+
+    def offline(*args, **kwargs):
+        seen.append(True)
+        raise TimeoutError()
+
+    monkeypatch.setattr(auth, "get_json", offline)
+    ids = [row["id"] for row in client.hub.chatgpt_accounts()]
+    assert client.request("/api/chatgpt/disconnect", {"all": True, "ids": ids}) == (200, {"revoked": False})
+    assert len(seen) == 2 and not client.hub.chatgpt_accounts() and not store.active()

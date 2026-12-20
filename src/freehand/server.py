@@ -534,6 +534,14 @@ class Hub:
     def signing_in(self) -> bool:
         return bool(self.signin) and not self.signin.get("done") and not self.signin.get("error")
 
+    def cancel_sign_in(self, attempt_id: Any) -> None:
+        with self._signin_lock:
+            # A stale Settings page must never cancel a newer sign-in, even in a different tab.
+            if (not attempt_id or self.signin.get("id") != attempt_id or not self.signing_in()
+                    or not self.signin["attempt"].cancel()):
+                raise ApiError(409, "This sign-in is no longer pending.")
+            self.signin = {}  # the old worker only updates its own state
+
     def account_id(self, subject: str) -> str:
         # Opaque within this server, independent of list order. Never send OAuth subjects to the browser.
         return hmac.digest(self.token.encode(), subject.encode(), "sha256").hex()
@@ -553,6 +561,29 @@ class Hub:
                          "name": name.strip()[:120] if isinstance(name, str) and "@" not in name else ""})
         return rows
 
+    def disconnect_chatgpt(self, data: dict[str, Any]) -> bool:
+        store = auth.Store()
+        with self._signin_lock:
+            if self.signing_in():
+                raise ApiError(409, "Finish signing in before signing out.")
+            all_accounts = data.get("all") is True
+            ids = data.get("ids") if all_accounts else [data.get("id")]
+            replacement = data.get("replacement")
+            subjects = {self.account_id(s): s for s in store.load()["accounts"]}
+            if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in subjects for i in ids)
+                    or (replacement is not None and (not isinstance(replacement, str) or replacement not in subjects))):
+                raise ApiError(409, "This account is no longer connected.")
+            try:
+                grants = auth.disconnect(store, {subjects[i] for i in ids}, subjects.get(replacement),
+                                         all_accounts=all_accounts)
+            except auth.AuthError as exc:
+                raise ApiError(409, str(exc)) from exc
+        # All local tokens are gone before network I/O; attempt every revocation even if one fails.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda grant: auth.revoke_grant(grant, retries=1, timeout=5), grants))
+            return all(results)
+
     def select_chatgpt(self, account_id: Any) -> None:
         store = auth.Store()
         with self._signin_lock:
@@ -568,7 +599,7 @@ class Hub:
         s = session.load_settings()
         user = session.user_file()
         return {"credentials": self.credentials(), "chatgpt_accounts": self.chatgpt_accounts(),
-                "signin": {k: self.signin.get(k) for k in ("url", "error", "done", "code", "service")},
+                "signin": self.sign_in_status(self.signin),
                 "provider": s.get("provider") or providers.RESPONSES,
                 "model": session.new_config(cwd or self.cwd, interactive=True).get("model"),
                 "current": self.current_service(s),
@@ -675,10 +706,16 @@ class Hub:
         ready.wait(1)
         return dict(state)
 
+    @staticmethod
+    def sign_in_status(state: dict[str, Any]) -> dict[str, Any]:
+        return {k: state.get(k) for k in ("id", "url", "error", "done", "code", "service")}
+
     def sign_in(self, *, new_account: bool = False) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
-        state: dict[str, Any] = {"url": None, "error": None, "done": False, "service": "chatgpt"}
+        attempt = auth.LoginAttempt()
+        state: dict[str, Any] = {"id": secrets.token_hex(16), "attempt": attempt, "service": "chatgpt",
+                                 "url": None, "error": None, "done": False}
         ready = threading.Event()
 
         def opened(url: str) -> None:
@@ -687,7 +724,8 @@ class Hub:
 
         def run() -> None:
             try:
-                auth.login(auth.Store(), new_account=new_account, open_browser=opened, notify=lambda text: None)
+                auth.login(auth.Store(), new_account=new_account, open_browser=opened, notify=lambda text: None,
+                           attempt=attempt)
                 state["done"] = True
             except Exception as exc:  # noqa: BLE001  (AuthError, a port in use, no network: all are told to the person)
                 state["error"] = str(exc) or exc.__class__.__name__
@@ -699,7 +737,7 @@ class Hub:
             self.signin = state
         threading.Thread(target=run, name="freehand-signin", daemon=True).start()
         ready.wait(20)
-        return {k: state.get(k) for k in ("url", "error", "done", "code", "service")}
+        return self.sign_in_status(state)
 
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
@@ -1207,8 +1245,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 session.save_setting(key, value)
             return hub.settings(hub.location(data))
+        if parts == ["api", "chatgpt", "disconnect"]:
+            return {"revoked": hub.disconnect_chatgpt(data)}
         if parts == ["api", "chatgpt", "select"]:
             hub.select_chatgpt(data.get("id"))
+            return {"ok": True}
+        if parts == ["api", "login", "cancel"]:
+            hub.cancel_sign_in(data.get("id"))
             return {"ok": True}
         if parts == ["api", "login"]:
             if data.get("service") == "chatgpt":

@@ -1372,6 +1372,15 @@
           for (const p of data.items) nodes.push(...row(p, p.id === data.active));
         }
         body.replaceChildren(...nodes);
+        const pending = options.signin;
+        if (pending?.id && !pending.error && !pending.done) {
+          guard(async () => {
+            const buttons = body.querySelectorAll(".chatgpt-accounts button");
+            buttons.forEach((b) => { b.disabled = true; });
+            try { await signIn(options.saved, "chatgpt", { pending }); }
+            finally { buttons.forEach((b) => { b.disabled = false; }); }
+          })();
+        }
       };
       const accounts = () => {
         const box = el("section", "chatgpt-accounts"), list = el("div", "account-list");
@@ -1405,10 +1414,39 @@
           () => update(() => signIn(refresh, "chatgpt", { newAccount: true })), "ink");
         const tools = el("div", "account-tools");
         tools.append(toggle, add);
+        const profileName = (profile, i) => {
+          const number = String(i + 1).padStart(2, "0");
+          return profile.name || tr(`Account ${number}`, `账号 ${number}`);
+        };
+        const signOut = async (profile, name) => {
+          let next, extra;
+          if (profile?.active && n > 1) {
+            extra = el("label", "account-replacement");
+            next = select(options.accounts.flatMap((p, i) => p.id === profile.id ? [] : [[p.id, profileName(p, i)]]));
+            next.selectedIndex = 0;
+            extra.append(tr("Use this account instead", "切换到以下账号"), next);
+          }
+          const title = profile ? tr(`Sign out of ${name}?`, `退出 ${name}？`)
+            : tr(`Sign out of all ${n} ChatGPT accounts?`, `退出全部 ${n} 个 ChatGPT 账号？`);
+          const detail = profile ? tr("This removes the account from Freehand on this device. Your chats stay here.",
+            "这会从此设备上的 Freehand 移除该账号。会话将保留。") : tr(
+            "Freehand will sign out of every ChatGPT account on this device. Your chats and API keys stay here.",
+            "这会退出此设备上 Freehand 中的所有 ChatGPT 账号。会话和 API 密钥将保留。");
+          const action = profile ? tr("Sign out", "退出登录") : tr("Sign out of all accounts", "退出所有账号");
+          if (!await confirmDialog(title, detail, action, { danger: true, extra })) return;
+          await update(async () => {
+            const params = profile ? { id: profile.id, replacement: next?.value }
+              : { all: true, ids: options.accounts.map((p) => p.id) };
+            const { revoked } = await api("/api/chatgpt/disconnect", params);
+            await refresh();
+            toast(revoked ? tr("Signed out", "已退出登录") : tr(
+              "Signed out locally. Could not revoke access with ChatGPT.", "已在本地退出。无法撤销 ChatGPT 授权。"));
+          });
+        };
         options.accounts.forEach((profile, i) => {
           const row = el("div", "account-row");
           const number = String(i + 1).padStart(2, "0");
-          const name = profile.name || tr(`Account ${number}`, `账号 ${number}`);
+          const name = profileName(profile, i);
           const label = el("bdi", "raw", name);
           label.title = name;
           row.append(el("span", "index", number), label);
@@ -1425,10 +1463,18 @@
             select.setAttribute("aria-label", tr(`Select ${name}`, `选择 ${name}`));
             row.append(select);
           }
+          const more = iconButton("more", tr(`More options for ${name}`, `${name} 的更多选项`), () => {
+            popMenu(more, [[tr("Sign out", "退出登录"), guard(() => signOut(profile, name)), "danger"]]);
+          });
+          more.setAttribute("aria-haspopup", "menu");
+          more.setAttribute("aria-expanded", "false");
+          row.append(more);
           list.append(row);
         });
         list.append(text(tr("Applies to all ChatGPT conversations starting with the next model request.",
           "从下一次模型请求开始，对所有 ChatGPT 会话生效。"), "account-note"));
+        if (n > 1) list.append(button(tr("Sign out of all accounts", "退出所有账号"),
+          () => signOut(null), "quiet-btn danger signout-all"));
         expand();
         box.setAttribute("aria-label", tr("ChatGPT accounts", "ChatGPT 账号"));
         box.append(tools, list);
@@ -1920,11 +1966,11 @@
         return nodes;
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
-      const signIn = async (then, service = "chatgpt", { agreed, newAccount } = {}) => {
+      const signIn = async (then, service = "chatgpt", { agreed, newAccount, pending } = {}) => {
         const params = { service };
         if (agreed) params.allow_plaintext = true;
         if (newAccount) params.new_account = true;
-        let { signin } = await api("/api/login", params);
+        let signin = pending || (await api("/api/login", params)).signin;
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -1941,20 +1987,29 @@
           return;
         }
         let opened = false;
-        const notice = el("div", "card", tr("Starting sign-in…", "正在启动登录…"));
+        const notice = el("div", "card signin-pending", tr("Starting sign-in…", "正在启动登录…"));
+        const attempt = signin.id;
+        const cancel = attempt && button(tr("Cancel", "取消"), async () => {
+          await api("/api/login/cancel", { id: attempt });
+          notice.remove();
+          if (active(body)) await options.saved();
+        }, "quiet-btn");
+        if (cancel) notice.append(cancel);
         notice.setAttribute("role", "status");
         body.prepend(notice);
+        notice.scrollIntoView({ block: "nearest" });
         try {
           for (let i = 0; i < 400 && active(body); i++) {
             if (signin?.error) throw new Error(signin.error);
             if (signin?.url && !opened) {
               opened = true;
-              window.open(signin.url, "_blank", "noopener");
+              if (!pending) window.open(signin.url, "_blank", "noopener");
               const link = el("a", "", tr("Open sign-in page", "打开登录页面"));
               link.href = signin.url; link.target = "_blank"; link.rel = "noopener noreferrer";
               notice.replaceChildren(text(signin.code
                 ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
-                : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")), link);
+                : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")),
+                cancel ? actions("", link, cancel) : link);
             }
             if (signin?.done) {
               if (service === "chatgpt" && !newAccount) {
@@ -1965,7 +2020,10 @@
               return;
             }
             await new Promise((r) => setTimeout(r, 1500));
+            if (!notice.isConnected) return;
             const next = await api(withCwd("/api/settings")).catch(() => null);
+            if (!notice.isConnected) return;
+            if (attempt && next && next.signin?.id !== attempt) { await options.saved(); return; }
             if (next?.signin) signin = next.signin;
           }
           if (active(body)) throw new Error(tr("Sign-in timed out. Try again.", "登录超时，请重试。"));

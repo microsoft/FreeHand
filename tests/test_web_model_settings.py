@@ -573,8 +573,41 @@ def test_chatgpt_accounts_in_models(client, chrome_page, isolated_home, monkeypa
     page.wait_for("$('chatgpt-accounts').textContent === 'Accounts · 2'")
     page.wait_for("document.querySelectorAll('.account-row').length === 2")
     assert not page.eval("Boolean(document.querySelector('.account-row img'))")
-    page.eval("document.querySelector('.account-row button').click()")
+    page.eval("document.querySelector('.account-row .quiet-btn').click()")
     page.wait_for("Boolean(document.querySelector('.account-row:first-child .svc-default'))")
     assert auth.Store().load()["active"] == "user-1"
     page.eval("document.querySelector('.account-tools [aria-expanded]').click()")
     page.wait_for("document.querySelector('.account-list').hidden")
+
+
+def test_cancel_chatgpt_and_confirm_sign_out(client, chrome_page, isolated_home, monkeypatch):
+    from fakes import signed_in_store
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["second"] = dict(store.active(), subject="second")
+    store.save(data)
+    login = auth.login
+    monkeypatch.setattr(auth, "login", lambda *a, **kw: login(*a, port=0, timeout=20, **kw))
+    monkeypatch.setattr(auth, "revoke_grant", lambda *a, **kw: True)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("window.open = () => null; $('chatgpt-accounts').click()")
+    page.wait_for("Boolean(document.querySelector('.account-tools .ink'))")
+    page.eval("document.querySelector('.account-tools .ink').click()")
+    page.wait_for("Boolean(document.querySelector('.signin-pending button'))")
+    page.eval("document.querySelector('.signin-pending button').click()")
+    page.wait_for("document.querySelector('.account-tools .ink')?.disabled === false")
+    assert store.load() == data
+    page.eval("document.querySelector('.account-row .icon').click()")
+    page.wait_for("Boolean(document.querySelector('dialog.settings .pop [role=menuitem]'))")
+    page.eval("document.querySelector('dialog.settings .pop [role=menuitem]').click()")
+    page.wait_for("Boolean(document.querySelector('.account-replacement select'))")
+    page.eval("document.querySelector('dialog.stacked .row button').click()")
+    assert store.load() == data
+    page.eval("document.querySelector('.signout-all').click()")
+    page.wait_for("Boolean(document.querySelector('dialog.stacked .danger'))")
+    page.eval("document.querySelector('dialog.stacked .danger').click()")
+    page.wait_for("$('chatgpt-accounts').hidden && !document.querySelector('.chatgpt-accounts')")
+    assert not store.active()
