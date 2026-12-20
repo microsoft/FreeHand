@@ -186,6 +186,9 @@ context before that, and a session without servers starts as it always did.
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
 
+A server that serves UI resources puts a widget in the conversation rather than only text;
+[OpenFlowKit](mcp-apps/openflowkit.md) is one, and what it takes to run one against your own machine.
+
 ## In a browser, and the desktop app
 
 ```bash
