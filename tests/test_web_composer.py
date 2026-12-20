@@ -419,59 +419,61 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
     finally:
         page.eval("api=originalWithdrawalApi")
 
-def test_failed_send_preserves_draft_in_another_conversation(page):
+
+@pytest.mark.parametrize("switch", [False, True], ids=["same-chat", "other-chat"])
+@pytest.mark.parametrize("message", ["Failed message", ""], ids=["with-text", "attachments-only"])
+def test_failed_send_restores_attachments_before_newer_draft_even_after_reload(page, switch, message):
     first = timeline.long_session(1)
-    second = timeline.long_session(2)
+    second = timeline.long_session(2) if switch else None
 
-    page.eval(f'openSession("{second}")')
-    page.eval("input.value = 'Other conversation draft'; "
-              "view.files = [{name:'notes.txt', text:'Keep this file'}]; "
-              "drawThumbs(); grow()")
-
-    page.eval(f'openSession("{first}")')
-    page.eval("window.originalSendApi = api; "
-              "api = (path, body) => path.endsWith('/message') "
-              "? new Promise((resolve, reject) => window.rejectSend = reject) "
-              ": originalSendApi(path, body); "
-              "input.value = 'Failed message'; void send()")
-    try:
-        page.wait_for("typeof rejectSend === 'function'")
-        page.eval(f'openSession("{second}")')
-        assert page.eval("input.value") == "Other conversation draft"
-        assert page.eval("view.files.map(f => f.name)") == ["notes.txt"]
-
-        page.eval("rejectSend(new Error('Offline test'))")
-        page.wait_for("!view.sending")
-
-        assert page.eval("input.value") == "Other conversation draft"
-        assert page.eval("view.files.map(f => f.name)") == ["notes.txt"]
-
-        page.eval(f'openSession("{first}")')
-        assert page.eval("input.value") == "Failed message"
-    finally:
-        page.eval("api = originalSendApi")        
-
-def test_failed_send_preserves_newer_input_in_same_conversation(page):
-    sid = timeline.long_session(1)
-    page.eval(f'openSession("{sid}")')
-
-    page.eval("window.originalSendApi = api; "
-              "api = (path, body) => path.endsWith('/message') "
-              "? new Promise((resolve, reject) => window.rejectSend = reject) "
-              ": originalSendApi(path, body); "
-              "input.value = 'Failed message'; void send()")
-    try:
-        page.wait_for("typeof rejectSend === 'function'")
-        assert page.eval("input.value") == ""
-
-        page.eval("input.value = 'New unsent draft'; "
-                  "view.files = [{name:'new.txt', text:'Keep this attachment'}]; "
+    def draft(text, name):
+        page.eval(f"input.value = {json.dumps(text)}; "
+                  f"view.files = [{{name:'{name}.txt', text:'{name} contents'}}]; "
+                  f"view.images = [{{name:'{name}.png', data:pixel, url:'data:image/png;base64,' + pixel}}]; "
                   "drawThumbs(); grow()")
 
+    def check(text, names):
+        assert page.eval("input.value") == text
+        assert page.eval("view.files.map(f => [f.name, f.text])") == [[f"{n}.txt", f"{n} contents"] for n in names]
+        assert page.eval("view.images.map(i => i.name)") == [f"{n}.png" for n in names]
+
+    page.eval("const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1; "
+              "window.pixel = canvas.toDataURL().split(',')[1]")
+    if switch:
+        page.eval(f'openSession("{second}")')
+        draft("Other conversation draft", "other")
+    page.eval(f'openSession("{first}")')
+    draft(message, "failed")
+    page.eval("window.originalSendApi = api; "
+              "api = (path, body) => path.endsWith('/message') "
+              "? new Promise((resolve, reject) => window.rejectSend = reject) "
+              ": originalSendApi(path, body); void send()")
+    try:
+        page.wait_for("typeof rejectSend === 'function'")
+        check("", [])
+        draft("New unsent draft", "new")
+        if switch:
+            page.eval(f'openSession("{second}")')
+            check("Other conversation draft", ["other"])
         page.eval("rejectSend(new Error('Offline test'))")
         page.wait_for("!view.sending")
-
-        assert page.eval("input.value.endsWith('New unsent draft')")
-        assert page.eval("view.files.map(f => f.name)") == ["new.txt"]
     finally:
-        page.eval("api = originalSendApi")        
+        page.eval("api = originalSendApi")
+
+    expected = (message + "\n\n" if message else "") + "New unsent draft"
+    if switch:
+        check("Other conversation draft", ["other"])
+    else:
+        check(expected, ["failed", "new"])
+    # Do not switch back before reload: opening the original draft would save it again and mask a missing write.
+    saved = f"JSON.parse(localStorage.getItem('freehand.draftFiles') || '{{}}')['{first}']"
+    page.wait_for(f"{saved}?.length === 2")
+    assert page.eval(f"{saved}.map(f => f.name)") == ["failed.txt", "new.txt"]
+    assert page.eval("window.freehandStorage.flush()")
+    page.call("Page.reload")
+    page.wait_for(f"!window.originalSendApi && typeof view !== 'undefined' && view.session === '{second or first}' "
+                  "&& view.stream?.readyState === 1")
+    if switch:
+        check("Other conversation draft", ["other"])
+        page.eval(f'openSession("{first}")')
+    check(expected, ["failed", "new"])
