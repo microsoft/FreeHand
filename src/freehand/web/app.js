@@ -1140,13 +1140,29 @@ class WidgetBridge {
     }
   }
 
+  // A height the view reports is the one it measured for the card. Stamped over the panel it collapses the widget to
+  // the bar it was measuring, so in the whole screen the panel sizes the frame and the report is only remembered.
+  sized(height) {
+    this.reported = Math.min(height, WIDGET_MAX_HEIGHT);
+    if (!this.fullscreen) this.frame.style.height = `${this.reported}px`;
+  }
+
+  setMode(mode) {
+    const full = mode === "fullscreen";
+    if (full === Boolean(this.fullscreen)) return;
+    this.fullscreen = full;
+    this.onMode(mode);
+    // Back in the card, the view measures it again and says what it wants; until it does, nothing is stamped.
+    if (!full) this.frame.style.height = "";
+  }
+
   requestMode(request) {
     const mode = String((request.params || {}).mode || "");
     // A mode Freehand has not got would leave the view waiting on a size that never comes.
     if (!WIDGET_MODES.includes(mode)) {
       return this.reply(request.id, null, -32602, `${mode} is not a size Freehand can show`);
     }
-    this.onMode(mode);
+    this.setMode(mode);
     this.reply(request.id, { mode });
   }
 
@@ -1185,7 +1201,7 @@ class WidgetBridge {
       void this.pushResult();
     } else if (method === "ui/notifications/size-changed") {
       const height = Number((message.params || {}).height);
-      if (height > 0) this.frame.style.height = `${Math.min(height, WIDGET_MAX_HEIGHT)}px`;
+      if (height > 0) this.sized(height);
     } else if (message.id === undefined) {
       return;                                                     // a notification this change does not build
     } else if (method === "ui/initialize") {

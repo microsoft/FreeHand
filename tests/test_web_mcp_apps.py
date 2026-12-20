@@ -765,6 +765,15 @@ window.addEventListener("message", (event) => {
   } else if (m.id === 8) {
     post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text:
       window.__start + "|" + (m.error ? m.error.message : (m.result || {}).mode) } } });
+    // What the view really does when its shape changes: measure itself, and report the height it now has. A host
+    // that stamps that over the panel shrinks the widget to the bar it measured.
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: 900, height: 24 } });
+    if (asked === "roundtrip") {
+      post({ jsonrpc: "2.0", id: 10, method: "ui/request-display-mode", params: { mode: "inline" } });
+    }
+  } else if (m.id === 10) {
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: 900, height: 300 } });
+    post({ jsonrpc: "2.0", id: 11, method: "ui/message", params: { role: "user", content: { text: "back" } } });
   }
 });
 post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
@@ -773,8 +782,8 @@ post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion
 </script>"""
 
 
-def _widget_asks_for_a_mode(tmp_path, page, mode):
-    """Runs one widget that asks the host for a size, and returns what it was told it is in."""
+def _widget_asks_for_a_mode(tmp_path, page, mode, marker="|"):
+    """Runs one widget that asks the host for a size, and returns what it was told with the frame's own measure."""
     httpd = _card_page(tmp_path, page, MODE_WIDGET)
     try:
         command = "freehand mcp call widget charts '" + json.dumps({"mode": mode}) + "'"
@@ -784,8 +793,12 @@ def _widget_asks_for_a_mode(tmp_path, page, mode):
         page.wait_for("Boolean(document.querySelector('.widget-card'))")
         page.eval("document.querySelector('.widget-card').open = true")
         page.wait_for("Boolean(document.querySelector('.widget-frame'))")
-        page.wait_for('document.querySelector("#input").value.includes("|")')
-        return page.eval("document.querySelector('#input').value")
+        page.wait_for('document.querySelector("#input").value.includes(%s)' % json.dumps(marker))
+        told = page.eval("document.querySelector('#input').value")
+        measure = page.eval("JSON.stringify({ style: document.querySelector('.widget-frame').style.height,"
+                            " height: Math.round(document.querySelector('.widget-frame')"
+                            ".getBoundingClientRect().height), viewport: window.innerHeight })")
+        return told, json.loads(measure)
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -794,10 +807,14 @@ def _widget_asks_for_a_mode(tmp_path, page, mode):
 def test_a_widget_can_ask_for_the_whole_screen_and_keep_what_it_was_showing(tmp_path, isolated_home, page):
     """A view that wants more room asks for it, and the frame is not moved: an iframe taken out of the document is a
     fresh document, so a widget that was mid-drawing would lose it. Needs a browser; no model is called."""
-    told = _widget_asks_for_a_mode(tmp_path, page, "fullscreen")
+    told, measure = _widget_asks_for_a_mode(tmp_path, page, "fullscreen")
     # Told it starts inline, told fullscreen exists — which is what opens the view's own control — and fullscreen back.
     assert told == 'inline|true|fullscreen'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is True
+    # The height the view reported for the card is not stamped over the panel. Doing so shrinks the widget to the bar
+    # it measured, which is how an expanded diagram became unreadable.
+    assert measure["style"] == ""
+    assert measure["height"] > measure["viewport"] // 2
     # The same frame, not another one: the view's own work is still in it.
     page.eval("document.querySelector('.widget-frame').__still = 1")
     page.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
@@ -805,9 +822,18 @@ def test_a_widget_can_ask_for_the_whole_screen_and_keep_what_it_was_showing(tmp_
     assert page.eval("document.querySelector('.widget-frame').__still === 1")
 
 
+def test_a_widget_that_comes_back_is_sized_by_the_card_again(tmp_path, isolated_home, page):
+    """The height a view reports belongs to the card, so once the widget is back in it the view's next measurement is
+    the one that stands. Needs a browser; no model is called."""
+    told, measure = _widget_asks_for_a_mode(tmp_path, page, "roundtrip", marker="back")
+    assert told == "back"
+    assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False
+    assert measure["style"] == "300px"
+
+
 def test_a_widget_is_told_when_the_size_it_asked_for_is_not_one_freehand_has(tmp_path, isolated_home, page):
     """A size the host cannot show would leave the view waiting on a room that never arrives, so it is told no.
     Needs a browser; no model is called."""
-    told = _widget_asks_for_a_mode(tmp_path, page, "theater")
+    told, _ = _widget_asks_for_a_mode(tmp_path, page, "theater")
     assert told == 'inline|true|theater is not a size Freehand can show'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False
