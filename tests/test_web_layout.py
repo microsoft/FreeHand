@@ -72,7 +72,9 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
                   f"document.querySelector('.act-card')?.dataset.id === {sid!r}")
     page.eval(f"{row}.querySelector('button').click(); freehandLanguage('zh')")
     assert page.eval("document.querySelector('#inbox .badge.unread').title") == "待查看：1"
-    menu_item(page, "标为已读")
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+        "重命名", "置顶", "归档", "导出…", "删除"]
+    page.eval("closeMenus(); document.querySelector('.act-review').click()")
     assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == ""
     assert page.eval("!document.querySelector('.act-card:not(.leaving)')")
     page.eval("freehandLanguage('en')")

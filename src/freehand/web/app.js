@@ -3418,10 +3418,8 @@ const showArchived = guard(async (p) => {
 });
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
-  const unread = unreadRow(flags);
-  const toggleRead = () => {
-    if (unread) markSeen(id);
-    else unmarkSeen(id, MANUAL_UNREAD);
+  const markUnread = () => {
+    unmarkSeen(id, MANUAL_UNREAD);
     drawSessions();
     dispatchEvent(new Event("freehand-read-change"));
   };
@@ -3429,7 +3427,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
-    ...(flags.archived || atWork(flags) ? [] : [[unread ? "Mark as read" : "Mark as unread", toggleRead]]),
+    ...(flags.archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,

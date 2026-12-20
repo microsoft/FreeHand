@@ -273,7 +273,7 @@
     "Send to the model as it works (Enter)": "在模型工作时发送（Enter）",
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Search models, connections or sources": "搜索模型、连接或来源",
-    "Mark as unread": "标为未读", "Mark as read": "标为已读",
+    "Mark as unread": "标为未读",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
     "All models": "全部模型", "Loading models…": "正在加载模型…",
     "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
