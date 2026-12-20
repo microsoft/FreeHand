@@ -328,3 +328,19 @@ def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
         if not edit:
             page.eval('for (let i=0; i<34; i++) backlogStep(false)')
             assert page.eval('input.value') == ''
+
+
+def test_old_search_finishing_after_navigation_keeps_the_new_match_count(page):
+    page.eval(f'openSession("{long_session()}")')
+    page.eval("window.originalFetch = fetch; window.gate = new Promise(resolve => window.release = resolve); "
+              "fetch = async (...args) => { if (String(args[0]).includes('&before=')) { "
+              "window.blocked = true; await gate; } return originalFetch(...args); }; "
+              "openFind(); $('findtext').value = 'Question 0'; window.pending = findMatches(); void 0")
+    try:
+        page.wait_for("window.blocked === true")
+        page.eval(f'openSession("{long_session(1)}")')
+        assert page.eval("$('findcount').textContent") == "1 of 1"
+    finally:
+        page.eval("fetch = originalFetch; release(); pending")
+    assert page.eval("$('findcount').textContent") == "1 of 1"
+    assert page.eval("finder.ranges.map(r => r.toString())") == ["Question 0"]

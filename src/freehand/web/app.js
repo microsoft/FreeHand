@@ -6553,8 +6553,12 @@ async function findMatches() {
   if (q && log.querySelector(".earlier")) {
     $("findcount").textContent = "Loading…";
     const wanted = () => !$("findbar").hidden && $("findtext").value.toLowerCase() === q;
-    if (!await loadThrough(0, wanted)) {
-      if (wanted()) $("findcount").textContent = "";
+    // The next conversation may have already finished searching for the very same query.
+    const pending = finder.ranges;
+    const loaded = await loadThrough(0, wanted);
+    if (finder.ranges !== pending || !wanted()) return;
+    if (!loaded) {
+      $("findcount").textContent = "";
       return;
     }
   }
