@@ -207,6 +207,24 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
     })()""")
 
 
+def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
+    def said(*texts):
+        return [{"type": "user", "n": i, "at": 1732500000 + i, "text": text} for i, text in enumerate(texts)]
+
+    def count(expected):
+        page.wait_for(f"document.getElementById('findcount').textContent === '{expected}'", timeout=5)
+
+    draw(page, said("a needle here"))
+    page.eval("openFind(); $('findtext').value = 'needle'; findMatches()")
+    count("1 of 1")
+    draw(page, said("nothing to see"))
+    count("none")
+    draw(page, said("needle one", "needle two"))
+    count("1 of 2")
+    page.eval("clearSession()")
+    count("none")
+
+
 def test_history_replay_scrolls_only_once(page):
     page.call('Performance.enable')
 
