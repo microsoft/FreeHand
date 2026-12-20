@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -18,18 +19,20 @@ from freehand import __version__, session
 from freehand.runtime.agent import image_mime
 
 MAX_OUTPUT_LINES = 400
+BASH_OUTPUT_MAX_BYTES = 256_000  # read at most head+tail bytes before UTF-8 decoding; full output stays on disk
+IMAGE_MAX_BYTES = 8_000_000      # images over this size are omitted from HTML export before reading
 
 
 def journal(d: Path) -> Iterator[dict[str, Any]]:
     try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+        with (d / "log" / "journal.jsonl").open(encoding="utf-8", errors="replace") as stream:
+            for raw in stream:
+                try:
+                    yield json.loads(raw)
+                except ValueError:
+                    continue
     except FileNotFoundError:
         return
-    for raw in lines:
-        try:
-            yield json.loads(raw)
-        except ValueError:
-            continue
 
 
 def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -169,16 +172,143 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
         yield pending
 
 
-def bash_output(entry: dict[str, Any]) -> str:
-    """The command's full output from its output file, without the "$ command" line the file starts with."""
-    result = entry.get("result") or {}
+def _trim_utf8_end(data: bytes) -> bytes:
+    """Drop an incomplete trailing UTF-8 sequence so a byte-bounded head does not introduce U+FFFD."""
+    n = len(data)
+    if not n:
+        return data
+    i = n - 1
+    while i >= max(0, n - 4) and (data[i] & 0xC0) == 0x80:
+        i -= 1
+    if i < 0:
+        return data
+    lead = data[i]
+    if lead < 0x80:
+        return data
+    need = 2 if (lead & 0xE0) == 0xC0 else 3 if (lead & 0xF0) == 0xE0 else 4 if (lead & 0xF8) == 0xF0 else 0
+    return data[:i] if need and (n - i) < need else data
+
+
+def _trim_utf8_start(data: bytes) -> bytes:
+    """Drop leading UTF-8 continuation bytes so a byte-bounded tail starts on a character boundary."""
+    i = 0
+    limit = min(len(data), 3)
+    while i < limit and (data[i] & 0xC0) == 0x80:
+        i += 1
+    return data[i:]
+
+
+def _output_body_start(stream: Any, command: str | None, *, require_dollar: bool = False) -> int:
+    """Byte offset where a command's output body starts, after the leading '$ command\n' header."""
+    stream.seek(0)
+    if isinstance(command, str):
+        prefix = f"$ {command}\n".encode("utf-8")
+        head = stream.read(len(prefix))
+        if head == prefix:
+            return len(prefix)
+        if require_dollar and not head.startswith(b"$ "):
+            return 0
+        nl = head.find(b"\n")
+        if nl != -1:
+            return nl + 1
+        extra = stream.read(max(0, 65536 - len(head)))
+        nl = extra.find(b"\n")
+        return len(head) + nl + 1 if nl != -1 else 0
+    probe = stream.read(65536)
+    if require_dollar and not probe.startswith(b"$ "):
+        return 0
+    nl = probe.find(b"\n")
+    return nl + 1 if nl != -1 else 0
+
+
+def _read_output_parts(path: Path, command: str | None = None, *,
+                       max_bytes: int = BASH_OUTPUT_MAX_BYTES,
+                       require_dollar: bool = False) -> tuple[str, str, int, int]:
+    """Read bounded head and tail chunks before UTF-8 decoding so huge files never exhaust memory.
+    Returns (head_text, tail_text, omitted_bytes, body_size)."""
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        body_start = _output_body_start(stream, command, require_dollar=require_dollar)
+        body_size = max(0, size - body_start)
+        if body_size <= max_bytes:
+            stream.seek(body_start)
+            return stream.read(body_size).decode("utf-8", errors="replace"), "", 0, body_size
+        half = max(max_bytes // 2, 1)
+        stream.seek(body_start)
+        head_raw = _trim_utf8_end(stream.read(half))
+        tail_pos = max(body_start + len(head_raw), size - half)
+        stream.seek(tail_pos)
+        tail_raw = _trim_utf8_start(stream.read(size - tail_pos))
+        omitted = max(0, size - body_start - len(head_raw) - len(tail_raw))
+        return (head_raw.decode("utf-8", errors="replace"),
+                tail_raw.decode("utf-8", errors="replace"), omitted, body_size)
+
+
+def read_output_file(path: Path, command: str | None = None, *, max_bytes: int | None = None,
+                     max_chars: int | None = None, rstrip_newlines: bool = False,
+                     require_dollar: bool = False) -> str:
+    """Read a bash output file with a byte cap before decoding, clipping to *max_chars* when asked."""
+    # Worst-case UTF-8 is 4 bytes/char, so reading max_chars*4+32 guarantees enough chars at both ends.
+    limit_bytes = (max_bytes if max_bytes is not None
+                   else max(max_chars * 4 + 32, 4096) if max_chars is not None else BASH_OUTPUT_MAX_BYTES)
     try:
-        text = Path(str(result.get("output"))).read_text(encoding="utf-8", errors="replace")
+        head, tail, omitted, body_size = _read_output_parts(
+            path, command, max_bytes=limit_bytes, require_dollar=require_dollar,
+        )
     except (OSError, ValueError):
         return ""
-    command = entry["args"].get("command")
-    prefix = f"$ {command}\n" if isinstance(command, str) else None
-    return text[len(prefix):] if prefix and text.startswith(prefix) else text.split("\n", 1)[-1]
+    if omitted == 0:
+        text = head.rstrip("\n") if rstrip_newlines else head
+        if max_chars is not None and len(text) > max_chars:
+            half = max_chars // 2
+            return (text[:half] + f"\n… {len(text) - max_chars:,} characters …\n"
+                    + (text[-half:] if half else ""))
+        return text
+    if rstrip_newlines:
+        tail = tail.rstrip("\n")
+    if max_chars is not None:
+        half = max_chars // 2
+        head_part = head[:half]
+        tail_part = tail[-half:] if half else ""
+        kept_bytes = len(head_part.encode("utf-8")) + len(tail_part.encode("utf-8"))
+        total_omitted = max(omitted, body_size - kept_bytes)
+        return f"{head_part}\n… {total_omitted:,} bytes omitted (full output: {path}) …\n{tail_part}"
+    return f"{head}\n… {omitted:,} bytes omitted (full output: {path}) …\n{tail}"
+
+
+def bash_output(entry: dict[str, Any], *, max_bytes: int | None = None,
+                max_chars: int | None = None, rstrip_newlines: bool = False) -> str:
+    """Bounded output from a command's output file, without the '$ command' line the file starts with."""
+    result = entry.get("result") or {}
+    raw_path = result.get("output")
+    if not raw_path:
+        return ""
+    command = (entry.get("args") or {}).get("command")
+    return read_output_file(
+        Path(str(raw_path)), command if isinstance(command, str) else None,
+        max_bytes=max_bytes, max_chars=max_chars, rstrip_newlines=rstrip_newlines,
+    )
+
+
+def bash_output_lines(path: Path, command: str | None = None, *, max_lines: int = MAX_OUTPUT_LINES,
+                      max_bytes: int = BASH_OUTPUT_MAX_BYTES) -> list[str]:
+    """Bounded head and tail lines of a bash output file, keeping the omitted-bytes notice when capped."""
+    try:
+        head, tail, omitted, body_size = _read_output_parts(path, command, max_bytes=max_bytes)
+    except (OSError, ValueError):
+        return []
+    if omitted == 0:
+        lines = head.rstrip("\n").splitlines()
+        if len(lines) > max_lines:
+            half = max_lines // 2
+            return lines[:half] + [f"… {len(lines) - max_lines} lines …"] + (lines[-half:] if half else [])
+        return lines
+    half = max_lines // 2
+    head_lines = head.splitlines()[:half]
+    tail_lines = tail.rstrip("\n").splitlines()[-half:] if half else []
+    kept_bytes = len("\n".join(head_lines).encode("utf-8")) + len("\n".join(tail_lines).encode("utf-8"))
+    total_omitted = max(omitted, body_size - kept_bytes)
+    return head_lines + [f"… {total_omitted:,} bytes omitted (full output: {path}) …"] + tail_lines
 
 
 def stored_images(d: Path) -> list[Path]:
@@ -254,11 +384,14 @@ def _md(text: str) -> str:
 
 def _img(path: Path) -> str:
     try:
-        data = path.read_bytes()
+        if path.stat().st_size > IMAGE_MAX_BYTES:
+            return ""
+        with path.open("rb") as stream:
+            data = stream.read(IMAGE_MAX_BYTES + 1)
     except OSError:
         return ""
     mime = image_mime(data)
-    if not mime or len(data) > 8_000_000:
+    if not mime or len(data) > IMAGE_MAX_BYTES:
         return ""
     return f'<img class="att" alt="{html.escape(path.name)}" src="data:{mime};base64,{base64.b64encode(data).decode()}">'
 
@@ -314,10 +447,10 @@ def export_html(d: Path) -> str:
             ok = r.get("exit_code") == 0 and not r.get("killed")
             side = ("killed (timeout)" if r.get("killed") else f"exit {r.get('exit_code')}") + (
                 f" · {r.get('duration_s')}s" if r.get("duration_s") is not None else "") if r else "interrupted"
-            lines = bash_output(e).rstrip("\n").splitlines()
-            if len(lines) > MAX_OUTPUT_LINES:
-                half = MAX_OUTPUT_LINES // 2
-                lines = lines[:half] + [f"… {len(lines) - MAX_OUTPUT_LINES} lines …"] + lines[-half:]
+            raw_path = r.get("output")
+            cmd_raw = e["args"].get("command")
+            lines = (bash_output_lines(Path(str(raw_path)), cmd_raw if isinstance(cmd_raw, str) else None,
+                                       max_lines=MAX_OUTPUT_LINES) if raw_path else [])
             body = (f'<pre class="out"><code>$ {html.escape(command)}</code></pre>'
                     + (f'<pre class="out">{html.escape(chr(10).join(lines))}</pre>' if lines else ""))
             out.append('<div class="entry">' + _tool("" if ok else "bad", "Bash", command.splitlines()[0] if command else "",
