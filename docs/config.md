@@ -381,6 +381,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `auto_update` | `"notify"`, `true`, `false` | `"notify"` | terminal only: `"notify"` says at the start of a session when a newer release exists; `true` also installs it when the session ends; `false` never checks (see [Updates](usage.md#updates)) |
 
 ## A session's own `config.json`
 
@@ -401,6 +402,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | `FREEHAND_HOME` | where all of the above lives, instead of `~/.freehand` |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
+| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no update check, notice or automatic update, whatever `auto_update` says |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |
 
 An entry of `mcp_servers` is `{"command": "...", "args": [...], "env": {...}}` for a server started as a process,
