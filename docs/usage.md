@@ -144,6 +144,22 @@ description and path, and reads the file itself when a task matches; nothing of 
 then. `freehand skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
 it was. `/NAME` (a skill's name) asks the model to use that skill.
 
+### Named agents
+
+A Markdown file in `~/.freehand/agents/` (or, in a folder you trust, `.agents/agents/` or `.freehand/agents/`)
+defines an optional named agent: front matter has `name` and `description`, and the body is its instructions. The
+first message lists each agent only when such files exist; without agent files it is unchanged.
+
+```bash
+freehand agent list
+freehand agent run bug-hunter "review the last commit"
+freehand -p "review the last commit" --agent bug-hunter
+```
+
+`agent run` and `--agent` start a headless child session, print its final answer on stdout, and record the parent
+session when the command came from one. They need a new session; use them without `-c`/`--resume`. Start several in
+the background when they are independent; use a worktree when they edit the same repository.
+
 ### Your own commands
 
 A Markdown file in `~/.freehand/commands/` (and, in a folder you trust, in `.freehand/commands/` of the repository)

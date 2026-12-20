@@ -1659,7 +1659,7 @@ function clockTime(ms) {
     : d.toLocaleString([], { month: "short", day: "numeric", ...options });
 }
 
-// Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
+// Under a turn's answer: copy it, branch it into a new chat, open a side chat, and show when the turn ended.
 function answerFoot(node, n, ended) {
   node.classList.add("final");
   const foot = el("div", "foot");
@@ -1674,6 +1674,7 @@ function answerFoot(node, n, ended) {
   };
   button("copy", "Copy", (e) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
   if (Number.isInteger(n) && n >= 0) button("branch", "Branch in new chat", () => branch(n));
+  if (Number.isInteger(n) && n >= 0) button("side", "Side chat", () => sideChat(n));
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
@@ -3108,6 +3109,11 @@ function sessionRow(s, meta) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   const name = el("span", "name", s.title || "(no title)");
+  if (s.agent) {                                    // a named worker's child session, visible where it runs
+    const badge = el("span", "agent", s.agent);
+    badge.title = s.parent_session ? `worker ${s.agent} · parent ${s.parent_session}` : `worker ${s.agent}`;
+    name.append(badge);
+  }
   if (s.pinned) {
     const pin = icon("pin");
     pin.setAttribute("aria-label", "pinned");
@@ -5636,6 +5642,33 @@ const branch = guard(async (n) => {
   await openSession(done.id);
   loadOverview();
   toast("branched into a new chat");
+});
+
+// A side chat is a second, independent session in its own window: it gets the copied transcript but its own stream,
+// queue and busy state. It never shares the main conversation's EventSource, so the two can be used side by side.
+function openSideChatWindow(id) {
+  if (window.freehandDesktop?.openSessionWindow) return window.freehandDesktop.openSessionWindow(String(id));
+  return window.open(`${location.pathname}#${encodeURIComponent(String(id))}`, "_blank", "noopener");
+}
+
+const sideChat = guard(async (n) => {
+  if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
+  // Open the blank window in the click's own gesture; awaiting the branch first makes browsers block the popup.
+  const popup = window.freehandDesktop?.openSessionWindow ? null : window.open("about:blank", "_blank");
+  try {
+    const done = await api(at("branch"), { n });
+    loadOverview();
+    if (popup) {
+      try { popup.opener = null; } catch { /* the browser may already have cut it */ }
+      popup.location.href = `${location.pathname}#${encodeURIComponent(done.id)}`;
+    } else {
+      await openSideChatWindow(done.id);
+    }
+    toast("side chat opened");
+  } catch (error) {
+    if (popup) popup.close();
+    throw error;
+  }
 });
 
 function pickRewind() {

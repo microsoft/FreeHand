@@ -388,7 +388,8 @@ class Hub:
                 "project": Path(folder).name if folder else "No project",
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
-                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
+                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
+                "agent": s.get("agent") or "", "parent_session": s.get("parent_session") or ""}
 
     def flag(self, sid: str, name: str, on: bool) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in

@@ -9,7 +9,8 @@ const source = fs.readFileSync(path.join(root, "main.js"), "utf8");
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function harness(userData, env) {
-  const h = { events: [], starts: [], opened: [], questions: [], answers: [], nextPick: null, busy: false };
+  const h = { events: [], starts: [], opened: [], questions: [], answers: [], nextPick: null, busy: false,
+              windows: [] };
   const nativeTheme = { themeSource: "system", shouldUseDarkColors: false };
   const renderer = vm.createContext({
     document: { body: { inert: false }, documentElement: { lang: "en" } }, notice() {},
@@ -19,7 +20,8 @@ function harness(userData, env) {
   class FakeWindow extends EventEmitter {
     constructor() {
       super();
-      h.window = this;
+      h.windows.push(this);
+      if (!h.window) h.window = this;
       this.webContents = new EventEmitter();
       this.webContents.setWindowOpenHandler = () => {};
       this.webContents.getURL = () => this.url;
@@ -127,6 +129,11 @@ async function main() {
     assert.throws(() => h.handlers["set-theme"]({}, "light"), /Untrusted window/);
     await h.handlers["set-theme"](h.event(), "purple");
     assert.equal(h.nativeTheme.themeSource, "dark", "an unknown theme is ignored");
+    const beforeWindows = h.windows.length;
+    assert.equal(await h.handlers["open-session-window"](h.event(), "s1"), true);
+    assert.equal(h.windows.length, beforeWindows + 1, "a side chat gets its own window");
+    assert.equal(new URL(h.windows.at(-1).url).hash, "#s1");
+    assert.throws(() => h.handlers["open-session-window"]({}, "s1"), /Untrusted window/);
     assert.equal(h.starts[0].env.FREEHAND_HOME, oldHome, "a service inherits FREEHAND_HOME when no folder is saved");
     assert.deepEqual(plain(await h.handlers["data-folder"](h.event())),
       { path: oldHome, default: oldHome, custom: false });

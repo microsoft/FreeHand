@@ -27,7 +27,7 @@ def test_pending_desktop_update_notice_in_the_real_page(client, chrome_page, lan
         chrome_page.eval("show({type:'user',text:'请检查桌面应用更新后的后台服务。',n:0}); "
                          "show({type:'assistant',text:'正在检查后台服务。更新会等待当前任务完成，不会中断执行。'}); "
                          "setInput('任务完成后，请继续检查更新结果。'); keepDraft()")
-        source = (Path(__file__).resolve().parents[1] / "desktop" / "main.js").read_text()
+        source = (Path(__file__).resolve().parents[1] / "desktop" / "main.js").read_text(encoding="utf-8")
         notice = source.split("function showServiceUpdate() {", 1)[1].split("\n}", 1)[0]
         # Evaluate the launcher's exact renderer script: a mock translation helper could hide a missing page API.
         chrome_page.eval("(() => { const serviceStale = true; const win = {webContents: {"
@@ -96,6 +96,54 @@ def test_dark_theme_paints_select_lists_and_tells_the_desktop(tmp_path, isolated
                          ".backgroundColor") == "rgb(24, 24, 28)"
         page.eval("applyTheme('system')")
         assert page.eval("window.__themes.at(-1)") == "system"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_named_worker_badge_is_visible_in_the_session_list(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page,
+                        before="window.freehandDesktop = { platform: 'win32' };")
+    try:
+        page.eval("document.getElementById('conversation-list').append(sessionRow("
+                  "{id:'w1',title:'Review',agent:'reviewer',parent_session:'p1',updated:0,busy:false,pinned:false}, "
+                  "'now'))")
+        assert page.eval("document.querySelector('.row .name .agent')?.textContent") == "reviewer"
+        assert page.eval("document.querySelector('.row .name .agent')?.title") == "worker reviewer · parent p1"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_side_chat_opens_an_independent_window(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    stub = ("window.__side = []; window.freehandDesktop = { platform: 'win32',"
+            " openSessionWindow: (id) => { window.__side.push(id); return Promise.resolve(true); } };")
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    try:
+        page.eval("openSideChatWindow('abc')")
+        page.wait_for("window.__side.length === 1")
+        assert page.eval("window.__side[0]") == "abc"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_side_chat_branches_from_the_current_reply(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    stub = ("window.__side = []; window.__branch = []; window.freehandDesktop = { platform: 'win32',"
+            " openSessionWindow: (id) => { window.__side.push(id); return Promise.resolve(true); } };"
+            "window.loadOverview = () => {}; window.toast = () => {};")
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    try:
+        page.eval("view.session = 'p1'; window.api = async (path, body) => {"
+                  " window.__branch.push([path, body]); return { id: 'new-1' }; };")
+        page.eval("sideChat(0)")
+        page.wait_for("window.__side.length === 1")
+        assert page.eval("window.__branch[0][0]") == "/api/sessions/p1/branch"
+        assert page.eval("window.__branch[0][1].n") == 0
+        assert page.eval("window.__side[0]") == "new-1"
         assert not page.exceptions, page.exceptions
     finally:
         stop(httpd)

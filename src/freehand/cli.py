@@ -597,6 +597,9 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             d = found[0]["path"]
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
+    if agent and d is not None:
+        print("--agent starts a new child session; it cannot be used with --resume or -c.", file=sys.stderr)
+        return 2
     chosen: dict[str, str] | None = None
     if agent:
         chosen = next((a for a in session.agents(cwd, session.trust(cwd) is True) if a["name"] == agent), None)
@@ -1471,6 +1474,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
             return 2
+    if args.agent and args.task is None:
+        print("--agent can only be used with -p/--print.", file=sys.stderr)
+        return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume,
                          agent=args.agent)

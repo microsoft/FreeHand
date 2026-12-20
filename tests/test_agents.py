@@ -1,7 +1,7 @@
 """Named subagents: NAME.md files with front matter, listed to the model and run as child sessions."""
 import json
 
-from freehand import cli, session, ui
+from freehand import cli, server, session, ui
 
 
 def _agent(root, name, desc="reviews code", body="You review code."):
@@ -56,3 +56,19 @@ def test_print_with_agent_flag_and_unknown_agent(tmp_path, isolated_home, monkey
     assert "No agent named 'nope'" in capsys.readouterr().err
     assert cli.main(["agent", "list"]) == 0
     assert "No agents" in capsys.readouterr().out
+
+
+def test_agent_flag_only_starts_a_new_print_run(tmp_path, isolated_home, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--agent", "reviewer"]) == 2
+    assert "--agent can only be used with -p/--print" in capsys.readouterr().err
+    d = session.create(tmp_path, interactive=False)
+    assert cli.main(["--resume", d.name, "-p", "hi", "--agent", "reviewer"]) == 2
+    assert "--agent starts a new child session" in capsys.readouterr().err
+
+
+def test_worker_metadata_reaches_the_sidebar(tmp_path, isolated_home):
+    row = server.Hub(tmp_path).row({"id": "w1", "title": "Review", "updated": 1, "asked": 1,
+                                   "project": str(tmp_path), "turns": 0,
+                                   "agent": "reviewer", "parent_session": "p1"})
+    assert (row["agent"], row["parent_session"]) == ("reviewer", "p1")
