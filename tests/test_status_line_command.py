@@ -50,6 +50,20 @@ def test_status_line_config_parsing(tmp_path):
     assert hooks.status_line_command() == {"command": "echo legacy", "timeout_s": 1.0, "refresh_s": None}
 
 
+def test_periodic_status_refresh_has_a_one_second_floor():
+    for key in ("footer_command", "status_line"):
+        for raw, expected in ((0.001, 1.0), (0, None), (-1, None), (2.5, 2.5)):
+            session.save_setting(key, {"command": "echo ok", "refresh_s": raw})
+            assert hooks.status_line_command()["refresh_s"] == expected
+
+
+def test_status_line_settings_do_not_change_existing_hook_timeouts():
+    session.save_setting("hooks", {"post_turn": [
+        {"command": "echo ok", "timeout_s": t} for t in (0, -5, 0.2, 10, 300, "invalid")
+    ]})
+    assert [spec["timeout_s"] for spec in hooks.configured("post_turn")] == [1, 1, 1, 10, 120, 15]
+
+
 def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_path):
     state_file = tmp_path / "mode.txt"
     script = tmp_path / "line.py"
@@ -122,9 +136,8 @@ def test_status_line_refreshes_while_idle_and_not_during_a_turn(tmp_path):
         runner.trigger()
         wait_until(lambda: (runner.line() or "").startswith("tick-"), what="first status line")
         busy["on"] = True
-        time.sleep(0.25)
         seen = counter_file.read_text()
-        time.sleep(0.5)
+        time.sleep(1.2)  # past the minimum refresh interval, while the session is busy
         assert counter_file.read_text() == seen, "refresh ticks wait while a turn is running"
         busy["on"] = False
         wait_until(lambda: counter_file.read_text() != seen, what="refresh after the turn ends")

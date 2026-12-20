@@ -38,8 +38,6 @@ def _clamp_timeout(raw: Any, default: float = DEFAULT_TIMEOUT_S, *, minimum: flo
         value = float(raw)
     except (TypeError, ValueError):
         return default
-    if value <= 0:
-        return default
     return max(minimum, min(value, MAX_TIMEOUT_S))
 
 
@@ -78,7 +76,7 @@ def _command_spec(raw: Any) -> dict[str, Any] | None:
         try:
             val = float(raw["refresh_s"])
             if val > 0:
-                refresh_s = val
+                refresh_s = max(1.0, val)
         except (TypeError, ValueError):
             refresh_s = None
     return {"command": command.strip(), "timeout_s": timeout_s, "refresh_s": refresh_s}
