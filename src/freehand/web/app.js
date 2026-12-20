@@ -1107,8 +1107,7 @@ function settle(change) {
 function foldTurn(end = view.clock) {
   const root = view.replayRoot || log;
   const stick = nearBottom();
-  const anchor = view.replaying ? null : root.lastElementChild;
-  const top = anchor ? anchor.getBoundingClientRect().top : 0;
+  let anchor, top;
   const finished = end;
   let nodes = [];
   let last = null;                                    // the nodes after the turn's last message from the person
@@ -1116,6 +1115,14 @@ function foldTurn(end = view.clock) {
   for (let n = root.lastElementChild; n && !n.matches(".turn:not(.live)"); n = n.previousElementSibling) {
     if (n === view.working) continue;
     if (!n.matches(".you")) { nodes.unshift(n); continue; }
+    // The trailing Working line moves or disappears. Anchor only a visible answer that survives the fold.
+    if (!last && !stick && !view.replaying) {
+      const reply = [...nodes].reverse().find((x) => x.matches(".say:not(.think)"));
+      if (reply) {
+        const rect = reply.getBoundingClientRect(), viewport = log.getBoundingClientRect();
+        if (rect.bottom > viewport.top && rect.top < viewport.bottom) { anchor = reply; top = rect.top; }
+      }
+    }
     last = last || nodes;
     foldRun(nodes, (end - Number(n.dataset.at)) / 1000);
     if (!n.matches(".queued")) { start = n; break; }
@@ -1135,7 +1142,7 @@ function foldTurn(end = view.clock) {
     }
   }
   if (stick) toBottom();                              // else what the person is reading stays where it is
-  else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+  else if (anchor && anchor.parentNode === root) log.scrollTop += anchor.getBoundingClientRect().top - top;
 }
 
 function setWorking(on) {

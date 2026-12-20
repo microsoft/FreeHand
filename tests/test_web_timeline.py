@@ -180,6 +180,29 @@ def test_work_and_output_have_independent_bounded_scroll_areas(page):
     assert page.eval("document.querySelector('.step pre').getBoundingClientRect().height") <= 161
 
 
+@pytest.mark.parametrize("tool", [False, True])
+@pytest.mark.parametrize("distance", [0, 150, 450])
+def test_finishing_a_reply_keeps_the_reading_position_or_follows_the_bottom(page, tool, distance):
+    draw(page, history(3))
+    page.eval("show({type:'user', text:'A long reply', n:3}); show({type:'model_call'})")
+    if tool:
+        page.eval("show({type:'tool_start', name:'bash', args:{command:'echo ready'}}); "
+                  "show({type:'tool_end', ok:true, output:'ready'}); show({type:'model_call'})")
+    page.eval("show({type:'text', delta:'One long paragraph.\\n\\n'.repeat(60)}); show({type:'block_end'})")
+    page.wait_for("view.text.node.querySelectorAll('p').length === 60 && fromBottom() < 2")
+    if distance:
+        page.eval(f"log.scrollTop -= {distance}")
+        page.wait_for("!view.stuck")
+        top = page.eval("window.answer = view.text.node; window.mark = [...answer.querySelectorAll('p')].findIndex("
+                        "p => p.getBoundingClientRect().top > log.getBoundingClientRect().top + 40); "
+                        "answer.querySelectorAll('p')[mark].getBoundingClientRect().top")
+    page.eval("show({type:'turn_end', status:'replied'})")
+    if distance:
+        assert abs(page.eval("answer.querySelectorAll('p')[mark].getBoundingClientRect().top") - top) < 2
+    else:
+        assert page.eval("fromBottom() < 2 && view.stuck")
+
+
 def test_live_output_does_not_drag_reader_back_to_bottom(page):
     page.eval("drawHistory([{type:'user', n:0, text:'Working'}], true); "
               "show({type:'tool_start', name:'bash', args:{command:'long-running command'}}); foldLive(); "
