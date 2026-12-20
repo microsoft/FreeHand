@@ -3875,9 +3875,9 @@ async function createSession() {
 
 async function ensureSession(onOpen) {
   if (view.session) return true;
-  if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
-  if (view.session) return true;
   const load = sessionLoad;
+  if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
+  if (load !== sessionLoad) return false;                 // navigation while waiting must not redirect this send
   const id = await createSession();
   if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
   if (!(await openSession(id, true, onOpen))) return false;

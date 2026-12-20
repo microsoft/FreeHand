@@ -550,3 +550,23 @@ def test_navigation_during_first_send_keeps_the_two_drafts_separate(page, tmp_pa
     assert page.eval("view.files.map(f => f.name)") == ["other.txt"]
     assert page.eval(f"drafts[{json.dumps(owner)}]") == "First message"
     assert page.eval(f"draftFiles[{json.dumps(owner)}].map(f => f.name)") == ["first.txt"]
+
+
+def test_opening_another_chat_while_a_send_waits_for_the_project_cancels_delivery(page, tmp_path):
+    other = timeline.long_session(1)
+    page.eval("window.originalApi = api; window.sent = []; api = async (path, body) => { "
+              "if (path.endsWith('/message')) { sent.push(path); throw Error('Unexpected send'); } "
+              "if (path.startsWith('/api/state?cwd=') && !window.resumeProject) "
+              "await new Promise(resolve => window.resumeProject = resolve); return originalApi(path, body); }; "
+              f"void openFolder({json.dumps(str(tmp_path))}); view.overview.ready = true; "
+              "window.originalKey = draftKey(); input.value = 'First message'; grow(); void send()")
+    try:
+        page.wait_for("Boolean(window.resumeProject) && view.sending")
+        page.eval(f'openSession("{other}")')
+        page.eval("input.value = 'Other draft'; grow(); resumeProject()")
+        page.wait_for("!view.sending")
+    finally:
+        page.eval("api = originalApi")
+    assert page.eval("sent") == []
+    assert page.eval("input.value") == "Other draft"
+    assert page.eval("drafts[originalKey]") == "First message"
