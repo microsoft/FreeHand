@@ -1196,7 +1196,10 @@ class WidgetBridge {
         hostInfo: { name: "freehand", version: view.state?.version || "" },
         hostContext: { toolInfo: { tool: { name: this.meta.tool } },
                        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
-                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT }, displayMode: "inline" } });
+                       // Which sizes exist is as much the answer as which one it is in: a view that is not told
+                       // keeps its own expand control shut, and never sends the ask at all.
+                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT }, displayMode: "inline",
+                       availableDisplayModes: WIDGET_MODES } });
     } else if (method === "tools/call") {
       void this.call(message);
     } else if (method === "ui/message") {

@@ -753,7 +753,9 @@ window.addEventListener("message", (event) => {
   const m = event.data;
   if (!m || m.jsonrpc !== "2.0") return;
   if (m.id === 1 && m.result) {
-    window.__start = String(((m.result.hostContext || {}).displayMode));
+    const ctx = (m.result || {}).hostContext || {};
+    window.__start = String(ctx.displayMode) + "|" + JSON.stringify(Boolean(
+      Array.isArray(ctx.availableDisplayModes) && ctx.availableDisplayModes.includes("fullscreen")));
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
   } else if (m.method === "ui/notifications/tool-input") {
     const given = ((m.params || {}).arguments || {}).mode;
@@ -793,7 +795,8 @@ def test_a_widget_can_ask_for_the_whole_screen_and_keep_what_it_was_showing(tmp_
     """A view that wants more room asks for it, and the frame is not moved: an iframe taken out of the document is a
     fresh document, so a widget that was mid-drawing would lose it. Needs a browser; no model is called."""
     told = _widget_asks_for_a_mode(tmp_path, page, "fullscreen")
-    assert told == "inline|fullscreen"                       # it was told inline first, and fullscreen back
+    # Told it starts inline, told fullscreen exists — which is what opens the view's own control — and fullscreen back.
+    assert told == 'inline|true|fullscreen'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is True
     # The same frame, not another one: the view's own work is still in it.
     page.eval("document.querySelector('.widget-frame').__still = 1")
@@ -806,5 +809,5 @@ def test_a_widget_is_told_when_the_size_it_asked_for_is_not_one_freehand_has(tmp
     """A size the host cannot show would leave the view waiting on a room that never arrives, so it is told no.
     Needs a browser; no model is called."""
     told = _widget_asks_for_a_mode(tmp_path, page, "theater")
-    assert told == "inline|theater is not a size Freehand can show"
+    assert told == 'inline|true|theater is not a size Freehand can show'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False
