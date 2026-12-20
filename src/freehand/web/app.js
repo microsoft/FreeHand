@@ -3731,7 +3731,7 @@ function clearSession(loading = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false) {
+async function openSession(id, carry = false, onOpen) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const load = stopListening();
@@ -3757,6 +3757,7 @@ async function openSession(id, carry = false) {
       delete draftImages[from];
       delete draftFiles[from];
       view.session = id;
+      onOpen?.(id);                              // The draft has moved even if navigation interrupts the stream.
       keepDraft();
     } else {
       keepDraft();
@@ -3872,20 +3873,23 @@ async function createSession() {
   }
 }
 
-async function ensureSession() {
+async function ensureSession(onOpen) {
   if (view.session) return true;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
   if (view.session) return true;
+  const load = sessionLoad;
   const id = await createSession();
-  if (!id) return false;
-  if (!(await openSession(id, true))) return false;
+  if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
+  if (!(await openSession(id, true, onOpen))) return false;
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
   view.next = null;
   keep("next", null);
   for (const key of ["model", "reasoning_effort"]) {
     if (chosen[key] && chosen[key] !== view.state[key]
         && (key !== "model" || chosen.models_scope === view.state.models_scope)) {
-      setState((await api(at("config"), { key, value: chosen[key] })).state);
+      const { state } = await api(at("config"), { key, value: chosen[key] });
+      if (view.session !== id) return false;         // Do not apply settings or send to a different conversation.
+      setState(state);
     }
   }
   return true;
@@ -4469,8 +4473,7 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession())) { giveBack(); return; }
-    key = draftKey(); // A new conversation now has a session ID.
+    if (!(await ensureSession((id) => { key = id; }))) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };

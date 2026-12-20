@@ -477,3 +477,76 @@ def test_failed_send_restores_attachments_before_newer_draft_even_after_reload(p
         check("Other conversation draft", ["other"])
         page.eval(f'openSession("{first}")')
     check(expected, ["failed", "new"])
+
+
+@pytest.mark.parametrize(("switch", "fail", "message"), [
+    pytest.param(False, True, "First message", id="config-error"),
+    pytest.param(False, True, "", id="file-only"),
+    pytest.param(True, True, "First message", id="switch-before-error"),
+    pytest.param(True, False, "First message", id="switch-before-success"),
+])
+def test_first_message_stays_with_its_session_during_config(page, tmp_path, switch, fail, message):
+    session.set_trust(tmp_path, True)
+    other = timeline.long_session(1) if switch else None
+    original = page.eval("draftKey()")
+    page.eval("view.overview.ready = true; chooseNext('reasoning_effort', "
+              "nextModel().reasoning_effort === 'high' ? 'low' : 'high'); "
+              f"input.value = {json.dumps(message)}; view.files = [{{name:'first.txt', text:'contents'}}]; grow(); "
+              "window.originalApi = api; window.sent = []; api = async (path, body) => { "
+              "if (path.endsWith('/message')) { sent.push(path); return {result:'sent'}; } "
+              "if (path.endsWith('/config')) await new Promise((resolve, reject) => "
+              "window.finishConfig = {resolve, reject}); return originalApi(path, body); }; void send()")
+    try:
+        page.wait_for("Boolean(window.finishConfig)")
+        created = page.eval("view.session")
+        assert created and created != original
+        if switch:
+            page.eval(f'openSession("{other}")')
+            page.eval("input.value = 'Other draft'; grow()")
+        page.eval("finishConfig.reject(new Error('Cannot save effort'))" if fail else "finishConfig.resolve()")
+        page.wait_for("!view.sending")
+    finally:
+        page.eval("api = originalApi")
+    assert page.eval("sent") == []
+    if switch:
+        assert page.eval("input.value") == "Other draft"
+        assert page.eval("view.files") == []
+        page.eval(f'openSession("{created}")')
+    assert page.eval("input.value") == message
+    assert page.eval("view.files") == [{"name": "first.txt", "text": "contents"}]
+    assert not page.eval(f"hasDraft({json.dumps(original)})")
+
+
+@pytest.mark.parametrize("stage", ["creating", "connecting"])
+def test_navigation_during_first_send_keeps_the_two_drafts_separate(page, tmp_path, stage):
+    session.set_trust(tmp_path, True)
+    other = timeline.long_session(1)
+    original = page.eval("draftKey()")
+    page.eval("view.overview.ready = true; window.sent = []; window.originalApi = api; "
+              "window.originalStream = EventSource; window.originalCreate = createSession")
+    try:
+        if stage == "creating":
+            page.eval("createSession = async () => { const id = await originalCreate(); "
+                      "await new Promise(resolve => window.resumeCreation = resolve); return id; }")
+        else:
+            # The input has moved to the session, but its event stream has not received a greeting yet.
+            page.eval("window.EventSource = function () { window.EventSource = originalStream; "
+                      "window.connecting = view.session; return {close() {}}; }")
+        page.eval("api = async (path, body) => { if (!path.endsWith('/message')) return originalApi(path, body); "
+                  "sent.push(path); throw new Error('Unexpected send'); }; "
+                  "input.value = 'First message'; view.files = [{name:'first.txt', text:'first'}]; grow(); void send()")
+        page.wait_for("Boolean(window.resumeCreation || window.connecting)")
+        owner = original if stage == "creating" else page.eval("connecting")
+        page.eval(f'openSession("{other}")')
+        page.eval("input.value = 'Other draft'; view.files = [{name:'other.txt', text:'other'}]; grow()")
+        if stage == "creating":
+            page.eval("resumeCreation()")
+        page.wait_for("!view.sending")
+    finally:
+        page.eval("api = originalApi; createSession = originalCreate; window.EventSource = originalStream")
+    assert page.eval("sent") == []
+    assert page.eval("view.session") == other
+    assert page.eval("input.value") == "Other draft"
+    assert page.eval("view.files.map(f => f.name)") == ["other.txt"]
+    assert page.eval(f"drafts[{json.dumps(owner)}]") == "First message"
+    assert page.eval(f"draftFiles[{json.dumps(owner)}].map(f => f.name)") == ["first.txt"]
