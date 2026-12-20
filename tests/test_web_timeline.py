@@ -196,7 +196,8 @@ def test_live_output_does_not_drag_reader_back_to_bottom(page):
 
 def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page):
     reply = ("Build **release** package. Verify `module` path. Build release package.\n\n"
-             "Build **release**\npackage.\n\nBuild release\n\npackage.\n\n**Check** *the* `a.b()` call.")
+             "Build **release**\npackage.\n\nBuild release\n\npackage.\n\n**Check** *the* `a.b()` call.\n\n"
+             "See [release notes](https://github.com/microsoft/FreeHand) today.")
     draw(page, [{"type": "user", "n": 0, "text": "Instructions"}, {"type": "assistant", "text": reply}])
     page.eval("openFind()")
 
@@ -211,6 +212,7 @@ def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page)
     assert matches("Verify module path") == ["Verify module path"]
     assert matches("eck the a.b()") == ["eck the a.b()"]
     assert matches("releasepackage") == []
+    assert matches("See release notes today") == ["See release notes today"]
 
 
 def test_find_reveals_matches_inside_both_scroll_areas(page):

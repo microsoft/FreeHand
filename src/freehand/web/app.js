@@ -6572,6 +6572,8 @@ function findTextRanges(query) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
+      } else if (node.classList?.contains("web-icon")) {
+        continue;  // A decorative icon before the first letter of a link is not a word boundary.
       } else if (inline.has(node.tagName)) {
         visit(node);
       } else {
