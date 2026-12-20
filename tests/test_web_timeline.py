@@ -194,6 +194,25 @@ def test_live_output_does_not_drag_reader_back_to_bottom(page):
     assert page.eval("document.querySelector('.turn > .body').clientHeight") <= 320
 
 
+def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page):
+    reply = ("Build **release** package. Verify `module` path. Build release package.\n\n"
+             "Build **release**\npackage.\n\nBuild release\n\npackage.\n\n**Check** *the* `a.b()` call.")
+    draw(page, [{"type": "user", "n": 0, "text": "Instructions"}, {"type": "assistant", "text": reply}])
+    page.eval("openFind()")
+
+    def matches(query):
+        page.eval(f"$('findtext').value = {json.dumps(query)}; findMatches()")
+        return page.eval("finder.ranges.map(r => r.toString())")
+
+    assert matches("build release package") == ["Build release package"] * 2
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    page.eval("stepMatch(1)")
+    assert page.eval("$('findcount').textContent") == "2 of 2"
+    assert matches("Verify module path") == ["Verify module path"]
+    assert matches("eck the a.b()") == ["eck the a.b()"]
+    assert matches("releasepackage") == []
+
+
 def test_find_reveals_matches_inside_both_scroll_areas(page):
     draw(page, work_history())
     page.eval("openFind(); $('findtext').value = 'output line 149'; findMatches()")

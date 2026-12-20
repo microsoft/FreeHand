@@ -6545,29 +6545,58 @@ document.addEventListener("keydown", (event) => {
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
 const finder = { ranges: [], at: -1 };
+// Search through inline Markdown, but never join separate paragraphs, lines or messages.
+function findTextRanges(query) {
+  const inline = new Set(["STRONG", "EM", "DEL", "CODE", "A", "SPAN"]);
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  const nodes = [], ranges = [];
+  let text = "";
+  function flush() {
+    if (!text) return;
+    // Matches are ordered. Walk the original nodes once to map both ends of each highlight.
+    let at = 0, offset = 0;
+    for (let match; (match = pattern.exec(text));) {
+      const end = match.index + match[0].length;
+      const range = new Range();
+      while (offset + nodes[at].length <= match.index) offset += nodes[at++].length;
+      range.setStart(nodes[at], match.index - offset);
+      while (offset + nodes[at].length < end) offset += nodes[at++].length;
+      range.setEnd(nodes[at], end - offset);
+      ranges.push(range);
+    }
+    nodes.length = 0;
+    text = "";
+  }
+  function visit(parent) {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        nodes.push(node);
+        text += node.data;
+      } else if (inline.has(node.tagName)) {
+        visit(node);
+      } else {
+        flush();
+        visit(node);
+        flush();
+      }
+    }
+  }
+  visit(log);
+  flush();
+  return ranges;
+}
 async function findMatches() {
-  const q = $("findtext").value.toLowerCase();
+  const q = $("findtext").value;
   finder.ranges = [];
   if (q && log.querySelector(".earlier")) {
     $("findcount").textContent = "Loading…";
-    const wanted = () => !$("findbar").hidden && $("findtext").value.toLowerCase() === q;
+    const wanted = () => !$("findbar").hidden && $("findtext").value === q;
     if (!await loadThrough(0, wanted)) {
       if (wanted()) $("findcount").textContent = "";
       return;
     }
   }
-  if (q) {
-    const walk = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
-    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-      const text = node.data.toLowerCase();
-      for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
-        const range = new Range();
-        range.setStart(node, i);
-        range.setEnd(node, i + q.length);
-        finder.ranges.push(range);
-      }
-    }
-  }
+  if (q) finder.ranges = findTextRanges(q);
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
 }
