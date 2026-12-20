@@ -276,9 +276,8 @@ def test_the_answer_is_found_in_a_chained_or_clipped_output(tmp_path, isolated_h
             page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
                       % (json.dumps(command), json.dumps(output)))
             page.wait_for("document.querySelectorAll('.widget-card').length >= %d" % count)
-            # A card lands after the box, so the newest is not last in the document: open the one still shut.
-            page.eval("[...document.querySelectorAll('.widget-card')].find((c) => !c.open).open = true")
-            page.wait_for("document.querySelectorAll('.widget-frame').length >= %d" % count)
+            # The rail shows one widget at a time: the newest is the one it selects, and the one before it unmounts.
+            page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
 
         # Chained: another command's answer printed before this call's — the last whole JSON object is the answer.
         mount('{"check": {"problems": 0, "findings": []}}\n' + answer + "\n" + marker, 1)
@@ -509,3 +508,45 @@ def _answers_here(tmp_path, monkeypatch):
     from freehand import mcp
 
     monkeypatch.setattr(mcp, "ANSWER_SUBDIR", str(tmp_path / "answers"))
+
+
+WIDGET_OUTPUT = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+
+
+def test_a_turn_shows_one_widget_at_a_time_under_a_strip_of_them(tmp_path, isolated_home, page):
+    """Several calls in one turn draw several widgets: one card, a strip of them along the top, and the selected
+    widget's frame below. Only the selected one is mounted, so a widget still owns one live frame.
+    Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("""window.__t = (name, output) => {
+          let turn = document.querySelector(".turn");
+          if (!turn) { turn = el("div", "turn"); document.body.appendChild(turn); }
+          const box = el("details", "step tool"); turn.appendChild(box);
+          addWidget({ box, command: "freehand mcp call widget charts '{}'" }, { output });
+          return box;
+        }""")
+        page.eval("window.__t('first', %s)" % json.dumps(WIDGET_OUTPUT))
+        page.wait_for("Boolean(document.querySelector('.widget-rail'))")
+        page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
+        page.eval("window.__t('second', %s)" % json.dumps(WIDGET_OUTPUT))
+        page.wait_for("document.querySelectorAll('.widget-chip').length === 2")
+        # One card for the turn, and one frame: the newest is selected, the first is unmounted. The swap is a wait,
+        # because the frame that replaces it is fetched before it lands.
+        assert page.eval("document.querySelectorAll('.widget-rail').length") == 1
+        assert page.eval("document.querySelectorAll('.widget-card').length") == 2
+        page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
+        # Back to the first by its chip: its frame is mounted, and the other's is gone.
+        page.eval("document.querySelectorAll('.widget-chip')[0].click()")
+        page.wait_for("document.querySelectorAll('.widget-chip')[0].classList.contains('on')")
+        page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
+        assert page.eval("Boolean(document.querySelector('.widget-strip .widget-chip').closest('.widget-strip'))")
+        # Each tool call keeps a line to the turn's widget rather than a second copy of it.
+        assert page.eval("document.querySelectorAll('.widget-pointer').length") == 2
+        assert page.eval("Boolean(document.querySelector('.widget-pointer').closest('.turn'))")
+        # The point of the rail: the widget is on screen with the calls that drew it left shut.
+        assert page.eval("[...document.querySelectorAll('.step.tool')].every((b) => !b.open)")
+        assert page.eval("Boolean(document.querySelector('.widget-rail .widget-frame'))")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

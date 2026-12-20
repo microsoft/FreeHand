@@ -1050,6 +1050,9 @@ class WidgetBridge {
 
   send(message) { this.frame.contentWindow?.postMessage(message, "*"); }
 
+  // A frame that is going away must stop answering: a widget left listening could still post into the composer.
+  detach() { window.removeEventListener("message", this.receive); }
+
   // The answer a call gave: the structured content the command kept aside under a grant, when it kept one. That is
   // what a view renders from, and printing it would have put the payload in the model's turn to fetch it back out.
   // The printed text is the fallback, for a server that prints its JSON and for a grant the OS has since reclaimed.
@@ -1144,12 +1147,60 @@ class WidgetBridge {
   }
 }
 
+// A turn's widgets share one card: a strip of them along the top, the one selected below. Only the selected widget's
+// frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes, and the thing a
+// second copy under its own tool call would break.
+function widgetRail(turn) {
+  const found = turn.querySelector(":scope > .widget-rail");
+  if (found) return found;
+  const rail = el("div", "widget-rail");
+  const strip = el("div", "widget-strip");
+  strip.setAttribute("aria-label", "Widgets from this turn");
+  strip.setAttribute("role", "tablist");
+  rail.append(strip, el("div", "widget-body"));
+  rail.widgets = [];
+  turn.appendChild(rail);
+  return rail;
+}
+
+// A frame that goes away has to stop answering, or it can still post a message into the composer from nowhere.
+function unmountWidget(entry) {
+  const widget = entry.host.widget;
+  if (!widget) return;
+  widget.bridge.detach();
+  widget.frame.remove();
+  entry.host.widget = null;
+  entry.host.replaceChildren();
+  entry.host.dataset.mounted = "";
+}
+
+function selectWidget(rail, entry) {
+  for (const other of rail.widgets) {
+    const on = other === entry;
+    other.card.hidden = !on;
+    other.card.open = on;                         // the selected one is open: a frame inside a closed card is hidden
+    other.chip.classList.toggle("on", on);
+    other.chip.setAttribute("aria-selected", on ? "true" : "false");
+    if (!on) unmountWidget(other);
+    else if (other.arguments) void showWidget(other);
+  }
+  if (entry.arguments) void showWidget(entry);
+}
+
+function showWidget(entry) {
+  if (entry.host.dataset.mounted) return;
+  entry.host.dataset.mounted = "1";
+  entry.actions.hidden = false;
+  void mountWidget(entry.meta, entry.host, entry.arguments, entry.result);
+}
+
 function addWidget(tool, data) {
   const meta = widgetIn(data.output);
   if (!meta) return;
   const recovered = widgetArguments(tool.command);
   const arguments_ = recovered || {};
   const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
+  const rail = widgetRail(tool.box.closest(".turn") || tool.box.parentNode);
   const card = el("details", "widget-card");
   const summary = el("summary");
   summary.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
@@ -1177,7 +1228,27 @@ function addWidget(tool, data) {
   const note = recovered ? null : el("p", "widget-note", "The command carried no JSON arguments the page can read,"
     + " so the view starts without them; put them in single quotes after the tool's name to give them to it.");
   card.append(summary, ...(note ? [note] : []), actions, host);
-  tool.box.after(card);
+  card.hidden = true;
+  const slot = el("div", "widget-slot");
+  slot.append(card);
+  rail.querySelector(".widget-body").appendChild(slot);
+  const chip = el("button", "widget-chip");
+  chip.type = "button";
+  chip.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", String(meta.server)));
+  rail.querySelector(".widget-strip").appendChild(chip);
+
+  const entry = { meta, arguments: arguments_, result, host, card, chip, actions };
+  chip.addEventListener("click", () => selectWidget(rail, entry));
+  rail.widgets.push(entry);
+  // The tool call keeps its place in the story: a line to the turn's widget, which is where it lives now.
+  const pointer = el("button", "widget-pointer", "View this turn's widget");
+  pointer.type = "button";
+  pointer.addEventListener("click", () => {
+    selectWidget(rail, entry);
+    rail.scrollIntoView({ block: "nearest" });
+  });
+  tool.box.after(pointer);
+  selectWidget(rail, entry);                     // the one that just answered is the one worth showing
 }
 
 async function mountWidget(meta, host, arguments_, result) {

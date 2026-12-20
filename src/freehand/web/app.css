@@ -2015,6 +2015,23 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .widget-card > summary::-webkit-details-marker { display: none; }
 .widget-name { font-weight: 600; }
 .widget-server { color: var(--muted); font-size: 12px; }
+/* A turn's widgets: a strip along the top and the selected one below. The strip scrolls sideways with its bar
+   hidden, the way the conversation's vertical rail does. */
+.widget-rail { margin: 8px 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--raised); }
+.widget-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none;
+                padding: 6px; }
+.widget-strip::-webkit-scrollbar { display: none; }
+.widget-chip { display: flex; gap: 6px; align-items: baseline; flex: 0 0 auto; padding: 5px 10px; border-radius: 8px;
+               border: 1px solid var(--hair); background: transparent; color: var(--muted); font-size: 12px;
+               cursor: pointer; white-space: nowrap; }
+.widget-chip:hover, .widget-chip:focus-visible { background: var(--hover); color: var(--ink); }
+.widget-chip.on { border-color: var(--soft); background: var(--hover); color: var(--ink); }
+.widget-chip .widget-name { font-size: 12px; }
+.widget-body { padding: 0 6px 6px; }
+.widget-slot > .widget-card { margin: 0; }
+.widget-pointer { display: inline-block; margin: 2px 0 6px; padding: 2px 8px; border: 1px solid var(--hair);
+                  border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.widget-pointer:hover, .widget-pointer:focus-visible { background: var(--hover); color: var(--ink); }
 .widget-note { margin: 0; padding: 0 10px 8px; color: var(--muted); font-size: 12px; }
 .widget-actions { padding: 0 10px 8px; }
 .widget-host { padding: 0 10px 10px; }
