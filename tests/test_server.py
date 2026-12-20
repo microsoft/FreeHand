@@ -534,6 +534,60 @@ def test_a_message_carries_images_and_thinking_comes_back_with_the_history(proje
         srv.close()
 
 
+def test_web_title_prefix_is_bounded_and_can_be_cleared(client):
+    assert client.request("/api/state")[1]["title_prefix"] == ""
+    assert client.request("/api/settings")[1]["values"]["web_title_prefix"] is None
+    status, data = client.request("/api/settings", {"key": "web_title_prefix", "value": "  Elio  "})
+    assert status == 200 and data["values"]["web_title_prefix"] == "Elio"
+    assert client.request("/api/state")[1]["title_prefix"] == "Elio"
+    for value in (True, 1, [], {}, "a" * 81, " " * 81, "a\nb", "a\x7fb", "\ud800"):
+        assert client.request("/api/settings", {"key": "web_title_prefix", "value": value})[0] == 400
+    assert client.request("/api/state")[1]["title_prefix"] == "Elio"
+    assert client.request("/api/settings", {"key": "web_title_prefix", "value": "  "})[0] == 200
+    assert "web_title_prefix" not in session.read_settings()
+    assert client.request("/api/state")[1]["title_prefix"] == ""
+    for value in (42, "a" * 81, "a\nb", "   "):
+        session.save_setting("web_title_prefix", value)  # invalid manual settings cannot break the page
+        assert client.request("/api/state")[1]["title_prefix"] == ""
+        assert client.request("/api/settings")[1]["values"]["web_title_prefix"] is None
+    assert client.request("/api/settings", {"key": "web_title_prefix", "value": "Elio 🦔"})[0] == 200
+    assert client.request("/api/state")[1]["title_prefix"] == "Elio 🦔"
+
+
+def test_clearing_a_setting_serializes_with_another_writer(isolated_home, monkeypatch):
+    if session.fcntl is None:
+        pytest.skip("process file locks are unavailable")
+    session.save_setting("web_title_prefix", "old")
+    entered, release, writer_read = threading.Event(), threading.Event(), threading.Event()
+    read = session.read_settings
+
+    def paused_read():
+        data = read()
+        if threading.current_thread().name == "clear-setting":
+            entered.set()
+            assert release.wait(5)
+        elif threading.current_thread().name == "save-setting":
+            writer_read.set()
+        return data
+
+    monkeypatch.setattr(session, "read_settings", paused_read)
+    clear = threading.Thread(target=session.remove_setting, args=("web_title_prefix",), name="clear-setting")
+    save = threading.Thread(target=session.save_setting, args=("notify", "system"), name="save-setting")
+    clear.start()
+    try:
+        assert entered.wait(5)
+        save.start()
+        assert not writer_read.wait(.1)                  # the clear holds the same lock as the writer
+    finally:
+        release.set()
+        clear.join(5)
+        if save.ident is not None:
+            save.join(5)
+    assert not clear.is_alive() and not save.is_alive()
+    assert session.read_settings().get("notify") == "system"
+    assert "web_title_prefix" not in session.read_settings()
+
+
 def test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back(client):
     status, shown = client.request("/api/settings")
     assert status == 200

@@ -307,6 +307,14 @@ def save_setting(key: str, value: Any) -> None:
         write_settings(data)
 
 
+def remove_setting(key: str) -> None:
+    """Clear one key without losing settings saved concurrently by another process."""
+    with _settings_lock():
+        data = read_settings()
+        data.pop(key, None)
+        write_settings(data)
+
+
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
     """A model selected in an older connection must not overwrite a different new-session default."""
     with _settings_lock():

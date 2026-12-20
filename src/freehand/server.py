@@ -75,9 +75,20 @@ PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", 
                  "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True)}
+            "next_question": (None, False, True), "web_title_prefix": ()}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
+
+
+def valid_title_prefix(value: Any) -> bool:
+    """A single bounded line safe to persist as UTF-8."""
+    return (isinstance(value, str) and len(value) <= 80
+            and not any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value))
+
+
+def title_prefix(value: Any) -> str | None:
+    """Ignore an invalid value manually placed in config.json."""
+    return (value.strip() or None) if valid_title_prefix(value) else None
 
 
 class ApiError(Exception):
@@ -469,6 +480,7 @@ class Hub:
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
+                "title_prefix": title_prefix(settings.get("web_title_prefix")) or "",
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
@@ -542,7 +554,7 @@ class Hub:
                 "gateway": bool(s.get("gateway")), "api_base": s.get("api_base"),
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
-                "values": {k: s.get(k) for k in SETTINGS},
+                "values": {k: title_prefix(s.get(k)) if k == "web_title_prefix" else s.get(k) for k in SETTINGS},
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
@@ -1158,14 +1170,16 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
-            if (key not in SETTINGS or value not in SETTINGS[key]
-                    or (key in ("progress_updates", "next_question")
-                        and value is not None and type(value) is not bool)):
+            if key == "web_title_prefix":
+                if value is not None and not valid_title_prefix(value):
+                    raise ApiError(400, f"{key} cannot be set to that here.")
+                value = title_prefix(value)
+            elif (key not in SETTINGS or value not in SETTINGS[key]
+                  or (key in ("progress_updates", "next_question")
+                      and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:
-                kept = session.read_settings()
-                kept.pop(key, None)
-                session.write_settings(kept)
+                session.remove_setting(key)
             else:
                 session.save_setting(key, value)
             return hub.settings(hub.location(data))
