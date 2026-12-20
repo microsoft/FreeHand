@@ -151,6 +151,27 @@ def test_a_blocking_hook_that_never_reads_stdin_returns_promptly_with_a_large_ev
     assert time.monotonic() - started < 3.0              # the 1 MB event never blocks the hook run
 
 
+def test_on_session_end_hook_is_observational_and_receives_session_and_cwd(tmp_path, monkeypatch):
+    assert "on_session_end" in hooks.EVENTS
+    log_file = tmp_path / "end.jsonl"
+    script_dir = tmp_path / "hook dir"
+    script_dir.mkdir()
+    script = script_dir / "end hook.py"
+    script.write_text(
+        f"import sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\nsys.exit(1)\n"
+    )
+    cmd = (subprocess.list2cmdline([sys.executable, str(script)]) if os.name == "nt"
+           else shlex.join([sys.executable, str(script)]))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(hooks, "configured",
+                        lambda event: [{"command": cmd, "timeout_s": 5.0}]
+                        if event == "on_session_end" else [])
+    assert hooks.run_event("on_session_end", {"session": "s1", "cwd": str(work)}, cwd=work, blocking=False) is None
+    records = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert records == [{"event": "on_session_end", "session": "s1", "cwd": str(work)}]
+
+
 # ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #
 def test_wsclient_connect_proxy_and_responses_fallback_on_network_error(tmp_path, monkeypatch):
     # Test HTTP CONNECT proxy parsing in wsclient._connect against a tiny local CONNECT responder

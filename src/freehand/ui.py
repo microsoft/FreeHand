@@ -1324,6 +1324,7 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self._session_open = False
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1331,7 +1332,16 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    def end_session(self) -> None:
+        """Emit on_session_end once for the session the terminal is leaving."""
+        if not self._session_open:
+            return
+        self._session_open = False
+        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)},
+                        cwd=self.cwd, blocking=False)
+
     def open(self, session_dir: Path) -> None:
+        self.end_session()
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1339,6 +1349,7 @@ class Interactive:
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
+        self._session_open = True
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
@@ -1744,6 +1755,7 @@ class Interactive:
                     self.worker.join(30)
             self.wait_stage(cut=True)
             self.release()
+            self.end_session()
         if self.log is None:
             self.renderer.notice("Session saved · freehand -c resumes it here")
         return 0
@@ -3011,7 +3023,7 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
-            self.open(chosen["path"])
+            self.end_session()
             self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
@@ -3022,6 +3034,7 @@ class Interactive:
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
+            self.open(chosen["path"])
             self.start_over()
             if moved:
                 self.say(f"This session works in {short_path(where)}: commands and @ files are from there now.",
