@@ -287,6 +287,75 @@ def test_print_mode_reads_the_task_from_standard_input(tmp_path, monkeypatch, ca
     assert len(srv.requests) == 1
 
 
+def test_print_check_rechecks_a_repair_and_stays_local_to_one_run(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("wrong")], [call("bash", 1, command="echo fixed > result")],
+                         [say("correct")], [say("unchecked")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        check = "echo checked >> checks; grep -qx correct && grep -qx fixed result || { echo 'bad value'; exit 1; }"
+        assert cli.main(["--check", check, "-p", "fix it"]) == 0
+        assert capsys.readouterr().out == "correct\n"
+        assert cli.main(["-c", "-p", "continue"]) == 0
+        assert capsys.readouterr().out == "unchecked\n"
+    finally:
+        srv.close()
+    assert (tmp_path / "checks").read_text().splitlines() == ["checked", "checked"]
+    feedback = srv.requests[1]["input"][-1]
+    assert feedback["role"] == "user" and "bad value" in feedback["content"][0]["text"]
+
+
+def test_check_on_resume_rejects_a_second_wrong_reply_in_the_session_directory(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("ready")], [say("wrong")], [say("still wrong")], [say("never asked")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "start", "--json"]) == 0
+        sid = json.loads(capsys.readouterr().out.splitlines()[0])["id"]
+        (tmp_path / "elsewhere").mkdir()
+        monkeypatch.chdir(tmp_path / "elsewhere")
+        check = "cat >> rejected; echo 'wrong total' >&2; exit 1"
+        assert cli.main(["--resume", sid, "-p", "compute", "--check", check, "--json"]) == 1
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    assert (tmp_path / "rejected").read_text().splitlines() == ["wrong", "still wrong"]
+    assert len(srv.requests) == 3
+    assert [e["type"] for e in events].count("result") == 1
+    assert events[-1]["status"] == "error" and "wrong total" in events[-1]["summary"]
+
+
+def test_check_cannot_pass_when_the_repair_runs_out_of_turns(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("ready")], [say("wrong")], [say("never asked")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "start", "--json"]) == 0
+        d = session.find(json.loads(capsys.readouterr().out.splitlines()[0])["id"])
+        config = d / "config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "max_turns": 1}))
+        assert cli.main(["-c", "-p", "compute", "--check", "false", "--json"]) == 1
+        assert json.loads(capsys.readouterr().out.splitlines()[-1])["status"] == "stopped_max_turns"
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+
+
+def test_print_check_timeout_fails_without_spending_another_turn(tmp_path, monkeypatch, capsys):
+    from freehand import hooks
+
+    srv = FakeResponses([[say("wrong")], [say("never asked")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(hooks, "MAX_TIMEOUT_S", 0.1)
+        assert cli.main(["-p", "compute", "--check", "sleep 10"]) == 1
+    finally:
+        srv.close()
+    output = capsys.readouterr()
+    assert output.out == "" and "check timed out" in output.err and len(srv.requests) == 1
+
+
 def test_the_json_stream_opens_with_the_session_and_closes_with_the_result(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("said hi")], [say("Again.")]])
     try:

@@ -253,16 +253,20 @@ def image_path(text: str, cwd: Path) -> Path | None:
 
 
 def run_shell(command: str, cwd: Path, max_chars: int = 40000,
-              started: Any = None, output: list[bytes] | None = None) -> tuple[int, str]:
+              started: Any = None, output: list[bytes] | None = None, *,
+              stdin: bytes | None = None, timeout: float | None = None) -> tuple[int, str]:
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
     proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+                            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL, start_new_session=True)
     if started:
         started(proc)
     chunks = output if output is not None else []
     try:
+        if stdin is not None:
+            stdout, _ = proc.communicate(input=stdin, timeout=timeout)
+            return proc.returncode, truncate_middle(stdout.decode("utf-8", "replace"), max_chars, None)
         assert proc.stdout is not None
         while True:
             chunk = proc.stdout.read1(65536)

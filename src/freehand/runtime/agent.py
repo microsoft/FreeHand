@@ -771,6 +771,7 @@ class Agent:
         self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
+        self.check_reply: Callable[[str], tuple[int, str]] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
@@ -1874,6 +1875,7 @@ class Agent:
         self._interactive = interactive
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
+        repairing = False
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         rollback: tuple[list[dict[str, Any]], bool] | None = None
@@ -2066,6 +2068,21 @@ class Agent:
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if not calls and resp.get("status") != "incomplete":
+                if self.check_reply:
+                    try:
+                        rc, output = self.check_reply(reply)
+                    except subprocess.TimeoutExpired:
+                        return "error", "Result check timed out."
+                    except OSError as exc:
+                        return "error", f"Result check could not run: {exc}"
+                    self.journal("reply_check", passed=rc == 0, exit_code=rc)
+                    if rc:
+                        if repairing or rc < 0 or rc in (126, 127):
+                            return "error", f"Result check failed (exit {rc}): {output.strip()}"
+                        repairing = True
+                        # Share command output like a user's !command, never as a system instruction.
+                        self.queue_message(f"Result check failed (exit {rc}). Please try again.\n{output.strip()}")
+                        continue
                 return ("replied" if interactive else "done"), reply
 
 
