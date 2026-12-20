@@ -742,3 +742,69 @@ def test_a_widget_asked_to_save_a_file_it_did_not_send_is_told_so(tmp_path, isol
     got = _widget_asks_to_save(tmp_path, page, "empty")
     assert got["reply"] == "The widget asked to save a file it did not send."
     assert got["saved"] == []
+
+
+# A view with its own "expand" control, as openflowkit's has: it asks the host for a size and is told the size it
+# got, and it is told the size it is already in when it first asks what the host can do.
+MODE_WIDGET = """<!doctype html><title>moder</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+let asked = "fullscreen";
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) {
+    window.__start = String(((m.result.hostContext || {}).displayMode));
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  } else if (m.method === "ui/notifications/tool-input") {
+    const given = ((m.params || {}).arguments || {}).mode;
+    if (typeof given === "string" && given) asked = given;
+  } else if (m.method === "ui/notifications/tool-result") {
+    post({ jsonrpc: "2.0", id: 8, method: "ui/request-display-mode", params: { mode: asked } });
+  } else if (m.id === 8) {
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text:
+      window.__start + "|" + (m.error ? m.error.message : (m.result || {}).mode) } } });
+  }
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
+  appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+  appInfo: { name: "moder", version: "1" } } });
+</script>"""
+
+
+def _widget_asks_for_a_mode(tmp_path, page, mode):
+    """Runs one widget that asks the host for a size, and returns what it was told it is in."""
+    httpd = _card_page(tmp_path, page, MODE_WIDGET)
+    try:
+        command = "freehand mcp call widget charts '" + json.dumps({"mode": mode}) + "'"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        page.wait_for('document.querySelector("#input").value.includes("|")')
+        return page.eval("document.querySelector('#input').value")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_widget_can_ask_for_the_whole_screen_and_keep_what_it_was_showing(tmp_path, isolated_home, page):
+    """A view that wants more room asks for it, and the frame is not moved: an iframe taken out of the document is a
+    fresh document, so a widget that was mid-drawing would lose it. Needs a browser; no model is called."""
+    told = _widget_asks_for_a_mode(tmp_path, page, "fullscreen")
+    assert told == "inline|fullscreen"                       # it was told inline first, and fullscreen back
+    assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is True
+    # The same frame, not another one: the view's own work is still in it.
+    page.eval("document.querySelector('.widget-frame').__still = 1")
+    page.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+    assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False
+    assert page.eval("document.querySelector('.widget-frame').__still === 1")
+
+
+def test_a_widget_is_told_when_the_size_it_asked_for_is_not_one_freehand_has(tmp_path, isolated_home, page):
+    """A size the host cannot show would leave the view waiting on a room that never arrives, so it is told no.
+    Needs a browser; no model is called."""
+    told = _widget_asks_for_a_mode(tmp_path, page, "theater")
+    assert told == "inline|theater is not a size Freehand can show"
+    assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False

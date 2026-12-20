@@ -2036,5 +2036,11 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .widget-actions { padding: 0 10px 8px; }
 .widget-host { padding: 0 10px 10px; }
 .widget-frame { width: 100%; height: 400px; border: 1px solid var(--hair); border-radius: 8px; background: #fff; }
+/* The size a view asks for when it wants the whole screen. The frame stays put and the card is lifted over the
+   conversation, because moving a frame would reload it and take whatever the view was showing with it. */
+.widget-card.widget-full { position: fixed; inset: 4vh 5vw; z-index: 30; margin: 0; display: flex;
+                           flex-direction: column; box-shadow: 0 18px 48px rgb(0 0 0 / 35%); }
+.widget-card.widget-full > .widget-host { flex: 1; min-height: 0; display: flex; }
+.widget-card.widget-full .widget-frame { flex: 1; height: 100%; }
 .widget-document { padding: 0; height: 100%; }
 .widget-document .widget-frame { height: 100%; border: 0; border-radius: 0; }

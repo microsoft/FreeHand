@@ -1038,6 +1038,25 @@ function jsonObject(text) {
   } catch { return null; }
 }
 
+// The two sizes Freehand can show a widget in, and what a view may therefore ask for.
+const WIDGET_MODES = ["inline", "fullscreen"];
+
+// A view asks for the size it wants and the card changes under it. The frame is never moved between the two: an
+// iframe taken out of the document is a fresh document, which would throw away whatever the view was showing.
+function setWidgetMode(card, mode) {
+  const full = mode === "fullscreen";
+  card.classList.toggle("widget-full", full);
+  if (full && !card.escaper) {
+    // A panel over the conversation has to be leaveable without the mouse, and only while it is up.
+    card.escaper = (event) => { if (event.key === "Escape") setWidgetMode(card, "inline"); };
+    document.addEventListener("keydown", card.escaper);
+  }
+  else if (!full && card.escaper) {
+    document.removeEventListener("keydown", card.escaper);
+    card.escaper = null;
+  }
+}
+
 const WIDGET_DOWNLOAD_FILES = 8;          // one ask cannot queue a hundred saves in the person's downloads
 const WIDGET_DOWNLOAD_BYTES = 32 * 1024 * 1024;
 const WIDGET_EXT = { "image/svg+xml": ".svg", "image/png": ".png", "application/json": ".json",
@@ -1073,11 +1092,12 @@ function widgetFileName(content) {
 }
 
 class WidgetBridge {
-  constructor(frame, meta, arguments_, result) {
+  constructor(frame, meta, arguments_, result, onMode) {
     this.frame = frame;
     this.meta = meta;
     this.arguments = arguments_;
     this.result = result;
+    this.onMode = onMode || (() => {});
     this.receive = (event) => this.onMessage(event);
     window.addEventListener("message", this.receive);
   }
@@ -1118,6 +1138,16 @@ class WidgetBridge {
       // A view that cannot open a tab falls back to offering the address to copy; the error is how it knows to.
       this.reply(message.id, null, -32603, err.message);
     }
+  }
+
+  requestMode(request) {
+    const mode = String((request.params || {}).mode || "");
+    // A mode Freehand has not got would leave the view waiting on a size that never comes.
+    if (!WIDGET_MODES.includes(mode)) {
+      return this.reply(request.id, null, -32602, `${mode} is not a size Freehand can show`);
+    }
+    this.onMode(mode);
+    this.reply(request.id, { mode });
   }
 
   async downloadFile(request) {
@@ -1166,7 +1196,7 @@ class WidgetBridge {
         hostInfo: { name: "freehand", version: view.state?.version || "" },
         hostContext: { toolInfo: { tool: { name: this.meta.tool } },
                        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
-                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT } } });
+                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT }, displayMode: "inline" } });
     } else if (method === "tools/call") {
       void this.call(message);
     } else if (method === "ui/message") {
@@ -1175,6 +1205,8 @@ class WidgetBridge {
       void this.openLink(message);
     } else if (method === "ui/download-file") {
       void this.downloadFile(message);
+    } else if (method === "ui/request-display-mode") {
+      this.requestMode(message);
     } else {
       this.reply(message.id, null, -32601, `${method} is not supported`);
     }
@@ -1342,7 +1374,9 @@ async function mountWidget(meta, host, arguments_, result) {
   frame.referrerPolicy = "no-referrer";
   frame.src = data.url;
   host.replaceChildren(frame);
-  host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result) };
+  const card = host.closest(".widget-card");
+  host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result,
+                                                   (mode) => { if (card) setWidgetMode(card, mode); }) };
 }
 
 // The clip moves the one live frame into the preview drawer rather than mounting a second one, so a widget keeps one
