@@ -325,7 +325,9 @@ What still keeps a mistake small:
   `{"ignore_default_excludes": false}` to leave out every `*KEY*`, `*SECRET*` and `*TOKEN*` variable
   ([config.md](config.md)).
 - **Hooks.** A `pre_bash` hook in `config.json` sees every command first and can refuse it, which is where a policy
-  of your own goes (for example, no `git push`).
+  of your own goes (for example, no `git push`). A `pre_turn` hook can refuse a message before it is sent (for
+  example, over a spending limit), and a `pre_reply` hook can send the model back before a turn ends (for example,
+  to finish a review check). See [config.md](config.md#commands-trust-and-hooks).
 
 See the [security model](security.md).
 
