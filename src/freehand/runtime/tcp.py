@@ -15,12 +15,27 @@ if hasattr(errno, "WSAEWOULDBLOCK"):
     _PENDING.add(errno.WSAEWOULDBLOCK)
 
 
+def _interleave(addresses: list[tuple]) -> deque[tuple]:
+    # Keep the resolver's first choice, but don't make a working family wait behind every address of a stalled one.
+    if not addresses:
+        return deque()
+    first = addresses[0][0]
+    preferred = deque(addr for addr in addresses if addr[0] == first)
+    alternate = deque(addr for addr in addresses if addr[0] != first)
+    ordered: deque[tuple] = deque()
+    while preferred and alternate:
+        ordered.append(preferred.popleft())
+        ordered.append(alternate.popleft())
+    ordered.extend(preferred or alternate)
+    return ordered
+
+
 def connect_tcp(address: tuple[str, int], timeout: float, source_address: tuple[str, int] | None = None,
                 *, check_cancel: Callable[[], None] | None = None) -> socket.socket:
     """Stagger TCP attempts after DNS. Only the winning socket reaches TLS or the request writer."""
     if not isinstance(timeout, (int, float)) or timeout <= 0 or source_address:
         return socket.create_connection(address, timeout, source_address)
-    targets = deque(socket.getaddrinfo(*address, type=socket.SOCK_STREAM))
+    targets = _interleave(socket.getaddrinfo(*address, type=socket.SOCK_STREAM))
     deadline = time.monotonic() + timeout
     next_try = 0.0
     pending: set[socket.socket] = set()

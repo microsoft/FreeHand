@@ -60,6 +60,43 @@ def test_only_the_winner_is_returned_with_the_original_timeout(network, first, d
     loser.close.assert_called_once()
 
 
+@pytest.mark.parametrize('network', [5], indirect=True)
+@pytest.mark.parametrize('preferred', [socket.AF_INET6, socket.AF_INET])
+@pytest.mark.parametrize('reachable', [False, True])
+def test_alternate_family_gets_the_second_attempt_without_reordering_peers(network, monkeypatch, preferred, reachable):
+    now, sockets, _ = network
+    other = socket.AF_INET if preferred == socket.AF_INET6 else socket.AF_INET6
+    families = [preferred, preferred, preferred, other, other]
+    targets = []
+    for index, family in enumerate(families):
+        port = 8000 + index
+        address = ('::1', port, 0, 0) if family == socket.AF_INET6 else ('127.0.0.1', port)
+        targets.append((family, socket.SOCK_STREAM, 6, '', address))
+    monkeypatch.setattr(tcp.socket, 'getaddrinfo', lambda *a, **kw: targets)
+    attempts = []
+
+    def connect(address):
+        attempts.append((address, now[0]))
+        return 0 if reachable and address == targets[3][-1] else errno.EINPROGRESS
+
+    for sock in sockets:
+        sock.connect_ex.side_effect = connect
+    if reachable:
+        assert tcp.connect_tcp(('localhost', 443), 2) is sockets[1]
+        assert now[0] == pytest.approx(0.25)
+        sockets[0].close.assert_called_once()
+        sockets[1].close.assert_not_called()
+        sockets[2].connect_ex.assert_not_called()
+        return
+    with pytest.raises(socket.timeout):
+        tcp.connect_tcp(('localhost', 443), 2)
+    assert [address for address, _ in attempts] == [targets[i][-1] for i in (0, 3, 1, 4, 2)]
+    assert attempts[1][1] == pytest.approx(0.25)
+    assert now[0] == pytest.approx(2)
+    for sock in sockets:
+        sock.close.assert_called_once()
+
+
 def test_cancel_closes_pending_sockets(network):
     now, sockets, _ = network
 
