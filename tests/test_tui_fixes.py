@@ -25,7 +25,7 @@ from rich.text import Text
 from fakes import FakeResponses, call, say
 from freehand import inputs, session, style, tui, ui
 from freehand.runtime import agent as runtime
-from repl_driver import Driver, wait_until
+from repl_driver import Driver, open_question, wait_until
 
 DARK = style.PALETTES["dark"]
 
@@ -146,7 +146,7 @@ def test_a_picker_open_during_a_turn_is_drawn_again_as_the_log_grows(tmp_path, m
         wait_until(lambda: (tmp_path / "pid").exists(), what="the command")
         drv.send("/theme\r")
         asked(drv, "Theme")
-        question = tui._questions[-1]
+        question = open_question()
         seen = []
         monkeypatch.setattr(question, "invalidate", lambda: seen.append(1))
         drv.app.refresh()                                               # what a print into the log calls
