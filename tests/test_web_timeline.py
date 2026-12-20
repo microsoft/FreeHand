@@ -194,6 +194,15 @@ def test_live_output_does_not_drag_reader_back_to_bottom(page):
     assert page.eval("document.querySelector('.turn > .body').clientHeight") <= 320
 
 
+def test_find_uses_original_offsets_when_lowercasing_would_expand_a_letter(page):
+    draw(page, [{"type": "user", "n": 0, "text": "Example"},
+                {"type": "assistant", "text": "Turkish test: İSTANBUL finalmark"}])
+    page.eval("openFind()")
+    for query in ("finalmark", "İSTANBUL"):
+        page.eval(f"$('findtext').value = {json.dumps(query)}; findMatches()")
+        assert page.eval("finder.ranges.map(r => r.toString())") == [query]
+
+
 def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page):
     reply = ("Build **release** package. Verify `module` path. Build release package.\n\n"
              "Build **release**\npackage.\n\nBuild release\n\npackage.\n\n**Check** *the* `a.b()` call.\n\n"
