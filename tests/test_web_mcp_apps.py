@@ -808,7 +808,7 @@ def test_a_widget_can_ask_for_the_whole_screen_and_keep_what_it_was_showing(tmp_
     """A view that wants more room asks for it, and the frame is not moved: an iframe taken out of the document is a
     fresh document, so a widget that was mid-drawing would lose it. Needs a browser; no model is called."""
     told, measure = _widget_asks_for_a_mode(tmp_path, page, "fullscreen")
-    # Told it starts inline, told fullscreen exists — which is what opens the view's own control — and fullscreen back.
+    # Told it starts inline, told fullscreen exists — which is what opens the view's own control — and gets it.
     assert told == 'inline|true|fullscreen'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is True
     # The height the view reported for the card is not stamped over the panel. Doing so shrinks the widget to the bar
