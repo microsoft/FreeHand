@@ -4444,7 +4444,25 @@ async function send(mode = "steer") {
   view.sending = true;
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+  let key = draftKey();
+  const giveBack = () => {
+    if (draftKey() === key) {
+      view.images.unshift(...images);
+      view.files.unshift(...files);
+      if (text) putInInput(text);
+      drawThumbs();
+      return;
+    }
+    // Navigation must not put a failed message into another conversation's composer.
+    if (text) {
+      drafts[key] = text + (drafts[key] ? "\n\n" + drafts[key] : "");
+      draftsTouched.add(key);
+    }
+    if (images.length) (draftImages[key] ||= []).unshift(...images);
+    if (files.length) (draftFiles[key] ||= []).unshift(...files);
+    saveDrafts();
+    if (view.overview) drawSessions();
+  };
   input.value = "";
   view.images = [];
   view.files = [];
@@ -4452,6 +4470,7 @@ async function send(mode = "steer") {
   grow();
   try {
     if (!(await ensureSession())) { giveBack(); return; }
+    key = draftKey(); // A new conversation now has a session ID.
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };

@@ -418,3 +418,60 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         assert not controller.deferred
     finally:
         page.eval("api=originalWithdrawalApi")
+
+def test_failed_send_preserves_draft_in_another_conversation(page):
+    first = timeline.long_session(1)
+    second = timeline.long_session(2)
+
+    page.eval(f'openSession("{second}")')
+    page.eval("input.value = 'Other conversation draft'; "
+              "view.files = [{name:'notes.txt', text:'Keep this file'}]; "
+              "drawThumbs(); grow()")
+
+    page.eval(f'openSession("{first}")')
+    page.eval("window.originalSendApi = api; "
+              "api = (path, body) => path.endsWith('/message') "
+              "? new Promise((resolve, reject) => window.rejectSend = reject) "
+              ": originalSendApi(path, body); "
+              "input.value = 'Failed message'; void send()")
+    try:
+        page.wait_for("typeof rejectSend === 'function'")
+        page.eval(f'openSession("{second}")')
+        assert page.eval("input.value") == "Other conversation draft"
+        assert page.eval("view.files.map(f => f.name)") == ["notes.txt"]
+
+        page.eval("rejectSend(new Error('Offline test'))")
+        page.wait_for("!view.sending")
+
+        assert page.eval("input.value") == "Other conversation draft"
+        assert page.eval("view.files.map(f => f.name)") == ["notes.txt"]
+
+        page.eval(f'openSession("{first}")')
+        assert page.eval("input.value") == "Failed message"
+    finally:
+        page.eval("api = originalSendApi")        
+
+def test_failed_send_preserves_newer_input_in_same_conversation(page):
+    sid = timeline.long_session(1)
+    page.eval(f'openSession("{sid}")')
+
+    page.eval("window.originalSendApi = api; "
+              "api = (path, body) => path.endsWith('/message') "
+              "? new Promise((resolve, reject) => window.rejectSend = reject) "
+              ": originalSendApi(path, body); "
+              "input.value = 'Failed message'; void send()")
+    try:
+        page.wait_for("typeof rejectSend === 'function'")
+        assert page.eval("input.value") == ""
+
+        page.eval("input.value = 'New unsent draft'; "
+                  "view.files = [{name:'new.txt', text:'Keep this attachment'}]; "
+                  "drawThumbs(); grow()")
+
+        page.eval("rejectSend(new Error('Offline test'))")
+        page.wait_for("!view.sending")
+
+        assert page.eval("input.value.endsWith('New unsent draft')")
+        assert page.eval("view.files.map(f => f.name)") == ["new.txt"]
+    finally:
+        page.eval("api = originalSendApi")        
