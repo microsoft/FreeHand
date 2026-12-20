@@ -63,9 +63,8 @@
   }
   addEventListener("freehand-changes", drawChangeCount);
   // The editor chosen in Settings, by name and, for VS Code, by its own blue mark.
-  const EDITORS = { code: "VS Code", cursor: "Cursor", windsurf: "Windsurf", zed: "Zed" };
   function editorRow() {
-    const id = recall("freehand.editor", "code"), name = EDITORS[id];
+    const id = selectedEditor(), name = view.editors?.[id];
     let glyph = "code";
     if (id === "code" && typeof FILE_ICONS !== "undefined") {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
