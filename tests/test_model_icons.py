@@ -77,7 +77,7 @@ def test_the_bundled_icons_are_served_to_the_page_without_the_network(tmp_path, 
 
 
 # what the pages ask for besides model names: a service's brand (serviceBrand in web/app.js)
-@pytest.mark.parametrize("word", ["openai", "claude", "moonshot", "ollama", "lmstudio", "vertexai",
+@pytest.mark.parametrize("word", ["openai", "claude", "moonshot", "ollama", "lmstudio", "apple", "vertexai",
                                   *sorted({k.removesuffix("-cn") for k in session.SERVICES} - {"kimi", "vertex"})])
 def test_every_service_offered_has_a_bundled_brand(word):
     slug = modelicons.icon_for(word)
