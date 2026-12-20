@@ -6,6 +6,7 @@ import os
 import selectors
 import socket
 import time
+from collections import deque
 from typing import Callable
 
 
@@ -19,7 +20,7 @@ def connect_tcp(address: tuple[str, int], timeout: float, source_address: tuple[
     """Stagger TCP attempts after DNS. Only the winning socket reaches TLS or the request writer."""
     if not isinstance(timeout, (int, float)) or timeout <= 0 or source_address:
         return socket.create_connection(address, timeout, source_address)
-    targets = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
+    targets = deque(socket.getaddrinfo(*address, type=socket.SOCK_STREAM))
     deadline = time.monotonic() + timeout
     next_try = 0.0
     pending: set[socket.socket] = set()
@@ -33,7 +34,7 @@ def connect_tcp(address: tuple[str, int], timeout: float, source_address: tuple[
                 if now >= deadline:
                     raise socket.timeout("timed out")
                 if targets and (not pending or now >= next_try):
-                    family, kind, proto, _, target = targets.pop(0)
+                    family, kind, proto, _, target = targets.popleft()
                     try:
                         sock = socket.socket(family, kind, proto)
                     except OSError as exc:
@@ -50,7 +51,8 @@ def connect_tcp(address: tuple[str, int], timeout: float, source_address: tuple[
                         if status not in _PENDING:
                             raise OSError(status, os.strerror(status))
                         selector.register(sock, selectors.EVENT_WRITE)
-                        next_try = now + min(0.25, timeout / 2)
+                        # Leave each remaining address a chance, even with a short deadline.
+                        next_try = now + min(0.25, (deadline - now) / (len(targets) + 1))
                     except OSError as exc:
                         error = exc
                         pending.remove(sock)
@@ -66,6 +68,7 @@ def connect_tcp(address: tuple[str, int], timeout: float, source_address: tuple[
                         pending.remove(sock)
                         return sock
                     error = OSError(status, os.strerror(status))
+                    next_try = 0.0
                     pending.remove(sock)
                     sock.close()
             raise error
