@@ -10,6 +10,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
+### Fixed
+- Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
+
 ## [0.1.6] - 2026-12-19
 
 ### Added

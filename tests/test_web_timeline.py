@@ -7,6 +7,7 @@ import threading
 import pytest
 
 import test_web_e2e as e2e
+from browser_ui import click
 from freehand import server, session
 
 
@@ -83,6 +84,50 @@ def test_turn_previews_jump_follow_scroll_and_clear(page):
     hover(page, '.timeline-mark[data-start="0"]')
     page.eval("clearSession()")
     page.wait_for("document.querySelector('.timeline').hidden && document.querySelector('.timeline-preview').hidden")
+
+
+def draw_long_reply(page):
+    page.call("Emulation.setEmulatedMedia", {
+        "features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
+    events = history(3)
+    events[-2]["text"] = "A long reply.\n\n" * 140
+    draw(page, events)
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_last_turn_jump_finishes_when_an_image_loads_mid_scroll(page, position):
+    draw_long_reply(page)
+    # Start the image request on the way up, independent of the browser's lazy loading threshold.
+    page.eval(f"window.chart = new Image(); log.querySelector('.you[data-n=\"2\"]').{position}(chart)")
+    page.eval("""
+      window.target = log.querySelector('.you[data-n="2"]');
+      window.offset = () => target.getBoundingClientRect().top - log.getBoundingClientRect().top;
+      log.addEventListener('scroll', function loadChart() {
+        if (fromBottom() < 300) return;
+        log.removeEventListener('scroll', loadChart);
+        chart.src = document.createElement('canvas').toDataURL();
+      });
+    """)
+    click(page, '.timeline-mark:last-child')
+    page.wait_for("chart.naturalHeight > 0")
+    page.wait_for("Math.abs(offset() - 16) < 2", timeout=3)
+    assert page.eval("document.activeElement === target && !view.stuck")
+
+
+def test_wheel_interrupts_a_timeline_jump(page):
+    draw_long_reply(page)
+    page.eval("""
+      log.addEventListener('scroll', function interrupt() {
+        if (fromBottom() < 300) return;
+        log.removeEventListener('scroll', interrupt);
+        log.dispatchEvent(new WheelEvent('wheel', {deltaY: 100}));
+        window.interrupted = log.scrollTop;
+      });
+    """)
+    click(page, '.timeline-mark:last-child')
+    page.wait_for("window.interrupted > 0")
+    page.eval("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
 
 
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
