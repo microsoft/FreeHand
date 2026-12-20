@@ -134,6 +134,12 @@ def _url(block: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_inline(url: str) -> None:
+    """An empty data URL is rejected by every provider, and the same rejection would repeat on each later request."""
+    if url[:5].lower() == "data:" and not url.partition(",")[2].strip():
+        raise ValueError("the inline image has no data.")
+
+
 def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str], str | None]) -> list[dict[str, Any]]:
     def part(block: Any) -> Any:
         if not isinstance(block, dict):
@@ -145,6 +151,7 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
             return block
         cache = {"cache_control": block["cache_control"]} if "cache_control" in block else {}
         try:
+            _check_inline(url)
             value = convert(url)
         except (OSError, ValueError, RuntimeError) as exc:
             kind = "input_text" if provider == "openai-responses" else "text"

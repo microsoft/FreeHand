@@ -80,6 +80,26 @@ def test_missing_or_invalid_image_does_not_remove_valid_neighbors(tmp_path):
         srv.close()
 
 
+@pytest.mark.parametrize("empty", ["data:image/jpeg;base64,", "data:image/png;base64,  ", "DATA:image/png;base64"])
+def test_empty_inline_image_is_not_sent_and_keeps_valid_neighbors(tmp_path, empty):
+    srv = FakeResponses([[say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, auth="none")
+        good = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        agent = Agent(h)
+        agent.start()
+        agent.items = [agent.provider.user([{"type": "input_image", "image_url": url} for url in (empty, good)])]
+        agent.save_transcript()
+        agent.save_meta()
+        assert Agent(h).run() == 0
+        assert len(srv.requests) == 1
+        parts = srv.requests[0]["input"][0]["content"]
+        assert parts[0] == {"type": "input_text", "text": "[harness] image not sent: the inline image has no data."}
+        assert parts[1] == {"type": "input_image", "image_url": good}
+    finally:
+        srv.close()
+
+
 def test_fork_and_provider_switch_replay_the_same_snapshot(tmp_path):
     from freehand.copilot_bridge import history
     from freehand.runtime import imagefiles
