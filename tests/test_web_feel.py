@@ -71,6 +71,39 @@ def test_reduced_motion_leaves_everything_still(page, tmp_path):
     assert moving(page, ".toast") == []
 
 
+def test_working_loops_hold_still_out_of_focus_and_move_only_by_transform(page, tmp_path):
+    from test_no_project import record
+
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    d = sessions.create(tmp_path, interactive=True)
+    record(d, "talk", 1)
+    made = d.name
+    page.eval("loadOverview().then(() => true)")
+    page.wait_for(f"sessionGroups(view.overview).some(g => g.sessions.some(s => s.id === {made!r}))")
+    # read at once, before the next refresh of the list replaces the flag set here
+    look = ("(() => { const dot = document.querySelector('#sessions .dot.working'), "
+            "flow = dot && dot.getAnimations({ subtree: true }).find(a => a.animationName === 'flow'); "
+            "return [document.documentElement.classList.contains('still'), flow?.playState, "
+            "[...new Set(flow?.effect.getKeyframes().flatMap(Object.keys))].filter(k => !['offset', 'computedOffset', "
+            "'easing', 'composite'].includes(k)), $('inbox').querySelector('svg').animationsPaused()]; })()")
+    busy = (f"sessionGroups(view.overview).flatMap(g => g.sessions).find(s => s.id === {made!r}).busy = true; "
+            "drawSessions(); ")
+    # in focus: the working dot flows, by transform alone, and Activity's trace with it
+    assert page.eval("document.hasFocus = () => true; motion(); " + busy + look) == \
+        [False, "running", ["transform"], False]
+    # in another window: the dot and the trace hold still, and pick up again on coming back
+    page.eval("document.hasFocus = () => false; dispatchEvent(new Event('blur'))")
+    page.wait_for("document.documentElement.classList.contains('still')")
+    assert page.eval(busy + look) == [True, "paused", ["transform"], True]
+    page.eval("document.hasFocus = () => true; dispatchEvent(new Event('focus'))")
+    page.wait_for("!document.documentElement.classList.contains('still')")
+    assert page.eval(busy + look) == [False, "running", ["transform"], False]
+    # nothing working: the trace is drawn plain, and its colours do not run unseen
+    page.eval(f"sessionGroups(view.overview).flatMap(g => g.sessions).find(s => s.id === {made!r}).busy = false; "
+              "drawSessions()")
+    assert page.eval("$('inbox').querySelector('svg').animationsPaused()")
+
+
 def test_buttons_give_under_the_pointer(page):
     page.call("Emulation.setEmulatedMedia", MOTION)
     at = page.eval("(() => { const r = $('settings').getBoundingClientRect(); "

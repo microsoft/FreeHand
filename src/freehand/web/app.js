@@ -756,6 +756,23 @@ function clipTitle(text, limit = 80) {
 
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// The loops that say something works (dots, shimmer, pulse, Activity's trace) never end by themselves, and each one
+// keeps the window redrawing at the display's full rate: a steady share of a core for as long as a turn runs. While
+// the window is out of focus or out of sight they hold still (.still in app.css); Activity's trace also holds still
+// while nothing works, when it is not drawn in its colours at all.
+function motion() {
+  const still = document.hidden || !document.hasFocus();
+  document.documentElement.classList.toggle("still", still);
+  const trace = $("inbox")?.querySelector("svg");
+  if (!trace?.pauseAnimations) return;
+  if (still || !$("inbox").classList.contains("live")) trace.pauseAnimations();
+  else trace.unpauseAnimations();
+}
+// after the event: focus moving into a frame of the page blurs the window, yet the page keeps it
+for (const type of ["focus", "blur"]) addEventListener(type, () => setTimeout(motion));
+document.addEventListener("visibilitychange", motion);
+motion();
+
 // what just came in settles into place, once; history read back is simply there
 function freshly(node) {
   node.classList.add("fresh");
@@ -3392,6 +3409,7 @@ function drawActivity() {
   // be read: green and still, as their dots in the sidebar
   link.classList.toggle("live", busy);
   link.classList.toggle("unread", !busy && ids.size > 0);
+  motion();
 }
 
 // Archived sessions stay out of both lists until restored from their menu.
