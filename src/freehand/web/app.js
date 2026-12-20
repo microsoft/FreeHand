@@ -84,11 +84,14 @@ const activityGlyph = () => {
 };
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const sidechatEmbed = new URLSearchParams(location.search).has("sidechat");
+if (sidechatEmbed) document.documentElement.classList.add("sidechat-embed");
 const view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
+  sidechat: { id: "", n: null, parent: "" },
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
   assetTimer: null,
@@ -1673,8 +1676,11 @@ function answerFoot(node, n, ended) {
     foot.append(b);
   };
   button("copy", "Copy", (e) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
-  if (Number.isInteger(n) && n >= 0) button("branch", "Branch in new chat", () => branch(n));
-  if (Number.isInteger(n) && n >= 0) button("side", "Side chat", () => sideChat(n));
+  if (Number.isInteger(n) && n >= 0) {
+    node.dataset.n = String(n);
+    button("branch", "Branch in new chat", () => branch(n));
+    if (!sidechatEmbed) button("side", "Side chat", () => sideChat(n));
+  }
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
@@ -3730,6 +3736,7 @@ function clearSession(loading = false) {
   bringDraft();
   setWorking(false);
   closeDrawer();
+  clearSideChat();
   if (location.hash) history.pushState(null, "", location.pathname);
   log.replaceChildren(welcome());
   toBottom();
@@ -3761,6 +3768,7 @@ async function openSession(id, carry = false) {
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   if (view.session !== id) {
     closeDrawer();
+    clearSideChat();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -5644,38 +5652,71 @@ const branch = guard(async (n) => {
   toast("branched into a new chat");
 });
 
-// A side chat is a second, independent session in its own window: it gets the copied transcript but its own stream,
-// queue and busy state. It never shares the main conversation's EventSource, so the two can be used side by side.
+// A side chat is a second, independent session in the same window. The panel embeds the page in an iframe, so it
+// has its own view, EventSource, queue and busy state without sharing the main conversation's event stream.
 function sideChatURL(id) {
   const url = new URL(location.href);
+  url.searchParams.set("sidechat", "1");
   url.hash = `#${encodeURIComponent(String(id))}`;
   return url.href;
 }
 
-function openSideChatWindow(id) {
-  if (window.freehandDesktop?.openSessionWindow) return window.freehandDesktop.openSessionWindow(String(id));
-  return window.open(sideChatURL(id), "_blank", "noopener");
+function sideChatOpen() {
+  return !$("sidechat").hidden;
 }
 
-const sideChat = guard(async (n) => {
-  if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
-  // Open the blank window in the click's own gesture; awaiting the branch first makes browsers block the popup.
-  const popup = window.freehandDesktop?.openSessionWindow ? null : window.open("about:blank", "_blank");
-  try {
-    const done = await api(at("branch"), { n });
-    loadOverview();
-    if (popup) {
-      try { popup.opener = null; } catch { /* the browser may already have cut it */ }
-      popup.location.href = sideChatURL(done.id);
-    } else {
-      await openSideChatWindow(done.id);
-    }
-    toast("side chat opened");
-  } catch (error) {
-    if (popup) popup.close();
-    throw error;
+function showSideChat() {
+  if (sidechatEmbed) return;
+  $("sidechat").hidden = false;
+  $("side-chat-toggle")?.setAttribute("aria-pressed", "true");
+  $("sidechat-frame")?.focus();
+}
+
+function closeSideChat() {
+  if (sidechatEmbed) return;
+  $("sidechat").hidden = true;
+  $("side-chat-toggle")?.setAttribute("aria-pressed", "false");
+}
+
+function clearSideChat() {
+  if (sidechatEmbed) return;
+  const frame = $("sidechat-frame");
+  if (frame) frame.src = "about:blank";
+  view.sidechat = { id: "", n: null, parent: "" };
+  closeSideChat();
+}
+
+function latestReplyNumber() {
+  const answers = [...log.querySelectorAll(".say.final[data-n]")];
+  const n = Number(answers.at(-1)?.dataset.n);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+const sideChat = guard(async (n = latestReplyNumber()) => {
+  if (sidechatEmbed) return;
+  if (!Number.isInteger(n) || n < 0) n = null;
+  if (view.sidechat.id && view.sidechat.parent === view.session && view.sidechat.n === n) {
+    showSideChat();
+    return;
   }
+  if (n !== null && view.state?.busy) { toast("this waits until the model is done"); return; }
+  closeDrawer();
+  const done = n !== null ? await api(at("branch"), { n }) : await api("/api/sessions", locationBody());
+  view.sidechat = { id: done.id, n, parent: view.session || "" };
+  $("sidechat-frame").src = sideChatURL(done.id);
+  showSideChat();
+  loadOverview();
+  toast("side chat opened");
 });
+
+function toggleSideChat() {
+  if (sidechatEmbed) return;
+  if (!view.sidechat.id) {
+    void sideChat(view.state?.busy ? null : latestReplyNumber());
+    return;
+  }
+  if (sideChatOpen()) closeSideChat(); else showSideChat();
+}
 
 function pickRewind() {
   const mine = [...log.querySelectorAll(".you .back")];
@@ -6261,6 +6302,11 @@ function connect(which) {
 // ---- wiring -------------------------------------------------------------------------------------------------------
 $("menu").append(icon("menu"));
 $("more").append(icon("moreVertical"));
+$("side-chat-toggle").title = `Side chat (${MOD}Shift+S)`;
+$("side-chat-toggle").prepend(icon("side"));
+$("sidechat-close").append(icon("close"));
+$("side-chat-toggle").addEventListener("click", toggleSideChat);
+$("sidechat-close").addEventListener("click", closeSideChat);
 $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
 $("add-project").append(icon("plus"));
@@ -6608,6 +6654,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector(".pop")) leaveMenu();
     else if (!$("findbar").hidden) closeFind();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
+    else if (sideChatOpen()) closeSideChat();
     else if (view.drawer) closeDrawer();
     else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
     else if (view.state && view.state.busy) stop();
@@ -6617,6 +6664,9 @@ document.addEventListener("keydown", (event) => {
                      || (event.key.toLowerCase() === "o" && event.shiftKey))) {   // ⇧⌘O, as ChatGPT: browsers keep ⌘N
     event.preventDefault();
     clearSession();
+  } else if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    toggleSideChat();
   } else if (mod && event.key.toLowerCase() === "k") {
     event.preventDefault();
     commandPalette();

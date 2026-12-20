@@ -420,3 +420,4 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+    assert "frame-ancestors 'self'" in policy and "frame-ancestors 'none'" not in policy

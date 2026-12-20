@@ -6,7 +6,6 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("freehandDesktop", {
   platform: process.platform,
   setTheme: (theme) => ipcRenderer.invoke("set-theme", String(theme)),
-  openSessionWindow: (id) => ipcRenderer.invoke("open-session-window", String(id)),
   pickFolder: () => ipcRenderer.invoke("pick-folder"),
   setShortcuts: (keys) => ipcRenderer.invoke("set-shortcuts", keys),
   saveAs: (name) => ipcRenderer.invoke("save-as", String(name)),

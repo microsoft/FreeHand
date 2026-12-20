@@ -81,6 +81,8 @@
         <h1 id="title" title="Rename (Enter or F2)" tabindex="0">New conversation</h1>
       </div>
       <div class="head-tools">
+        <button id="side-chat-toggle" class="chip" type="button" title="Side chat" aria-label="Side chat"
+                aria-pressed="false" aria-keyshortcuts="Control+Shift+S Meta+Shift+S"><span>Side chat</span></button>
         <button id="more" class="icon" type="button" title="Session menu" aria-label="Session menu"
                 aria-haspopup="menu" disabled></button>
       </div>
@@ -130,6 +132,14 @@
     <div id="drawer-body"></div>
   </aside>
 </div>
+
+<aside id="sidechat" hidden aria-label="Side chat">
+  <header>
+    <h2 id="sidechat-title">Side chat</h2>
+    <button id="sidechat-close" class="icon" type="button" aria-label="Close side chat"></button>
+  </header>
+  <iframe id="sidechat-frame" title="Side chat"></iframe>
+</aside>
 
 <dialog id="dialog" tabindex="-1"></dialog>
 <div id="toasts" aria-live="polite"></div>

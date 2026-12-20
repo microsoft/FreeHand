@@ -23,7 +23,6 @@ const INSTALL = process.platform === "win32"
   ? "powershell -NoProfile -Command \"irm https://raw.githubusercontent.com/microsoft/FreeHand/main/install.ps1 | iex\""
   : "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
-const sideWindows = new Set();                       // side chats: separate windows, separate page sessions
 let unseenTurns = 0;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
@@ -336,50 +335,7 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
-  win.on("closed", () => {
-    win = null;
-    notices.close();
-    for (const side of [...sideWindows]) {
-      if (!side.isDestroyed()) side.close();
-    }
-  });
-}
-
-// A side chat is an ordinary conversation in another window. It gets the preload so theme and folder dialogs work,
-// but its page has its own view, EventSource and session state.
-function createSideWindow(id) {
-  if (!address) return false;
-  const target = new URL(address);
-  target.hash = `#${encodeURIComponent(String(id))}`;
-  const side = new BrowserWindow({
-    width: 900, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Freehand side chat", icon: ICON,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
-                      sandbox: true },
-  });
-  if (!app.isPackaged) {
-    require("./development").install(side.webContents.session,
-      path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
-  }
-  side.webContents.setWindowOpenHandler(({ url: link }) => {
-    if (/^https?:\/\//.test(link)) shell.openExternal(link);
-    return { action: "deny" };
-  });
-  side.webContents.on("will-navigate", (event, link) => {
-    let targetOrigin = "";
-    try { targetOrigin = new URL(link).origin; } catch { targetOrigin = ""; }
-    if (targetOrigin !== allowedOrigin) {
-      event.preventDefault();
-      if (/^https?:\/\//.test(link)) shell.openExternal(link);
-    }
-  });
-  side.once("ready-to-show", () => side.show());
-  side.once("did-finish-load", () => side.show());
-  side.on("closed", () => sideWindows.delete(side));
-  sideWindows.add(side);
-  side.loadURL(target.toString());
-  return true;
+  win.on("closed", () => { win = null; notices.close(); });
 }
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
@@ -388,10 +344,6 @@ ipcMain.handle("set-theme", (event, theme) => {       // native menus and select
   assertTrusted(event);
   if (theme === "light" || theme === "dark" || theme === "system") nativeTheme.themeSource = theme;
   return nativeTheme.shouldUseDarkColors;
-});
-ipcMain.handle("open-session-window", (event, id) => {   // a side chat is a separate page and EventSource
-  assertTrusted(event);
-  return createSideWindow(String(id));
 });
 ipcMain.on("folder", (event, folder) => { if (trusted(event)) rememberFolder(folder); });
 ipcMain.on("focus", (event) => {                     // a notification of the page was clicked
@@ -443,12 +395,7 @@ if (!app.requestSingleInstanceLock()) {
 const recoveryPath = () => path.join(app.getPath("userData"), "draft-recovery.json");
 function trusted(event) {
   const source = event?.senderFrame?.url || "";
-  try {
-    const sender = event.sender;
-    return (sender === win?.webContents
-      || [...sideWindows].some((side) => !side.isDestroyed() && side.webContents === sender))
-      && new URL(source).origin === allowedOrigin;
-  } catch { return false; }
+  try { return event.sender === win?.webContents && new URL(source).origin === allowedOrigin; } catch { return false; }
 }
 function assertTrusted(event) {
   if (!trusted(event)) throw new Error("Untrusted window");

@@ -116,15 +116,73 @@ def test_named_worker_badge_is_visible_in_the_session_list(tmp_path, isolated_ho
         stop(httpd)
 
 
-def test_side_chat_opens_an_independent_window(tmp_path, isolated_home, page):
+def test_side_chat_opens_in_the_same_window_panel(tmp_path, isolated_home, page):
     from test_web_e2e_more import serve, stop
-    stub = ("window.__side = []; window.freehandDesktop = { platform: 'win32',"
-            " openSessionWindow: (id) => { window.__side.push(id); return Promise.resolve(true); } };")
+    stub = ("window.__branch = []; window.loadOverview = () => {}; window.toast = () => {};")
     httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
     try:
-        page.eval("openSideChatWindow('abc')")
-        page.wait_for("window.__side.length === 1")
-        assert page.eval("window.__side[0]") == "abc"
+        page.eval("view.session = 'p1'; window.api = async (path, body) => {"
+                  " window.__branch.push([path, body]); return { id: 'new-1' }; };")
+        page.eval("sideChat(0)")
+        page.wait_for("!document.getElementById('sidechat').hidden")
+        assert page.eval("window.__branch[0][0]") == "/api/sessions/p1/branch"
+        assert page.eval("window.__branch[0][1].n") == 0
+        assert page.eval("document.getElementById('side-chat-toggle').getAttribute('aria-pressed')") == "true"
+        frame = page.eval("document.getElementById('sidechat-frame').src")
+        assert frame.startswith(page.eval("location.origin"))
+        assert frame.endswith("#new-1")
+        assert page.eval("new URL(document.getElementById('sidechat-frame').src).searchParams.get('sidechat')") == "1"
+        page.eval("closeSideChat()")
+        page.wait_for("document.getElementById('sidechat').hidden")
+        assert page.eval("document.getElementById('side-chat-toggle').getAttribute('aria-pressed')") == "false"
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_side_chat_toggle_reopens_the_panel(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page,
+                        before="window.freehandDesktop = { platform: 'win32' };")
+    try:
+        page.eval("view.sidechat = { id: 's1', n: 0, parent: '' }; toggleSideChat()")
+        page.wait_for("!document.getElementById('sidechat').hidden")
+        assert page.eval("document.getElementById('side-chat-toggle').getAttribute('aria-pressed')") == "true"
+        page.eval("toggleSideChat()")
+        page.wait_for("document.getElementById('sidechat').hidden")
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_side_chat_header_starts_a_new_session_without_a_reply(tmp_path, isolated_home, page):
+    from test_web_e2e_more import serve, stop
+    stub = "window.__calls = []; window.loadOverview = () => {}; window.toast = () => {};"
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    try:
+        page.eval("view.session = null; view.cwd = null; view.state = { busy: false };"
+                  " window.api = async (path, body) => {"
+                  " window.__calls.push([path, body]); return { id: 'new-2' }; }; toggleSideChat()")
+        page.wait_for("!document.getElementById('sidechat').hidden")
+        assert page.eval("window.__calls[0][0]") == "/api/sessions"
+        assert page.eval("window.__calls[0][1].project") is None
+        assert page.eval("document.getElementById('sidechat-frame').src").endswith("#new-2")
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd)
+
+
+def test_side_chat_embed_hides_the_shell(tmp_path, isolated_home, page):
+    from freehand import server
+    from test_web_e2e_more import serve, stop
+    httpd, hub = serve(tmp_path, "http://127.0.0.1:9/", page,
+                       before="window.freehandDesktop = { platform: 'win32' };")
+    try:
+        page.navigate(server.address(httpd, hub) + "&sidechat=1")
+        page.wait_for("document.documentElement.classList.contains('sidechat-embed')")
+        assert page.eval("getComputedStyle(document.getElementById('side')).display") == "none"
+        assert page.eval("getComputedStyle(document.getElementById('head')).display") == "none"
+        assert page.eval("getComputedStyle(document.getElementById('sidechat')).display") == "none"
         assert not page.exceptions, page.exceptions
     finally:
         stop(httpd)
@@ -138,25 +196,24 @@ def test_side_chat_web_url_preserves_origin(tmp_path, isolated_home, page):
         url = page.eval("sideChatURL('abc')")
         assert url.endswith("#abc")
         assert url.startswith(page.eval("location.origin"))
+        assert page.eval("new URL(sideChatURL('abc')).searchParams.get('sidechat')") == "1"
         assert not page.exceptions, page.exceptions
     finally:
         stop(httpd)
 
 
-def test_side_chat_branches_from_the_current_reply(tmp_path, isolated_home, page):
+def test_side_chat_iframe_loads_the_embedded_page(tmp_path, isolated_home, page):
     from test_web_e2e_more import serve, stop
-    stub = ("window.__side = []; window.__branch = []; window.freehandDesktop = { platform: 'win32',"
-            " openSessionWindow: (id) => { window.__side.push(id); return Promise.resolve(true); } };"
-            "window.loadOverview = () => {}; window.toast = () => {};")
-    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page, before=stub)
+    httpd, _hub = serve(tmp_path, "http://127.0.0.1:9/", page,
+                        before="window.freehandDesktop = { platform: 'win32' };")
     try:
-        page.eval("view.session = 'p1'; window.api = async (path, body) => {"
-                  " window.__branch.push([path, body]); return { id: 'new-1' }; };")
-        page.eval("sideChat(0)")
-        page.wait_for("window.__side.length === 1")
-        assert page.eval("window.__branch[0][0]") == "/api/sessions/p1/branch"
-        assert page.eval("window.__branch[0][1].n") == 0
-        assert page.eval("window.__side[0]") == "new-1"
-        assert not page.exceptions, page.exceptions
+        page.eval("const f = document.createElement('iframe'); f.id = 'probe';"
+                  " f.src = sideChatURL('probe'); document.body.append(f);")
+        page.wait_for("document.getElementById('probe').contentDocument?.documentElement"
+                      ".classList.contains('sidechat-embed')")
+        assert page.eval("getComputedStyle(document.getElementById('probe').contentDocument"
+                         ".getElementById('side')).display") == "none"
+        assert page.eval("getComputedStyle(document.getElementById('probe').contentDocument"
+                         ".getElementById('head')).display") == "none"
     finally:
         stop(httpd)

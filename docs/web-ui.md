@@ -62,8 +62,10 @@ add model tools, change messages, or introduce automatic agent workflows.
 - The start page keeps the project picker, suggestions and composer together; the picker lists every project, the
   one in use ticked. During a conversation the composer returns to the bottom.
 - Under a finished reply, **Branch in new chat** copies the conversation into a new chat in this window;
-  **Side chat** copies it into a separate window with its own stream and queue. Both wait for the turn to finish.
-  Side chats share the folder, so use a worktree when two conversations edit code at the same time.
+  **Side chat** opens the copied conversation in a panel beside the page, with its own stream, queue and input.
+  Both wait for the turn to finish. The header's **Side chat** button (or `Ctrl/Cmd+Shift+S`) opens the panel,
+  branching the latest reply or starting a new chat when there is none. Close it with its close button or the header
+  toggle. Side chats share the folder, so use a worktree when two conversations edit code at the same time.
 - The side panel's tabs (Changes, Files, Git, Preview) are a segmented control in its header; Activity opens from the
   sidebar. Opened from the header, the panel shows the tab last chosen while it has something to show (Preview only
   where a site was opened), else the conversation's changes, else its files. Empty tabs say what would be there.
