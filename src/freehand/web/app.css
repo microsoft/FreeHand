@@ -238,6 +238,8 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row.project .name { font-weight: 500; color: var(--ink); }
 #sessions .all.projects { display: block; font-size: 12px; color: var(--muted); padding: 4px 8px; }
 #sessions .all.projects:hover:not(:disabled) { color: var(--ink); }
+#chatgpt-accounts { align-self: flex-start; margin-top: 6px; padding: 6px 10px; font-size: 13px; color: var(--soft); }
+#chatgpt-accounts:hover { color: var(--ink); }
 .side-foot { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-size: 11px;
              padding-top: 12px; }
 .side-foot #settings { display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px;
@@ -1648,6 +1650,17 @@ dialog.palette input.palette-search:focus { border-color: var(--muted); box-shad
    place, and adding one as a grid of services, then a short form */
 dialog.settings .models-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 36px; padding: 20px 22px;
   border: 1px solid var(--set-line); border-radius: 16px; background: var(--set-card); }
+dialog.settings .chatgpt-accounts { margin-bottom: 30px; }
+dialog.settings .account-tools, dialog.settings .account-row { display: flex; align-items: center; gap: 12px; }
+dialog.settings .account-tools { justify-content: space-between; flex-wrap: wrap; }
+dialog.settings .account-tools [aria-expanded] { padding-left: 0; color: var(--ink); font-weight: 600; }
+dialog.settings .account-tools [aria-expanded=true] .i { transform: rotate(180deg); }
+dialog.settings .account-list { border: 1px solid var(--hair); border-radius: 16px; margin-top: 12px; }
+dialog.settings .account-row { min-height: 52px; padding: 6px 16px; border-bottom: 1px solid var(--hair); }
+dialog.settings .account-row .index { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+dialog.settings .account-row bdi { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+dialog.settings .account-row .btn { flex: none; }
+dialog.settings .account-note { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: 14px; color: var(--soft); }
 dialog.settings .models-hero .eyebrow { display: block; font-size: 12px; color: var(--muted); }
 dialog.settings .models-hero b { display: block; margin-top: 3px; font-size: 18px; font-weight: 600;

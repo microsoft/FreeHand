@@ -1417,3 +1417,71 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_select_chatgpt_account_uses_private_handles_and_rechecks_the_store(client, isolated_home):
+    from fakes import fake_jwt, signed_in_store
+    from freehand.runtime import auth
+
+    assert client.request("/api/state")[1]["chatgpt_count"] == 0
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["user-2"] = dict(store.active(), subject="user-2", id_token=fake_jwt({"name": "Alex"}))
+    data["accounts"]["user-1"]["id_token"] = fake_jwt({"name": "private@example.org"})
+    data["accounts"]["signed-out"] = {"client_id": "old"}
+    data["accounts"]["no-plan"] = dict(store.active(), plan_usage=False)
+    store.save(data)
+    assert client.request("/api/state")[1]["chatgpt_count"] == 2
+    rows = client.request("/api/settings")[1]["chatgpt_accounts"]
+    assert [(r["name"], r["active"]) for r in rows] == [("", True), ("Alex", False)]
+    assert all(set(r) == {"name", "id", "active"} and len(r["id"]) == 64 for r in rows)
+    path = "/api/chatgpt/select"
+    pick = {"id": rows[1]["id"]}
+    assert client.request(path, pick, token=False)[0] == 403
+    assert client.request(path, {"id": "user-2"})[0] == 409
+    assert client.request(path, pick)[0] == 200
+    assert auth.Store().load() == {**data, "active": "user-2"}
+    http, restarted = server.make_server(client.hub.cwd)
+    try:
+        assert [r["active"] for r in restarted.chatgpt_accounts()] == [False, True]
+        assert rows[1]["id"] != restarted.chatgpt_accounts()[1]["id"]
+    finally:
+        http.server_close()
+    store.select("user-1")
+    data["accounts"]["user-2"].pop("refresh_token")
+    store.save(data)
+    assert client.request(path, pick)[0] == 409
+    assert store.load() == data
+
+
+def test_add_chatgpt_account_uses_new_registration_and_rejects_concurrent_changes(client, isolated_home, monkeypatch):
+    from fakes import FakeAuth, signed_in_store
+    from freehand.runtime import auth
+    from test_auth import browser
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    first = store.active()
+    store.save({"active": "original", "accounts": {"original": dict(first, subject="original")}})
+    issuer = FakeAuth()
+    monkeypatch.setenv("FREEHAND_AUTH_BASE", issuer.url)
+    login = auth.login
+    monkeypatch.setattr(auth, "login", lambda *a, **kw: login(*a, port=0, **kw))
+    try:
+        body = {"service": "chatgpt", "new_account": True}
+        for _ in range(2):
+            status, reply = client.request("/api/login", body)
+            assert status == 200
+            assert client.request("/api/login", body)[0] == 409
+            assert client.request("/api/chatgpt/select", {"id": client.hub.account_id("original")})[0] == 409
+            seen = {}
+            browser(issuer, seen=seen)(reply["signin"]["url"])
+            assert seen["client_id"] == "dynamic_agent_client"
+            wait_until(lambda: client.hub.signin.get("done") or client.hub.signin.get("error"))
+            assert client.hub.signin["done"], client.hub.signin["error"]
+            assert store.active()["subject"] == "user-1"
+            assert len(store.load()["accounts"]) == 2
+            assert store.load()["accounts"]["original"] == dict(first, subject="original")
+    finally:
+        issuer.close()

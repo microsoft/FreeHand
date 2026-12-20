@@ -179,3 +179,15 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
     assert stat.S_IMODE(old.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("subject", ["original", "user-1"])
+def test_new_sign_in_without_plan_access_keeps_the_working_account(fake_auth, isolated_home, subject):
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    original = {"active": subject, "accounts": {subject: dict(store.active(), subject=subject)}}
+    store.save(original)
+    fake_auth.scope = "openid email offline_access"
+    with pytest.raises(auth.AuthError, match="plan access"):
+        auth.login(store, new_account=True, port=0, open_browser=browser(fake_auth), notify=lambda s: None)
+    assert store.load() == original

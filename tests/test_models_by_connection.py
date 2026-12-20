@@ -142,3 +142,25 @@ def test_a_keyless_openai_chat_connection_lists_but_is_not_ready(client, monkeyp
     assert item["credential"]["ready"] is False
     status, got = client.request(f"/api/models?connection={cid}")
     assert status == 200 and got["models"] == ["qwen-local", "qwen-big"] and got["current"] == "qwen-local"
+
+
+
+def test_chatgpt_model_cache_is_per_account(isolated_home, monkeypatch):
+    from fakes import signed_in_store
+    from freehand.runtime import auth
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["second"] = dict(store.active(), subject="second")
+    store.save(data)
+    cfg = {"auth": "chatgpt", "connection_id": "test"}
+    scope = ui.models_scope(cfg)
+    monkeypatch.setattr(ui, "_models_seen", {})
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: [store.load()["active"]])
+    assert ui.models_now(cfg) == ["user-1"]
+    assert store.select("second")
+    assert ui.models_scope(cfg) != scope
+    assert ui.models_now(cfg) == ["second"]
+    assert store.select("user-1")
+    assert ui.models_now(cfg) == ["user-1"]

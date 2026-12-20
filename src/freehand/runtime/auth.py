@@ -138,6 +138,10 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
+# Serialize web server threads on Windows, where flock is unavailable.
+_store_lock = threading.Lock()
+
+
 class Store:
     """auth.json: {"active": <subject>, "accounts": {<subject>: record}}, plus a stable per-install host ID."""
 
@@ -186,8 +190,22 @@ class Store:
         return data["accounts"].get(data["active"]) if data["active"] else None
 
     def has_login(self) -> bool:
-        acct = self.active()
+        return self.connected(self.active())
+
+    @staticmethod
+    def connected(acct: dict[str, Any] | None) -> bool:
         return bool(acct and acct.get("refresh_token") and acct.get("plan_usage"))
+
+    def select(self, subject: str) -> bool:
+        """Only change the active pointer; refreshes and key edits use the same lock."""
+        with self._locked():
+            data = self.load()
+            if not self.connected(data["accounts"].get(subject)):
+                return False
+            if subject != data["active"]:
+                data["active"] = subject
+                self.save(data)
+            return True
 
     def api_keys(self) -> dict[str, str]:
         """API keys saved with `freehand login <provider>`, each under the name of the environment variable it
@@ -217,18 +235,22 @@ class Store:
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not fcntl:
+            with _store_lock:
+                yield
+            return
         with open(self.root / "auth.lock", "a") as f:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
+            fcntl.flock(f, fcntl.LOCK_EX)
             try:
                 yield
             finally:
-                if fcntl:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+                fcntl.flock(f, fcntl.LOCK_UN)
 
-    def access_token(self, force_refresh: bool = False, timeout: float = 60) -> str:
-        """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""
-        acct = self.active()
+    def access_token(self, force_refresh: bool = False, timeout: float = 60, *, subject: str | None = None) -> str:
+        """Refresh the requested account even if the active account changes while waiting for the lock."""
+        data = self.load()
+        subject = subject or data["active"]
+        acct = data["accounts"].get(subject)
         if not acct or not acct.get("refresh_token"):
             raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
         if not force_refresh and float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time():
@@ -236,7 +258,7 @@ class Store:
         seen = acct.get("access_token")
         with self._locked():
             data = self.load()                       # another process may have refreshed while we waited
-            acct = data["accounts"].get(data["active"]) if data["active"] else None
+            acct = data["accounts"].get(subject)
             if not acct or not acct.get("refresh_token"):
                 raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
             fresh = float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time()
@@ -411,15 +433,19 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
     claims = check_id_token(token["id_token"], issued, nonce)
     if reauth and existing.get("subject") and claims["sub"] != existing["subject"]:
         raise AuthError("signed in as a different account; use `freehand login --new-account` to add it")
-    data = store.load()
-    acct = data["accounts"].get(claims["sub"]) or {}
-    first = not acct.get("client_id")
-    acct.update(subject=claims["sub"], email=claims.get("email"), issuer=claims.get("iss"),
-                client_id=issued, ext_agent_host_id=host_id)
-    _apply_token_response(acct, token)
-    data["accounts"][claims["sub"]] = acct
-    data["active"] = claims["sub"]
-    store.save(data)
+    with store._locked():
+        data = store.load()
+        acct = data["accounts"].get(claims["sub"]) or {}
+        first = not acct.get("client_id")
+        acct.update(subject=claims["sub"], email=claims.get("email"), issuer=claims.get("iss"),
+                    client_id=issued, ext_agent_host_id=host_id)
+        _apply_token_response(acct, token)
+        if new_account and not acct["plan_usage"] and data["active"]:
+            # Even a repeated sign-in to the same account must not replace a working grant.
+            raise AuthError("This account did not grant ChatGPT plan access.")
+        data["accounts"][claims["sub"]] = acct
+        data["active"] = claims["sub"]
+        store.save(data)
     return acct, first
 
 
@@ -444,8 +470,12 @@ def logout(store: Store) -> bool:
         except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, KeyError):
             pass
         time.sleep(1.0 * (attempt + 1))
-    _clear_tokens(acct)
-    store.save(data)
+    with store._locked():
+        latest = store.load()
+        current = latest["accounts"].get(data["active"])
+        if current and current.get("refresh_token") == acct["refresh_token"]:
+            _clear_tokens(current)
+            store.save(latest)
     return revoked
 
 

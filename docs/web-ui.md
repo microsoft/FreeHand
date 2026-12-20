@@ -74,6 +74,10 @@ add model tools, change messages, or introduce automatic agent workflows.
   page has a title and a line on what it is for; its settings are rows grouped into cards, a name on the left and
   the control on the right. Settings opens on General once a model is connected, on Models before. Small windows
   use a section picker above the content.
+- After signing in with ChatGPT, open **Accounts** in the sidebar or **Settings → Models**. **Add account**
+  opens the ChatGPT sign-in page and makes the new account active. Expand **Connected accounts** and choose
+  **Select** to switch back. The choice applies to the next model request in every ChatGPT conversation,
+  including existing chats. Requests already in flight finish with the account they started with.
 
 - **Conversations** lists sessions without a project directly, separate from **Projects**, which contains only
   folders and their sessions. Its **+** starts a conversation without selecting a folder. Archived conversations

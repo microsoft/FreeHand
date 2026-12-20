@@ -258,3 +258,44 @@ def test_an_https_request_reaches_the_network_on_every_python():
     with pytest.raises(urllib.error.URLError) as failed:
         opener.open(f"https://127.0.0.1:{port}/v1/responses", timeout=5)
     assert isinstance(failed.value.reason, ConnectionRefusedError)
+
+
+def test_chatgpt_switch_during_request_pins_retry_but_not_next_call(tmp_path, isolated_home, monkeypatch):
+    from freehand.runtime import auth
+
+    issuer = FakeAuth()
+    monkeypatch.setenv("FREEHAND_AUTH_BASE", issuer.url)
+    signed_in_store(isolated_home, access="stale")
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["second"] = dict(store.active(), subject="second", access_token="other", refresh_token="refresh-2")
+    store.save(data)
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.headers["Authorization"])
+            if len(seen) == 1:
+                store.select("second")
+                send_json(self, 401, {"detail": "expired"})
+            else:
+                send_sse(self, stream_events(finish_response(len(seen))))
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, auth="chatgpt", mid_turn_steering=False)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("first") == ("replied", "ok")
+        assert agent.submit("second") == ("replied", "ok")
+    finally:
+        server.shutdown()
+        server.server_close()
+        issuer.close()
+    assert issuer.forms[0]["refresh_token"] == "refresh-0"
+    assert seen == ["Bearer stale", "Bearer access-1", "Bearer other"]
+    assert store.load()["active"] == "second"

@@ -544,3 +544,37 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"API key\"]').placeholder") \
         == "Leave empty to keep the saved key"
     assert not chrome_page.exceptions
+
+
+def test_chatgpt_accounts_in_models(client, chrome_page, isolated_home, monkeypatch):
+    from fakes import fake_jwt, signed_in_store
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    first = dict(store.active(), id_token=fake_jwt({"name": "Alex Kim"}))
+    store.save({"active": "user-1", "accounts": {"user-1": first}})
+
+    def login(store, *, new_account, **kwargs):
+        assert new_account
+        data = store.load()
+        second = dict(first, subject="second", id_token=fake_jwt({"name": "Taylor <img>"}))
+        data["accounts"]["second"] = second
+        data["active"] = "second"
+        store.save(data)
+        return second, True
+
+    monkeypatch.setattr(auth, "login", login)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("$('chatgpt-accounts').textContent === 'Accounts · 1'")
+    page.eval("$('chatgpt-accounts').click()")
+    page.wait_for("document.querySelector('.account-row bdi')?.textContent === 'Alex Kim'")
+    page.eval("document.querySelector('.account-tools .ink').click()")
+    page.wait_for("$('chatgpt-accounts').textContent === 'Accounts · 2'")
+    page.wait_for("document.querySelectorAll('.account-row').length === 2")
+    assert not page.eval("Boolean(document.querySelector('.account-row img'))")
+    page.eval("document.querySelector('.account-row button').click()")
+    page.wait_for("Boolean(document.querySelector('.account-row:first-child .svc-default'))")
+    assert auth.Store().load()["active"] == "user-1"
+    page.eval("document.querySelector('.account-tools [aria-expanded]').click()")
+    page.wait_for("document.querySelector('.account-list').hidden")

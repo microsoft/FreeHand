@@ -1305,6 +1305,8 @@ class Agent:
         return f"{host} answered HTTP {status}: {detail}"
 
     def call_model(self) -> dict[str, Any]:
+        # A retry (including a 401 refresh) belongs to this request, not the next account selected in Settings.
+        subject = _auth.Store().load()["active"] if plan_signs(self.cfg) else None
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
@@ -1314,7 +1316,10 @@ class Agent:
             self._check_cancel()
             retry_after, status, detail = None, None, ""
             try:
-                token, kind = self.credentials(force_refresh)
+                if subject is not None:
+                    token, kind = _auth.Store().access_token(force_refresh, subject=subject), "chatgpt"
+                else:
+                    token, kind = self.credentials(force_refresh)
             except _auth.NeedLogin:
                 raise
             except _auth.AuthError as exc:

@@ -2985,6 +2985,10 @@ async function loadOverview(cwd, current = () => true) {
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
   view.overview = data;
+  const accounts = $("chatgpt-accounts");
+  accounts.hidden = !data.chatgpt_count;
+  const label = document.documentElement.lang === "zh-CN" ? "账号" : "Accounts";
+  accounts.textContent = `${label} · ${data.chatgpt_count || 0}`;
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;
@@ -5839,6 +5843,7 @@ async function openSettings(tab = null, adding = null) {
         const modelSettings = el("div", "settings-more model-settings");
         pane.append(modelSettings);
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
+          accounts: data.chatgpt_accounts,
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;
           data = await api(settingsUrl);
@@ -6331,6 +6336,7 @@ $("scrim").addEventListener("click", () => {
   if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
 });
 $("settings").addEventListener("click", () => openSettings());
+$("chatgpt-accounts").addEventListener("click", () => openSettings("account", "accounts"));
 $("service").addEventListener("click", () => openSettings("usage"));
 for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));

@@ -1363,6 +1363,7 @@
             "还没有可用的模型。在下面选择一个服务开始。")));
         }
         nodes.push(hero);
+        if (options.accounts?.length) nodes.push(accounts());
         if (modelsView.adding) nodes.push(...adding());
         else {
           const add = button(tr("Add connection", "添加连接"), () => { modelsView.adding = "pick"; draw(); }, "quiet-btn");
@@ -1371,6 +1372,67 @@
           for (const p of data.items) nodes.push(...row(p, p.id === data.active));
         }
         body.replaceChildren(...nodes);
+      };
+      const accounts = () => {
+        const box = el("section", "chatgpt-accounts"), list = el("div", "account-list");
+        const n = options.accounts.length;
+        const toggle = button(tr(`Connected accounts: ${n}`, `已连接账号：${n}`), () => {
+          modelsView.accounts = !modelsView.accounts;
+          expand();
+        }, "quiet-btn");
+        toggle.append(icon("down"));
+        const expand = () => {
+          list.hidden = !modelsView.accounts;
+          toggle.setAttribute("aria-expanded", String(!list.hidden));
+        };
+        const refresh = async () => {
+          modelsView.accounts = true;
+          const id = view.session;
+          if (id) {
+            const { state } = await api(`/api/sessions/${id}`);
+            if (id === view.session && view.state) view.state.models_scope = state.models_scope;
+          }
+          view.modelsContext = null;
+          await loadOverview();
+          if (active(body)) await options.saved();
+        };
+        const update = async (action) => {
+          const buttons = box.querySelectorAll("button");
+          buttons.forEach((b) => { b.disabled = true; });
+          try { await action(); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+        };
+        const add = button(tr("Add account", "添加账号"),
+          () => update(() => signIn(refresh, "chatgpt", { newAccount: true })), "ink");
+        const tools = el("div", "account-tools");
+        tools.append(toggle, add);
+        options.accounts.forEach((profile, i) => {
+          const row = el("div", "account-row");
+          const number = String(i + 1).padStart(2, "0");
+          const name = profile.name || tr(`Account ${number}`, `账号 ${number}`);
+          const label = el("bdi", "raw", name);
+          label.title = name;
+          row.append(el("span", "index", number), label);
+          if (profile.active) {
+            const badge = el("span", "svc-default", tr("Active", "当前使用"));
+            badge.prepend(icon("check"));
+            row.append(badge);
+          } else {
+            const select = button(tr("Select", "选择"), () => update(async () => {
+              await api("/api/chatgpt/select", { id: profile.id });
+              await refresh();
+              toast(tr(`Active ChatGPT account: ${name}`, `当前 ChatGPT 账号：${name}`));
+            }), "quiet-btn");
+            select.setAttribute("aria-label", tr(`Select ${name}`, `选择 ${name}`));
+            row.append(select);
+          }
+          list.append(row);
+        });
+        list.append(text(tr("Applies to all ChatGPT conversations starting with the next model request.",
+          "从下一次模型请求开始，对所有 ChatGPT 会话生效。"), "account-note"));
+        expand();
+        box.setAttribute("aria-label", tr("ChatGPT accounts", "ChatGPT 账号"));
+        box.append(tools, list);
+        return box;
       };
       const row = (p, isDefault) => {
         const open = modelsView.open === p.id;
@@ -1858,8 +1920,11 @@
         return nodes;
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
-      const signIn = async (then, service = "chatgpt", agreed = false) => {
-        let { signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service });
+      const signIn = async (then, service = "chatgpt", { agreed, newAccount } = {}) => {
+        const params = { service };
+        if (agreed) params.allow_plaintext = true;
+        if (newAccount) params.new_account = true;
+        let { signin } = await api("/api/login", params);
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -1870,7 +1935,7 @@
             + `${signin.consent} 下的文件中，而不是钥匙串里。`));
           ask.setAttribute("role", "group");
           ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
-            button(tr("Continue", "继续"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
+            button(tr("Continue", "继续"), () => { ask.remove(); return signIn(then, service, { agreed: true }); }, "ink")));
           body.querySelector(".signin-consent")?.remove();
           body.prepend(ask);
           return;
@@ -1891,7 +1956,14 @@
                 ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
                 : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")), link);
             }
-            if (signin?.done) { await then(); return; }
+            if (signin?.done) {
+              if (service === "chatgpt" && !newAccount) {
+                options.accounts = (await api(withCwd("/api/settings"))).chatgpt_accounts;
+                await loadOverview();
+              }
+              await then();
+              return;
+            }
             await new Promise((r) => setTimeout(r, 1500));
             const next = await api(withCwd("/api/settings")).catch(() => null);
             if (next?.signin) signin = next.signin;
@@ -2724,6 +2796,7 @@
   const resetModels = (adding = null) => {
     for (const key of Object.keys(modelsView)) delete modelsView[key];
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
+    else if (adding === "accounts") modelsView.accounts = true;
     else if (adding) modelsView.adding = adding;
   };
   window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,

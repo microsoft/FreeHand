@@ -3079,8 +3079,11 @@ def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
     if gw:
         return ("gateway", str(gw.get("api_base") or ""), str(gw.get("api_key_env") or ""),
                 json.dumps(gw, sort_keys=True))
-    return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
-            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+    key = (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
+           str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+    if plan_signs(cfg):
+        return (*key, auth.Store().load()["active"] or "")
+    return key
 
 
 def models_scope(cfg: dict[str, Any]) -> str:
@@ -3092,9 +3095,11 @@ def models_scope(cfg: dict[str, Any]) -> str:
 def list_models(cfg: dict[str, Any]) -> list[str]:
     """The models a session with this config can switch to, fetched now (and kept for models_now). Raises
     LookupError (with what to do) without a key."""
+    key = models_key(cfg)
     got = _fetch_models(cfg)
-    with _models_lock:
-        _models_seen[models_key(cfg)] = (time.time(), list(got))
+    if key == models_key(cfg):  # a late response from a previous ChatGPT profile must not populate the new list
+        with _models_lock:
+            _models_seen[key] = (time.time(), list(got))
     return got
 
 

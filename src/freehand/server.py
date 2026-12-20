@@ -455,7 +455,9 @@ class Hub:
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
+        accounts = auth.Store().load()["accounts"]
         return {"version": __version__, "message_modes": ["steer", "queue"],
+                "chatgpt_count": sum(auth.Store.connected(a) for a in accounts.values()),
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "image_input_max": attachments.INPUT_MAX, "image_max_bytes": attachments.budget(fresh),
@@ -529,12 +531,43 @@ class Hub:
             return "chatgpt" if plan_signs(s) else "openai"
         return session.service_of(name, base)
 
+    def signing_in(self) -> bool:
+        return bool(self.signin) and not self.signin.get("done") and not self.signin.get("error")
+
+    def account_id(self, subject: str) -> str:
+        # Opaque within this server, independent of list order. Never send OAuth subjects to the browser.
+        return hmac.digest(self.token.encode(), subject.encode(), "sha256").hex()
+
+    def chatgpt_accounts(self) -> list[dict[str, Any]]:
+        data = auth.Store().load()
+        rows = []
+        for subject, account in data["accounts"].items():
+            if not auth.Store.connected(account):
+                continue
+            try:
+                claims = auth.jwt_claims(account.get("id_token") or "")
+            except auth.AuthError:
+                claims = {}
+            name = claims.get("name") if isinstance(claims, dict) else None
+            rows.append({"id": self.account_id(subject), "active": subject == data["active"],
+                         "name": name.strip()[:120] if isinstance(name, str) and "@" not in name else ""})
+        return rows
+
+    def select_chatgpt(self, account_id: Any) -> None:
+        store = auth.Store()
+        with self._signin_lock:
+            if self.signing_in():
+                raise ApiError(409, "Finish signing in before switching accounts.")
+            subject = next((s for s in store.load()["accounts"] if self.account_id(s) == account_id), None)
+            if not subject or not store.select(subject):
+                raise ApiError(409, "This account is no longer connected. Reopen Settings and try again.")
+
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""
         from freehand import connections
         s = session.load_settings()
         user = session.user_file()
-        return {"credentials": self.credentials(),
+        return {"credentials": self.credentials(), "chatgpt_accounts": self.chatgpt_accounts(),
                 "signin": {k: self.signin.get(k) for k in ("url", "error", "done", "code", "service")},
                 "provider": s.get("provider") or providers.RESPONSES,
                 "model": session.new_config(cwd or self.cwd, interactive=True).get("model"),
@@ -633,17 +666,19 @@ class Hub:
             finally:
                 ready.set()
         with self._signin_lock:
-            if self.signin.get("service") == "copilot" and not (self.signin.get("done") or self.signin.get("error")):
-                return dict(self.signin)
+            if self.signing_in():
+                if self.signin.get("service") == "copilot":
+                    return dict(self.signin)
+                raise ApiError(409, "A sign-in is already in progress.")
             self.signin = state
         threading.Thread(target=run, name="freehand-copilot-signin", daemon=True).start()
         ready.wait(1)
         return dict(state)
 
-    def sign_in(self) -> dict[str, Any]:
+    def sign_in(self, *, new_account: bool = False) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
-        state: dict[str, Any] = {"url": None, "error": None, "done": False}
+        state: dict[str, Any] = {"url": None, "error": None, "done": False, "service": "chatgpt"}
         ready = threading.Event()
 
         def opened(url: str) -> None:
@@ -652,13 +687,16 @@ class Hub:
 
         def run() -> None:
             try:
-                auth.login(auth.Store(), open_browser=opened, notify=lambda text: None)
+                auth.login(auth.Store(), new_account=new_account, open_browser=opened, notify=lambda text: None)
                 state["done"] = True
             except Exception as exc:  # noqa: BLE001  (AuthError, a port in use, no network: all are told to the person)
                 state["error"] = str(exc) or exc.__class__.__name__
             ready.set()
 
-        self.signin = state
+        with self._signin_lock:
+            if self.signing_in():
+                raise ApiError(409, "A sign-in is already in progress.")
+            self.signin = state
         threading.Thread(target=run, name="freehand-signin", daemon=True).start()
         ready.wait(20)
         return {k: state.get(k) for k in ("url", "error", "done", "code", "service")}
@@ -1169,9 +1207,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 session.save_setting(key, value)
             return hub.settings(hub.location(data))
+        if parts == ["api", "chatgpt", "select"]:
+            hub.select_chatgpt(data.get("id"))
+            return {"ok": True}
         if parts == ["api", "login"]:
             if data.get("service") == "chatgpt":
-                return {"signin": hub.sign_in()}
+                return {"signin": hub.sign_in(new_account=data.get("new_account") is True)}
             if data.get("service") == "copilot":
                 return {"signin": hub.sign_in_copilot(data.get("allow_plaintext") is True)}
             hub.save_key(str(data.get("service")), str(data.get("key") or ""),
