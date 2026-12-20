@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, pylaunch
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -458,8 +458,9 @@ class PersistentClient:
             except (OSError, McpError, ValueError):
                 _unlink_socket(self.sock, sock_id)
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
-        prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
+        command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
+                   else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
+        subprocess.Popen(command, env=pylaunch.child_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)

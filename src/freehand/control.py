@@ -17,7 +17,7 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime import imagefiles
@@ -89,19 +89,127 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
             "tokens_before": before, "tokens_after": after}
 
 
-def history(d: Path) -> list[dict[str, Any]]:
+class TurnStart(NamedTuple):
+    offset: int
+    line: int
+    images: int
+    preview: str = ""
+    at: float = 0
+
+
+class HistoryIndex:
+    """Keep turn boundaries and a small parsed tail, never the (much larger) command outputs.
+
+    Journal writes append, even a rewind. Image files from withdrawn messages still occupy their original slots.
+    Older pages end at the next visible question, so a queued message and its work always travel together.
+    """
+    LINES = 420
+    BYTES = 512 * 1024
+    TURNS = 32
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stamp: os.stat_result | None = None
+        self.turns: list[TurnStart] = []
+        self.tail: deque[tuple[int, dict[str, Any]]] = deque(maxlen=self.LINES)
+        self.lines = self.images = 0
+
+    def _extend(self, stream, stamp: os.stat_result) -> None:
+        prev = self.stamp
+        if prev and os.path.samestat(prev, stamp):
+            if prev.st_size == stamp.st_size and prev.st_mtime_ns == stamp.st_mtime_ns:
+                return
+            if prev.st_size < stamp.st_size:
+                stream.seek(prev.st_size)
+        if not stream.tell():
+            self.turns.clear()
+            self.tail.clear()
+            self.lines = self.images = 0
+        self.stamp = None
+        complete = True
+        while (offset := stream.tell()) < stamp.st_size:
+            raw = stream.readline(stamp.st_size - offset)
+            if not raw:
+                return
+            if not raw.endswith(b"\n"):
+                # A writer can still be finishing a record. Never cache that boundary.
+                complete = False
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if ev.get("kind") == "user":
+                if not ev.get("queued") and not ev.get("context_only"):
+                    preview = export.user_text(str(ev.get("text", "")))[:240]
+                    self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
+                self.images += int(ev.get("images") or 0)
+            elif ev.get("kind") == "rewind":
+                del self.turns[max(0, int(ev.get("users") or 0)):]
+            self.lines += 1
+            self.tail.append((offset, ev))
+            while self.tail and stream.tell() - self.tail[0][0] > self.BYTES:
+                self.tail.popleft()
+        if complete:
+            self.stamp = stamp
+
+    def page(self, d: Path, before: str = "", *, sent_only: bool = False) -> dict[str, Any] | None:
+        try:
+            stream = (d / "log" / "journal.jsonl").open("rb")
+        except FileNotFoundError:
+            return None if before else {"history": [], "older": None}
+        with stream, self.lock:
+            stamp = os.fstat(stream.fileno())
+            self._extend(stream, stamp)
+            end = len(self.turns)
+            stop = TurnStart(stamp.st_size, self.lines, self.images)
+            if before:
+                end = int(before.split(":")[0])
+                if not 0 < end < len(self.turns) or before != f"{end}:{self.turns[end].offset}":
+                    return None  # the selected turn was rewound, not merely followed by more turns
+                stop = self.turns[end]
+            first = max(0, end - 1)
+            while first > max(0, end - self.TURNS):
+                prev = self.turns[first - 1]
+                if stop.line - prev.line > self.LINES or stop.offset - prev.offset > self.BYTES:
+                    break
+                first -= 1
+            start = self.turns[first] if first else TurnStart(0, 0, 0)
+            previews = [] if before else [{"text": t.preview, "at": t.at} for t in self.turns[:first]]
+            if self.tail and start.offset >= self.tail[0][0]:
+                records = [ev for pos, ev in self.tail if start.offset <= pos < stop.offset]
+            else:
+                stream.seek(start.offset)
+                records = []
+                for raw in stream.read(stop.offset - start.offset).splitlines():
+                    try:
+                        records.append(json.loads(raw))
+                    except ValueError:
+                        continue
+        older = f"{first}:{start.offset}" if first else None
+        if sent_only:
+            # The composer needs full messages, including queued ones, but not the work between them.
+            inputs = (ev for ev in records if ev.get("kind") in ("user", "rewind"))
+            sent = [e["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
+            return {"sent": sent, "older": older}
+        return {"history": history(d, records, first, start.images), "previews": previews, "older": older}
+
+
+def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0,
+            image_offset: int = 0) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
-    asked = 0
+    asked = first
+    if records is None:
+        records = list(export.journal(d))
     # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
     # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d))
+    stored = iter(export.stored_images(d)[image_offset:])
     pictures: dict[Any, list[str]] = {}
-    for ev in export.journal(d):
+    for ev in records:
         if ev.get("kind") == "user" and int(ev.get("images") or 0):
             pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d):
+    for e in export.timeline(d, records, first):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
@@ -197,6 +305,7 @@ said_item = ui.said_item
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
+        self.history_index = HistoryIndex()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
@@ -219,7 +328,6 @@ class Controller:
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
-        self._turn_tools = 0                              # tools started in this turn (0 -> files unchanged)
         self.retry: dict[str, Any] | None = None
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
@@ -439,7 +547,6 @@ class Controller:
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
-            self._turn_tools += 1
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
             if data["name"] == "bash":
                 self.follow_output()
@@ -666,16 +773,41 @@ class Controller:
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
-        snap: dict[str, Any] = {}
-        self._turn_tools = 0
+        tools_before = self.agent.meta["tool_calls"]
+        entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
+        slot: int | None = None
+        snap: dict[str, str | None] = {}
 
         def record(commit: str | None) -> None:
-            snap["commit"] = commit
             with self.lock:
-                self.save_messages(self.messages()
-                                   + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)
+                snap["commit"] = commit
+                records = self.messages()
+                if slot is None:
+                    self.save_messages(records + [{**entry, "commit": commit}])
+                    return
+                # The reply finished first. Only fill in its own placeholder, never a later message's.
+                if commit and slot < len(records) and records[slot] == entry:
+                    records[slot]["commit"] = commit
+                    self.save_messages(records)
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        def finish_text() -> None:
+            # Whichever finishes last closes the checkpoint. No command ran, so later edits are never this turn's.
+            nonlocal slot
+            with self.lock:
+                if "commit" not in snap:
+                    # Session ordering and rewind need this message as soon as the reply goes idle.
+                    records = self.messages()
+                    slot = len(records)
+                    self.save_messages(records + [entry])
+                commit = snap.get("commit")
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        # Consecutive replies may finish before their checkpoints. Keep the records in message order without
+        # delaying the next model call; commands still wait for their own checkpoint.
+        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
         self._last_snap = ready
         self.agent.tools_gate = ready
         parts = []
@@ -720,8 +852,10 @@ class Controller:
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
-            if ready.is_set() and self._turn_tools > 0:
+            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
                 self.report_changes(snap.get("commit"))
+            else:
+                finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
                                        "not_sent": dropped, "give_back": list(self.queued),
@@ -742,8 +876,11 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
-        ready.wait()
-        self.report_changes(snap.get("commit"))
+        if self.agent.meta["tool_calls"] > tools_before:
+            ready.wait()
+            self.report_changes(snap.get("commit"))
+        else:
+            finish_text()
         elapsed_s = round(time.time() - t0, 1)
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s})

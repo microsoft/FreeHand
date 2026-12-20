@@ -145,6 +145,9 @@ def check_json_reply(data: Any, complete: Callable[[dict[str, Any]], bool]) -> d
     return data
 
 
+_REDIRECT_ERROR = "The API returned a redirect. Configure the final API address instead."
+
+
 class HTTPStatusError(Exception):
     """An API answered with an error status. call_model turns it into a ModelError and decides on retries."""
 
@@ -647,7 +650,7 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    return _auth.api_opener(_HTTPHandler(), _HTTPSHandler())
 
 
 class _TrackedNetStream:
@@ -714,6 +717,9 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                 finally:
                     agent._resp = None
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            exc.close()
+            raise HTTPStatusError(exc.code, _REDIRECT_ERROR) from None
         raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers)) from None
 
 
@@ -1224,13 +1230,15 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     the model in the path and the API version in the body."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
-    if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
-        kwargs["http_client"] = anthropic.DefaultHttpxClient(
-            mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
                          "https://aiplatform.googleapis.com/v1/projects/<project>/locations/global")
+    # The SDK normally follows redirects. Match the endpoint policy of the standard-library transport.
+    mounts = {}
+    if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
+        mounts = {"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None}
+    kwargs["http_client"] = anthropic.DefaultHttpxClient(follow_redirects=False, mounts=mounts)
     if vertex:
         return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
                                          region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
@@ -1541,6 +1549,8 @@ class Anthropic:
                     finally:
                         agent._resp = None
         except anthropic.APIStatusError as exc:
+            if 300 <= exc.status_code < 400:
+                raise HTTPStatusError(exc.status_code, _REDIRECT_ERROR) from None
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
             raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
         except anthropic.APITimeoutError:
@@ -1943,10 +1953,20 @@ def api_key(env_name: str | None) -> str | None:
     <provider>` (auth.json)."""
     if not env_name:
         return None
-    if os.environ.get(env_name):
-        return os.environ[env_name]
-    try:
-        return _auth.Store().api_keys().get(env_name)
-    except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
-        return None
+    value = os.environ.get(env_name)
+    if not value:
+        try:
+            value = _auth.Store().api_keys().get(env_name)
+        except Exception:  # noqa: BLE001  (a task container without a home directory has no saved keys)
+            return None
+    return value.strip() if value else None
+
+
+def request_key(env_name: str | None) -> str | None:
+    """Validate only the selected key, not unrelated settings checked while choosing a sign-in."""
+    key = api_key(env_name)
+    # HTTP header errors can include the entire value. Reject it before handing it to the transport.
+    if key is not None and (not key or not key.isascii() or not key.isprintable()):
+        raise _auth.NeedLogin(f"Invalid API key for {env_name}; check the value for unexpected characters.")
+    return key
 

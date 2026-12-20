@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import os
 import re
@@ -17,11 +18,7 @@ MAX_BYTES = 20_000_000
 
 
 def image_mime(data: bytes) -> str:
-    """Supported image MIME sniffed from the leading bytes, or "" when the payload is not one.
-
-    The extension is not evidence: a .png that is an HTML error page, a truncated download or a placeholder will be
-    rejected by the API for the whole request, and because the part stays in the transcript every later turn (and every
-    crash resume) fails the same way. Sniffing keeps a bad file a tool error the model can see and work around."""
+    """Identify the format by its signature, not whether the file finished writing."""
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
     if data[:3] == b"\xff\xd8\xff":
@@ -33,6 +30,44 @@ def image_mime(data: bytes) -> str:
     return ""
 
 
+def _complete_png(data: bytes) -> bool:
+    # Check chunk boundaries and checksums without decompressing untrusted pixel data.
+    if data[8:16] != b"\x00\x00\x00\x0dIHDR":
+        return False
+    view = memoryview(data)
+    pos = 8
+    has_pixels = False
+    while pos + 12 <= len(data):
+        size = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        end = pos + 8 + size
+        if end + 4 > len(data) or binascii.crc32(view[pos + 4:end]) != int.from_bytes(data[end:end + 4], "big"):
+            return False
+        if kind == b"IDAT" and size:
+            has_pixels = True
+        if kind == b"IEND":
+            return has_pixels and size == 0
+        pos = end + 4
+    return False
+
+
+def _looks_complete(data: bytes) -> bool:
+    # A screenshot can have a valid signature while still being written. Check framing, not pixel decoding.
+    mime = image_mime(data)
+    if mime == "image/png":
+        return _complete_png(data)
+    if mime == "image/jpeg":
+        scan = data.find(b"\xff\xda")
+        return scan >= 0 and data.find(b"\xff\xd9", scan + 8) >= 0
+    if mime == "image/gif":
+        frame = data.find(b"\x2c", 13)
+        return frame >= 0 and data.find(b"\x00;", frame + 11) >= 0
+    if mime == "image/webp":
+        end = 8 + int.from_bytes(data[4:8], "little")
+        return 20 < end <= len(data) and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
+    return False
+
+
 def _read(path: Path, limit: int) -> bytes:
     if not path.is_file():
         raise ValueError("image does not exist or is not a regular file.")
@@ -40,7 +75,7 @@ def _read(path: Path, limit: int) -> bytes:
         data = f.read(limit + 1)
     if len(data) > limit:
         raise ValueError("image is too large.")
-    if not image_mime(data):
+    if not _looks_complete(data):
         raise ValueError("not a supported PNG, JPEG, GIF or WEBP image.")
     return data
 
