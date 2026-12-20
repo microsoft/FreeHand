@@ -1038,6 +1038,40 @@ function jsonObject(text) {
   } catch { return null; }
 }
 
+const WIDGET_DOWNLOAD_FILES = 8;          // one ask cannot queue a hundred saves in the person's downloads
+const WIDGET_DOWNLOAD_BYTES = 32 * 1024 * 1024;
+const WIDGET_EXT = { "image/svg+xml": ".svg", "image/png": ".png", "application/json": ".json",
+                     "text/html": ".html", "text/plain": ".txt", "text/csv": ".csv" };
+
+// A widget's file as bytes: a view sends either the text of it or a base64 blob, and a diagram is text while a
+// picture is not.
+function widgetBlob(content) {
+  const resource = (content && typeof content.resource === "object" && content.resource) || content || {};
+  const mime = String(resource.mimeType || "").toLowerCase();
+  if (typeof resource.blob === "string" && resource.blob) {
+    const raw = atob(resource.blob);
+    if (raw.length > WIDGET_DOWNLOAD_BYTES) throw new Error("That file is too large to save from a widget.");
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: mime || "application/octet-stream" });
+  }
+  const text = typeof resource.text === "string" ? resource.text : "";
+  if (!text) throw new Error("The widget asked to save a file it did not send.");
+  if (text.length > WIDGET_DOWNLOAD_BYTES) throw new Error("That file is too large to save from a widget.");
+  return new Blob([text], { type: mime || "application/octet-stream" });
+}
+
+// The name is the widget's to suggest and not the person's to be misled by: it is kept to the last segment and to
+// characters a filename cannot argue about, so an ask can name no path and no place to put a file.
+function widgetFileName(content) {
+  const resource = (content && typeof content.resource === "object" && content.resource) || content || {};
+  const given = String((content && content.name) || resource.name || "");
+  const last = String(resource.uri || "").split(/[\\/]/).pop();
+  const kept = (given || last || "").replace(/[^A-Za-z0-9._ -]/g, "").replace(/^\.+/g, "").trim();
+  const mime = String(resource.mimeType || "").toLowerCase();
+  return (kept.slice(0, 120) || `widget-download${WIDGET_EXT[mime] || ""}`);
+}
+
 class WidgetBridge {
   constructor(frame, meta, arguments_, result) {
     this.frame = frame;
@@ -1086,6 +1120,24 @@ class WidgetBridge {
     }
   }
 
+  async downloadFile(request) {
+    // The browser saves it, the same way a file in a session is saved: the person keeps their own download place
+    // and their own save behaviour, and nothing in a widget's ask reaches the disk by a path.
+    const contents = (request.params || {}).contents;
+    if (!Array.isArray(contents) || !contents.length) {
+      return this.reply(request.id, null, -32602, "The widget asked to save a file it did not send.");
+    }
+    try {
+      for (const content of contents.slice(0, WIDGET_DOWNLOAD_FILES)) {
+        saveBlob(widgetBlob(content), widgetFileName(content));
+      }
+      this.reply(request.id, {});
+    }
+    catch (err) {
+      this.reply(request.id, null, -32603, err.message);      // the view falls back to telling the person
+    }
+  }
+
   reply(id, result, code, error) {
     this.send({ jsonrpc: "2.0", id, ...(error ? { error: { code, message: error } } : { result: result || {} }) });
   }
@@ -1108,8 +1160,9 @@ class WidgetBridge {
       return;                                                     // a notification this change does not build
     } else if (method === "ui/initialize") {
       this.reply(message.id, {
-        // openLinks is what tells a view it may ask for a tab: without it the button never even sends the ask.
-        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: true },
+        // What a view is told here is what decides whether its own controls work at all: a view holding to the
+        // protocol shows nothing it has not been told the host can do.
+        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: true, downloadFile: {} },
         hostInfo: { name: "freehand", version: view.state?.version || "" },
         hostContext: { toolInfo: { tool: { name: this.meta.tool } },
                        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
@@ -1120,6 +1173,8 @@ class WidgetBridge {
       this.suggest(message);
     } else if (method === "ui/open-link") {
       void this.openLink(message);
+    } else if (method === "ui/download-file") {
+      void this.downloadFile(message);
     } else {
       this.reply(message.id, null, -32601, `${method} is not supported`);
     }

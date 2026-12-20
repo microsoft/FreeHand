@@ -645,3 +645,100 @@ def test_a_widget_asked_to_open_something_that_is_not_a_page_is_told_so(tmp_path
     text, opened = _widget_asks_for_a_tab(tmp_path, page, monkeypatch, ask="javascript:alert(1)")
     assert text == "true|Only a web address can be opened in a browser."
     assert opened == []
+
+
+# A view with a download button of its own, as openflowkit's has: it hands the host the file and the name it wants
+# for it, and reports whether the host answered. The three asks are the ones worth pinning: the ordinary one, a name
+# that tries to be a path, and one with no file in it.
+DOWNLOAD_WIDGET = """<!doctype html><title>downloader</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+const CONTENTS = {
+  svg: [{ type: "resource", resource: { uri: "file:///diagram.svg", mimeType: "image/svg+xml",
+    text: "<svg></svg>" } }],
+  path: [{ name: "../../etc/passed", resource: { uri: "file:///../../etc/passed", mimeType: "text/plain",
+    text: "secret" } }],
+  empty: [{ type: "resource", resource: { uri: "file:///nothing.svg" } }]
+};
+let caps = "none", ask = "svg";
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) {
+    caps = JSON.stringify(Boolean(((m.result.hostCapabilities || {}).downloadFile)));
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  } else if (m.method === "ui/notifications/tool-input") {
+    const given = ((m.params || {}).arguments || {}).ask;
+    if (typeof given === "string" && given) ask = given;
+  } else if (m.method === "ui/notifications/tool-result") {
+    post({ jsonrpc: "2.0", id: 7, method: "ui/download-file", params: { contents: CONTENTS[ask] } });
+  } else if (m.id === 7) {
+    // Reported through the composer: the view lives in a frame of its own, and the parent cannot see its globals.
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text:
+      caps + "|" + (m.error ? m.error.message : "saved") } } });
+  }
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
+  appCapabilities: {}, appInfo: { name: "downloader", version: "1" } } });
+</script>"""
+
+# What the page saves is watched rather than allowed to happen: the names come from the anchors the save makes, and
+# the bytes from the object URL built for them.
+_WATCH_SAVES = """
+window.__saved = []; window.__size = 0; window.__type = "";
+const __oc = URL.createObjectURL;
+URL.createObjectURL = function (b) { window.__size = b.size; window.__type = b.type; return __oc.call(URL, b); };
+const __ck = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function () {
+  if (this.download) window.__saved.push(this.download); else __ck.call(this);
+};
+"""
+
+
+def _widget_asks_to_save(tmp_path, page, ask):
+    """Runs one widget that asks the host to save a file, and returns what the page was left holding."""
+    httpd = _card_page(tmp_path, page, DOWNLOAD_WIDGET)
+    try:
+        page.eval(_WATCH_SAVES)
+        command = "freehand mcp call widget charts '" + json.dumps({"ask": ask}) + "'"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        page.wait_for('document.querySelector("#input").value.includes("|")')
+        caps, _, reply = page.eval("document.querySelector('#input').value").partition("|")
+        return json.loads(page.eval("JSON.stringify({ caps: %s, reply: %s, saved: window.__saved,"
+                                    " size: window.__size, type: window.__type })"
+                                    % (json.dumps(caps), json.dumps(reply))))
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_widget_can_ask_for_the_file_it_made(tmp_path, isolated_home, page):
+    """A view's own download button is only shown when the host says it can save, and the browser does the saving:
+    the person keeps their own download place, and no path from the view reaches the disk. Needs a browser; no model
+    is called, and nothing is written."""
+    got = _widget_asks_to_save(tmp_path, page, "svg")
+    assert got["caps"] == "true"
+    assert got["reply"] == "saved"
+    assert got["saved"] == ["diagram.svg"]
+    assert (got["type"], got["size"]) == ("image/svg+xml", len("<svg></svg>"))
+
+
+def test_a_widget_cannot_name_the_place_a_file_is_saved(tmp_path, isolated_home, page):
+    """The name comes from a view nobody vouches for, so it is kept to a filename: an ask that names a path saves
+    the file under a plain name and nowhere near the place it asked for. Needs a browser; nothing is written."""
+    got = _widget_asks_to_save(tmp_path, page, "path")
+    assert got["reply"] == "saved"
+    assert got["saved"] == ["etcpassed"]
+    assert got["size"] == 6
+
+
+def test_a_widget_asked_to_save_a_file_it_did_not_send_is_told_so(tmp_path, isolated_home, page):
+    """An ask that names a file but carries none of it is refused rather than saved as an empty file, and the error
+    is what tells the view to say so to the person. Needs a browser; nothing is written."""
+    got = _widget_asks_to_save(tmp_path, page, "empty")
+    assert got["reply"] == "The widget asked to save a file it did not send."
+    assert got["saved"] == []
