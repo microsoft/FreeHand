@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from freehand import safepath
+from freehand import safepath, session
 
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
@@ -243,23 +243,29 @@ class Snapshots:
         """checkpoint() in a thread of its own, so a turn's first model call does not wait for it; *then* gets the
         commit. The event is set once both are done: the agent runs no command before (Agent.tools_gate)."""
         done = threading.Event()
+        # Reserve before scheduling: a reply can finish even before the worker gets its first timeslice.
+        guard = contextlib.ExitStack()
+        guard.enter_context(session.checkpointing(self.index.parent))
 
         def run() -> None:
-            commit = None
             try:
-                if after is not None:
-                    after.wait()
-                if lock is not None:
-                    with lock:
-                        commit = self.checkpoint(label)
-                else:
-                    commit = self.checkpoint(label)
+                with guard:
+                    commit = None
+                    try:
+                        if after is not None:
+                            after.wait()
+                        with lock if lock is not None else contextlib.nullcontext():
+                            commit = self.checkpoint(label)
+                    finally:
+                        then(commit)
             finally:
-                try:
-                    then(commit)
-                finally:
-                    done.set()
-        threading.Thread(target=run, name="freehand-snapshot", daemon=True).start()
+                done.set()
+
+        try:
+            threading.Thread(target=run, name="freehand-snapshot", daemon=True).start()
+        except BaseException:
+            guard.close()
+            raise
         return done
 
     def checkpoint(self, label: str) -> str | None:

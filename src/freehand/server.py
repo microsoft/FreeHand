@@ -24,7 +24,6 @@ import os
 import queue
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -673,6 +672,10 @@ class Hub:
         owned = [t for t in list(self.workbench.terminals.values()) if t.owner == sid]
         if any(t.process.poll() is None for t in owned):
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
+        try:
+            session.trash(c.dir)  # another process may still be finishing a checkpoint
+        except RuntimeError as exc:
+            raise ApiError(409, str(exc)) from None
         for terminal in owned:
             self.workbench.terminals.pop(terminal.id, None)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
@@ -680,14 +683,6 @@ class Hub:
         c.suggestions.cancel()
         with self.lock:
             self.controllers.pop(sid, None)
-        trash = auth.home() / "trash"
-        trash.mkdir(parents=True, exist_ok=True)
-        target = trash / sid
-        if target.exists():
-            target = trash / f"{sid}-{int(time.time())}"
-        # Write the timestamp before the session becomes visible to gc.
-        (c.dir / session.TRASHED_AT).touch()
-        shutil.move(str(c.dir), str(target))
 
     def files(self, cwd: Path, q: str) -> list[str]:
         """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""

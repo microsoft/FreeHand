@@ -751,20 +751,33 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
 
 @contextlib.contextmanager
-def locked(d: Path) -> Iterator[None]:
-    """Keep a session idle until its directory has moved or been removed."""
+def _file_lock(d: Path, name: str, *, shared: bool = False) -> Iterator[None]:
     if fcntl is None:
         yield
         return
-    # A session that never ran has no lock yet. Create it only inside the managed session folder.
-    lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
+    # A session that never ran has no locks yet. Create them only inside the managed session folder.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / name)
     lock.parent.mkdir(exist_ok=True)
     with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        yield
+
+
+def checkpointing(d: Path) -> contextlib.AbstractContextManager[None]:
+    # Several text turns can finish before their checkpoints. Don't block the next model call.
+    return _file_lock(d, "checkpoint.lock", shared=True)
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep the session idle, including checkpoint callbacks still writing after a text reply."""
+    with _file_lock(d, "session.lock"), _file_lock(d, "checkpoint.lock"):
         yield
 
 

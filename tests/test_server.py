@@ -989,6 +989,69 @@ def test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order(projec
     assert later.read_text() == "mine"
 
 
+def test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint(project, monkeypatch):
+    import subprocess
+    from freehand.runtime import calltrace
+
+    srv = FakeResponses([[say("First answer")], [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    trace = calltrace.trace_dir(c.dir)
+    calltrace.Trace(trace).put({"x": 1})
+    saving, release = threading.Event(), threading.Event()
+    finish = c.snaps.finish
+
+    def slow_finish(commit, end):
+        saving.set()
+        release.wait(20)
+        finish(commit, end)
+
+    monkeypatch.setattr(c.snaps, "finish", slow_finish)
+    # Hold the checkpoint until the reply is idle, so finish runs in the background callback.
+    start = threading.Event()
+    checkpoint = c.snaps.checkpoint
+    monkeypatch.setattr(c.snaps, "checkpoint", lambda label: start.wait(20) and checkpoint(label))
+    cmd = [sys.executable, "-m", "freehand", "sessions", "rm", c.dir.name, "-y"]
+    try:
+        c.send("First question")
+        c.worker.join(5)
+        assert not c.busy
+        start.set()
+        assert saving.wait(5)
+        c.send("Second question")
+        c.worker.join(5)
+        assert not c.busy and not c._last_snap.is_set()
+        refused = subprocess.run(cmd, capture_output=True, timeout=10)
+        assert refused.returncode == 1 and b"checkpoint" in refused.stderr
+        assert c.dir.is_dir() and trace.is_dir()
+        with pytest.raises(RuntimeError, match="checkpoint"):
+            session.trash(c.dir)
+    finally:
+        start.set()
+        release.set()
+        srv.close()
+        assert c._last_snap.wait(5)
+    assert len(c.snaps.entries()) == 2
+    assert subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+    assert not c.dir.exists() and not trace.exists()
+
+
+def test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint(project):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    sid = c.dir.name
+    events = []
+    c.listeners.append(events.append)
+    with session.checkpointing(c.dir):
+        status, reply = project.request(f"/api/sessions/{sid}/delete", {})
+        assert status == 409 and "checkpoint" in reply["error"]
+        assert c.dir.is_dir() and not c.closed and project.hub.controller(sid) is c
+        assert not any(e["type"] == "deleted" for e in events)
+    assert project.request(f"/api/sessions/{sid}/delete", {}) == (200, {"ok": True})
+    assert not c.dir.exists() and c.closed
+
+
 def test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping(tmp_path, client, monkeypatch):
     """Stop must emit `stopping` right away and finish without blocking on an unfinished initial snapshot."""
     import http.server
