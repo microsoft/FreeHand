@@ -360,14 +360,17 @@ class Inbox:
             raise
         return True
 
-    def deliver(self, agent: Any) -> None:
+    def deliver(self, agent: Any, rollback: list[dict[str, Any]] | None = None) -> None:
         messages = self._read(agent.cfg)
         if not messages:
             return
         try:
             for msg in messages:
                 text = format_message(msg)
-                agent.items.append(agent.provider.user([{"type": "input_text", "text": text}]))
+                item = agent.provider.user([{"type": "input_text", "text": text}])
+                agent.items.append(item)
+                if rollback is not None:  # A message arrived while the forced summary was running.
+                    rollback.append(item)
                 agent.journal("user", text=text, queued=True, images=0, inbox_id=msg["id"],
                               **({"from": msg["from"]} if msg.get("from") else {}))
                 agent.observe("delivered", text=text, images=[], source="inbox", inbox_id=msg["id"])

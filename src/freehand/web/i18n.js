@@ -54,6 +54,7 @@
     "Show rendered HTML": "显示 HTML 渲染结果", "Show HTML source": "显示 HTML 源码",
     "Show rendered Markdown": "显示 Markdown 渲染结果", "Show Markdown source": "显示 Markdown 源码",
     "No project": "无项目", "New session": "新建会话", "New conversation": "新建会话", "Projects": "项目",
+    "Load earlier messages": "加载更早的消息",
     "Conversations": "会话", "Go anywhere": "快速跳转", "Search sessions": "搜索会话", "Quick switcher": "快速切换",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
@@ -273,8 +274,8 @@
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Search models, connections or sources": "搜索模型、连接或来源",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
-    "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
-    "Other connections' models": "其他连接的模型",
+    "All models": "全部模型", "Loading models…": "正在加载模型…",
+    "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":

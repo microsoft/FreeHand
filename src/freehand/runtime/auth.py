@@ -110,11 +110,21 @@ def error_code(body: str) -> str | None:
     return err if isinstance(err, str) else data.get("code")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def api_opener(*handlers: Any) -> urllib.request.OpenerDirector:
+    """Only the configured endpoint may receive an API request, including its headers and body."""
+    return urllib.request.build_opener(_NoRedirect, *handlers)
+
+
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:
     req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST", headers={
         "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
         "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with api_opener().open(req, timeout=timeout) as resp:
         raw = resp.read()
     return json.loads(raw) if raw.strip() else {}
 
@@ -123,7 +133,7 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+    with api_opener().open(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
         return json.loads(resp.read())
 
 

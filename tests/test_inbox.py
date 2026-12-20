@@ -917,3 +917,73 @@ def test_web_idle_and_mid_turn_file_delivery_keep_matching_steer_and_draft(tmp_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_mid_turn_inbox_appends_to_compaction_rollback(tmp_path):
+    srv = FakeResponses([])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        inbox.append(h, "arrived during summary", msg_id="rb-1", sender="ci")
+        rollback: list[dict] = []
+        agent.file_inbox.deliver(agent, rollback)
+        assert len(rollback) == 1
+        assert "[inbox from ci] arrived during summary" in json.dumps(rollback[0])
+        assert agent.items[-1] is rollback[0]
+        assert inbox.read_acks(h) == {"rb-1"}
+    finally:
+        srv.close()
+
+
+def test_removing_idle_session_waits_for_snapshot_without_deadlocking(tmp_path, monkeypatch):
+    srv = FakeResponses([[say("quick text reply")]])
+    started, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(control, "WATCH_EVERY_S", 60)
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "home"))
+    try:
+        d, work = _make_interactive_session(tmp_path, monkeypatch, srv.url)
+        hub = server.Hub(work)
+        c = control.Controller(d, work)
+        hub.controllers[d.name] = c
+        original = c.snaps.checkpoint_async
+
+        def delayed_checkpoint(label, on_done, after=None):
+            done = threading.Event()
+
+            def finish():
+                started.set()
+                assert release.wait(10)
+                on_done(None)
+                done.set()
+
+            threading.Thread(target=finish, daemon=True).start()
+            return done
+
+        monkeypatch.setattr(c.snaps, "checkpoint_async", delayed_checkpoint)
+        try:
+            c.send("hi")
+            c.worker.join(10)
+            assert started.wait(10) and not c.busy
+            removed: list[BaseException | None] = []
+            remover = threading.Thread(target=lambda: _run_and_capture(lambda: hub.remove(d.name), removed))
+            remover.start()
+            assert remover.is_alive()
+            release.set()
+            remover.join(10)
+            assert not remover.is_alive() and removed == [None]
+            assert c.closed and not d.exists()
+        finally:
+            release.set()
+            monkeypatch.setattr(c.snaps, "checkpoint_async", original)
+            c.close()
+    finally:
+        srv.close()
+
+
+def _run_and_capture(fn, out):
+    try:
+        fn()
+        out.append(None)
+    except BaseException as exc:  # noqa: BLE001
+        out.append(exc)

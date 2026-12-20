@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 
 import pytest
@@ -11,7 +12,7 @@ from fakes import FakeResponses, make_session, say, transcript
 from freehand import session
 from freehand.runtime import providers
 from freehand.runtime.agent import Agent
-from test_anthropic_images import PNG
+from test_anthropic_images import GIF, JPEG, PNG, WEBP
 
 
 def picture(url):
@@ -153,5 +154,53 @@ def test_legacy_history_resolves_localhost_uri_before_first_request(tmp_path):
         assert Agent(h).run() == 0
         assert sent_images(srv.requests[0])[0]["url"].endswith(base64.b64encode(PNG).decode())
         assert "freehand-image:" in json.dumps(transcript(h))
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("damaged", [PNG[:8], PNG[:-1], PNG[:-13] + bytes([PNG[-13] ^ 1]) + PNG[-12:],
+                                     JPEG[:-2], GIF[:-1], WEBP[:-1]],
+                         ids=["header", "png", "png-crc", "jpeg", "gif", "webp"])
+def test_damaged_local_image_is_not_frozen_or_sent_beside_a_valid_image(tmp_path, damaged):
+    srv = FakeChat([{"content": "ok"}] * 2)
+    try:
+        h = make_session(tmp_path, srv.url, provider="openai-chat", auth="none")
+        work = tmp_path / "work"
+        (work / "good.png").write_bytes(PNG)
+        (work / "partial").write_bytes(damaged)
+        agent = Agent(h)
+        agent.start()
+        add(h, picture("partial"), picture("good.png"))
+        assert agent.submit("inspect")[0] == "replied"
+        assert Agent(h).run() == 0
+        assert len(srv.requests) == 2
+        for body in srv.requests:
+            assert sent_images(body) == [{"url": "data:image/png;base64," + base64.b64encode(PNG).decode(),
+                                          "detail": "low"}]
+            assert "image not sent" in json.dumps(body["messages"])
+        assert [p.read_bytes() for p in (h / "image-blobs").iterdir()] == [PNG]
+    finally:
+        srv.close()
+
+
+def test_old_snapshot_of_an_incomplete_png_is_skipped_on_resume(tmp_path):
+    srv = FakeChat([{"content": "ok"}] * 2)
+    try:
+        h = make_session(tmp_path, srv.url, provider="openai-chat", auth="none")
+        # A previous version froze the incomplete image, so its digest still matches the file.
+        damaged = PNG[:8]
+        digest = hashlib.sha256(damaged).hexdigest()
+        (h / "image-blobs").mkdir()
+        (h / "image-blobs" / digest).write_bytes(damaged)
+        add(h, picture("freehand-image:" + digest))
+        Agent(h).save_meta()
+        assert Agent(h).run() == 0
+        agent = Agent(h)
+        agent.start()
+        assert agent.submit("continue")[0] == "replied"
+        assert len(srv.requests) == 2
+        for body in srv.requests:
+            assert not sent_images(body)
+            assert "image not sent" in json.dumps(body["messages"])
     finally:
         srv.close()

@@ -407,7 +407,7 @@ def cmd_models(args: argparse.Namespace) -> int:
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
-            key = providers.api_key(env)
+            key = providers.request_key(env)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
@@ -492,7 +492,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             return 1
         base = str(cfg.get("api_base") or "")
         env = str(cfg.get("api_key_env") or "")
-        key = providers.api_key(env)
+        try:
+            key = providers.request_key(env)
+        except auth.NeedLogin as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Freehand {__version__} check: {prov_name} at {base}")
         slugs = []
         try:
@@ -730,13 +734,24 @@ def cmd_sessions(args: argparse.Namespace) -> int:
             else:
                 print(text)
             return 0
-        if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
-            return 1
+        if not args.yes:
+            title = session.info(d).get("title") or "untitled"
+            try:
+                if input(f"Delete session {d.name} ({title})? [y/N] ").lower() != "y":
+                    return 1
+            except EOFError:
+                print("No answer; nothing was deleted (use -y).", file=sys.stderr)
+                return 1
         from freehand.runtime import calltrace
-        safepath.remove(session.sessions_dir(), d)
-        trace = calltrace.trace_dir(d)
-        with contextlib.suppress(OSError):
-            safepath.remove(trace.parent, trace)
+        try:
+            with session.locked(d):
+                safepath.remove(session.sessions_dir(), d)
+                trace = calltrace.trace_dir(d)
+                with contextlib.suppress(OSError):
+                    safepath.remove(trace.parent, trace)
+        except (OSError, RuntimeError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Deleted {d.name}")
         return 0
     rows = session.all_sessions()

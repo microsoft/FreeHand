@@ -7,7 +7,7 @@ import threading
 import pytest
 
 import test_web_e2e as e2e
-from freehand import server
+from freehand import server, session
 
 
 @pytest.fixture()
@@ -205,3 +205,108 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
       const outer = log.getBoundingClientRect();
       return [output, work, outer].every(b => r.top >= b.top && r.bottom <= b.bottom);
     })()""")
+
+
+def test_history_replay_scrolls_only_once(page):
+    page.call('Performance.enable')
+
+    def layouts():
+        return next(m['value'] for m in page.call('Performance.getMetrics')['metrics'] if m['name'] == 'LayoutCount')
+
+    before = layouts()
+    page.eval(f'drawHistory({json.dumps(history(40))})')
+    assert layouts() - before < 12
+    assert page.eval('fromBottom() < 2')
+
+
+def long_session(count=75):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    with (d / 'log' / 'journal.jsonl').open('w', encoding='utf-8') as journal:
+        for i in range(count):
+            for event in [dict(kind='user', text=f'Question {i}', ts=1700000000 + i * 10),
+                          dict(kind='tool_call', tool='bash', args=json.dumps({'command': f'echo example-{i}'})),
+                          dict(kind='tool_result', tool='bash', exit_code=0),
+                          dict(kind='assistant', text=f'Answer {i}', ts=1700000005 + i * 10)]:
+                journal.write(json.dumps(event) + '\n')
+    return d.name
+
+
+def test_older_turns_prepend_without_moving_the_reader_or_disturbing_a_live_reply(page):
+    sid = long_session()
+    page.eval(f'openSession("{sid}")')
+    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '74'")
+    assert page.eval("log.querySelectorAll('.you').length") == 32
+    page.eval("setState({...view.state,busy:true}); show({type:'user',text:'Question 75',n:75}); "
+              "show({type:'model_call'}); show({type:'text',delta:'Streaming'}); "
+              "window.reply = view.text; window.first = log.querySelector('.you'); "
+              "window.work = log.querySelector('.turn'); work.open = true; log.scrollTop = 0; "
+              "window.startTop = first.getBoundingClientRect().top")
+    page.wait_for("log.querySelectorAll('.you').length === 65")
+    assert page.eval("Math.abs(first.getBoundingClientRect().top - startTop) < 2")
+    assert page.eval("work.isConnected && work.open && reply === view.text && reply.node.isConnected")
+    page.eval("show({type:'text',delta:' more'}); show({type:'block_end'})")
+    assert page.eval("reply.raw === 'Streaming more' && view.asked.n === 75 && !view.stuck")
+    page.eval("document.querySelector('.timeline-mark').click()")
+    page.wait_for("document.activeElement?.dataset.n === '0'")
+    assert page.eval("[...log.querySelectorAll('.you')].map(n=>Number(n.dataset.n))") == list(range(76))
+    assert page.eval("!log.querySelector('.earlier') && view.sent.length === 76")
+
+
+def test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session(page):
+    sid = long_session()
+    page.eval(f'openSession("{sid}")')
+    page.eval("openFind(); $('findtext').value = 'example-0'; findMatches()")
+    assert page.eval("finder.ranges.length === 1 && log.querySelector('.step').open")
+    page.eval('closeFind()')
+    page.eval(f'openSession("{sid}")')
+    page.eval("window.originalFetch = fetch; window.requestCount = 0; "
+              "window.gate = new Promise(resolve => window.release = resolve); "
+              "fetch = async (...args) => {if (String(args[0]).includes('&before=')) {requestCount++; await gate;} "
+              "return originalFetch(...args)}; window.more = loadThrough(0); log.querySelector('.earlier').click()")
+    assert page.eval('requestCount') == 1
+    page.eval(f'openSession("{long_session(1)}")')
+    assert not page.eval('release(); more')
+    assert page.eval("log.querySelectorAll('.you').length === 1 && !log.querySelector('.earlier')")
+
+
+def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    first = 'First request ' + 'x' * 300  # the timeline preview alone cannot restore this
+    events = [dict(kind='user', text=first), dict(kind='user', text='Follow-up', queued=True),
+              dict(kind='user', text='Latest request')]
+    for i in range(210):
+        events.extend([dict(kind='tool_call', tool='bash', args='{}'), dict(kind='tool_result', tool='bash')])
+    (d / 'log' / 'journal.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in events))
+    page.eval(f'openSession("{d.name}")')
+    page.eval("rememberSent('Another conversation'); setInput('Draft', 0)")
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    for expected in ['Latest request', 'Follow-up', first, 'Another conversation']:
+        e2e._press(page, 'ArrowUp', 38)
+        page.wait_for(f'input.value === {json.dumps(expected)}', timeout=2)
+    for expected in [first, 'Follow-up', 'Latest request', 'Draft']:
+        e2e._press(page, 'ArrowDown', 40)
+        assert page.eval('input.value') == expected
+    assert page.eval("log.querySelectorAll('.you').length === 1 && !!log.querySelector('.earlier')")
+
+
+def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
+    sid = long_session(35)
+    page.eval(f'openSession("{sid}")')
+    page.eval("window.originalFetch = fetch; window.requestCount = 0; "
+              "fetch = async (...args) => {if (String(args[0]).includes('history=sent')) {requestCount++; await gate;} "
+              "return originalFetch(...args)}")
+    for edit in (False, True):
+        page.eval("window.gate = new Promise(resolve => window.release = resolve); "
+                  "input.focus(); for(let i=0; i<34; i++) backlogStep(true)")
+        assert page.eval('input.value') == 'Question 3'
+        if edit:
+            e2e._type(page, ' edited')
+        page.eval('release()')
+        page.wait_for('!backlog.loading')
+        assert page.eval('input.value') == ('Question 3 edited' if edit else 'Question 1')
+        assert page.eval('requestCount') == (2 if edit else 1)
+        if not edit:
+            page.eval('for (let i=0; i<34; i++) backlogStep(false)')
+            assert page.eval('input.value') == ''

@@ -184,8 +184,20 @@ With lower-tier models the order reverses. On Terminal-Bench 4 the first-party h
 28.9% vs. 23.8%). Freehand is built for frontier models; with a smaller model, that model's first-party harness may
 serve you better.
 
-The other baselines, ablations and analysis are in the paper; [docs/benchmarks.md](docs/benchmarks.md) shows how to
-run the benchmarks with Freehand.
+The other baselines, ablations and analysis are in the paper.
+
+### Running benchmarks
+
+**Use Freehand's headless runtime for benchmark evaluations.** It runs the same agent loop and base system prompt as
+the interactive product, without requiring the model to produce human-facing command descriptions. Interactive
+progress updates and follow-up suggestions are off by default.
+
+- **Harbor-based benchmarks:** Use the built-in [Harbor adapter](docs/benchmarks.md#using-harbor).
+- **Other evaluation frameworks:** Run the [Freehand runtime](src/freehand/runtime/) directly inside your task
+  environment. It requires only Python 3.9+ and the standard library for the default Responses API path.
+- **Simple automation:** Use `freehand -p` for non-interactive execution with your local configuration.
+
+See [Benchmark runs](docs/benchmarks.md) for setup and configuration.
 
 ## Models and providers
 

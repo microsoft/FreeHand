@@ -674,6 +674,7 @@ class Hub:
             if any(t.process.poll() is None for t in owned):
                 raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
             c.closed = True                              # an idle inbox cannot start a turn during the move
+        c._wait_snapshot()  # a completed text reply can still be writing to the directory about to move
         for terminal in owned:
             self.workbench.terminals.pop(terminal.id, None)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
@@ -966,7 +967,20 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
-            self.json({"state": c.state(), "history": history(c.dir),
+            if query.get("history") in ("recent", "sent"):
+                before = query.get("before", "")
+                sent_only = query["history"] == "sent"
+                if (before or sent_only) and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
+                    raise ApiError(400, "Invalid history cursor.")
+                page = c.history_index.page(c.dir, before, sent_only=sent_only)
+                if page is None:
+                    raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
+                if before:
+                    self.json(page)
+                    return
+            else:
+                page = {"history": history(c.dir)}
+            self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
