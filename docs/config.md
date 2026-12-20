@@ -380,6 +380,43 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `session_inbox` | `true`, `false` | `true` | accept messages from the session's `inbox.jsonl` |
+
+### Per-session inbox and process identity
+
+A local tool can send a message by appending one UTF-8 JSON object and a newline to
+`$FREEHAND_SESSION/inbox.jsonl`. Use a unique `id` per message and reuse it for retries.
+
+```json
+{"id": "build-42", "text": "Tests finished", "from": "ci", "at": "2026-12-05T16:00:00Z"}
+```
+
+Write the whole line in one append on a local filesystem. Leave the file in place. On POSIX, use `O_APPEND`
+without taking a lock. For tools writing from Windows, use the Python helper in each writer, for example
+`freehand.inbox.append(Path(directory), "Tests finished", msg_id="build-42")`. It serializes Windows appends
+independently of readers. The limit is 256 KiB **including the newline**.
+`id` and `text` must be nonblank strings. IDs cannot contain control characters.
+`from` and `at` are optional. Freehand skips malformed and oversized records and waits for the newline on a partial
+write. It strips terminal controls, keeps tabs and line breaks in the text, and displays a sender as
+`[inbox from ci] Tests finished`.
+
+**Trust anyone who can write this file as you would someone typing into the session.** Freehand passes the text
+to the model without running shell or slash commands or expanding attachments. The model can still act on the
+message, run tools with your permissions and incur costs. Set `"session_inbox": false` in your settings or in
+the session's `config.json` to disable delivery. Reopen the session after changing its settings.
+
+A running turn reads up to 256 KiB of messages before each model step. An idle terminal, web or desktop
+session starts a turn for waiting text and leaves your draft alone. Headless CLI runs only read while running.
+ACP sessions and the standalone benchmark runtime do not watch the file.
+
+After saving the message in the transcript, Freehand appends its `id` and a UTC `at` timestamp to
+`inbox.ack.jsonl`. This receipt confirms handoff, even if the model later fails to reply. Already recorded IDs
+are skipped. A crash between saving the message and recording the receipt can cause redelivery.
+
+When Freehand creates or attaches to a session it records `pid`, `proc_start` and, when enabled, `"inbox": 1` in
+`session.json`. This records the last attachment. Check that the process is still alive and compare `proc_start`
+to detect PID reuse. It is field 22 of Linux `/proc/<pid>/stat`, the trimmed output of `LC_ALL=C ps -o lstart= -p <pid>`
+on macOS and BSD, or `null` when unavailable.
 
 ## A session's own `config.json`
 
@@ -398,6 +435,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | Variable | Meaning |
 |---|---|
 | `FREEHAND_HOME` | where all of the above lives, instead of `~/.freehand` |
+| `FREEHAND_SESSION` | current session directory in `bash` tool subprocesses and the standalone runtime |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |

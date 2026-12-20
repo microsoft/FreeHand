@@ -1748,8 +1748,10 @@ function showEvent(ev) {
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       closeBlocks();
       endGroup();
-      if (!view.replaying) removeWaiting(ev);
-      if (view.sentPics && !ev.queued && !ev.pics) { ev = { ...ev, pics: view.sentPics }; view.sentPics = null; }
+      if (ev.source !== "inbox") {
+        if (!view.replaying) removeWaiting(ev);
+        if (view.sentPics && !ev.queued && !ev.pics) { ev = { ...ev, pics: view.sentPics }; view.sentPics = null; }
+      }
       if (!ev.queued) {
         foldTurn(before);
         view.workDescription = "";
