@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -26,6 +27,11 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterator
+
+try:
+    from .tcp import connect_tcp
+except ImportError:  # standalone runtime
+    from tcp import connect_tcp
 
 try:
     import fcntl
@@ -115,9 +121,36 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def api_opener(*handlers: Any) -> urllib.request.OpenerDirector:
+def api_opener(*, track: Callable[[Any], Any] | None = None,
+               check_cancel: Callable[[], None] | None = None) -> urllib.request.OpenerDirector:
     """Only the configured endpoint may receive an API request, including its headers and body."""
-    return urllib.request.build_opener(_NoRedirect, *handlers)
+    def create(*args: Any, **kwargs: Any) -> Any:
+        sock = connect_tcp(*args, **kwargs, check_cancel=check_cancel)
+        return track(sock) if track else sock
+
+    class _HTTPConn(http.client.HTTPConnection):
+        def connect(self) -> None:
+            self._create_connection = create
+            super().connect()
+
+    class _HTTPSConn(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            self._create_connection = create
+            super().connect()
+            if track:
+                track(self.sock)
+
+    class _HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req: urllib.request.Request) -> Any:
+            return self.do_open(_HTTPConn, req)
+
+    class _HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request) -> Any:
+            # Only the context: Python 3.12 dropped HTTPSHandler._check_hostname and HTTPSConnection's
+            # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
+            return self.do_open(_HTTPSConn, req, context=self._context)
+
+    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler())
 
 
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:
