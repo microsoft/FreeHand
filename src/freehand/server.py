@@ -1120,19 +1120,19 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
-            if query.get("history") in ("recent", "sent"):
-                before = query.get("before", "")
-                sent_only = query["history"] == "sent"
-                if (before or sent_only) and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
+            mode = query.get("history")
+            before = query.get("before", "") if mode in ("recent", "sent") else ""
+            if before or mode == "sent":
+                if not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
                     raise ApiError(400, "Invalid history cursor.")
-                page = c.history_index.page(c.dir, before, sent_only=sent_only)
-                if page is None:
-                    raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
-                if before:
-                    self.json(page)
-                    return
+                page = c.history_index.page(c.dir, before, sent_only=mode == "sent")
             else:
-                page = {"history": history(c.dir)}
+                page = c.opening_history(recent=mode == "recent")
+            if page is None:
+                raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
+            if before:
+                self.json(page)
+                return
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
@@ -1231,22 +1231,32 @@ class Handler(BaseHTTPRequestHandler):
             c.listeners.append(inbox.put)
             hello_seq = c.seq
         try:
+            pending: list[dict[str, Any]] = [
+                {"type": "hello", "resumed": missed is not None, "seq": hello_seq}, *(missed or []),
+            ]
+            if after is not None and missed is None:
+                # Subscribe first: even if more than a buffer of events arrives while we read, none can escape.
+                snapshot = c.opening_history(recent=True)
+                if snapshot is None:
+                    raise ApiError(409, "Conversation changed. Reopen it to see new messages.", "history_changed")
+                hello_seq = snapshot["seq"]
+                pending[0].update(snapshot=snapshot, seq=hello_seq)
+                del snapshot  # don't keep a history page alive for the lifetime of the connection
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
-            pending: list[dict[str, Any]] = [
-                {"type": "hello", "state": c.state(), "resumed": missed is not None, "seq": hello_seq},
-                *(missed or []),
-            ]
+            pending[0]["state"] = c.state()
             while True:
                 if pending:
                     event: dict[str, Any] | None = pending.pop(0)
                 else:
                     try:
                         event = inbox.get(timeout=PING_S)
+                        if event["seq"] <= hello_seq:  # already included in the replacement snapshot
+                            continue
                     except queue.Empty:
                         event = None
                 if event:

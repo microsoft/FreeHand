@@ -6,6 +6,10 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
+- Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
+
 ## [0.1.6] - 2026-12-19
 
 ### Added

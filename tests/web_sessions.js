@@ -42,6 +42,7 @@ function browser(render = false) {
     setState(state) { view.state = state; }, syncModels() {},
     setChanges(data) { view.changes = data; },
     setStopping(on) { if (view.state) view.state = { ...view.state, stopping: Boolean(on && view.state.busy) }; },
+    findAgain() {},
     drawHistory(events) { visible = Array.from(events); },
     show(event) { shown.push(event); visible.push(event); if (event.state) view.state = event.state; },
     document: { querySelector() { return null; },

@@ -17,7 +17,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import server, session
+from freehand import control, server, session
 
 
 class Client:
@@ -1418,6 +1418,96 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(client):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+
+    def opened():
+        data = client.request(f"/api/sessions/{sid}")[1]
+        return data["said"], data["seq"]
+
+    def say(text):
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
+
+    assert opened() == ("", c.seq)
+    c.observe("model_call", {"turn": 1})
+    say("Half of ")
+    said, seq = opened()
+    assert said == "Half of "
+    say("a reply")
+    assert [e["delta"] for e in c.replay_after(seq)] == ["a reply"]      # what follows, neither lost nor repeated
+    assert opened()[0] == "Half of a reply"
+    c.agent.items.append({"role": "assistant", "content": "Half of a reply"})
+    assert opened()[0] == "Half of a reply"      # in memory, but history is read from the journal
+    c.agent.journal("assistant", text="Half of a reply")
+    assert opened()[0] == ""
+    c.observe("model_call", {"turn": 1})
+    say("Cut off")
+    c.emit({"type": "turn_end", "status": "error", "summary": "no connection"})
+    assert opened()[0] == ""                                             # not a reply being written any more
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay(client, monkeypatch, query):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    c.observe("model_call", {"turn": 1})
+    c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Complete answer"}})
+    target, name = (c.history_index, "page") if query else (control, "history")
+    read = getattr(target, name)
+
+    def finish_after_read(*args, **kwargs):
+        result = read(*args, **kwargs)
+        monkeypatch.setattr(target, name, read)
+        c.agent.items.append({"role": "assistant", "content": "Complete answer"})
+        c.agent.journal("assistant", text="Complete answer")
+        c.emit({"type": "turn_end", "status": "replied", "summary": ""})
+        return result
+
+    monkeypatch.setattr(target, name, finish_after_read)
+    data = client.request(f"/api/sessions/{sid}{query}")[1]
+    assert getattr(target, name) == read
+    answers = [e["text"] for e in data["history"] if e["type"] == "assistant"]
+    replay = c.replay_after(data["seq"])
+    suffix = "".join(e["delta"] for e in replay if e["type"] == "text")
+    assert "".join(answers) + data["said"] + suffix == "Complete answer"
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project, monkeypatch, query):
+    answer = "A reply in transit"
+    model = FakeResponses([[say(answer)]])
+    session.save_setting("api_base", model.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    path = f"/api/sessions/{c.dir.name}{query}"
+    entered, release = threading.Event(), threading.Event()
+    journal = c.agent.journal
+
+    def paused(kind, **fields):
+        if kind == "assistant":
+            entered.set()
+            release.wait(10)
+        journal(kind, **fields)
+
+    monkeypatch.setattr(c.agent, "journal", paused)
+    try:
+        c.send("A question")
+        assert entered.wait(5)
+        status, data = project.request(path)
+        assert status == 200
+        assert data["said"] == answer
+        assert not any(e["type"] == "assistant" for e in data["history"])
+    finally:
+        release.set()
+        c.worker.join(5)
+        model.close()
+    assert not any(e["type"] == "text" for e in c.replay_after(data["seq"]))
+    saved = project.request(path)[1]
+    assert not saved["said"]
+    assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
 
 
 def test_select_chatgpt_account_uses_private_handles_and_rechecks_the_store(client, isolated_home):

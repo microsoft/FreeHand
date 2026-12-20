@@ -273,6 +273,7 @@
     "Send to the model as it works (Enter)": "在模型工作时发送（Enter）",
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Search models, connections or sources": "搜索模型、连接或来源",
+    "Mark as unread": "标为未读",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
     "All models": "全部模型", "Loading models…": "正在加载模型…",
     "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
@@ -505,6 +506,7 @@
     [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
+    [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured

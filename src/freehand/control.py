@@ -336,6 +336,7 @@ class Controller:
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self._reply_start = 0                             # journal offset before the current call
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
         self.elsewhere = self.locked_elsewhere()
@@ -376,6 +377,10 @@ class Controller:
                 self.transport_notice = dict(event)
             elif kind in ("model_call", "turn_end"):
                 self.transport_notice = None
+            if kind == "text":                        # with its number, for a page that opens between two of them
+                self._said += event["delta"]
+            elif kind == "turn_end":
+                self._said = ""
             self.seq += 1
             event = {**event, "seq": self.seq}
             self.buffer.append(event)
@@ -385,6 +390,39 @@ class Controller:
                 listener(event)
             except Exception:  # noqa: BLE001  (an interface that went away must not stop the turn)
                 pass
+
+    def _reply_written(self, start: int, size: int) -> bool:
+        # The agent appends to items before writing the assistant record. Only the latter is visible to history.
+        if size <= start:
+            return False
+        with (self.dir / "log" / "journal.jsonl").open("rb") as stream:
+            stream.seek(start)
+            while stream.tell() < size:
+                line = stream.readline(size - stream.tell())
+                if not line:
+                    break
+                try:
+                    if json.loads(line).get("kind") == "assistant":
+                        return True
+                except ValueError:
+                    continue  # a partial record is not visible to history either
+        return False
+
+    def opening_history(self, recent: bool) -> dict[str, Any] | None:
+        # A reply can move from the live buffer to the journal while a page is being read. Retry that handoff,
+        # not every text delta, and never hold the stream lock during disk I/O.
+        for _ in range(3):
+            size = self._journal_size()
+            page = self.history_index.page(self.dir) if recent else {"history": history(self.dir)}
+            if page is None:
+                return None
+            with self.lock:
+                said, start, seq = self._said, self._reply_start, self.seq
+            if said and self._reply_written(start, size):
+                said = ""
+            if size == self._journal_size():
+                return {**page, "said": said, "seq": seq}
+        return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
         """Events emitted after *last_seq* when still in the ring buffer, or None if the gap is too old."""
@@ -533,14 +571,16 @@ class Controller:
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
-            self._said, self._said_at = "", len(self.agent.items)
+            start = self._journal_size()
+            with self.lock:
+                self._said, self._said_at = "", len(self.agent.items)
+                self._reply_start = start
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "stream":
             if self.retry:
                 self.emit({"type": "retry_end"})
             event, d = data["event"], data["data"]
             if event == "response.output_text.delta":
-                self._said += d.get("delta", "")
                 self.emit({"type": "text", "delta": d.get("delta", "")})
             elif event == "response.reasoning_summary_text.delta":
                 self.emit({"type": "reasoning", "delta": d.get("delta", "")})
@@ -658,7 +698,7 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
+        self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -713,6 +753,10 @@ class Controller:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
+    def asked_count(self) -> int:
+        """How many messages the person sent as turns, without rebuilding the timeline."""
+        return export.asked_count(self.dir)
+
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
         try:
             message: str | None = text
@@ -733,7 +777,7 @@ class Controller:
                         entry = self.forget_waiting(message, mode)
                         self.emit({"type": "user", "text": message, "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
-                                   "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
+                                   "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
                     else:
                         break
         finally:
@@ -1063,10 +1107,10 @@ class Controller:
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
-        shown, records = self.asked(), self.messages()
-        if not 0 <= n < len(shown):
+        count, records = self.asked_count(), self.messages()
+        if not 0 <= n < count:
             raise ControlError("There is no such message to go back to.")
-        at = n - (len(shown) - len(records))
+        at = n - (count - len(records))
         record = records[at] if 0 <= at < len(records) else None
         if self._last_snap is not None and not self._last_snap.is_set():
             return {"files": [],
