@@ -1736,6 +1736,14 @@ function showEvent(ev) {
   // when this happened: now, or, for a session read back from its journal, when the journal says
   if (ev.at) view.clock = ev.at * 1000; else if (!view.replaying) view.clock = Date.now();
   switch (ev.type) {
+    case "account_switched":
+      if (!view.replaying) {
+        // Refresh account-dependent UI silently. Only the final failure belongs in the conversation.
+        view.modelsContext = null;
+        loadOverview().catch(() => {});
+        document.querySelector(".chatgpt-accounts")?.dispatchEvent(new Event("accounts-changed"));
+      }
+      break;
     case "deleted":                                   // in another tab or window
       if (view.deleting === view.session) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
@@ -1769,6 +1777,7 @@ function showEvent(ev) {
         setState({ ...view.state, busy: true, stopping: false });
       }
       if (!ev.queued) {                               // the one "Try again" sends, and only the newest failure has it
+        if (!view.replaying) log.querySelectorAll(".receipt.plan-limit").forEach((el) => el.remove());
         view.asked = { n: ev.n, text: ev.text };
         (view.replayRoot || log).querySelectorAll(".again").forEach((b) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
@@ -2012,6 +2021,7 @@ function showEvent(ev) {
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
         const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
+        if (ev.status === "stopped_usage_limit") receipt.classList.add("plan-limit");
         if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
           const again = el("button", "link again", "Try again");
           again.type = "button";
@@ -5863,7 +5873,10 @@ async function openSettings(tab = null, adding = null) {
         const modelSettings = el("div", "settings-more model-settings");
         pane.append(modelSettings);
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
-          accounts: data.chatgpt_accounts, signin: data.signin,
+          accounts: data.chatgpt_accounts, signin: data.signin, autoSwitch: data.chatgpt_auto_switch,
+          accountsChanged: (rows, enabled) => {
+            if (alive()) { data.chatgpt_accounts = rows; data.chatgpt_auto_switch = enabled; }
+          },
           signinChanged: (signin) => { if (alive()) data.signin = signin; },
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;

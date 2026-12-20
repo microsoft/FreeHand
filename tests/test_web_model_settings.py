@@ -667,3 +667,33 @@ def test_chatgpt_picker_follows_other_tab_in_same_session(client, chrome_page, i
     page.eval("prefetchModels()")
     page.wait_for("view.models?.[0] === 'next-model'")
     assert page.eval("view.session") == sid and not page.exceptions
+
+
+def test_switch_updates_open_settings_without_a_notice(client, chrome_page, isolated_home):
+    import time
+    from fakes import signed_in_store
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["next"] = dict(store.active(), subject="next")
+    store.save(data)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("!$('chatgpt-accounts').hidden")
+    page.eval("$('chatgpt-accounts').click()")
+    page.wait_for("Boolean(document.querySelector('.account-policy .switch'))")
+    assert page.eval("document.querySelector('.account-policy .switch').ariaChecked === 'false'")
+    page.eval("document.querySelector('.account-policy .switch').click()")
+    page.wait_for("document.querySelector('.account-policy .switch').ariaChecked === 'true'")
+    assert client.hub.web_auto_switch()
+    page.eval("window.lastNotice = toastHost.lastElementChild")
+    data = store.load()
+    data["accounts"]["user-1"]["web_limit_until"] = time.time() + 60
+    store.activate(data, "next")
+    store.save(data)
+    page.eval("showEvent({type:'account_switched', previous:1, current:2})")
+    page.wait_for("Boolean(document.querySelector('.account-row:nth-child(2) .svc-default'))")
+    assert page.eval("document.querySelector('.account-row .account-auth').textContent.includes('Plan limit reached')")
+    assert page.eval("!toastHost.childElementCount || toastHost.lastElementChild === lastNotice")
+    assert not page.exceptions

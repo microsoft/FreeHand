@@ -1389,16 +1389,26 @@
       const accounts = () => {
         const box = el("section", "chatgpt-accounts"), list = el("div", "account-list");
         const n = options.accounts.length;
-        const toggle = el("button", "btn quiet-btn", chatgptCountLabel(n));
+        const reveal = el("div", "account-reveal"), clip = el("div", "account-clip");
+        clip.append(list);
+        reveal.append(clip);
+        const toggle = el("button", "btn quiet-btn");
         toggle.type = "button";
-        toggle.addEventListener("click", () => {
+        toggle.append(el("span", "account-caption", chatgptCountLabel(n)), icon("down"));
+        toggle.addEventListener("click", (event) => {
           modelsView.accounts = !modelsView.accounts;
-          expand();
+          expand(event.detail > 0);
         });
-        toggle.append(icon("down"));
-        const expand = () => {
-          list.hidden = !modelsView.accounts;
-          toggle.setAttribute("aria-expanded", String(!list.hidden));
+        const expand = (animate = false) => {
+          const open = Boolean(modelsView.accounts);
+          box.classList.toggle("account-motion", animate);
+          toggle.setAttribute("aria-expanded", String(open));
+          reveal.inert = !open;
+          if (open || !animate) { list.hidden = !open; return; }
+          // Keep the rows measurable during collapse, but never focusable. A second click can reverse it.
+          const closing = reveal.getAnimations().find((a) => a.transitionProperty === "grid-template-rows");
+          if (!closing) list.hidden = true;
+          else closing.finished.then(() => { if (reveal.inert) list.hidden = true; }, () => {});
         };
         const refresh = async () => {
           modelsView.accounts = true;
@@ -1436,9 +1446,11 @@
         };
         const signOut = async (profile, name) => {
           let next, extra;
-          if (profile?.active && n > 1) {
+          const choices = options.accounts.flatMap((p, i) => p.id === profile?.id || p.signin === "required"
+            ? [] : [[p.id, profileName(p, i)]]);
+          if (profile?.active && choices.length) {
             extra = el("label", "account-replacement");
-            next = select(options.accounts.flatMap((p, i) => p.id === profile.id ? [] : [[p.id, profileName(p, i)]]));
+            next = select(choices);
             next.selectedIndex = 0;
             extra.append(tr("Use this account instead", "切换到以下账号"), next);
           }
@@ -1449,10 +1461,16 @@
             "Freehand will sign out of every ChatGPT account on this device. Your chats and API keys stay here.",
             "这会退出此设备上 Freehand 中的所有 ChatGPT 账号。会话和 API 密钥将保留。");
           const action = profile ? tr("Sign out", "退出登录") : tr("Sign out of all accounts", "退出所有账号");
-          if (!await confirmDialog(title, detail, action, { danger: true, extra })) return;
+          const selected = profile ? [profile] : options.accounts;
+          const grants = selected.flatMap(p => p.extra_signins || []);
+          const count = selected.length + grants.length;
+          const note = grants.length ? tr(` This signs out all ${count} saved sign-ins for this selection.`,
+            ` 将退出所选账号的全部 ${count} 个已保存登录。`) : "";
+          if (!await confirmDialog(title, detail + note, action, { danger: true, extra })) return;
           await update(async () => {
             const params = profile ? { id: profile.id, replacement: next?.value }
               : { all: true, ids: options.accounts.map((p) => p.id) };
+            if (grants.length) params.extra_signins = grants;
             const { revoked } = await api("/api/chatgpt/disconnect", params);
             await refresh();
             toast(revoked ? tr("Signed out", "已退出登录") : tr(
@@ -1465,12 +1483,32 @@
           const name = profileName(profile, i);
           const label = el("bdi", "raw", profile.name || name);
           label.title = name;
-          row.append(el("span", "index", number), label);
+          const identity = el("div", "account-name");
+          identity.append(label);
+          // A renewable access token needs no user action. Only a rejected sign-in needs one.
+          const required = profile.signin === "required";
+          if (required) {
+            identity.append(el("span", "account-auth", tr("Session expired.", "登录已失效。")));
+          } else if (profile.limited && !profile.limited_until) {
+            identity.append(el("span", "account-auth", tr("Plan limit reached.", "已达用量上限。")));
+          } else if (profile.limited_until) {
+            const when = new Date(profile.limited_until * 1000).toLocaleString(undefined,
+              { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+            identity.append(el("span", "account-auth",
+              tr(`Plan limit reached. Retry after ${when}.`, `已达用量上限。${when} 后重试。`)));
+          }
+          row.append(el("span", "index", number), identity);
+          if (required) {
+            const again = button(tr("Sign in again", "重新登录"),
+              () => update(() => signIn(refresh, "chatgpt", { reauth: profile.id, trigger: again })), "reauth");
+            again.setAttribute("aria-label", tr(`Sign in again: ${name}`, `重新登录：${name}`));
+            row.append(again);
+          }
           if (profile.active) {
             const badge = el("span", "svc-default", tr("Active", "当前使用"));
             badge.prepend(icon("check"));
             row.append(badge);
-          } else {
+          } else if (!required) {
             const select = button(tr("Select", "选择"), () => update(async () => {
               await api("/api/chatgpt/select", { id: profile.id });
               await refresh();
@@ -1503,13 +1541,76 @@
           row.append(more);
           list.append(row);
         });
+        if (n > 1 && typeof options.autoSwitch === "boolean") {
+          const line = el("div", "account-policy");
+          const title = tr("Switch accounts on plan limit", "达到用量上限时切换账号");
+          const info = el("div", "account-name");
+          info.append(el("span", "", title), el("span", "account-policy-detail", tr(
+            "Retries with the next account, including chat history, attachments and tool results. "
+              + "Adding, removing or signing in to an account turns this off.",
+            "使用下一个账号重试请求，包括会话历史、附件和工具结果。添加、移除或重新登录账号后自动关闭。")));
+          const change = button("", () => update(async () => {
+            const enabled = !options.autoSwitch;
+            await api("/api/chatgpt/auto-switch", { enabled, ids: options.accounts.map((p) => p.id) });
+            options.autoSwitch = enabled;
+            options.accountsChanged(options.accounts, enabled);
+            change.setAttribute("aria-checked", String(enabled));
+            if (enabled) toast(tr("Auto-switching is on for all ChatGPT chats.", "已为所有 ChatGPT 会话开启自动切换。"));
+          }));
+          change.className = "switch";
+          change.setAttribute("role", "switch");
+          change.setAttribute("aria-label", title);
+          info.lastElementChild.id = "account-policy-detail";
+          change.setAttribute("aria-describedby", info.lastElementChild.id);
+          change.setAttribute("aria-checked", String(options.autoSwitch));
+          line.append(info, change);
+          list.append(line);
+        }
         list.append(text(tr("Applies to all ChatGPT conversations starting with the next model request.",
           "从下一次模型请求开始，对所有 ChatGPT 会话生效。"), "account-note"));
         if (n > 1) list.append(button(tr("Sign out of all accounts", "退出所有账号"),
           () => signOut(null), "quiet-btn danger signout-all"));
         expand();
         box.setAttribute("aria-label", tr("ChatGPT accounts", "ChatGPT 账号"));
-        box.append(tools, list);
+        box.append(tools, reveal);
+        // A switch can arrive while Models is open. Do not disturb a pending action or a confirmation.
+        let pending = false;
+        const idle = () => box.isConnected && !document.hidden && !reveal.inert && !box.querySelector(":disabled")
+          && !document.querySelector("dialog.stacked, .pop");
+        const sync = async () => {
+          if (pending || !idle()) return;
+          pending = true;
+          const previous = options.autoSwitch;
+          const latest = await api(withCwd("/api/settings")).catch(() => null);
+          pending = false;
+          if (!latest || previous !== options.autoSwitch || !idle()) return;
+          const rows = latest.chatgpt_accounts;
+          if (JSON.stringify(rows) === JSON.stringify(options.accounts)
+              && latest.chatgpt_auto_switch === options.autoSwitch) return;
+          options.autoSwitch = latest.chatgpt_auto_switch;
+          options.accounts = rows;
+          options.accountsChanged(rows, options.autoSwitch);
+          if (!rows.length) { await refresh(); return; }
+          const focused = document.activeElement;
+          const index = [...box.querySelectorAll("button")].indexOf(focused);
+          const replacement = accounts();
+          box.replaceWith(replacement);
+          if (index >= 0) {
+            const buttons = [...replacement.querySelectorAll("button")];
+            // Never move focus to a different account action when the list changes.
+            const same = buttons.find(b => b.ariaLabel && b.ariaLabel === focused.ariaLabel);
+            (same || (focused.classList.contains("ink") ? replacement.querySelector(".ink") : buttons[0]))
+              ?.focus({ preventScroll: true });
+          }
+        };
+        box.addEventListener("accounts-changed", () => sync().catch(() => {}));
+        // Another tab can switch or disconnect a profile without emitting an event in this chat.
+        const poll = async () => {
+          if (!box.isConnected) return;
+          await sync().catch(() => {});
+          if (box.isConnected) setTimeout(poll, 5000);
+        };
+        setTimeout(poll, 5000);
         return box;
       };
       const row = (p, isDefault) => {
@@ -1998,8 +2099,9 @@
         return nodes;
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
-      const signIn = async (then, service = "chatgpt", { agreed, newAccount, pending } = {}) => {
+      const signIn = async (then, service = "chatgpt", { agreed, newAccount, pending, reauth, trigger } = {}) => {
         const params = { service };
+        if (reauth) params.reauth = reauth;
         if (agreed) params.allow_plaintext = true;
         if (newAccount) params.new_account = true;
         let signin = pending || (await api("/api/login", params)).signin;
@@ -2029,18 +2131,26 @@
           options.signin = signin;
           options.signinChanged(signin);
         }
+        const origin = trigger || tools?.querySelector(".ink");
+        let wake, cancelling = false, cancelled = false;
         const cancel = attempt && button(tr("Cancel", "取消"), async () => {
-          await api("/api/login/cancel", { id: attempt });
-          notice.remove();
-          options.signin = null;
-          options.signinChanged(null);
-          if (active(body)) await options.saved();
-        }, "quiet-btn");
+          cancelling = true;
+          try {
+            await api("/api/login/cancel", { id: attempt });
+            cancelled = true;
+            options.signin = null;
+            options.signinChanged(null);
+            notice.remove();
+            wake?.();
+            // Return focus after the account buttons unlock; never redraw the whole Settings dialog.
+            requestAnimationFrame(() => { if (active(body)) origin?.focus({ preventScroll: true }); });
+          } finally { cancelling = false; }
+        }, "signin-cancel");
         if (cancel) notice.append(cancel);
         notice.setAttribute("role", "status");
         if (tools) tools.after(notice);
         else body.prepend(notice);
-        notice.scrollIntoView({ block: "nearest" });
+        if (!tools || reauth) notice.scrollIntoView({ block: "nearest" });
         try {
           for (let i = 0; i < 400 && active(body); i++) {
             if (attempt && (signin?.error || signin?.done)) {
@@ -2048,10 +2158,6 @@
               options.signinChanged(null);
             }
             if (signin?.error) throw new Error(signin.error);
-            if (signin?.duplicate) {
-              toast(tr("This ChatGPT account is already connected.", "此 ChatGPT 账号已连接。"));
-              return;
-            }
             if (signin?.url && !opened && !signin.done) {
               opened = true;
               if (!pending) window.open(signin.url, "_blank", "noopener");
@@ -2063,6 +2169,11 @@
                 cancel ? actions("", link, cancel) : link);
             }
             if (signin?.done) {
+              if (signin.duplicate) {
+                toast(tr("This ChatGPT account is already connected.", "此 ChatGPT 账号已连接。"));
+                requestAnimationFrame(() => { if (active(body)) origin?.focus({ preventScroll: true }); });
+                return;
+              }
               if (service === "chatgpt" && !newAccount) {
                 options.accounts = (await api(withCwd("/api/settings"))).chatgpt_accounts;
                 await loadOverview();
@@ -2070,11 +2181,24 @@
               await then();
               return;
             }
-            await new Promise((r) => setTimeout(r, 1500));
-            if (!notice.isConnected) return;
-            const next = await api(withCwd("/api/settings")).catch(() => null);
-            if (!notice.isConnected) return;
-            if (attempt && next && next.signin?.id !== attempt) { await options.saved(); return; }
+            await new Promise((r) => {
+              const timer = setTimeout(r, 1500);
+              wake = () => { clearTimeout(timer); r(); };
+            });
+            if (cancelled || !notice.isConnected) return;
+            if (cancelling) continue;
+            const next = await Promise.race([api(withCwd("/api/settings")).catch(() => null),
+              new Promise((resolve) => { wake = () => resolve(null); })]);
+            if (cancelled || !notice.isConnected) return;
+            if (cancelling) continue;
+            if (attempt && next && next.signin?.id !== attempt) {
+              options.signin = null;
+              options.signinChanged(null);
+              if (next.signin?.id || JSON.stringify(options.accounts) !== JSON.stringify(next.chatgpt_accounts)) {
+                await options.saved();
+              }
+              return;
+            }
             if (next?.signin) signin = next.signin;
           }
           if (active(body)) throw new Error(tr("Sign-in timed out. Try again.", "登录超时，请重试。"));

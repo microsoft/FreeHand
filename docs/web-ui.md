@@ -77,10 +77,17 @@ add model tools, change messages, or introduce automatic agent workflows.
 - After signing in with ChatGPT, open **Accounts** in the sidebar or **Settings → Models**. **Add account**
   opens the ChatGPT sign-in page and makes the new account active. Expand **Connected accounts** and choose
   **Select** to switch back. The choice applies to the next model request in every ChatGPT conversation,
-  including existing chats. Requests already in flight finish with the account they started with.
+  including existing chats. Selecting an account does not redirect an in-flight request.
   If you close the sign-in tab, choose **Cancel** in Models to stop waiting and try again. Adding an already
   connected account leaves the current selection and the saved sign-in unchanged. With another provider
   connected, the sidebar and the list both say **ChatGPT accounts**.
+- **Switch accounts on plan limit** is off by default. Turning it on lets Freehand retry an early plan-limit
+  rejection with another connected ChatGPT account. The request includes chat history, attachments and tool
+  results. Enable this only if every connected account can receive that data. Adding, removing or signing in
+  to an account turns switching off. Ordinary token refreshes do not.
+- Freehand skips accounts with a known limit and tries each eligible account at most once per switch. Once
+  the reply or a tool call starts, Freehand won't replay it on another account. A successful switch updates
+  **Active** in Models without interrupting the chat. If no account is available, the chat shows one error.
 - To disconnect one ChatGPT account, open its **⋯** menu and choose **Sign out**. When signing out of the
   active account, choose which remaining account to use. With multiple accounts connected, **Sign out of
   all accounts** disconnects them together after confirmation. Chats and API keys stay on this device.

@@ -355,6 +355,8 @@ class Responses:
                 agent.fallback_http(f"WebSocket connection failed ({exc}).")
         agent._last_transport = "http"
         agent._response_started = False
+        if getattr(agent, "_switch_guard", None):
+            agent._check_switch()
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
@@ -420,6 +422,8 @@ class Responses:
             agent._resp = ws
             watch = _StallWatch(tracker, stall_timeout(agent))     # recv_json answers pings without returning
             try:
+                if getattr(agent, "_switch_guard", None):
+                    agent._check_switch()
                 agent._steer = steer                          # before the request: a message typed at once is not lost
                 ws.send_json(request)
                 watch.start()

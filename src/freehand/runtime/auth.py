@@ -58,6 +58,10 @@ class AuthError(Exception):
     """A sign-in or refresh problem; temporary unless it is a NeedLogin."""
 
 
+class AlreadyConnected(AuthError):
+    """The registration is redundant. Never reuse its credentials for another subject."""
+
+
 class NeedLogin(AuthError):
     """No usable credentials: the user has to run `freehand login`."""
 
@@ -197,16 +201,59 @@ class Store:
     def connected(acct: dict[str, Any] | None) -> bool:
         return bool(acct and acct.get("refresh_token") and acct.get("plan_usage"))
 
+    @classmethod
+    def listed(cls, acct: dict[str, Any] | None) -> bool:
+        # A rejected refresh is not a sign-out: keep the registration available for repair.
+        return cls.connected(acct) or bool(acct and acct.get("needs_signin"))
+
+    @classmethod
+    def web_groups(cls, data: dict[str, Any]) -> dict[str, list[str]]:
+        """One visible row per profile. Keep the actual grants separate and prefer the active one."""
+        accounts = data["accounts"]
+        groups: dict[tuple, list[str]] = {}
+        for subject, account in accounts.items():
+            if cls.listed(account):
+                identity = _profile_identity(account)
+                groups.setdefault(identity or (subject,), []).append(subject)
+
+        preferred = data.get("web_switch_profiles") or []
+
+        def rank(subject: str) -> tuple:
+            record = accounts[subject]
+            return (subject == data["active"], subject in preferred, cls.connected(record),
+                    bool(record.get("web_primary")), str(record.get("saved_at") or ""))
+
+        return {max(members, key=rank): members for members in groups.values()}
+
+    @classmethod
+    def activate(cls, data: dict[str, Any], subject: str) -> None:
+        # Preserve the selected grant when leaving a duplicate group. Otherwise a different
+        # registration can silently replace its ID, hide a plan pause and invalidate consent.
+        previous = data.get("active")
+        if previous and previous != subject:
+            members = cls.web_groups(data).get(previous, [])
+            if len(members) > 1:
+                for key in members:
+                    data["accounts"][key].pop("web_primary", None)
+                data["accounts"][previous]["web_primary"] = True
+        data["active"] = subject
+        if data.get("web_switch_profiles"):
+            data["web_selection_id"] = secrets.token_hex(16)
+
+    @classmethod
+    def web_profiles(cls, data: dict[str, Any]) -> list[str]:
+        return list(cls.web_groups(data))
+
     def select(self, subject: str, *, login_id: str | None = None) -> bool:
         """Only change the active pointer; refreshes and key edits use the same lock."""
         with self._locked():
             data = self.load()
-            if not self.connected(data["accounts"].get(subject)):
+            if subject not in self.web_profiles(data) or not self.connected(data["accounts"].get(subject)):
                 return False
             if login_id is not None and data["accounts"][subject].get("login_id", "") != login_id:
                 return False
             if subject != data["active"]:
-                data["active"] = subject
+                self.activate(data, subject)
                 self.save(data)
             return True
 
@@ -278,18 +325,68 @@ class Store:
             except urllib.error.HTTPError as exc:
                 code = error_code(exc.read().decode("utf-8", "replace"))
                 if code in TERMINAL_REFRESH_ERRORS:
+                    label = profile_label(acct)
+                    identity = _profile_identity(acct)
                     _clear_tokens(acct)
+                    acct.update(needs_signin=True, signin_label=label)
+                    if identity:
+                        acct["signin_identity"] = identity
                     self.save(data)
                     raise NeedLogin(f"the ChatGPT sign-in is no longer valid ({code}); run `freehand login`") from None
                 raise AuthError(f"token refresh failed (HTTP {exc.code}, {code or 'no error code'})") from None
             except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as exc:
                 raise AuthError(f"token refresh failed ({exc.__class__.__name__})") from None
             _apply_token_response(acct, token)
+            if not self.connected(acct):
+                data.pop("web_switch_profiles", None)
             self.save(data)
             return acct["access_token"]
 
 
+def _profile_identity(acct: dict[str, Any]) -> tuple | None:
+    """A display/duplicate key only, never proof of authority to use or overwrite a grant.
+
+    Dynamic OAuth registration can issue pairwise subjects for the same verified address.
+    Don't collapse different issuers, workspaces or known provider IDs, or guess from names.
+    """
+    if acct.get("needs_signin") and acct.get("signin_identity"):
+        saved = acct["signin_identity"]
+        return tuple(saved) if isinstance(saved, (list, tuple)) and all(isinstance(s, str) for s in saved) else None
+    if not acct.get("id_token"):
+        return None
+    try:
+        claims = jwt_claims(acct["id_token"])
+    except AuthError:
+        return None
+    if not isinstance(claims, dict) or claims.get("email_verified") is not True:
+        return None
+    issuer, email = claims.get("iss"), claims.get("email")
+    aud = claims.get("aud")
+    if (not isinstance(issuer, str) or not issuer or issuer != acct.get("issuer") or not claims.get("sub")
+            or claims["sub"] != acct.get("subject") or not acct.get("client_id")
+            or acct["client_id"] not in (aud if isinstance(aud, list) else [aud])
+            or not isinstance(email, str) or not email.strip()):
+        return None
+    scope = claims.get("https://api.openai.com/auth") or {}
+    fields = ("workspace_id", "organization_id", "account_id", "chatgpt_account_id", "chatgpt_user_id", "user_id")
+    if not isinstance(scope, dict):
+        return None
+    context = tuple(str(source.get(key) or "") for source in (claims, scope) for key in fields)
+    return (issuer, email.strip().casefold(), *context)
+
+
+def profile_label(acct: dict[str, Any]) -> str:
+    try:
+        claims = jwt_claims(acct.get("id_token") or "")
+    except AuthError:
+        claims = {}
+    name = (claims.get("name") if isinstance(claims, dict) else None) or acct.get("signin_label")
+    return name.strip()[:120] if isinstance(name, str) and "@" not in name else ""
+
+
 def _clear_tokens(acct: dict[str, Any]) -> None:
+    for key in ("needs_signin", "signin_label", "signin_identity", "web_limit_until", "web_limit_estimated"):
+        acct.pop(key, None)
     for key in ("access_token", "refresh_token", "id_token", "expires_at"):
         acct.pop(key, None)
 
@@ -303,37 +400,14 @@ def _apply_token_response(acct: dict[str, Any], token: dict[str, Any]) -> None:
     acct.update(access_token=token["access_token"], refresh_token=token["refresh_token"],
                 token_type=token.get("token_type") or "Bearer", expires_at=time.time() + float(token["expires_in"]),
                 scopes=scopes, plan_usage=PLAN_SCOPE in scopes, saved_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    acct.pop("needs_signin", None)
+    acct.pop("signin_label", None)
+    acct.pop("signin_identity", None)
     if token.get("id_token"):
         acct["id_token"] = token["id_token"]
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
-class AlreadyConnected(AuthError):
-    """The web Add account flow must not replace an existing grant."""
-
-
-def _profile_identity(account: dict[str, Any]) -> tuple | None:
-    """A hint for duplicate registrations only. Never merge credentials or sign out by display name or email."""
-    try:
-        claims = jwt_claims(account.get("id_token") or "")
-    except AuthError:
-        return None
-    if not isinstance(claims, dict) or claims.get("email_verified") is not True:
-        return None
-    issuer, email, aud = claims.get("iss"), claims.get("email"), claims.get("aud")
-    if (not issuer or issuer != account.get("issuer") or not claims.get("sub")
-            or claims["sub"] != account.get("subject") or not account.get("client_id")
-            or account["client_id"] not in (aud if isinstance(aud, list) else [aud])
-            or not isinstance(email, str) or not email.strip()):
-        return None
-    # Separate workspaces can use the same verified email address.
-    scope = claims.get("https://api.openai.com/auth", {})
-    if not isinstance(scope, dict):
-        return None
-    fields = ("workspace_id", "organization_id", "account_id", "chatgpt_account_id", "chatgpt_user_id", "user_id")
-    return issuer, email.strip().casefold(), tuple(source.get(key) for source in (claims, scope) for key in fields)
-
-
 class LoginAttempt:
     """Wake a pending browser sign-in and serialize cancellation with the final credential write."""
 
@@ -441,16 +515,22 @@ def check_id_token(id_token: str, client_id: str, nonce: str) -> dict[str, Any]:
 
 def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
           open_browser: Callable[[str], Any] | None = None, notify: Callable[[str], Any] = print,
-          timeout: float = 600, attempt: LoginAttempt | None = None) -> tuple[dict[str, Any], bool]:
+          timeout: float = 600, attempt: LoginAttempt | None = None,
+          reauth_subject: str | None = None) -> tuple[dict[str, Any], bool]:
     """Run the browser sign-in. Returns (account record, first_sign_in)."""
     host_id = store.host_id()
     initial = store.load()
-    existing = None if new_account else initial["accounts"].get(initial["active"])
+    if reauth_subject is not None:
+        existing = initial["accounts"].get(reauth_subject)
+        if not store.listed(existing) or not existing.get("client_id"):
+            raise AuthError("This account is no longer available. Reopen Settings.")
+    else:
+        existing = None if new_account else initial["accounts"].get(initial["active"])
+    web_login = attempt is not None
     reauth = bool(existing and existing.get("client_id"))
     client_id = existing["client_id"] if reauth else DYNAMIC_CLIENT_ID
     verifier = b64url(secrets.token_bytes(32))
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    adding_in_web = new_account and attempt is not None
     attempt = attempt or LoginAttempt()
     cb = _Callback(state, port, attempt.ready)
     try:
@@ -459,7 +539,7 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
                   "code_challenge": b64url(hashlib.sha256(verifier.encode()).digest()),
                   "code_challenge_method": "S256", "ext_agent_host_id": host_id}
         if reauth:
-            if existing.get("email"):
+            if reauth_subject is None and existing.get("email"):
                 params["login_hint"] = existing["email"]
         else:
             params["agent_name_hint"] = AGENT_NAME          # first registration only
@@ -490,10 +570,13 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
             "code_verifier": verifier, "redirect_uri": cb.redirect_uri, "resource": RESOURCE})
     except urllib.error.HTTPError as exc:
         code = error_code(exc.read().decode("utf-8", "replace"))
-        raise AuthError(f"code exchange failed (HTTP {exc.code}, {code or 'no error code'}); run `freehand login` again") from None
+        detail = f"HTTP {exc.code}, {code or 'no error code'}"
+        raise AuthError(f"code exchange failed ({detail}); run `freehand login` again") from None
     if not token.get("id_token"):
         raise AuthError("token response did not contain an ID token")
     claims = check_id_token(token["id_token"], issued, nonce)
+    if reauth_subject is not None and claims["sub"] != reauth_subject:
+        raise AuthError("Different ChatGPT account. Sign in with the selected account or use Add account.")
     if reauth and existing.get("subject") and claims["sub"] != existing["subject"]:
         raise AuthError("signed in as a different account; use `freehand login --new-account` to add it")
     with store._locked():
@@ -503,47 +586,58 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
                        or acct.get("login_id") != existing.get("login_id")
                        or (store.connected(existing) and not store.connected(acct))):
             raise AuthError("The selected account changed. Sign in again.")
+        if reauth_subject is not None and (not store.listed(acct) or acct.get("client_id") != issued):
+            raise AuthError("The selected account changed. Sign in again.")
         first = not acct.get("client_id")
         acct.update(subject=claims["sub"], email=claims.get("email"), issuer=claims.get("iss"),
                     client_id=issued, ext_agent_host_id=host_id)
         _apply_token_response(acct, token)
-        if new_account and not acct["plan_usage"] and (adding_in_web or data["active"]):
+        if not acct["plan_usage"] and (web_login or reauth_subject is not None or (new_account and data["active"])):
             # Even a repeated sign-in to the same account must not replace a working grant.
             raise AuthError("This account did not grant ChatGPT plan access.")
-        if adding_in_web:
+        if not reauth:
+            # Recheck under the write lock: a second browser may have finished signing in first.
             attempt.check()
             identity = _profile_identity(acct)
             for key, saved in data["accounts"].items():
-                if not store.connected(saved):
-                    continue
-                if key == claims["sub"] or (identity and _profile_identity(saved) == identity):
+                if store.listed(saved) and (key == claims["sub"]
+                                            or (identity and _profile_identity(saved) == identity)):
                     raise AlreadyConnected("This ChatGPT account is already connected.")
         # Rotate only on interactive sign-in, never on a background token refresh. A stale Settings
         # confirmation must not revoke a new login to the same subject (even with the same client ID).
+        acct.pop("web_limit_until", None)
+        acct.pop("web_limit_estimated", None)
         acct["login_id"] = secrets.token_hex(16)
         data["accounts"][claims["sub"]] = acct
         # A different process may have selected an account while the browser was open.
         if not reauth and data["active"] == initial["active"]:
-            data["active"] = claims["sub"]
+            store.activate(data, claims["sub"])
+        # Browser consent applies to the logins originally listed, not to any newly issued grant.
+        data.pop("web_switch_profiles", None)
         attempt.save(store, data)
     return acct, first
 
 
 def disconnect(data: dict[str, Any], subjects: set[str], replacement: str | None, *,
-               all_accounts: bool) -> list[dict[str, Any]]:
+               all_accounts: bool, extra: set[str] | None = None) -> list[dict[str, Any]]:
     """Clear only the confirmed grants in a locked snapshot, retaining their registrations."""
     accounts = data["accounts"]
-    connected = {s for s, a in accounts.items() if Store.connected(a)}
-    if not subjects or not subjects <= connected or (all_accounts and subjects != connected):
+    groups = Store.web_groups(data)
+    connected = set(groups)
+    other_grants = {s for key in subjects for s in groups.get(key, []) if s != key}
+    if (not subjects or not subjects <= connected or (all_accounts and subjects != connected)
+            or other_grants != (extra or set())):
         raise AuthError("The account list changed. Reopen Settings and try again.")
-    remaining = connected - subjects
+    remaining = {s for s in connected - subjects if Store.connected(accounts[s])}
     if data["active"] in subjects:
         if (remaining and replacement not in remaining) or (not remaining and replacement is not None):
             raise AuthError("Select another connected account before signing out.")
         data["active"] = replacement
     elif replacement is not None:
         raise AuthError("The active account changed. Reopen Settings and try again.")
-    grants = [accounts[s].copy() for s in subjects]
+    data.pop("web_switch_profiles", None)
+    subjects = subjects | other_grants
+    grants = [accounts[s].copy() for s in subjects if accounts[s].get("refresh_token")]
     for subject in subjects:
         _clear_tokens(accounts[subject])
     return grants
@@ -576,6 +670,7 @@ def logout(store: Store) -> bool:
         acct = data["accounts"].get(data["active"])
         if not acct or not acct.get("refresh_token"):
             return True
+        data.pop("web_switch_profiles", None)
         grant = acct.copy()
         _clear_tokens(acct)
         store.save(data)

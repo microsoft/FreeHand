@@ -574,6 +574,8 @@ class Controller:
         elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
             self.emit({"type": "retry", **data})
+        elif kind == "account_switched":
+            self.emit({"type": kind, "previous": data["previous"], "current": data["current"]})
         elif kind == "transport_fallback":
             self._said = ""
             self.emit({"type": kind, **data})

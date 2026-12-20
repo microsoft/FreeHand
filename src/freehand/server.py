@@ -310,6 +310,7 @@ class Hub:
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd))
+                self.controllers[sid].agent.web_accounts = True
             return self.controllers[sid]
 
     def listed_sessions(self) -> list[dict[str, Any]]:
@@ -456,7 +457,7 @@ class Hub:
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
         stored = auth.Store().load()
-        count = sum(auth.Store.connected(a) for a in stored["accounts"].values())
+        count = len(auth.Store.web_profiles(stored))
         return {"version": __version__, "message_modes": ["steer", "queue"],
                 "chatgpt_count": count,
                 "chatgpt_mixed": bool(count) and self.has_other_connection(settings, stored.get("api_keys") or {}),
@@ -568,25 +569,55 @@ class Hub:
                 raise ApiError(409, "This sign-in is no longer pending.")
             self.signin = {}  # the old worker only updates its own state
 
-    def account_id(self, subject: str, account: dict[str, Any]) -> str:
+    def account_id(self, subject: str, account: dict[str, Any] | None = None) -> str:
         # Opaque within this server, independent of list order. Never send OAuth subjects to the browser.
-        identity = json.dumps([subject, account.get("login_id", "")])
+        identity = json.dumps([subject, (account or {}).get("login_id", "")])
         return hmac.digest(self.token.encode(), identity.encode(), "sha256").hex()
 
     def chatgpt_accounts(self) -> list[dict[str, Any]]:
         data = auth.Store().load()
         rows = []
-        for subject, account in data["accounts"].items():
-            if not auth.Store.connected(account):
-                continue
-            try:
-                claims = auth.jwt_claims(account.get("id_token") or "")
-            except auth.AuthError:
-                claims = {}
-            name = claims.get("name") if isinstance(claims, dict) else None
-            rows.append({"id": self.account_id(subject, account), "active": subject == data["active"],
-                         "name": name.strip()[:120] if isinstance(name, str) and "@" not in name else ""})
+        now = time.time()
+        for subject, members in auth.Store.web_groups(data).items():
+            account = data["accounts"][subject]
+            row = {"id": self.account_id(subject, account), "active": subject == data["active"],
+                   "name": auth.profile_label(account)}
+            if len(members) > 1:
+                row["extra_signins"] = [self.account_id(s, data["accounts"][s]) for s in members if s != subject]
+            if account.get("needs_signin"):
+                row["signin"] = "required"
+            elif (account.get("expires_at") or 0) <= now:
+                row["signin"] = "refresh"
+            if account.get("web_limit_until", 0) > now:
+                row["limited"] = True
+                if not account.get("web_limit_estimated"):
+                    row["limited_until"] = account["web_limit_until"]
+            rows.append(row)
         return rows
+
+    def web_auto_switch(self) -> bool:
+        store = auth.Store()
+        data = store.load()
+        profiles = store.web_profiles(data)
+        return len(profiles) > 1 and data.get("web_switch_profiles") == profiles
+
+    def set_web_auto_switch(self, body: dict[str, Any]) -> None:
+        store = auth.Store()
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "Invalid account switching setting.")
+        with self._signin_lock, store._locked():
+            data = store.load()
+            profiles = store.web_profiles(data)
+            if enabled:
+                ids = [self.account_id(s, data["accounts"][s]) for s in profiles]
+                if self.signing_in() or len(profiles) < 2 or body.get("ids") != ids:
+                    raise ApiError(409, "The account list changed. Reopen Settings and try again.")
+                data["web_switch_profiles"] = profiles
+            else:
+                data.pop("web_switch_profiles", None)
+            data["web_selection_id"] = secrets.token_hex(16)
+            store.save(data)
 
     def disconnect_chatgpt(self, data: dict[str, Any]) -> bool:
         store = auth.Store()
@@ -598,12 +629,14 @@ class Hub:
             replacement = data.get("replacement")
             snapshot = store.load()
             subjects = {self.account_id(s, a): s for s, a in snapshot["accounts"].items()}
-            if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in subjects for i in ids)
+            extra = data.get("extra_signins", [])
+            if (not isinstance(ids, list) or not ids or not isinstance(extra, list)
+                    or any(not isinstance(i, str) or i not in subjects for i in ids + extra)
                     or (replacement is not None and (not isinstance(replacement, str) or replacement not in subjects))):
                 raise ApiError(409, "This account is no longer connected.")
             try:
                 grants = auth.disconnect(snapshot, {subjects[i] for i in ids}, subjects.get(replacement),
-                                         all_accounts=all_accounts)
+                                         all_accounts=all_accounts, extra={subjects[i] for i in extra})
                 store.save(snapshot)
             except auth.AuthError as exc:
                 raise ApiError(409, str(exc)) from exc
@@ -629,6 +662,7 @@ class Hub:
         s = session.load_settings()
         user = session.user_file()
         return {"credentials": self.credentials(), "chatgpt_accounts": self.chatgpt_accounts(),
+                "chatgpt_auto_switch": self.web_auto_switch(),
                 "signin": self.sign_in_status(self.signin),
                 "provider": s.get("provider") or providers.RESPONSES,
                 "model": session.new_config(cwd or self.cwd, interactive=True).get("model"),
@@ -743,9 +777,17 @@ class Hub:
             result["duplicate"] = True
         return result
 
-    def sign_in(self, *, new_account: bool = False) -> dict[str, Any]:
+    def sign_in(self, *, new_account: bool = False, reauth: Any = None) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
+        target = None
+        if reauth is not None:
+            store = auth.Store()
+            snapshot = store.load()
+            target = next((s for s in store.web_profiles(snapshot)
+                           if self.account_id(s, snapshot["accounts"][s]) == reauth), None)
+            if new_account or not target:
+                raise ApiError(409, "Account unavailable. Reopen Settings.")
         attempt = auth.LoginAttempt()
         state: dict[str, Any] = {"id": secrets.token_hex(16), "attempt": attempt, "service": "chatgpt",
                                  "url": None, "error": None, "done": False}
@@ -758,7 +800,7 @@ class Hub:
         def run() -> None:
             try:
                 auth.login(auth.Store(), new_account=new_account, open_browser=opened, notify=lambda text: None,
-                           attempt=attempt)
+                           attempt=attempt, reauth_subject=target)
                 state.update(done=True, url=None)
             except auth.AlreadyConnected:
                 state.update(duplicate=True, done=True, url=None)
@@ -871,6 +913,7 @@ class Hub:
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
             self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]))
+            self.controllers[d.name].agent.web_accounts = True
             return self.controllers[d.name]
 
 
@@ -1282,6 +1325,9 @@ class Handler(BaseHTTPRequestHandler):
             return hub.settings(hub.location(data))
         if parts == ["api", "chatgpt", "disconnect"]:
             return {"revoked": hub.disconnect_chatgpt(data)}
+        if parts == ["api", "chatgpt", "auto-switch"]:
+            hub.set_web_auto_switch(data)
+            return {"ok": True}
         if parts == ["api", "chatgpt", "select"]:
             hub.select_chatgpt(data.get("id"))
             return {"ok": True}
@@ -1290,7 +1336,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "login"]:
             if data.get("service") == "chatgpt":
-                return {"signin": hub.sign_in(new_account=data.get("new_account") is True)}
+                return {"signin": hub.sign_in(new_account=data.get("new_account") is True,
+                                               reauth=data.get("reauth"))}
             if data.get("service") == "copilot":
                 return {"signin": hub.sign_in_copilot(data.get("allow_plaintext") is True)}
             hub.save_key(str(data.get("service")), str(data.get("key") or ""),

@@ -565,6 +565,7 @@ class ModelError(Exception):
         self.status = status
         self.body = body
         self.code = _auth.error_code(body)
+        self.web_accounts_unavailable = False
         self.retried_s = 0.0
 
     def rejects_transcript_edit(self) -> bool:
@@ -715,6 +716,46 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
     return _auth.Store().has_login()
 
 
+def _stream_has_output(kind: str, data: dict[str, Any]) -> bool:
+    # An early plan rejection can follow stream metadata and empty message/reasoning
+    # shells. Do not replay a response that has produced content or begun a tool.
+    if kind == "response.output_item.added":
+        item = data.get("item") or {}
+        return (not isinstance(item, dict) or item.get("type") not in ("message", "reasoning")
+                or bool(item.get("content") or item.get("summary") or item.get("encrypted_content")))
+    if kind in ("response.content_part.added", "response.reasoning_summary_part.added"):
+        part = data.get("part") or {}
+        return (not isinstance(part, dict) or part.get("type") not in ("output_text", "summary_text")
+                or bool(part.get("text")))
+    if kind.endswith(".delta"):
+        return bool(data.get("delta"))
+    if kind.endswith(".done") or kind in ("response.completed", "response.incomplete") or "_call." in kind:
+        return True
+    response = data.get("response") or {}
+    if not isinstance(response, dict):
+        return True
+    return any(_stream_has_output("response.output_item.added", {"item": item})
+               for item in response.get("output") or [])
+
+
+def _plan_pause(body: str) -> tuple[float, bool]:
+    # No timetable guessed for long outages. Retry an unspecified plan limit after a short pause.
+    current = time.time()
+    try:
+        err = json.loads(body)["error"]
+        at = float(err.get("resets_at") or 0)
+        if at > 1e12:
+            at /= 1000
+        if current < at < 253402300800:
+            return at, False
+        seconds = float(err.get("resets_in_seconds") or 0)
+        if 0 < seconds < 253402300800 - current:
+            return current + seconds, False
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        pass
+    return current + 60, True
+
+
 class Agent:
     # Session metadata can retain an older version after an upgrade.
     user_agent = f"freehand/{VERSION}"
@@ -763,6 +804,10 @@ class Agent:
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
         self._compacting = False
+        self.web_accounts = False
+        self._web_output_seen = False
+        self._switch_guard: tuple[str, str, list[str], str | None] | None = None
+        self._response_started = False
         self._summary_request: Any = None
         self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
         self._last_wire: dict[str, Any] | None = None  # exact cached prefix, only while running tools
@@ -892,6 +937,8 @@ class Agent:
 
     def _on_stream(self, kind: str, data: dict[str, Any]) -> None:
         self._check_cancel()
+        if getattr(self, "web_accounts", False) and not self._web_output_seen and _stream_has_output(kind, data):
+            self._web_output_seen = True
         if self._compacting:
             return
         if kind == "response.reasoning_summary_text.delta":
@@ -1216,6 +1263,8 @@ class Agent:
         limit = self._retry_limit("request_max_retries")
         for attempt in range(limit + 1):
             self._check_cancel()
+            if attempt:
+                self._check_switch()
             try:
                 return self._send_once(token, kind)
             except _providers.HTTPStatusError as exc:
@@ -1306,9 +1355,109 @@ class Agent:
 
     def call_model(self) -> dict[str, Any]:
         # A retry (including a 401 refresh) belongs to this request, not the next account selected in Settings.
-        data = _auth.Store().load() if plan_signs(self.cfg) else None
+        store = _auth.Store() if plan_signs(self.cfg) else None
+        data = store.load() if store else None
         subject = data["active"] if data else None
-        login_id = data["accounts"].get(subject, {}).get("login_id", "") if data else None
+        self._web_output_seen = False
+        if (not subject or not self.web_accounts or self.cfg.get("gateway") or self._compacting
+                or str(self.cfg.get("api_base") or _auth.RESOURCE).rstrip("/") != _auth.RESOURCE):
+            login_id = data["accounts"].get(subject, {}).get("login_id", "") if data else None
+            return self._call_subject(subject, login_id)
+        if not store.connected(data["accounts"].get(subject)):
+            return self._call_subject(subject, data["accounts"].get(subject, {}).get("login_id", ""))
+        revision = data.get("web_selection_id")
+        profiles = store.web_profiles(data)
+        use_others = len(profiles) > 1 and subject in profiles and data.get("web_switch_profiles") == profiles
+        order = [subject]
+        if use_others:
+            start = profiles.index(subject)
+            order = profiles[start:] + profiles[:start]
+        last = None
+        for candidate in order:
+            self._check_cancel()
+            if candidate == subject:
+                # An earlier request may have hit the limit before the switch was turned on.
+                if use_others and data["accounts"][subject].get("web_limit_until", 0) > time.time():
+                    continue
+            else:
+                fresh = store.load()
+                if (fresh.get("web_selection_id") != revision or fresh["active"] != subject
+                        or fresh.get("web_switch_profiles") != profiles
+                        or store.web_profiles(fresh) != profiles):
+                    break  # manual change or withdrawn permission: do not route this request elsewhere
+                account = fresh["accounts"][candidate]
+                if not store.connected(account) or account.get("web_limit_until", 0) > time.time():
+                    continue
+            try:
+                if candidate != subject:
+                    self._switch_guard = (subject, candidate, profiles, revision)
+                try:
+                    login_id = data["accounts"][candidate].get("login_id", "")
+                    result = self._call_subject(candidate, login_id)
+                finally:
+                    self._switch_guard = None
+            except _auth.NeedLogin:
+                if candidate == subject or self._web_output_seen:
+                    raise
+                continue  # another profile has an expired grant, not an exhausted plan
+            except ModelError as error:
+                if error.code not in (USAGE_LIMIT_CODE, "usage_limit_reached") or error.status not in (200, 429):
+                    raise
+                last = error
+                until, estimated = _plan_pause(error.body)
+                with store._locked():
+                    fresh = store.load()
+                    record = fresh["accounts"].get(candidate)
+                    if (store.connected(record) and record.get("login_id", "") == login_id
+                            and until > record.get("web_limit_until", 0)):
+                        record.update(web_limit_until=until, web_limit_estimated=estimated)
+                        store.save(fresh)
+                if self._web_output_seen:
+                    raise  # record the limit for next time, never replay a partial answer
+                continue
+            self._check_cancel()
+            # Only a successful fallback becomes the next active account, never over a manual selection.
+            switched = False
+            if candidate != subject or data["accounts"].get(subject, {}).get("web_limit_until"):
+                with store._locked():
+                    fresh = store.load()
+                    record = fresh["accounts"].get(candidate)
+                    if (store.connected(record) and fresh["active"] == subject
+                            and fresh.get("web_selection_id") == revision and record.get("login_id", "") == login_id):
+                        if (candidate == subject or (fresh.get("web_switch_profiles") == profiles
+                                and store.web_profiles(fresh) == profiles)):
+                            store.activate(fresh, candidate)
+                            record.pop("web_limit_until", None)
+                            record.pop("web_limit_estimated", None)
+                            store.save(fresh)
+                            switched = candidate != subject
+            if switched:
+                self.observe("account_switched", previous=profiles.index(subject) + 1,
+                             current=profiles.index(candidate) + 1)
+            return result
+        if last is None:  # every eligible profile was already paused or signed out
+            self.meta["auth"] = "chatgpt"
+            last = ModelError(429, json.dumps({"error": {"code": USAGE_LIMIT_CODE}}))
+        if use_others:
+            last.web_accounts_unavailable = True
+        raise last
+
+    def _check_switch(self) -> None:
+        """Revalidate before sending to a backup, even after a refresh, a retry, or a WebSocket handshake."""
+        if self._switch_guard is None:
+            return
+        self._check_cancel()
+        original, candidate, profiles, revision = self._switch_guard
+        store = _auth.Store()
+        fresh = store.load()
+        account = fresh["accounts"].get(candidate)
+        if (fresh.get("web_selection_id") != revision or fresh["active"] != original
+                or fresh.get("web_switch_profiles") != profiles
+                or store.web_profiles(fresh) != profiles or not store.connected(account)
+                or account.get("web_limit_until", 0) > time.time()):
+            raise ModelError(0, "ChatGPT account settings changed. Check Connected accounts and send again.")
+
+    def _call_subject(self, subject: str | None, login_id: str | None = None) -> dict[str, Any]:
         fixed_credentials = None
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
@@ -1317,6 +1466,7 @@ class Agent:
         last: Exception | None = None
         while True:
             self._check_cancel()
+            self._check_switch()
             retry_after, status, detail = None, None, ""
             try:
                 if subject is not None:
@@ -1340,6 +1490,7 @@ class Agent:
                 continue
             force_refresh = False
             self.meta["auth"] = kind
+            self._check_switch()
             try:
                 return self._send_request(token, kind)
             except json.JSONDecodeError as exc:
@@ -1367,7 +1518,8 @@ class Agent:
             except StreamFailure as exc:
                 self._check_cancel()
                 last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
-                if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body) or _compaction.overflow(last)
+                if (exc.code in NON_RETRYABLE_CODES or last.code in NON_RETRYABLE_CODES
+                        or image_input_error(exc.body) or _compaction.overflow(last)
                         or (self.edited_pending and last.rejects_transcript_edit())):
                     raise last from None
                 retry_after = exc.retry_after
@@ -1988,6 +2140,13 @@ class Agent:
                     self.save_transcript()
                     self.save_meta()
                     continue
+                if (self.web_accounts and self.meta.get("auth") == "chatgpt"
+                        and exc.code in (USAGE_LIMIT_CODE, "usage_limit_reached")):
+                    if exc.web_accounts_unavailable:
+                        return "stopped_usage_limit", ("No other ChatGPT account is available. "
+                                                       "See Settings → Models → Connected accounts.")
+                    return "stopped_usage_limit", ("This ChatGPT account reached its plan limit. "
+                                                   "Check Settings → Models → Connected accounts.")
                 if exc.code == USAGE_LIMIT_CODE:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
@@ -2000,6 +2159,8 @@ class Agent:
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
+                if self.web_accounts and self.cfg.get("auth", "auto") in ("auto", "chatgpt"):
+                    return "error", "Sign in again or select another ChatGPT account in Settings → Models."
                 return "error", f"{exc}"
             self.edited_pending = False      # the API accepted what we sent
             if resp.get("_steered"):

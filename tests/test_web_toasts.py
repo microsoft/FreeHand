@@ -115,3 +115,13 @@ def test_notice_does_not_restart_when_settings_closes(page):
     assert page.eval("savedNotice.isConnected && getComputedStyle(savedNotice).animationName !== 'toast-in'")
     ui.click(page, ".toast button")
     assert page.eval("window.undone")
+
+
+def test_automatic_account_switch_refreshes_without_a_toast(page):
+    page.eval("input.focus(); view.modelsContext = 'previous'; window.oldOverview = view.overview; "
+              "showEvent({type:'account_switched', previous:6, current:1})")
+    assert page.eval("view.modelsContext !== 'previous' && !toastHost.childElementCount")
+    page.wait_for("view.overview !== oldOverview")
+    assert page.eval("document.activeElement === input && !toastHost.childElementCount")
+    page.eval("showEvent({type:'turn_end', status:'stopped_usage_limit', summary:'No account available.'})")
+    page.wait_for("document.querySelector('.receipt.err')?.textContent.includes('No account available.')")
