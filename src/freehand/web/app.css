@@ -1198,8 +1198,8 @@ dialog.picture[open]::backdrop { background-color: rgba(10, 10, 14, .78); }
 }
 
 /* a notice at the foot leaves as it came */
-.toast { animation: toast-in .3s cubic-bezier(.2, .9, .25, 1.08);
-  transition: opacity var(--swift) ease-in, transform var(--swift) ease-in; }
+.toast.entering { animation: toast-in .3s cubic-bezier(.2, .9, .25, 1.08); }
+.toast { transition: opacity var(--swift) ease-in, transform var(--swift) ease-in; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 .toast.out { opacity: 0; transform: translateY(4px) scale(.98); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; }
@@ -1653,25 +1653,38 @@ dialog.settings .models-hero { display: flex; align-items: center; gap: 16px; ma
 dialog.settings .chatgpt-accounts { margin-bottom: 30px; }
 dialog.settings .account-tools, dialog.settings .account-row { display: flex; align-items: center; gap: 12px; }
 dialog.settings .account-tools { justify-content: space-between; flex-wrap: wrap; }
-dialog.settings .account-tools [aria-expanded] { padding-left: 0; color: var(--ink); font-weight: 600; }
+dialog.settings .account-tools [aria-expanded] { padding-inline: 8px; color: var(--ink); font-weight: 600; }
 dialog.settings .account-tools [aria-expanded=true] .i { transform: rotate(180deg); }
 dialog.settings .account-list { border: 1px solid var(--hair); border-radius: 16px; margin-top: 12px; }
 dialog.settings .account-row { min-height: 52px; padding: 6px 16px; border-bottom: 1px solid var(--hair); }
 dialog.settings .account-row .index { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-dialog.settings .account-row bdi { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+dialog.settings .account-row bdi { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; }
 dialog.settings .account-row .btn { flex: none; }
-dialog.settings .account-row .icon { width: 32px; height: 32px; flex: none; margin-right: -6px; }
-dialog.settings .account-row .icon[aria-expanded=true] { background: var(--fill); }
+dialog.settings .account-row .icon { width: 32px; height: 32px; flex: none; margin-right: -6px;
+  border-radius: 50%; transition: background-color 120ms ease-out, color 120ms ease-out; }
+dialog.settings .account-row .icon:active:not(:disabled),
+dialog.settings .account-row .icon[aria-expanded=true] { transform: none; background-color: var(--fill-strong);
+  color: var(--ink); transition-duration: 70ms; }
+dialog.settings .account-row .icon:focus-visible { transition: none; }
+dialog.settings .pop.account-menu { animation: none; }
 dialog.settings .signin-pending { margin-bottom: 20px; }
-dialog.settings .signin-pending .settings-actions { justify-content: flex-start; }
+dialog.settings .chatgpt-accounts > .signin-pending { display: flex; flex-flow: row wrap; align-items: center;
+  justify-content: space-between; gap: 8px 14px; padding: 12px 16px; margin: 10px 0 0;
+  border: 1px solid var(--set-line); border-radius: 14px; background: var(--set-card); }
+dialog.settings .signin-pending .signin-message { margin: 0; color: var(--soft); font-size: 13px; line-height: 1.5; }
+dialog.settings .signin-pending .settings-actions { align-items: center; flex-flow: row wrap; justify-content: flex-end;
+  margin: 0 0 0 auto; gap: 8px 14px; min-width: 0; }
 dialog.settings .signin-pending a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-dialog.settings .account-list .signout-all { margin: 0 8px 10px; padding-inline: 8px; color: var(--danger, #e06f72); }
+dialog.settings .account-list .signout-all { margin: 0 8px 10px; padding-inline: 8px; color: var(--red); }
 dialog.stacked .account-replacement { display: grid; gap: 8px; margin: 16px 0; font-size: 13px; }
 dialog.stacked .account-replacement select { min-width: 0; width: 100%; padding: 8px; border-radius: 8px;
   color: var(--ink); background: var(--bg); border: 1px solid var(--hair); font: inherit; }
 @media (max-width: 520px) {
   dialog.settings .account-row { gap: 6px; padding-inline: 12px; }
   dialog.settings .account-row .btn { padding-inline: 8px; }
+  dialog.settings .chatgpt-accounts .signin-pending .settings-actions { flex-flow: row wrap; gap: 8px; }
+  dialog.settings .signin-pending .btn { padding-inline: 12px; }
 }
 dialog.settings .account-note { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: 14px; color: var(--soft); }

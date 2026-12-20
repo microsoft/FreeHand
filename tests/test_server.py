@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
 import sys
@@ -1470,16 +1471,21 @@ def test_add_chatgpt_account_uses_new_registration_and_rejects_concurrent_change
     monkeypatch.setattr(auth, "login", lambda *a, **kw: login(*a, port=0, **kw))
     try:
         body = {"service": "chatgpt", "new_account": True}
-        for _ in range(2):
+        for repeated in (False, True):
+            before = store.path.read_bytes()
             status, reply = client.request("/api/login", body)
             assert status == 200
             assert client.request("/api/login", body)[0] == 409
-            assert client.request("/api/chatgpt/select", {"id": client.hub.account_id("original")})[0] == 409
+            original_id = client.hub.account_id("original", first)
+            assert client.request("/api/chatgpt/select", {"id": original_id})[0] == 409
             seen = {}
             browser(issuer, seen=seen)(reply["signin"]["url"])
             assert seen["client_id"] == "dynamic_agent_client"
             wait_until(lambda: client.hub.signin.get("done") or client.hub.signin.get("error"))
             assert client.hub.signin["done"], client.hub.signin["error"]
+            assert bool(client.request("/api/settings")[1]["signin"].get("duplicate")) == repeated
+            if repeated:
+                assert store.path.read_bytes() == before
             assert store.active()["subject"] == "user-1"
             assert len(store.load()["accounts"]) == 2
             assert store.load()["accounts"]["original"] == dict(first, subject="original")
@@ -1546,7 +1552,8 @@ def test_chatgpt_sign_out_targets_one_grant_then_all(client, isolated_home, monk
         issuer.close()
 
 
-def test_chatgpt_sign_out_all_clears_local_grants_even_when_revocation_fails(client, isolated_home, monkeypatch):
+@pytest.mark.parametrize("error", [TimeoutError, OSError, http.client.BadStatusLine])
+def test_chatgpt_sign_out_all_clears_local_grants_even_when_revocation_fails(client, isolated_home, monkeypatch, error):
     from fakes import signed_in_store
     from freehand.runtime import auth
 
@@ -1559,9 +1566,73 @@ def test_chatgpt_sign_out_all_clears_local_grants_even_when_revocation_fails(cli
 
     def offline(*args, **kwargs):
         seen.append(True)
-        raise TimeoutError()
+        raise error("offline")
 
     monkeypatch.setattr(auth, "get_json", offline)
     ids = [row["id"] for row in client.hub.chatgpt_accounts()]
     assert client.request("/api/chatgpt/disconnect", {"all": True, "ids": ids}) == (200, {"revoked": False})
     assert len(seen) == 2 and not client.hub.chatgpt_accounts() and not store.active()
+
+
+@pytest.mark.parametrize("action", ["select", "disconnect", "all"])
+def test_chatgpt_old_actions_cannot_target_a_new_login(client, isolated_home, monkeypatch, action):
+    from fakes import FakeAuth, signed_in_store
+    from freehand.runtime import auth
+    from test_auth import browser
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["other"] = dict(store.active(), subject="other")
+    store.save(data)
+    issuer = FakeAuth()
+    monkeypatch.setenv("FREEHAND_AUTH_BASE", issuer.url)
+    try:
+        first, other = (row["id"] for row in client.hub.chatgpt_accounts())
+        old = {"id": first, "replacement": other}
+        end = "/api/chatgpt/disconnect"
+        assert client.request(end, old)[0] == 200
+        auth.login(store, new_account=True, port=0, open_browser=browser(issuer), notify=lambda _: None)
+        fresh = client.hub.chatgpt_accounts()[0]["id"]
+        assert fresh != first
+        store.access_token(force_refresh=True)
+        assert client.hub.chatgpt_accounts()[0]["id"] == fresh
+        before = store.path.read_bytes()
+        path = "/api/chatgpt/select" if action == "select" else end
+        body = {"all": True, "ids": [first, other]} if action == "all" else old
+        assert client.request(path, body)[0] == 409
+        assert store.path.read_bytes() == before and len(issuer.revoked) == 1
+    finally:
+        issuer.close()
+
+
+@pytest.mark.parametrize("adding", [False, True])
+def test_chatgpt_callback_respects_newer_selection(client, isolated_home, monkeypatch, adding):
+    from fakes import FakeAuth, signed_in_store
+    from freehand.runtime import auth
+    from test_auth import browser
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    first = "first" if adding else "user-1"
+    store.save({"active": first, "accounts": {first: dict(store.active(), subject=first),
+                                              "next": dict(store.active(), subject="next")}})
+    issuer = FakeAuth()
+    monkeypatch.setenv("FREEHAND_AUTH_BASE", issuer.url)
+    login = auth.login
+    monkeypatch.setattr(auth, "login", lambda *a, **kw: login(*a, port=0, **kw))
+    try:
+        params = {"service": "chatgpt", "new_account": adding}
+        status, reply = client.request("/api/login", params)
+        assert status == 200 and reply["signin"]["url"]
+        # A second Freehand process is not covered by this server's sign-in lock.
+        assert auth.Store().select("next")
+        browser(issuer, client_id=issuer.client_id if adding else None)(reply["signin"]["url"])
+        wait_until(lambda: not client.hub.signing_in())
+        result = client.request("/api/settings")[1]["signin"]
+        assert result["done"] and not result["error"]
+        assert not result["url"]
+        assert store.load()["active"] == "next"
+        assert store.load()["accounts"]["user-1"].get("login_id")
+    finally:
+        issuer.close()

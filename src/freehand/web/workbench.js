@@ -52,12 +52,16 @@
     node.spellcheck = false;
     return node;
   };
-  const iconButton = (glyph, title, run, cls = "") => {
+  const iconTrigger = (glyph, title, cls = "") => {
     const node = el("button", `icon ${cls}`.trim());
     node.type = "button";
     node.append(icon(glyph));
     node.title = title;
     node.setAttribute("aria-label", title);
+    return node;
+  };
+  const iconButton = (glyph, title, run, cls = "") => {
+    const node = iconTrigger(glyph, title, cls);
     node.addEventListener("click", guard(async () => {
       node.disabled = true;
       try { await run(); } finally { node.disabled = false; }
@@ -1385,10 +1389,12 @@
       const accounts = () => {
         const box = el("section", "chatgpt-accounts"), list = el("div", "account-list");
         const n = options.accounts.length;
-        const toggle = button(tr(`Connected accounts: ${n}`, `已连接账号：${n}`), () => {
+        const toggle = el("button", "btn quiet-btn", chatgptCountLabel(n));
+        toggle.type = "button";
+        toggle.addEventListener("click", () => {
           modelsView.accounts = !modelsView.accounts;
           expand();
-        }, "quiet-btn");
+        });
         toggle.append(icon("down"));
         const expand = () => {
           list.hidden = !modelsView.accounts;
@@ -1408,7 +1414,14 @@
         const update = async (action) => {
           const buttons = box.querySelectorAll("button");
           buttons.forEach((b) => { b.disabled = true; });
-          try { await action(); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+          try {
+            await action();
+          } catch (error) {
+            if (error.httpStatus !== 409) throw error;
+            // A second tab may have replaced a sign-in. Refresh the list but never repeat a destructive action.
+            await refresh();
+            toast(error.message);
+          } finally { buttons.forEach((b) => { b.disabled = false; }); }
         };
         const add = button(tr("Add account", "添加账号"),
           () => update(() => signIn(refresh, "chatgpt", { newAccount: true })), "ink");
@@ -1416,7 +1429,10 @@
         tools.append(toggle, add);
         const profileName = (profile, i) => {
           const number = String(i + 1).padStart(2, "0");
-          return profile.name || tr(`Account ${number}`, `账号 ${number}`);
+          if (!profile.name) return tr(`Account ${number}`, `账号 ${number}`);
+          // Confirmations and replacement choices must distinguish people with identical display names.
+          const shared = options.accounts.some((p) => p.id !== profile.id && p.name === profile.name);
+          return shared ? `${number} · ${profile.name}` : profile.name;
         };
         const signOut = async (profile, name) => {
           let next, extra;
@@ -1447,7 +1463,7 @@
           const row = el("div", "account-row");
           const number = String(i + 1).padStart(2, "0");
           const name = profileName(profile, i);
-          const label = el("bdi", "raw", name);
+          const label = el("bdi", "raw", profile.name || name);
           label.title = name;
           row.append(el("span", "index", number), label);
           if (profile.active) {
@@ -1463,8 +1479,24 @@
             select.setAttribute("aria-label", tr(`Select ${name}`, `选择 ${name}`));
             row.append(select);
           }
-          const more = iconButton("more", tr(`More options for ${name}`, `${name} 的更多选项`), () => {
-            popMenu(more, [[tr("Sign out", "退出登录"), guard(() => signOut(profile, name)), "danger"]]);
+          const more = iconTrigger("more", tr(`More options for ${name}`, `${name} 的更多选项`));
+          // Menu toggles are synchronous. Disabling the trigger even briefly drops focus on a second click.
+          more.addEventListener("click", (event) => {
+            const items = [[tr("Sign out", "退出登录"), guard(() => signOut(profile, name)), "danger"]];
+            const menu = popMenu(more, items, "account-menu");
+            if (!menu) return;
+            // Move focus before a fast Escape can reach the Settings dialog.
+            menu.focus({ preventScroll: true });
+            menu.addEventListener("keydown", key => {
+              if (key.key !== "Escape" || composing(key)) return;
+              key.preventDefault();
+              leaveMenu();
+            });
+            if (event.detail && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+              const above = menu.getBoundingClientRect().top < more.getBoundingClientRect().top;
+              menu.animate([{ opacity: 0, transform: `translateY(${above ? 4 : -4}px)` },
+                { opacity: 1, transform: "none" }], { duration: 140, easing: "cubic-bezier(.22,.72,.24,1)" });
+            }
           });
           more.setAttribute("aria-haspopup", "menu");
           more.setAttribute("aria-expanded", "false");
@@ -1981,7 +2013,10 @@
             + `${signin.consent} 下的文件中，而不是钥匙串里。`));
           ask.setAttribute("role", "group");
           ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
-            button(tr("Continue", "继续"), () => { ask.remove(); return signIn(then, service, { agreed: true }); }, "ink")));
+            button(tr("Continue", "继续"), () => {
+              ask.remove();
+              return signIn(then, service, { agreed: true });
+            }, "ink")));
           body.querySelector(".signin-consent")?.remove();
           body.prepend(ask);
           return;
@@ -1989,26 +2024,42 @@
         let opened = false;
         const notice = el("div", "card signin-pending", tr("Starting sign-in…", "正在启动登录…"));
         const attempt = signin.id;
+        const tools = service === "chatgpt" ? body.querySelector(".account-tools") : null;
+        if (attempt) {
+          options.signin = signin;
+          options.signinChanged(signin);
+        }
         const cancel = attempt && button(tr("Cancel", "取消"), async () => {
           await api("/api/login/cancel", { id: attempt });
           notice.remove();
+          options.signin = null;
+          options.signinChanged(null);
           if (active(body)) await options.saved();
         }, "quiet-btn");
         if (cancel) notice.append(cancel);
         notice.setAttribute("role", "status");
-        body.prepend(notice);
+        if (tools) tools.after(notice);
+        else body.prepend(notice);
         notice.scrollIntoView({ block: "nearest" });
         try {
           for (let i = 0; i < 400 && active(body); i++) {
+            if (attempt && (signin?.error || signin?.done)) {
+              options.signin = null;
+              options.signinChanged(null);
+            }
             if (signin?.error) throw new Error(signin.error);
-            if (signin?.url && !opened) {
+            if (signin?.duplicate) {
+              toast(tr("This ChatGPT account is already connected.", "此 ChatGPT 账号已连接。"));
+              return;
+            }
+            if (signin?.url && !opened && !signin.done) {
               opened = true;
               if (!pending) window.open(signin.url, "_blank", "noopener");
               const link = el("a", "", tr("Open sign-in page", "打开登录页面"));
               link.href = signin.url; link.target = "_blank"; link.rel = "noopener noreferrer";
               notice.replaceChildren(text(signin.code
                 ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
-                : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")),
+                : tr("Continue in your browser.", "请在浏览器中完成登录。"), "signin-message"),
                 cancel ? actions("", link, cancel) : link);
             }
             if (signin?.done) {

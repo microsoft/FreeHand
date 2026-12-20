@@ -103,3 +103,15 @@ def test_a_finished_session_notice_leads_with_a_check_and_offers_to_open_it(page
     page.eval("doneNotice.querySelector('button').click()")
     assert page.eval("opened && !doneNotice.isConnected")
     assert not page.eval("Boolean(toast('plain').querySelector('.toast-mark'))")
+
+
+def test_notice_does_not_restart_when_settings_closes(page):
+    page.eval("void openSettings('defaults')")
+    page.wait_for("Boolean(document.querySelector('.progress-setting'))")
+    page.eval("window.savedNotice = toast('Account selected', ['Undo', () => { window.undone = true; }])")
+    above_modal(page)
+    page.eval("dialog.close()")
+    page.wait_for("toastHost.parentElement === document.body")
+    assert page.eval("savedNotice.isConnected && getComputedStyle(savedNotice).animationName !== 'toast-in'")
+    ui.click(page, ".toast button")
+    assert page.eval("window.undone")

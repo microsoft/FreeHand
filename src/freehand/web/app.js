@@ -232,7 +232,12 @@ function placeToasts() {
   if (popover) host.setAttribute("popover", "manual");
   if (host.parentElement !== parent || !host.childElementCount) {
     if (popover && host.matches(":popover-open")) host.hidePopover();
-    if (host.parentElement !== parent) parent.append(host);
+    if (host.parentElement !== parent) {
+      // Moving the popover between a dialog and the page restarts CSS animations.
+      // Keep existing notices visible; only a newly placed notice should enter.
+      for (const notice of host.children) notice.classList.remove("entering");
+      parent.append(host);
+    }
   }
   // Keeping the host inside the active dialog also keeps Undo buttons out of the modal's inert subtree.
   if (popover && host.childElementCount && !host.matches(":popover-open")) host.showPopover();
@@ -276,6 +281,8 @@ function toast(text, action = null, mark = null) {
   }
   host.append(node);
   placeToasts();
+  node.classList.add("entering");
+  node.addEventListener("animationend", () => node.classList.remove("entering"), { once: true });
   arm();
   return node;
 }
@@ -519,7 +526,9 @@ function popMenu(anchor, rows, cls = "", point = null) {
   // A context menu must live inside its modal; the rest of the page is inert.
   const parent = anchor.closest("dialog");
   (parent || document.body).append(pop);
-  setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
+  setTimeout(() => {
+    if (pop.isConnected && !pop.contains(document.activeElement)) pop.focus({ preventScroll: true });
+  });
   watchMenu(pop, point ? null : anchor);
   if (point) {
     pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
@@ -2971,6 +2980,13 @@ function hint() {
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 // Projects past the first few dozen, and the sessions of a project past its first few dozen, are asked for when the
 // person asks to see them ("Show more"): the list is complete, and what is polled stays small.
+function chatgptCountLabel(count, sidebar = false) {
+  const zh = document.documentElement.lang === "zh-CN";
+  if (view.overview?.chatgpt_mixed) return `${zh ? "ChatGPT 账号" : "ChatGPT accounts"} · ${count}`;
+  if (sidebar) return `${zh ? "账号" : "Accounts"} · ${count}`;
+  return zh ? `已连接账号：${count}` : `Connected accounts: ${count}`;
+}
+
 async function loadOverview(cwd, current = () => true) {
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
@@ -2988,8 +3004,7 @@ async function loadOverview(cwd, current = () => true) {
   view.overview = data;
   const accounts = $("chatgpt-accounts");
   accounts.hidden = !data.chatgpt_count;
-  const label = document.documentElement.lang === "zh-CN" ? "账号" : "Accounts";
-  accounts.textContent = `${label} · ${data.chatgpt_count || 0}`;
+  accounts.textContent = accounts.hidden ? "" : chatgptCountLabel(data.chatgpt_count, true);
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;
@@ -4701,11 +4716,15 @@ function prefetchModels() {
   // A response can arrive after switching away and back; only this context's latest request may fill its list.
   const current = () => view.modelsLoading === loading && modelsContext() === context;
   const loading = fetchModels()
-    .then((got) => {
+    .then(async (got) => {
       if (!current()) return;
       if (got.models_scope && got.models_scope !== scope) {
-        loadOverview().catch(() => {});              // the default connection changed while discovery was in flight
-        return;
+        if (!view.session) { loadOverview().catch(() => {}); return; }
+        // A switch in another tab changes this session's picker scope, not necessarily the default connection.
+        const { state } = await api(`/api/sessions/${view.session}`);
+        if (!current() || !view.state || state.models_scope !== got.models_scope) return;
+        view.state.models_scope = state.models_scope;
+        syncModels();
       }
       view.models = got.models || [];
       view.modelEfforts = got.efforts || {};
@@ -5845,6 +5864,7 @@ async function openSettings(tab = null, adding = null) {
         pane.append(modelSettings);
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
           accounts: data.chatgpt_accounts, signin: data.signin,
+          signinChanged: (signin) => { if (alive()) data.signin = signin; },
           selected: (id) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;
           data = await api(settingsUrl);

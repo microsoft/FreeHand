@@ -1306,7 +1306,10 @@ class Agent:
 
     def call_model(self) -> dict[str, Any]:
         # A retry (including a 401 refresh) belongs to this request, not the next account selected in Settings.
-        subject = _auth.Store().load()["active"] if plan_signs(self.cfg) else None
+        data = _auth.Store().load() if plan_signs(self.cfg) else None
+        subject = data["active"] if data else None
+        login_id = data["accounts"].get(subject, {}).get("login_id", "") if data else None
+        fixed_credentials = None
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
@@ -1317,9 +1320,15 @@ class Agent:
             retry_after, status, detail = None, None, ""
             try:
                 if subject is not None:
-                    token, kind = _auth.Store().access_token(force_refresh, subject=subject), "chatgpt"
+                    token = _auth.Store().access_token(force_refresh, subject=subject, login_id=login_id)
+                    kind = "chatgpt"
+                elif fixed_credentials is not None:
+                    token, kind = fixed_credentials
                 else:
                     token, kind = self.credentials(force_refresh)
+                    # Signing in while an API request backs off must not redirect its retry to ChatGPT.
+                    if kind in ("api_key", "none"):
+                        fixed_credentials = token, kind
             except _auth.NeedLogin:
                 raise
             except _auth.AuthError as exc:

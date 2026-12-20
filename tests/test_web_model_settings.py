@@ -597,6 +597,7 @@ def test_cancel_chatgpt_and_confirm_sign_out(client, chrome_page, isolated_home,
     page.wait_for("Boolean(document.querySelector('.account-tools .ink'))")
     page.eval("document.querySelector('.account-tools .ink').click()")
     page.wait_for("Boolean(document.querySelector('.signin-pending button'))")
+    assert page.eval("document.querySelector('.signin-message').textContent") == "Continue in your browser."
     page.eval("document.querySelector('.signin-pending button').click()")
     page.wait_for("document.querySelector('.account-tools .ink')?.disabled === false")
     assert store.load() == data
@@ -611,3 +612,58 @@ def test_cancel_chatgpt_and_confirm_sign_out(client, chrome_page, isolated_home,
     page.eval("document.querySelector('dialog.stacked .danger').click()")
     page.wait_for("$('chatgpt-accounts').hidden && !document.querySelector('.chatgpt-accounts')")
     assert not store.active()
+
+
+def test_chatgpt_same_names_escape_and_stale_confirmation(client, chrome_page, isolated_home, monkeypatch):
+    from fakes import fake_jwt, signed_in_store
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    first = dict(store.active(), id_token=fake_jwt({"name": "Alex"}))
+    store.save({"active": "user-1", "accounts": {"user-1": first, "next": dict(first, subject="next")}})
+    store.set_api_key("ANTHROPIC_API_KEY", "fixture-only")
+    revoked = []
+    monkeypatch.setattr(auth, "revoke_grant", lambda *a, **kw: revoked.append(True))
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.wait_for("$('chatgpt-accounts').textContent === 'ChatGPT accounts · 2'")
+    page.eval("$('chatgpt-accounts').click()")
+    page.wait_for("document.querySelector('.account-tools [aria-expanded]')?.textContent === 'ChatGPT accounts · 2'")
+    assert page.eval("""(() => {
+      const button = document.querySelector('.account-row .icon');
+      button.click();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+      return document.activeElement === button && !document.querySelector('.pop') && dialog.open;
+    })()""")
+    page.eval("document.querySelector('.account-row .icon').click()")
+    page.eval("document.querySelector('.account-menu button').click()")
+    page.wait_for("document.querySelector('.account-replacement option')?.textContent === '02 · Alex'")
+    assert page.eval("document.querySelector('dialog.stacked').textContent.includes('01 · Alex')")
+    # Another tab changes the active account while this dialog is still asking about the original one.
+    assert store.select("next")
+    page.eval("document.querySelector('dialog.stacked .danger').click()")
+    page.wait_for("Boolean(document.querySelector('.account-row:nth-child(2) .svc-default'))")
+    assert not revoked and len(client.hub.chatgpt_accounts()) == 2
+    assert not page.exceptions
+
+
+def test_chatgpt_picker_follows_other_tab_in_same_session(client, chrome_page, isolated_home, monkeypatch):
+    from fakes import signed_in_store
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["next"] = dict(store.active(), subject="next")
+    store.save(data)
+    session.save_setting("auth", "chatgpt")
+    monkeypatch.setattr(ui, "_models_seen", {})
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: [store.load()["active"] + "-model"])
+    page = chrome_page
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.eval("prefetchModels()")
+    page.wait_for("view.models?.[0] === 'user-1-model' && !view.modelsLoading")
+    assert store.select("next")
+    page.eval("prefetchModels()")
+    page.wait_for("view.models?.[0] === 'next-model'")
+    assert page.eval("view.session") == sid and not page.exceptions

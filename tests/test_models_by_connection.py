@@ -1,6 +1,8 @@
 """GET /api/models?connection= answers a saved connection's list and the scope a new session there would get."""
 from __future__ import annotations
 
+import pytest
+
 from freehand import session, ui
 import test_connections as connections
 import test_workbench as wb
@@ -144,7 +146,6 @@ def test_a_keyless_openai_chat_connection_lists_but_is_not_ready(client, monkeyp
     assert status == 200 and got["models"] == ["qwen-local", "qwen-big"] and got["current"] == "qwen-local"
 
 
-
 def test_chatgpt_model_cache_is_per_account(isolated_home, monkeypatch):
     from fakes import signed_in_store
     from freehand.runtime import auth
@@ -164,3 +165,29 @@ def test_chatgpt_model_cache_is_per_account(isolated_home, monkeypatch):
     assert ui.models_now(cfg) == ["second"]
     assert store.select("user-1")
     assert ui.models_now(cfg) == ["user-1"]
+
+
+def test_late_chatgpt_models_do_not_get_the_new_account_scope(isolated_home, monkeypatch):
+    from fakes import signed_in_store
+    from freehand.runtime import auth
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    data = store.load()
+    data["accounts"]["second"] = dict(store.active(), subject="second")
+    store.save(data)
+    cfg = {"auth": "chatgpt"}
+    original = ui.models_scope(cfg)
+
+    def change(_cfg):
+        assert store.select("second")
+        return ["original-only"]
+
+    monkeypatch.setattr(ui, "_models_seen", {})
+    monkeypatch.setattr(ui, "_fetch_models", change)
+    with pytest.raises(LookupError, match="account changed"):
+        ui.models_reply(cfg)
+    assert not ui._models_seen
+    store.select("user-1")
+    monkeypatch.setattr(ui, "offered_models", change)
+    assert ui.models_reply(cfg)["models_scope"] == original != ui.models_scope(cfg)

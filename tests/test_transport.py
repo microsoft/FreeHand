@@ -299,3 +299,25 @@ def test_chatgpt_switch_during_request_pins_retry_but_not_next_call(tmp_path, is
     assert issuer.forms[0]["refresh_token"] == "refresh-0"
     assert seen == ["Bearer stale", "Bearer access-1", "Bearer other"]
     assert store.load()["active"] == "second"
+
+
+def test_new_sign_in_does_not_redirect_an_api_key_retry(isolated_home, monkeypatch, tmp_path):
+    from freehand.runtime import agent, auth, providers
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
+    a = agent.Agent(tmp_path)
+    a.cfg = {"provider": providers.RESPONSES, "auth": "auto", "api_base": auth.RESOURCE, "stream_max_retries": 1}
+    a.meta = {"throttle_waits": 0, "throttle_wait_s": 0}
+    a._sleep = lambda t: None
+    seen = []
+
+    def send(token, kind):
+        seen.append(kind)
+        if len(seen) == 1:
+            signed_in_store(isolated_home)
+            raise providers.HTTPStatusError(408, "{}", None)
+        return {"ok": True}
+
+    a._send_request = send
+    assert a.call_model()["ok"] and seen == ["api_key", "api_key"]
+    assert a.call_model()["ok"] and seen[-1] == "chatgpt"

@@ -455,9 +455,11 @@ class Hub:
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
-        accounts = auth.Store().load()["accounts"]
+        stored = auth.Store().load()
+        count = sum(auth.Store.connected(a) for a in stored["accounts"].values())
         return {"version": __version__, "message_modes": ["steer", "queue"],
-                "chatgpt_count": sum(auth.Store.connected(a) for a in accounts.values()),
+                "chatgpt_count": count,
+                "chatgpt_mixed": bool(count) and self.has_other_connection(settings, stored.get("api_keys") or {}),
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "image_input_max": attachments.INPUT_MAX, "image_max_bytes": attachments.budget(fresh),
@@ -475,6 +477,30 @@ class Hub:
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
                 "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None)}
+
+    def has_other_connection(self, settings: dict[str, Any], saved: dict[str, str]) -> bool:
+        """Disambiguate the ChatGPT count, independent of the model used by the open conversation."""
+        if any(saved.get(env) or os.environ.get(env) for _, _, env in KEYS.values()):
+            return True
+        # The flat settings represent the active connection, including installations without named profiles.
+        configs = [settings] + [p.get("config") for cid, p in settings.get("connections", {}).items()
+                                if cid != settings.get("active_connection") and isinstance(p, dict)]
+        for cfg in configs:
+            if not isinstance(cfg, dict):
+                continue
+            if cfg.get("gateway") or cfg.get("auth") == "none":
+                return True
+            if cfg.get("provider") == providers.COPILOT or cfg.get("auth") == "google":
+                if connections.credential(cfg)["ready"]:
+                    return True
+                continue
+            if cfg.get("auth") == "chatgpt":
+                continue
+            # Custom API connections use a profile-specific key. An unfinished setup is not connected.
+            key = cfg.get("api_key_env")
+            if isinstance(key, str) and key and (saved.get(key) or os.environ.get(key)):
+                return True
+        return False
 
     def ready(self, settings: dict[str, Any]) -> bool:
         """Whether a new session would have something to sign its requests with."""
@@ -542,9 +568,10 @@ class Hub:
                 raise ApiError(409, "This sign-in is no longer pending.")
             self.signin = {}  # the old worker only updates its own state
 
-    def account_id(self, subject: str) -> str:
+    def account_id(self, subject: str, account: dict[str, Any]) -> str:
         # Opaque within this server, independent of list order. Never send OAuth subjects to the browser.
-        return hmac.digest(self.token.encode(), subject.encode(), "sha256").hex()
+        identity = json.dumps([subject, account.get("login_id", "")])
+        return hmac.digest(self.token.encode(), identity.encode(), "sha256").hex()
 
     def chatgpt_accounts(self) -> list[dict[str, Any]]:
         data = auth.Store().load()
@@ -557,25 +584,27 @@ class Hub:
             except auth.AuthError:
                 claims = {}
             name = claims.get("name") if isinstance(claims, dict) else None
-            rows.append({"id": self.account_id(subject), "active": subject == data["active"],
+            rows.append({"id": self.account_id(subject, account), "active": subject == data["active"],
                          "name": name.strip()[:120] if isinstance(name, str) and "@" not in name else ""})
         return rows
 
     def disconnect_chatgpt(self, data: dict[str, Any]) -> bool:
         store = auth.Store()
-        with self._signin_lock:
+        with self._signin_lock, store._locked():
             if self.signing_in():
                 raise ApiError(409, "Finish signing in before signing out.")
             all_accounts = data.get("all") is True
             ids = data.get("ids") if all_accounts else [data.get("id")]
             replacement = data.get("replacement")
-            subjects = {self.account_id(s): s for s in store.load()["accounts"]}
+            snapshot = store.load()
+            subjects = {self.account_id(s, a): s for s, a in snapshot["accounts"].items()}
             if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in subjects for i in ids)
                     or (replacement is not None and (not isinstance(replacement, str) or replacement not in subjects))):
                 raise ApiError(409, "This account is no longer connected.")
             try:
-                grants = auth.disconnect(store, {subjects[i] for i in ids}, subjects.get(replacement),
+                grants = auth.disconnect(snapshot, {subjects[i] for i in ids}, subjects.get(replacement),
                                          all_accounts=all_accounts)
+                store.save(snapshot)
             except auth.AuthError as exc:
                 raise ApiError(409, str(exc)) from exc
         # All local tokens are gone before network I/O; attempt every revocation even if one fails.
@@ -589,8 +618,9 @@ class Hub:
         with self._signin_lock:
             if self.signing_in():
                 raise ApiError(409, "Finish signing in before switching accounts.")
-            subject = next((s for s in store.load()["accounts"] if self.account_id(s) == account_id), None)
-            if not subject or not store.select(subject):
+            accounts = store.load()["accounts"]
+            subject = next((s for s, a in accounts.items() if self.account_id(s, a) == account_id), None)
+            if not subject or not store.select(subject, login_id=accounts[subject].get("login_id", "")):
                 raise ApiError(409, "This account is no longer connected. Reopen Settings and try again.")
 
     def settings(self, cwd: Path | None) -> dict[str, Any]:
@@ -708,7 +738,10 @@ class Hub:
 
     @staticmethod
     def sign_in_status(state: dict[str, Any]) -> dict[str, Any]:
-        return {k: state.get(k) for k in ("id", "url", "error", "done", "code", "service")}
+        result = {k: state.get(k) for k in ("id", "url", "error", "done", "code", "service")}
+        if state.get("duplicate"):
+            result["duplicate"] = True
+        return result
 
     def sign_in(self, *, new_account: bool = False) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
@@ -726,9 +759,11 @@ class Hub:
             try:
                 auth.login(auth.Store(), new_account=new_account, open_browser=opened, notify=lambda text: None,
                            attempt=attempt)
-                state["done"] = True
+                state.update(done=True, url=None)
+            except auth.AlreadyConnected:
+                state.update(duplicate=True, done=True, url=None)
             except Exception as exc:  # noqa: BLE001  (AuthError, a port in use, no network: all are told to the person)
-                state["error"] = str(exc) or exc.__class__.__name__
+                state.update(error=str(exc) or exc.__class__.__name__, url=None)
             ready.set()
 
         with self._signin_lock:

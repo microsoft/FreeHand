@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -196,11 +197,13 @@ class Store:
     def connected(acct: dict[str, Any] | None) -> bool:
         return bool(acct and acct.get("refresh_token") and acct.get("plan_usage"))
 
-    def select(self, subject: str) -> bool:
+    def select(self, subject: str, *, login_id: str | None = None) -> bool:
         """Only change the active pointer; refreshes and key edits use the same lock."""
         with self._locked():
             data = self.load()
             if not self.connected(data["accounts"].get(subject)):
+                return False
+            if login_id is not None and data["accounts"][subject].get("login_id", "") != login_id:
                 return False
             if subject != data["active"]:
                 data["active"] = subject
@@ -246,12 +249,14 @@ class Store:
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
-    def access_token(self, force_refresh: bool = False, timeout: float = 60, *, subject: str | None = None) -> str:
+    def access_token(self, force_refresh: bool = False, timeout: float = 60, *,
+                     subject: str | None = None, login_id: str | None = None) -> str:
         """Refresh the requested account even if the active account changes while waiting for the lock."""
         data = self.load()
         subject = subject or data["active"]
         acct = data["accounts"].get(subject)
-        if not acct or not acct.get("refresh_token"):
+        if (not acct or not acct.get("refresh_token")
+                or (login_id is not None and acct.get("login_id", "") != login_id)):
             raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
         if not force_refresh and float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time():
             return acct["access_token"]
@@ -259,7 +264,8 @@ class Store:
         with self._locked():
             data = self.load()                       # another process may have refreshed while we waited
             acct = data["accounts"].get(subject)
-            if not acct or not acct.get("refresh_token"):
+            if (not acct or not acct.get("refresh_token")
+                    or (login_id is not None and acct.get("login_id", "") != login_id)):
                 raise NeedLogin("not signed in with ChatGPT; run `freehand login`")
             fresh = float(acct.get("expires_at") or 0) - REFRESH_MARGIN_S > time.time()
             if fresh and (not force_refresh or acct.get("access_token") != seen):
@@ -302,6 +308,32 @@ def _apply_token_response(acct: dict[str, Any], token: dict[str, Any]) -> None:
 
 
 # ----------------------------------------------------------------------------------------------------------------- #
+class AlreadyConnected(AuthError):
+    """The web Add account flow must not replace an existing grant."""
+
+
+def _profile_identity(account: dict[str, Any]) -> tuple | None:
+    """A hint for duplicate registrations only. Never merge credentials or sign out by display name or email."""
+    try:
+        claims = jwt_claims(account.get("id_token") or "")
+    except AuthError:
+        return None
+    if not isinstance(claims, dict) or claims.get("email_verified") is not True:
+        return None
+    issuer, email, aud = claims.get("iss"), claims.get("email"), claims.get("aud")
+    if (not issuer or issuer != account.get("issuer") or not claims.get("sub")
+            or claims["sub"] != account.get("subject") or not account.get("client_id")
+            or account["client_id"] not in (aud if isinstance(aud, list) else [aud])
+            or not isinstance(email, str) or not email.strip()):
+        return None
+    # Separate workspaces can use the same verified email address.
+    scope = claims.get("https://api.openai.com/auth", {})
+    if not isinstance(scope, dict):
+        return None
+    fields = ("workspace_id", "organization_id", "account_id", "chatgpt_account_id", "chatgpt_user_id", "user_id")
+    return issuer, email.strip().casefold(), tuple(source.get(key) for source in (claims, scope) for key in fields)
+
+
 class LoginAttempt:
     """Wake a pending browser sign-in and serialize cancellation with the final credential write."""
 
@@ -412,11 +444,13 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
           timeout: float = 600, attempt: LoginAttempt | None = None) -> tuple[dict[str, Any], bool]:
     """Run the browser sign-in. Returns (account record, first_sign_in)."""
     host_id = store.host_id()
-    existing = None if new_account else store.active()
+    initial = store.load()
+    existing = None if new_account else initial["accounts"].get(initial["active"])
     reauth = bool(existing and existing.get("client_id"))
     client_id = existing["client_id"] if reauth else DYNAMIC_CLIENT_ID
     verifier = b64url(secrets.token_bytes(32))
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    adding_in_web = new_account and attempt is not None
     attempt = attempt or LoginAttempt()
     cb = _Callback(state, port, attempt.ready)
     try:
@@ -464,47 +498,63 @@ def login(store: Store, *, new_account: bool = False, port: int = DEFAULT_PORT,
         raise AuthError("signed in as a different account; use `freehand login --new-account` to add it")
     with store._locked():
         data = store.load()
-        acct = data["accounts"].get(claims["sub"]) or {}
+        acct = dict(data["accounts"].get(claims["sub"]) or {})
+        if reauth and (not acct or acct.get("client_id") != existing.get("client_id")
+                       or acct.get("login_id") != existing.get("login_id")
+                       or (store.connected(existing) and not store.connected(acct))):
+            raise AuthError("The selected account changed. Sign in again.")
         first = not acct.get("client_id")
         acct.update(subject=claims["sub"], email=claims.get("email"), issuer=claims.get("iss"),
                     client_id=issued, ext_agent_host_id=host_id)
         _apply_token_response(acct, token)
-        if new_account and not acct["plan_usage"] and data["active"]:
+        if new_account and not acct["plan_usage"] and (adding_in_web or data["active"]):
             # Even a repeated sign-in to the same account must not replace a working grant.
             raise AuthError("This account did not grant ChatGPT plan access.")
+        if adding_in_web:
+            attempt.check()
+            identity = _profile_identity(acct)
+            for key, saved in data["accounts"].items():
+                if not store.connected(saved):
+                    continue
+                if key == claims["sub"] or (identity and _profile_identity(saved) == identity):
+                    raise AlreadyConnected("This ChatGPT account is already connected.")
+        # Rotate only on interactive sign-in, never on a background token refresh. A stale Settings
+        # confirmation must not revoke a new login to the same subject (even with the same client ID).
+        acct["login_id"] = secrets.token_hex(16)
         data["accounts"][claims["sub"]] = acct
-        data["active"] = claims["sub"]
+        # A different process may have selected an account while the browser was open.
+        if not reauth and data["active"] == initial["active"]:
+            data["active"] = claims["sub"]
         attempt.save(store, data)
     return acct, first
 
 
-def disconnect(store: Store, subjects: set[str], replacement: str | None, *, all_accounts: bool) -> list[dict[str, Any]]:
-    """Clear grants atomically, retaining registrations. Never sign out a profile absent from the confirmation."""
-    with store._locked():
-        data = store.load()
-        accounts = data["accounts"]
-        connected = {s for s, a in accounts.items() if store.connected(a)}
-        if not subjects or not subjects <= connected or (all_accounts and subjects != connected):
-            raise AuthError("The account list changed. Reopen Settings and try again.")
-        remaining = connected - subjects
-        if data["active"] in subjects:
-            if (remaining and replacement not in remaining) or (not remaining and replacement is not None):
-                raise AuthError("Select another connected account before signing out.")
-            data["active"] = replacement
-        elif replacement is not None:
-            raise AuthError("The active account changed. Reopen Settings and try again.")
-        grants = [accounts[s].copy() for s in subjects]
-        for subject in subjects:
-            _clear_tokens(accounts[subject])
-        store.save(data)
-        return grants
+def disconnect(data: dict[str, Any], subjects: set[str], replacement: str | None, *,
+               all_accounts: bool) -> list[dict[str, Any]]:
+    """Clear only the confirmed grants in a locked snapshot, retaining their registrations."""
+    accounts = data["accounts"]
+    connected = {s for s, a in accounts.items() if Store.connected(a)}
+    if not subjects or not subjects <= connected or (all_accounts and subjects != connected):
+        raise AuthError("The account list changed. Reopen Settings and try again.")
+    remaining = connected - subjects
+    if data["active"] in subjects:
+        if (remaining and replacement not in remaining) or (not remaining and replacement is not None):
+            raise AuthError("Select another connected account before signing out.")
+        data["active"] = replacement
+    elif replacement is not None:
+        raise AuthError("The active account changed. Reopen Settings and try again.")
+    grants = [accounts[s].copy() for s in subjects]
+    for subject in subjects:
+        _clear_tokens(accounts[subject])
+    return grants
 
 
 def revoke_grant(acct: dict[str, Any], *, retries: int = 3, timeout: float = 60) -> bool:
     revoked = False
     for attempt in range(retries):
         try:
-            endpoint = get_json(f"{auth_base()}/.well-known/openid-configuration", timeout=timeout)["revocation_endpoint"]
+            url = f"{auth_base()}/.well-known/openid-configuration"
+            endpoint = get_json(url, timeout=timeout)["revocation_endpoint"]
             post_form(endpoint, {"token": acct["refresh_token"], "token_type_hint": "refresh_token",
                                  "client_id": acct["client_id"]}, timeout=timeout)
             revoked = True
@@ -512,7 +562,7 @@ def revoke_grant(acct: dict[str, Any], *, retries: int = 3, timeout: float = 60)
         except urllib.error.HTTPError as exc:
             if exc.code < 500:
                 break
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
             pass
         if attempt + 1 < retries:
             time.sleep(1.0 * (attempt + 1))
@@ -520,20 +570,16 @@ def revoke_grant(acct: dict[str, Any], *, retries: int = 3, timeout: float = 60)
 
 
 def logout(store: Store) -> bool:
-    """Revoke the refresh token, then clear the tokens. Keeps the issued client ID and the host ID.
-    Returns whether revocation was confirmed."""
-    data = store.load()
-    acct = data["accounts"].get(data["active"]) if data["active"] else None
-    if not acct or not acct.get("refresh_token"):
-        return True
-    revoked = revoke_grant(acct)
+    """Clear the active grant before remote I/O. Preserve its registration for the next CLI sign-in."""
     with store._locked():
-        latest = store.load()
-        current = latest["accounts"].get(data["active"])
-        if current and current.get("refresh_token") == acct["refresh_token"]:
-            _clear_tokens(current)
-            store.save(latest)
-    return revoked
+        data = store.load()
+        acct = data["accounts"].get(data["active"])
+        if not acct or not acct.get("refresh_token"):
+            return True
+        grant = acct.copy()
+        _clear_tokens(acct)
+        store.save(data)
+    return revoke_grant(grant)
 
 
 def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> list[dict[str, Any]]:

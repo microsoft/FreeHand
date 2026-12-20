@@ -3082,7 +3082,9 @@ def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
     key = (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
     if plan_signs(cfg):
-        return (*key, auth.Store().load()["active"] or "")
+        data = auth.Store().load()
+        subject = data["active"]
+        return (*key, subject or "", data["accounts"].get(subject, {}).get("login_id", ""))
     return key
 
 
@@ -3097,9 +3099,10 @@ def list_models(cfg: dict[str, Any]) -> list[str]:
     LookupError (with what to do) without a key."""
     key = models_key(cfg)
     got = _fetch_models(cfg)
-    if key == models_key(cfg):  # a late response from a previous ChatGPT profile must not populate the new list
-        with _models_lock:
-            _models_seen[key] = (time.time(), list(got))
+    if key != models_key(cfg):
+        raise connections.DiscoveryGuidance("The active account changed. Open the model picker again.")
+    with _models_lock:
+        _models_seen[key] = (time.time(), list(got))
     return got
 
 
@@ -3118,8 +3121,10 @@ def efforts_text(offered: list[str]) -> str:
 def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
     """A model list for the browser (the connection's saved list when it has one), with the reasoning efforts each
     listed model takes at this service."""
+    # A cached response may race a selection in another tab. Never relabel it with the new profile's scope.
+    scope = models_scope(cfg)
     models = offered_models(cfg)
-    return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
+    return {"models": models, "current": cfg.get("model"), "models_scope": scope,
             "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
 
 

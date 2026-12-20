@@ -210,3 +210,50 @@ def test_cancel_during_token_exchange_cannot_replace_the_active_grant(fake_auth,
         auth.login(store, new_account=True, port=0, open_browser=browser(fake_auth), notify=lambda s: None,
                    attempt=attempt)
     assert fake_auth.forms and store.load() == initial
+
+
+@pytest.mark.parametrize("case", ["pairwise", "unverified", "workspace", "issuer"])
+def test_web_add_checks_verified_identity_not_just_name(fake_auth, isolated_home, monkeypatch, case):
+    import fakes
+
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    issuer = "https://other.invalid" if case == "issuer" else fake_auth.url
+    claims = dict(email="DEV@example.com", name="Alex", iss=issuer, aud="first", sub="old",
+                  email_verified=case != "unverified")
+    if case == "workspace":
+        claims["workspace_id"] = "separate"
+    old = dict(store.active(), subject="old", client_id="first", issuer=issuer, id_token=fakes.fake_jwt(claims))
+    store.save({"active": "old", "accounts": {"old": old}})
+    before = store.path.read_bytes()
+    jwt = fakes.fake_jwt
+    monkeypatch.setattr(fakes, "fake_jwt", lambda c: jwt(dict(c, email_verified=True, name="Alex")))
+
+    def add():
+        auth.login(store, new_account=True, attempt=auth.LoginAttempt(), port=0, open_browser=browser(fake_auth),
+                   notify=lambda _: None)
+
+    if case == "pairwise":
+        with pytest.raises(auth.AlreadyConnected):
+            add()
+        assert store.path.read_bytes() == before
+    else:
+        add()
+        assert len(store.load()["accounts"]) == 2 and store.load()["active"] == "user-1"
+
+
+def test_late_reauthentication_cannot_undo_logout(fake_auth, isolated_home, monkeypatch):
+    signed_in_store(isolated_home)
+    store = auth.Store()
+    post = auth.post_form
+
+    def exchange(*args, **kwargs):
+        result = post(*args, **kwargs)
+        monkeypatch.setattr(auth, "post_form", post)
+        assert auth.logout(store)
+        return result
+
+    monkeypatch.setattr(auth, "post_form", exchange)
+    with pytest.raises(auth.AuthError, match="account changed"):
+        auth.login(store, port=0, open_browser=browser(fake_auth, client_id=None), notify=lambda _: None)
+    assert not store.has_login()
