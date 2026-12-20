@@ -667,6 +667,7 @@ class Hub:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
         c.idle()
+        c._wait_snapshot()  # a completed text reply can still be writing to the directory about to move
         if c.locked_elsewhere():
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
         owned = [t for t in list(self.workbench.terminals.values()) if t.owner == sid]

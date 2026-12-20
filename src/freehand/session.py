@@ -21,7 +21,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from freehand import modelmetadata
+from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
@@ -750,19 +750,28 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
-def trash(d: Path) -> Path:
-    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
-    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep a session idle until its directory has moved or been removed."""
+    if fcntl is None:
+        yield
+        return
+    # A session that never ran has no lock yet. Create it only inside the managed session folder.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
+    lock.parent.mkdir(exist_ok=True)
+    with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        yield
+
+
+def trash(d: Path) -> Path:
+    """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
+    not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
+    with locked(d):
         return _move_to_trash(d)
 
 
