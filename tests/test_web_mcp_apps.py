@@ -574,3 +574,74 @@ def test_a_widget_is_on_screen_with_its_turn_and_its_call_shut(tmp_path, isolate
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# A view with a button of its own that asks the host for a tab, as open-artifacts' does: it names the page and
+# reports what the host answered, both the capabilities it was told it has and the outcome of the ask.
+LINK_WIDGET = """<!doctype html><title>link</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+const DEFAULT = "http://127.0.0.1:4800/a/art_x";
+let caps = "none", ask = DEFAULT;
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) {
+    caps = JSON.stringify(((m.result.hostCapabilities || {}).openLinks));
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  } else if (m.method === "ui/notifications/tool-input") {
+    // The address arrives as the call's argument, the way a real view is told which page it is showing.
+    const given = ((m.params || {}).arguments || {}).url;
+    if (typeof given === "string" && given) ask = given;
+  } else if (m.method === "ui/notifications/tool-result") {
+    // The ask comes once the view has its page to show, as a real "open in browser" button does: the button is
+    // only live once it knows the address.
+    post({ jsonrpc: "2.0", id: 7, method: "ui/open-link", params: { url: ask } });
+  } else if (m.id === 7) {
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message",
+      params: { role: "user", content: { text: caps + "|" + (m.error ? m.error.message : "opened") } } });
+  }
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
+  appCapabilities: {}, appInfo: { name: "linker", version: "1" } } });
+</script>"""
+
+
+def _widget_asks_for_a_tab(tmp_path, page, monkeypatch, ask=None):
+    """Runs one widget whose view asks for a browser tab, and returns what its composer ended up holding."""
+    import webbrowser
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    httpd = _card_page(tmp_path, page, LINK_WIDGET)
+    try:
+        wanted = ask or "http://127.0.0.1:4800/a/art_x"
+        command = "freehand mcp call widget charts '" + json.dumps({"url": wanted}) + "'"
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps(command), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        page.wait_for('document.querySelector("#input").value.includes("|")')
+        return page.eval("document.querySelector('#input').value"), opened
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_widget_that_asks_for_its_page_in_a_tab_gets_one(tmp_path, isolated_home, page, monkeypatch):
+    """A view is sandboxed, so its own "open in browser" cannot work from inside the frame: it asks the host, and
+    the host answers on the desktop. The view must first be told it may ask — a host that says nothing gets a
+    button that never sends. Needs a browser; no model is called, and no browser is opened."""
+    text, opened = _widget_asks_for_a_tab(tmp_path, page, monkeypatch)
+    assert text == "true|opened"
+    assert opened == ["http://127.0.0.1:4800/a/art_x"]
+
+
+def test_a_widget_asked_to_open_something_that_is_not_a_page_is_told_so(tmp_path, isolated_home, page, monkeypatch):
+    """The ask goes to a route that hands the URL to the desktop, so it must not hand over anything else: a view
+    cannot be trusted with a scheme that runs something rather than shows a page. The error is what tells the view
+    to fall back to offering the address. Needs a browser; no model is called."""
+    text, opened = _widget_asks_for_a_tab(tmp_path, page, monkeypatch, ask="javascript:alert(1)")
+    assert text == "true|Only a web address can be opened in a browser."
+    assert opened == []

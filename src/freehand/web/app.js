@@ -1074,6 +1074,18 @@ class WidgetBridge {
     }
   }
 
+  async openLink(message) {
+    const url = String((message.params || {}).url || "");
+    try {
+      await api("/api/open-link", { url });
+      this.reply(message.id, {});
+    }
+    catch (err) {
+      // A view that cannot open a tab falls back to offering the address to copy; the error is how it knows to.
+      this.reply(message.id, null, -32603, err.message);
+    }
+  }
+
   reply(id, result, code, error) {
     this.send({ jsonrpc: "2.0", id, ...(error ? { error: { code, message: error } } : { result: result || {} }) });
   }
@@ -1096,7 +1108,8 @@ class WidgetBridge {
       return;                                                     // a notification this change does not build
     } else if (method === "ui/initialize") {
       this.reply(message.id, {
-        protocolVersion: UI_PROTOCOL, hostCapabilities: {},
+        // openLinks is what tells a view it may ask for a tab: without it the button never even sends the ask.
+        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: true },
         hostInfo: { name: "freehand", version: view.state?.version || "" },
         hostContext: { toolInfo: { tool: { name: this.meta.tool } },
                        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
@@ -1105,6 +1118,8 @@ class WidgetBridge {
       void this.call(message);
     } else if (method === "ui/message") {
       this.suggest(message);
+    } else if (method === "ui/open-link") {
+      void this.openLink(message);
     } else {
       this.reply(message.id, null, -32601, `${method} is not supported`);
     }

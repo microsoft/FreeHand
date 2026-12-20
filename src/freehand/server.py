@@ -1274,6 +1274,17 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(exc, workbench.WorkbenchError):
                     raise
                 raise workbench.WorkbenchError(str(exc)) from None
+        if parts == ["api", "open-link"]:
+            # A widget asks for this when the person presses its own "open in browser": the page cannot, being
+            # sandboxed, so the ask is answered here on the desktop instead. Only a page address will do.
+            url = str(data.get("url") or "")
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc or len(url) > 2048:
+                raise ApiError(400, "Only a web address can be opened in a browser.")
+            import webbrowser
+            if not webbrowser.open(url):
+                raise ApiError(502, "No browser here could open that.")
+            return {"ok": True}
         if parts == ["api", "shutdown"]:             # a background server being replaced by a newer build
             if hub.on_shutdown is None:
                 raise ApiError(404, "Not found.")
