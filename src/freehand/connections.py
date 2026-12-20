@@ -28,6 +28,8 @@ def label(config: dict) -> str:
     found = session.service_of(name, base)
     if found and env == identity(session.SERVICES[found])[2]:
         return session.SERVICES[found]["label"]
+    if env == "LLAMACPP_API_KEY":                           # `freehand login llamacpp`: any address of the person's
+        return "llama.cpp server"
     return "Current connection"
 
 
@@ -149,6 +151,9 @@ def overview() -> dict:
          "api_base": "http://localhost:11434/v1", "auth": "none"}},
         {"id": "lmstudio", "name": "LM Studio (local)", "config": {"provider": providers.CHAT,
          "api_base": "http://localhost:1234/v1", "auth": "none"}},
+        # llama-server, here or on another machine; the key is the one it was started with (--api-key), if any
+        {"id": "llamacpp", "name": "llama.cpp server", "config": {"provider": providers.CHAT,
+         "api_base": "http://localhost:8080/v1", "auth": "api_key"}},
     ]
     return {"active": data["active_connection"], "items": items, "presets": presets}
 

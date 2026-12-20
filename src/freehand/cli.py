@@ -209,6 +209,116 @@ def login_key(args: argparse.Namespace, label: str, provider: str | None, name: 
     return 0
 
 
+def login_openrouter(args: argparse.Namespace, label: str, provider: str | None, name: str) -> int:
+    """The OpenRouter browser sign-in: OpenRouter issues a key on the person's account, kept like a pasted one."""
+    from freehand import openrouter
+    if remote_sign_in():
+        print("The browser sign-in ends on this machine, which your browser cannot reach from here. Paste a key "
+              "instead: `freehand login openrouter`.", file=sys.stderr)
+        return 1
+    try:
+        key = openrouter.sign_in(open_browser=(lambda url: None) if args.no_browser else None)
+    except auth.AuthError as exc:
+        print(f"Sign-in failed: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print()
+        return 1
+    said, other_default = save_key(label, provider, name, key, default=args.default, service=args.service)
+    print("Signed in with OpenRouter.\n" + "\n".join(said))
+    if other_default:
+        print("Make it the default: `freehand login openrouter --browser --default`.")
+    return 0
+
+
+LLAMACPP = ("llama.cpp server", "http://localhost:8080/v1", "LLAMACPP_API_KEY")   # label, default address, key
+
+
+def llamacpp_models(api_base: str, key: str) -> tuple[list[str], str]:
+    """The models llama-server says it serves (usually one), or none and why, in words for the person."""
+    import urllib.error
+    try:
+        data = auth.get_json(f"{api_base}/models", key or None, timeout=5)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return [], (f"The server at {api_base} refused {'that key' if key else 'a request without a key'}: "
+                        "check the --api-key llama-server was started with.")
+        return [], f"The server at {api_base} answered HTTP {exc.code} when asked for its models."
+    except Exception:                                       # down, not JSON: the person names the model
+        return [], f"Could not list the models at {api_base}; check that llama-server is running there."
+    models = [str(m["id"]) for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+    return models, "" if models else f"The server at {api_base} listed no models."
+
+
+def save_llamacpp(api_base: str, key: str, model: str, default: bool = False) -> tuple[list[str], bool]:
+    """Point new sessions at a llama-server (its key, if it was started with --api-key, kept like any other) when
+    *default* is set or nothing else signs requests yet. Returns what to tell the person, and whether another
+    provider is still the default."""
+    from freehand import session
+    from freehand.runtime import copilot
+    label, _, name = LLAMACPP
+    store = auth.Store()
+    others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in KEY_SERVICES.values())
+    said = []
+    if key:
+        store.set_api_key(name, key)
+        said.append(f"Key saved in {store.path} (only your account can read it).")
+    extra = {"api_base": api_base, "model": model or "local",
+             **({"api_key_env": name, "auth": "api_key"} if key else {"auth": "none"})}
+    if default or not others:
+        session.set_default_provider(providers.CHAT, extra)
+        return said + [f"New sessions use the {label} at {api_base} ({extra['model']})."], False
+    return said, True
+
+
+def login_llamacpp(args: argparse.Namespace) -> int:
+    """A llama-server here or on another machine: its address, the key it was started with (if any), its model."""
+    from freehand import workbench
+    label, offered, _ = LLAMACPP
+    try:
+        base = (getattr(args, "api_base", None) or read_line(f"{label} address", offered)).strip()
+        try:
+            base = workbench.endpoint(base)
+        except ValueError as exc:
+            print(f"{exc} Nothing was saved.", file=sys.stderr)
+            return 1
+        key = read_secret(f"{label} API key (the --api-key it was started with; Enter for none): ")
+        models, problem = llamacpp_models(base, key)
+        if problem:
+            print(problem, file=sys.stderr)
+        offered = models[0] if models else "local"
+        model = (getattr(args, "login_model", None) or read_line(f"{label} model", offered)).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return 1
+    said, other_default = save_llamacpp(base, key, model, default=args.default)
+    print("\n".join(said))
+    if other_default:
+        print("Make it the default: `freehand login llamacpp --default`.")
+    return 0
+
+
+SIGN_INS = [("chatgpt", "ChatGPT", "your Plus or Pro plan; opens the browser"),
+            ("openrouter-browser", "OpenRouter", "sign in through the browser; OpenRouter issues a key"),
+            ("openrouter", "OpenRouter API key", "paste a key you already have"),
+            ("llamacpp", "llama.cpp server", "your llama-server's address, and its key if it has one"),
+            ("openai", "OpenAI API key", "paste a key"),
+            ("anthropic", "Anthropic API key", "paste a key; for Claude models"),
+            ("copilot", "GitHub Copilot", "your Copilot subscription; needs the optional official SDK")]
+
+
+def pick_sign_in() -> str | None:
+    """`freehand login` with no service, at a terminal: which way to sign in. None when nothing was picked."""
+    print("How should Freehand reach a model?")
+    for i, (_, label, hint) in enumerate(SIGN_INS, 1):
+        print(f"  {i}. {label} - {hint}")
+    print("Other services: `freehand login --help`.")
+    answer = read_line(f"Pick 1-{len(SIGN_INS)}")
+    if answer.isdigit() and 1 <= int(answer) <= len(SIGN_INS):
+        return SIGN_INS[int(answer) - 1][0]
+    return None
+
+
 def remote_sign_in(port: int = auth.DEFAULT_PORT) -> str | None:
     """On a machine reached over SSH, or in a container, the browser that signs in is on another computer, and the
     sign-in ends at 127.0.0.1 on this one, which that browser cannot reach. What to do about it, or None here."""
@@ -265,11 +375,22 @@ def login_copilot(args: argparse.Namespace) -> int:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
+    if args.service is None and not args.key_env:
+        # asked at a terminal; a script that runs `freehand login` keeps getting the ChatGPT sign-in
+        picked = pick_sign_in() if sys.stdin.isatty() else "chatgpt"
+        if picked is None:
+            print("Nothing picked; nothing was changed.", file=sys.stderr)
+            return 1
+        args.service, args.browser = ("openrouter", True) if picked == "openrouter-browser" else (picked, False)
+    if args.service == "llamacpp" and not args.key_env:
+        return login_llamacpp(args)
     if args.service == "copilot" and not args.key_env:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
         return login_google(args)
     target = key_target(args)
+    if target and args.service == "openrouter" and getattr(args, "browser", False) and not args.key_env:
+        return login_openrouter(args, *target)
     if target:
         return login_key(args, *target)
     store = auth.Store()
@@ -454,7 +575,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(f"{exc} Pass --api-base with the service's address.", file=sys.stderr)
             return 2
         preset = {k: v for k, v in (sess.SERVICES.get(service) or {}).items() if k != "api_base"}
-    model_arg = getattr(args, "model", None) or getattr(args, "session_model", None)
+    model_arg = getattr(args, "login_model", None) or getattr(args, "session_model", None)
     overrides = {k: v for k, v in (
         ("provider", getattr(args, "provider", None) or preset.get("provider")),
         ("api_base", getattr(args, "api_base", None) or preset.get("api_base")),
@@ -1253,10 +1374,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
-                                                                     *GOOGLE_SERVICES],
-                   help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
-                        "vertex and vertex-claude use the Google Cloud sign-in")
+    p.add_argument("service", nargs="?", choices=["chatgpt", "copilot", "llamacpp", *KEY_SERVICES,
+                                                  *GOOGLE_SERVICES],
+                   help="none: pick from a list (ChatGPT when not at a terminal); chatgpt signs in through the "
+                        "browser; openai, anthropic, openrouter... ask for an API key; llamacpp asks for your "
+                        "llama-server's address and key; vertex and vertex-claude use the Google Cloud sign-in")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
@@ -1264,9 +1386,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
+    p.add_argument("--api-base", default=argparse.SUPPRESS, help="llamacpp: the server's address "
+                   "(default http://localhost:8080/v1)")
+    p.add_argument("--model", dest="login_model", help="llamacpp: the model to use (default: the one it serves)")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
+    p.add_argument("--browser", action="store_true", help="openrouter: sign in through the browser instead of "
+                   "pasting a key (OpenRouter issues one on your account)")
     p.add_argument("--allow-plaintext", action="store_true", help="copilot: agree, without being asked, that the "
                    "GitHub sign-in is kept in a file under Freehand's home instead of the system keychain")
     p.set_defaults(func=cmd_login)

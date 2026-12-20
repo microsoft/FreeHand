@@ -16,6 +16,9 @@ git diff | freehand -p -  # headless: the task is read from standard input
 freehand check            # a few small live requests that confirm the sign-in works end to end
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
+freehand login            # pick how to sign in: ChatGPT, OpenRouter, a llama.cpp server, an API key...
+freehand login openrouter --browser   # sign in with OpenRouter; it issues a key on your account
+freehand login llamacpp   # your llama-server: its address, the --api-key it was started with (if any), its model
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
 freehand skills           # the skills a session here is told about
 freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
@@ -217,6 +220,10 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
 - **Going back.** Hover one of your messages: "back to here" rewinds the conversation, the files, or both, and
   puts the message back in the input with its images (the terminal's Esc Esc), to change and send again.
+- **Forking.** "Fork conversation" in a session's menu (in the sidebar or `…`), or `/fork` (`/branch`), copies the
+  whole conversation into a new chat in the same folder; "Branch in new chat" under an answer copies it up to that
+  answer. The model's context, the images and the file snapshots go with it, so undo and rewind still work there.
+  The files are not copied: both chats work on the folder, and the one forked stays as it was.
 - **The model's context.** "Look inside the model's context" in the session's menu (`…`, which also says how full
   the context is and what the session has cost) opens the transcript the model reads and edits, item by item with
   its share of the tokens. It is for looking; nothing there changes it.
