@@ -454,3 +454,58 @@ def test_a_call_with_no_arguments_the_page_can_read_says_so(tmp_path, isolated_h
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_the_page_fetches_an_answer_by_its_grant(client):
+    """The grant is the only way to an answer, and it reaches exactly one file: a page cannot aim it elsewhere."""
+    from freehand import mcp
+
+    grant = mcp.write_answer({"structuredContent": {"nodes": 3, "svg": "<svg></svg>"}})
+    assert grant
+    status, data = client.request(f"/api/mcp/answer?grant={grant}")
+    assert status == 200 and data["structuredContent"] == {"nodes": 3, "svg": "<svg></svg>"}
+    for bad in ("", "z" * 32, "../../etc/passwd"):
+        assert client.request(f"/api/mcp/answer?grant={quote(bad, safe='')}")[0] == 404, bad
+
+
+def test_the_view_gets_the_answer_the_command_kept_aside(tmp_path, isolated_home, page):
+    """A widget renders from structured content, which the command's printed text does not carry: the page fetches
+    it by the grant in the marker. Needs a browser; no model is called."""
+    from freehand import mcp
+
+    widget = """<!doctype html><title>charts</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  else if (m.method === "ui/notifications/tool-result")
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text:
+      "sc " + String(m.params.structuredContent ? m.params.structuredContent.nodes : "none") } } });
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize",
+  params: { protocolVersion: "2026-01-26", appCapabilities: {}, appInfo: { name: "answer-widget", version: "1" } } });
+</script>"""
+    grant = mcp.write_answer({"structuredContent": {"nodes": 3}})
+    httpd = _card_page(tmp_path, page, widget)
+    try:
+        # What the call printed: its text, and a marker whose only hold on the payload is the grant.
+        output = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI,
+                                                     "answer": grant})
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(output)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")
+        # The text alone would have said "none"; the grant is what the view was handed the answer by.
+        page.wait_for('document.querySelector("#input").value === "sc 3"')
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+@pytest.fixture(autouse=True)
+def _answers_here(tmp_path, monkeypatch):
+    """Answers wait in a temporary directory the OS reclaims; a test's own stay in its own, not the shared one."""
+    from freehand import mcp
+
+    monkeypatch.setattr(mcp, "ANSWER_SUBDIR", str(tmp_path / "answers"))

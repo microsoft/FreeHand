@@ -1050,6 +1050,27 @@ class WidgetBridge {
 
   send(message) { this.frame.contentWindow?.postMessage(message, "*"); }
 
+  // The answer a call gave: the structured content the command kept aside under a grant, when it kept one. That is
+  // what a view renders from, and printing it would have put the payload in the model's turn to fetch it back out.
+  // The printed text is the fallback, for a server that prints its JSON and for a grant the OS has since reclaimed.
+  async pushResult() {
+    const result = { content: [{ type: "text", text: this.result }] };
+    const answer = this.meta.answer ? await this.fetchedAnswer() : null;
+    const ridden = answer || jsonAnswer(this.result);
+    if (ridden) result.structuredContent = ridden;
+    this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+  }
+
+  async fetchedAnswer() {
+    try {
+      const data = await api(`/api/mcp/answer?grant=${encodeURIComponent(this.meta.answer)}`);
+      const found = data && data.structuredContent;
+      return found && typeof found === "object" ? found : null;
+    } catch {
+      return null;                                                   // a gone answer leaves the text as the hold
+    }
+  }
+
   reply(id, result, code, error) {
     this.send({ jsonrpc: "2.0", id, ...(error ? { error: { code, message: error } } : { result: result || {} }) });
   }
@@ -1064,13 +1085,7 @@ class WidgetBridge {
     } else if (method === "ui/notifications/initialized") {
       // Nothing goes to the view before this. After it: what the call was given, and what it answered.
       this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: this.arguments } });
-      const result = { content: [{ type: "text", text: this.result }] };
-      // A call's answer reaches the page as the text the command printed. When that text carries the server's
-      // JSON answer, ride it along as structuredContent too: views that render from it (open-artifacts') wait for
-      // it, and the text is all the page holds. Text with no JSON object stays content alone.
-      const answer = jsonAnswer(this.result);
-      if (answer) result.structuredContent = answer;
-      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+      void this.pushResult();
     } else if (method === "ui/notifications/size-changed") {
       const height = Number((message.params || {}).height);
       if (height > 0) this.frame.style.height = `${Math.min(height, WIDGET_MAX_HEIGHT)}px`;

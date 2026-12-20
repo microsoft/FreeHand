@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import sys
 
+import pytest
+
 from freehand import cli, mcp, session
 
 HTML = "<!doctype html><title>charts</title><p>" + ("x" * 40) + "</p>"
@@ -271,3 +273,72 @@ def test_a_server_that_refuses_the_tool_listing_keeps_its_call_and_loses_only_th
     add_server(tmp_path, capsys, "nolist", NOLIST_SERVER)
     assert cli.main(["mcp", "call", "nolist", "anything"]) == 0
     assert capsys.readouterr().out.strip() == "some data"        # no marker, and the call stands
+
+
+# A server whose tool answers with structured content the text does not carry: the shape a widget renders from.
+ANSWER_SERVER = r'''
+import json, sys
+
+UI = {"resourceUri": "ui://charts/main"}
+HTML = %r
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "protocolVersion": params["protocolVersion"], "serverInfo": {"name": "widget", "version": "1"},
+            "capabilities": {"tools": {}, "extensions": {"io.modelcontextprotocol/ui": {}}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "draw", "description": "Draw.", "inputSchema": {"type": "object"}, "_meta": {"ui": UI}}]}})
+    elif method == "resources/read":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+            {"uri": "ui://charts/main", "mimeType": "text/html;profile=mcp-app", "text": HTML, "_meta": {"ui": UI}}]}})
+    elif method == "tools/call":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "content": [{"type": "text", "text": "3 nodes"}],
+            "structuredContent": {"nodes": 3, "connectors": 2, "svg": "<svg></svg>"}}})
+'''
+
+
+def test_a_widget_answer_is_kept_aside_under_a_grant_and_off_the_model_page(tmp_path, capsys):
+    """A view renders from structured content. Printing it would put the payload in the turn it is meant to fetch
+    back out of, so the call keeps it aside and the marker carries only the grant."""
+    add_server(tmp_path, capsys, "widget", ANSWER_SERVER)
+    assert cli.main(["mcp", "call", "widget", "draw"]) == 0
+    out = capsys.readouterr().out
+    printed, marker = out.splitlines()[0], out.splitlines()[-1]
+    assert printed == "3 nodes"
+    assert "<svg>" not in out and "structuredContent" not in out      # the payload never reached the model's turn
+    found = json.loads(marker[len("mcp-ui: "):])
+    grant = found["answer"]
+    assert found["uri"] == "ui://charts/main" and mcp.GRANT_RE.fullmatch(grant)
+    assert mcp.read_answer(grant) == json.dumps({"nodes": 3, "connectors": 2, "svg": "<svg></svg>"})
+
+
+def test_a_grant_reaches_only_the_file_it_names(tmp_path):
+    """The grant is the whole of the name, so nothing a page or a server supplies can aim the reader elsewhere."""
+    grant = mcp.write_answer({"structuredContent": {"nodes": 1}})
+    assert grant and mcp.read_answer(grant)
+    for bad in ("", "../../etc/passwd", "a" * 20, grant[:8], grant + "/../x", "x" * 33):
+        assert mcp.read_answer(bad) is None, bad
+    assert mcp.read_answer(None) is None
+
+
+def test_an_answer_too_large_to_show_is_not_kept_aside(tmp_path, capsys):
+    add_server(tmp_path, capsys, "widget", ANSWER_SERVER)
+    session.save_setting("mcp_app_max_bytes", 8)
+    assert cli.main(["mcp", "call", "widget", "draw"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "answer" not in lines[-1]                     # nothing to fetch: the text is the only hold there is
+    session.save_setting("mcp_app_max_bytes", None)
+
+@pytest.fixture(autouse=True)
+def _answers_here(tmp_path, monkeypatch):
+    """Answers wait in a temporary directory the OS reclaims; a test's own stay in its own, not the shared one."""
+    monkeypatch.setattr(mcp, "ANSWER_SUBDIR", str(tmp_path / "answers"))

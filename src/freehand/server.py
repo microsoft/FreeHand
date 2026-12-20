@@ -1037,6 +1037,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, f"{parts[2]}: {exc}") from None
             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
                                  for t in tools]})
+        elif parts == ["api", "mcp", "answer"]:
+            body = mcp.read_answer(str(query.get("grant") or ""))
+            if body is None:
+                raise ApiError(404, "No such answer.")       # never minted, or the OS reclaimed it
+            try:
+                self.json({"structuredContent": json.loads(body)})
+            except ValueError:
+                raise ApiError(502, "The answer is not JSON.") from None
         elif parts == ["api", "mcp", "resource"]:
             name, uri = str(query.get("server") or ""), str(query.get("uri") or "")
             spec = mcp.servers(session.load_settings()).get(name)

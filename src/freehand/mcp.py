@@ -24,6 +24,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -45,6 +46,10 @@ EXTENSION = "io.modelcontextprotocol/ui"     # MCP Apps (SEP-1865): a server may
 APP_MIME = "text/html;profile=mcp-app"
 DEFAULT_APP_MAX = 15_000_000                 # a UI resource's ceiling, unless the person sets mcp_app_max_bytes
 DAEMON_IDLE_S = 300.0
+# A widget's structured answer lives in a temporary directory the OS reclaims; the grant is the only way to it, so
+# a path never travels through the marker, the model's context or the page.
+ANSWER_SUBDIR = "freehand-mcp-answers"
+GRANT_RE = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
 
@@ -380,9 +385,47 @@ def call_ui(client: Any, tool: str, result: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def ui_marker(server: str, tool: str, uri: str) -> str:
+def answers_dir() -> Path:
+    """Where structured answers wait, private to this user and reclaimed by the OS when the machine is cleaned."""
+    path = Path(tempfile.gettempdir()) / ANSWER_SUBDIR
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+def write_answer(result: dict[str, Any]) -> str | None:
+    """A widget's structured answer as a grant, or None when there is nothing worth keeping out of the context:
+    a view renders from the structured content, and printing it would put a 17 kB diagram in the model's turn."""
+    structured = result.get("structuredContent")
+    if not isinstance(structured, (dict, list)):
+        return None
+    body = json.dumps(structured, ensure_ascii=False)
+    if len(body.encode("utf-8")) > app_max_bytes():
+        return None
+    grant = secrets.token_urlsafe(24)
+    try:
+        (answers_dir() / f"{grant}.json").write_text(body, encoding="utf-8")
+    except OSError:
+        return None
+    return grant
+
+
+def read_answer(grant: str) -> str | None:
+    """The answer a grant names. The grant is the whole of the path's name, so a caller can only ever reach a file
+    this directory holds, and nothing here follows a path a server or a page supplied."""
+    if not isinstance(grant, str) or not GRANT_RE.fullmatch(grant):
+        return None
+    try:
+        return (answers_dir() / f"{grant}.json").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def ui_marker(server: str, tool: str, uri: str, answer: str | None = None) -> str:
     """The last line a call prints when its tool declared a resource, for a host to find in the output."""
-    return "mcp-ui: " + json.dumps({"server": server, "tool": tool, "uri": uri}, ensure_ascii=False)
+    found: dict[str, Any] = {"server": server, "tool": tool, "uri": uri}
+    if answer:
+        found["answer"] = answer
+    return "mcp-ui: " + json.dumps(found, ensure_ascii=False)
 
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:

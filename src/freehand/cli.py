@@ -1006,7 +1006,9 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 else:
                     print(mcp.result_text(result))
                     if ui.get("resourceUri"):
-                        print(mcp.ui_marker(args.server, args.tool, ui["resourceUri"]))
+                        # A view renders from structuredContent, which the text above does not carry; the grant is
+                        # how the page fetches it without the payload passing through the model's turn.
+                        print(mcp.ui_marker(args.server, args.tool, ui["resourceUri"], mcp.write_answer(result)))
                 return 1 if result.get("isError") else 0
             tools = client.tools()
             if args.json:
