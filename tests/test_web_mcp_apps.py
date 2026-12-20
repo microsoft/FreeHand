@@ -550,3 +550,27 @@ def test_a_turn_shows_one_widget_at_a_time_under_a_strip_of_them(tmp_path, isola
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_widget_is_on_screen_with_its_turn_and_its_call_shut(tmp_path, isolated_home, page):
+    """The turn is a disclosure and the call inside it is another, and both can be shut. A rail appended to the
+    <details> rather than to the part foldRun manages is hidden by the first and unreachable by the second: the
+    person sees nothing at all. Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("""
+          const turn = el("details", "turn"); turn.append(el("summary"));
+          const body = el("div", "body"); turn.append(body); log.append(turn);
+          const work = el("details", "work cmds"); work.open = true; body.append(work);
+          window.__box = el("details", "step tool"); work.append(window.__box);
+        """)
+        page.eval("addWidget({ box: window.__box, command: %s }, { output: %s })"
+                  % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
+        page.wait_for("Boolean(document.querySelector('.widget-rail .widget-frame'))")
+        assert page.eval("document.querySelector('.widget-rail').parentElement.matches('.turn > .body')")
+        assert page.eval("document.querySelector('.widget-rail').closest('.turn').open") is True
+        assert page.eval("document.querySelector('.widget-rail').getClientRects().length > 0")
+        assert page.eval("window.__box.open") is False              # the call that drew it was never opened
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

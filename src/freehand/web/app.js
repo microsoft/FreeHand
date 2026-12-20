@@ -1151,7 +1151,10 @@ class WidgetBridge {
 // frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes, and the thing a
 // second copy under its own tool call would break.
 function widgetRail(turn) {
-  const found = turn.querySelector(":scope > .widget-rail");
+  // The turn's body, not the turn itself: a rail appended to the <details> sits outside the part foldRun manages
+  // and, worse, is hidden whenever that disclosure is shut — which is most of the time.
+  const body = turn.querySelector(":scope > .body") || turn;
+  const found = body.querySelector(":scope > .widget-rail");
   if (found) return found;
   const rail = el("div", "widget-rail");
   const strip = el("div", "widget-strip");
@@ -1159,7 +1162,7 @@ function widgetRail(turn) {
   strip.setAttribute("role", "tablist");
   rail.append(strip, el("div", "widget-body"));
   rail.widgets = [];
-  turn.appendChild(rail);
+  body.appendChild(rail);
   return rail;
 }
 
@@ -1200,7 +1203,9 @@ function addWidget(tool, data) {
   const recovered = widgetArguments(tool.command);
   const arguments_ = recovered || {};
   const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
-  const rail = widgetRail(tool.box.closest(".turn") || tool.box.parentNode);
+  const turn = tool.box.closest(".turn") || tool.box.closest(".work")?.parentNode || log;
+  const rail = widgetRail(turn);
+  if (turn.open === false) turn.open = true;      // a widget nobody can see is not a widget on screen
   const card = el("details", "widget-card");
   const summary = el("summary");
   summary.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
