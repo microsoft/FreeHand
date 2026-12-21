@@ -29,6 +29,7 @@ import math
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 import urllib.error
@@ -1943,4 +1944,66 @@ def request_key(env_name: str | None) -> str | None:
     if key is not None and (not key or not key.isascii() or not key.isprintable()):
         raise _auth.NeedLogin(f"Invalid API key for {env_name}; check the value for unexpected characters.")
     return key
+
+
+_COMMAND_KEY_LOCK = threading.Lock()
+_COMMAND_KEY_CACHE: dict[tuple[str, ...], str] = {}
+COMMAND_KEY_TIMEOUT_S = 30.0
+
+
+def key_command(cfg: dict[str, Any]) -> str | list[str] | None:
+    """Command string or argv list configured via api_key_command, or None when unset."""
+    raw = cfg.get("api_key_command")
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        cmd = raw.strip()
+        return cmd or None
+    if isinstance(raw, list) and raw and all(isinstance(arg, str) and arg for arg in raw):
+        return list(raw)
+    raise _auth.NeedLogin("Invalid api_key_command; expected a command string or non-empty list of arguments.")
+
+
+def clear_command_key_cache() -> None:
+    """Clear cached tokens produced by api_key_command."""
+    with _COMMAND_KEY_LOCK:
+        _COMMAND_KEY_CACHE.clear()
+
+
+def command_key(command: str | list[str], *, force_refresh: bool = False,
+                timeout_s: float = COMMAND_KEY_TIMEOUT_S) -> str:
+    """Run *command* to obtain an API key, caching the result until *force_refresh* is requested."""
+    cache_key = ("shell", command) if isinstance(command, str) else ("argv", *command)
+    with _COMMAND_KEY_LOCK:
+        if not force_refresh and cache_key in _COMMAND_KEY_CACHE:
+            return _COMMAND_KEY_CACHE[cache_key]
+        env = dict(os.environ)
+        if force_refresh:
+            # Expose refresh intent so wrapper scripts can pass a force-refresh flag when needed.
+            env["FREEHAND_FORCE_REFRESH"] = "1"
+        try:
+            proc = subprocess.run(command, shell=isinstance(command, str), capture_output=True, text=True,
+                                  timeout=timeout_s, env=env)
+        except subprocess.TimeoutExpired:
+            raise _auth.AuthError(f"api_key_command timed out after {timeout_s:g}s.") from None
+        except OSError as exc:
+            raise _auth.NeedLogin(f"Could not run api_key_command: {exc}") from None
+        if proc.returncode != 0:
+            detail = (proc.stderr or "").strip()
+            detail = detail[:300] if detail else f"exit code {proc.returncode}"
+            raise _auth.NeedLogin(f"api_key_command failed ({detail}).")
+        key = (proc.stdout or "").strip()
+        # HTTP header errors can include the entire value. Reject it before handing it to the transport.
+        if not key or not key.isascii() or not key.isprintable() or "\n" in key or "\r" in key:
+            raise _auth.NeedLogin("api_key_command returned an empty or invalid API key.")
+        _COMMAND_KEY_CACHE[cache_key] = key
+        return key
+
+
+def resolve_api_key(cfg: dict[str, Any], provider: Any, *, force_refresh: bool = False) -> str | None:
+    """Return the API key for *cfg*, preferring api_key_command over api_key_env."""
+    cmd = key_command(cfg)
+    if cmd is not None:
+        return command_key(cmd, force_refresh=force_refresh)
+    return request_key(key_env(cfg, provider))
 

@@ -107,6 +107,8 @@ def credential(config: dict) -> dict:
         from freehand.runtime.agent import plan_signs
         if plan_signs(config):
             source = "sign-in" if auth.Store().has_login() else ""
+        elif (config.get("gateway") or {}).get("api_key_command") or config.get("api_key_command"):
+            source = "command"
         elif os.environ.get(env):
             source = "environment"
         elif auth.Store().api_keys().get(env):
@@ -259,7 +261,8 @@ def mutate(request: dict) -> dict:
             cid = cid or uuid.uuid4().hex[:12]
             # Custom connections get isolated credentials unless the person explicitly shares a variable (and those
             # signed by a sign-in, Copilot's or Google's, take none).
-            if (not config.get("api_key_env") and not config.get("gateway") and cid != "current"
+            if (not config.get("api_key_env") and not config.get("api_key_command")
+                    and not config.get("gateway") and cid != "current"
                     and config["provider"] != providers.COPILOT and config.get("auth") != "google"):
                 config["api_key_env"] = f"FREEHAND_CONNECTION_{cid.upper()}_API_KEY"
             previous = profiles.get(cid)
@@ -328,7 +331,8 @@ def picker_config(cid: str | None, cwd: Path) -> dict:
     for key in (*session.CONNECTION_SETTINGS, "accounts", "model_defaults", "connection_id"):
         cfg.pop(key, None)
     prov = providers.get(config.get("provider") or providers.RESPONSES)
-    cfg.update(provider=prov.name, api_base=prov.api_base, api_key_env=None, auth="auto", gateway=None)
+    cfg.update(provider=prov.name, api_base=prov.api_base, api_key_env=None, api_key_command=None,
+               auth="auto", gateway=None)
     cfg.update(config)
     cfg["api_key_env"] = providers.key_env(cfg, prov)       # the provider's own key only at the provider's own address
     # A profile without an explicit model runs the provider's default (new_config sets it); current answers it.

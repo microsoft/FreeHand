@@ -291,7 +291,8 @@ def save_scripts(project: str, items: Any) -> list[dict]:
     return clean
 
 
-ADVANCED = {"provider", "model", "api_base", "api_key_env", "auth", "reasoning_effort", "gateway",
+ADVANCED = {"provider", "model", "api_base", "api_key_env", "api_key_command", "auth", "reasoning_effort",
+            "gateway",
             "request_extra", "bash_timeout_s", "retry_budget_s", "shell_environment_policy", "request_max_retries",
             "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction",
             "context_window", "max_output_tokens", "image_max_bytes", "model_options", "service_tier"}
@@ -308,8 +309,10 @@ def validate_advanced(values: dict) -> None:
             endpoint(value)
         elif key == "gateway":
             require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+                    and set(value) <= {"api_base", "api_key_env", "api_key_command", "accounts",
+                                       "anthropic_api_base"},
+                    "Gateway uses api_base, api_key_env, api_key_command, accounts and optional "
+                    "anthropic_api_base.")
             endpoint(value.get("api_base"))
             if "anthropic_api_base" in value:
                 endpoint(value["anthropic_api_base"])
@@ -320,6 +323,12 @@ def validate_advanced(values: dict) -> None:
             key_env = value.get("api_key_env", "OPENAI_API_KEY")
             require(isinstance(key_env, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env),
                     "Choose the environment variable containing the gateway key.")
+            if "api_key_command" in value and value["api_key_command"] is not None:
+                cmd = value["api_key_command"]
+                valid_cmd = ((isinstance(cmd, str) and bool(cmd.strip()))
+                             or (isinstance(cmd, list) and bool(cmd)
+                                 and all(isinstance(a, str) and bool(a) for a in cmd)))
+                require(valid_cmd, "Gateway api_key_command must be a command string or list of arguments.")
         elif key == "provider":
             from freehand.runtime import providers
             require(value in providers.PROVIDERS, "Unknown provider.")
@@ -328,6 +337,11 @@ def validate_advanced(values: dict) -> None:
         elif key == "api_key_env":
             require(isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value),
                     "Choose the environment variable containing the API key.")
+        elif key == "api_key_command":
+            valid_cmd = ((isinstance(value, str) and bool(value.strip()))
+                         or (isinstance(value, list) and bool(value)
+                             and all(isinstance(a, str) and bool(a) for a in value)))
+            require(valid_cmd, "api_key_command must be a command string or non-empty list of arguments.")
         elif key == "service_tier":
             require(isinstance(value, str) and 0 < len(value) <= 100 and not any(c.isspace() for c in value),
                     "Service tier must be a nonempty name, or null to leave it unspecified.")

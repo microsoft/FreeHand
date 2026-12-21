@@ -197,6 +197,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "api_base": "https://api.openai.com/v1",
     "provider": "openai-responses",
     "api_key_env": "OPENAI_API_KEY",
+    "api_key_command": None,
     "auth": "auto",
     "stream": True,
     "prompt_cache_key": True,
@@ -233,6 +234,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_base": "OpenAI-compatible Responses API base URL including the version; POST {api_base}/responses",
         "provider": "openai-responses | anthropic | openai-chat: the API, and the native format of transcript.json",
         "api_key_env": "environment variable holding the API key; unset = no key (e.g. behind a proxy)",
+        "api_key_command": "shell command or argv list whose stdout provides the API key; re-run on HTTP 401",
         "auth": "auto | chatgpt | api_key | google | none: auto uses the ChatGPT sign-in (`freehand login`) when there "
                 "is one, otherwise the API key from api_key_env, otherwise no Authorization header; google sends an "
                 "access token from the Google Cloud sign-in (Vertex AI)",
@@ -709,6 +711,8 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
     default = _providers.get(_providers.RESPONSES)
     if str(cfg.get("api_base") or default.api_base).rstrip("/") != default.api_base.rstrip("/"):
         return False
+    if cfg.get("api_key_command"):
+        return False
     env = cfg.get("api_key_env")
     if env and env != default.api_key_env and _providers.api_key(str(env)):
         return False
@@ -1157,7 +1161,7 @@ class Agent:
         if plan_signs(self.cfg):
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
-            key = _providers.request_key(_providers.key_env(self.cfg, self.provider))
+            key = _providers.resolve_api_key(self.cfg, self.provider, force_refresh=force_refresh)
             if key:
                 return key, "api_key"
         return None, "none"
@@ -1273,6 +1277,7 @@ class Agent:
         detail = detail if detail.endswith((".", "!", "?")) or re.search(r"https?://\S+$", detail) else detail + "."
         chatgpt = self.meta.get("auth") == "chatgpt"
         env = _providers.key_env(self.cfg, self.provider)
+        has_cmd = bool(self.cfg.get("api_key_command"))
         retried = f", still after retrying for {exc.retried_s:.0f}s" if exc.retried_s else ""
         status = exc.status
         if status == 0:
@@ -1280,11 +1285,12 @@ class Agent:
         if status == 401 and self.provider.name == _providers.COPILOT:
             return "GitHub Copilot sign-in was not accepted. Run `freehand login copilot` to sign in again."
         if status == 401:
-            if not chatgpt and not env:
+            if not chatgpt and not env and not has_cmd:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
                 return (f"{host} asked for an API key and none was sent (HTTP 401): {detail} Name the variable that "
                         'holds the key for this address with --api-key-env (or "api_key_env" in config.json).')
             fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
+                   "Check the command configured in api_key_command." if has_cmd else
                    f"Check the key in ${env}, or save a new one with {self.login_hint}.")
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
         if status == 402 or exc.code == "insufficient_quota":
@@ -1338,7 +1344,8 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
+                can_refresh = kind in ("chatgpt", "google") or bool(self.cfg.get("api_key_command"))
+                if exc.status == 401 and can_refresh and not refreshed:
                     refreshed = force_refresh = True
                     continue
                 if last.code in NON_RETRYABLE_CODES:

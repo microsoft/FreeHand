@@ -475,7 +475,7 @@ class Hub:
 
     def ready(self, settings: dict[str, Any]) -> bool:
         """Whether a new session would have something to sign its requests with."""
-        cfg = {k: settings.get(k) for k in ("provider", "api_base", "api_key_env", "auth")}
+        cfg = {k: settings.get(k) for k in ("provider", "api_base", "api_key_env", "api_key_command", "auth")}
         if settings.get("gateway"):
             return True
         if settings.get("active_connection"):

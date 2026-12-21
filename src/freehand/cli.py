@@ -346,22 +346,25 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"Access token: {'valid for %d min' % (left // 60) if left > 0 else 'expired'} (refreshed automatically)")
     else:
         print("Not signed in with ChatGPT (`freehand login`).")
+    settings = session.load_settings()
+    cmd_configured = bool(settings.get("api_key_command") or (session.gateway() or {}).get("api_key_command"))
     saved = store.api_keys()
     names = sorted({v[2] for v in KEY_SERVICES.values()} | set(saved))
     found = [(n, "environment" if os.environ.get(n) else "saved") for n in names if os.environ.get(n) or n in saved]
     for name, where in found:
         print(f"API key {name}: {where}")
-    if not found:
+    if cmd_configured:
+        print("API key command: configured")
+    if not found and not cmd_configured:
         print("No API keys (`freehand login openai`, `freehand login anthropic`, or the environment).")
     from freehand.runtime import copilot
     copilot_ready = copilot.ready()
     if copilot_ready:
         print("GitHub Copilot: configured (official runtime verifies credentials when used).")
-    settings = session.load_settings()
     print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
           + (" (through the gateway in config.json)" if session.gateway() else ""))
     print(f"Credentials: {store.path}")
-    return 0 if signed_in or found or copilot_ready else 1
+    return 0 if signed_in or found or cmd_configured or copilot_ready else 1
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -394,20 +397,23 @@ def cmd_models(args: argparse.Namespace) -> int:
     prov = providers.get(name)
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
     base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
-    env = str(providers.key_env({"api_base": base, "api_key_env": (gw or {}).get("api_key_env")
-                                 or (mine and settings.get("api_key_env"))}, prov) or "")
+    key_cfg = {"api_base": base,
+               "api_key_env": (gw or {}).get("api_key_env") or (mine and settings.get("api_key_env")),
+               "api_key_command": (gw or {}).get("api_key_command")
+               or (mine and settings.get("api_key_command"))}
+    env = str(providers.key_env(key_cfg, prov) or "")
     if not base:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
     try:
-        if name == providers.RESPONSES and not gw and auth.Store().has_login():
+        if name == providers.RESPONSES and not gw and not key_cfg.get("api_key_command") and auth.Store().has_login():
             # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s
             # leaves a retired token behind and the next refresh signs the person out.
             token = auth.Store().access_token()
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
-            key = providers.request_key(env)
+            key = providers.resolve_api_key(key_cfg, prov)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
@@ -459,6 +465,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         ("provider", getattr(args, "provider", None) or preset.get("provider")),
         ("api_base", getattr(args, "api_base", None) or preset.get("api_base")),
         ("api_key_env", getattr(args, "api_key_env", None) or preset.get("api_key_env")),
+        ("api_key_command", getattr(args, "api_key_command", None)),
         ("model", model_arg or preset.get("model")),
     ) if v}
     cfg = sess.new_config(Path.cwd(), interactive=False, overrides=overrides)
@@ -467,7 +474,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     acct = store.active()
     use_chatgpt = (prov_name == providers.RESPONSES
                    and str(cfg.get("api_base") or "").rstrip("/") == runtime.DEFAULT_CONFIG["api_base"].rstrip("/")
-                   and bool(acct and acct.get("refresh_token")) and not overrides.get("api_key_env"))
+                   and bool(acct and acct.get("refresh_token")) and not overrides.get("api_key_env")
+                   and not cfg.get("api_key_command"))
     if use_chatgpt:
         assert acct is not None
         print(f"Freehand {__version__} check: Sign in with ChatGPT as {acct.get('email') or acct['subject']}")
@@ -491,9 +499,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(problem, file=sys.stderr)
             return 1
         base = str(cfg.get("api_base") or "")
-        env = str(cfg.get("api_key_env") or "")
         try:
-            key = providers.request_key(env)
+            key = providers.resolve_api_key(cfg, providers.get(prov_name))
         except auth.NeedLogin as exc:
             print(exc, file=sys.stderr)
             return 1
@@ -600,7 +607,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
+        bound = [k for k in ("provider", "api_base", "api_key_env", "api_key_command") if k in overrides]
         if bound:                                    # a session keeps the API it was started with
             flags = ", ".join("--" + k.replace("_", "-") for k in bound)
             print(f"Ignored for a resumed session: {flags}.", file=sys.stderr)
@@ -635,7 +642,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base",
+                 "--api-key-env", "--api-key-command"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -708,7 +716,7 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         d = session.create(cwd, interactive=True, overrides=overrides)
     app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
     if resumed:
-        bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
+        bound = [k for k in ("provider", "api_base", "api_key_env", "api_key_command") if k in overrides]
         if bound:                                    # the transcript is in the session's provider format
             print(f"Ignored for a resumed session: {', '.join('--' + k.replace('_', '-') for k in bound)}.", file=sys.stderr)
         for key, value in overrides.items():         # model and effort apply to it, without becoming defaults
@@ -945,7 +953,8 @@ def cmd_acp(args: argparse.Namespace) -> int:
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                   ("provider", args.provider), ("api_base", args.api_base),
-                                  ("api_key_env", args.api_key_env)) if v}
+                                  ("api_key_env", args.api_key_env),
+                                  ("api_key_command", args.api_key_command)) if v}
     return acp.run(overrides)
 
 
@@ -1250,6 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
                              "(--api-base)")
     parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
     parser.add_argument("--api-key-env", help="environment variable that holds the API key")
+    parser.add_argument("--api-key-command", help="command whose stdout provides the API key")
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
@@ -1355,6 +1365,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--provider", default=argparse.SUPPRESS, choices=list(providers.PROVIDERS))
     p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
     p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")
+    p.add_argument("--api-key-command", default=argparse.SUPPRESS,
+                   help="command whose stdout provides the API key")
     p.add_argument("--model", help=f"model slug (default: preset model, or {CHECK_MODEL} on ChatGPT)")
     p.add_argument("--effort", default="low", choices=["low", "medium", "high"], help="reasoning effort (default low)")
     p.set_defaults(func=cmd_check)
@@ -1376,7 +1388,8 @@ def main(argv: list[str] | None = None) -> int:
     cwd = Path.cwd()
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                     ("provider", args.provider), ("api_base", args.api_base),
-                                    ("api_key_env", args.api_key_env)) if v}
+                                    ("api_key_env", args.api_key_env),
+                                    ("api_key_command", args.api_key_command)) if v}
     if args.provider == "openai-chat" and not (args.api_base and args.session_model):
         print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
               "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)

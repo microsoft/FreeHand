@@ -263,24 +263,25 @@ def plan_text(agent: Agent) -> str:
     (a gateway). Its words match /status's list of credentials, so the two never seem to disagree."""
     provider = str(agent.cfg.get("provider") or "openai-responses")
     env = str(agent.cfg.get("api_key_env") or "")
+    has_cmd = bool(agent.cfg.get("api_key_command"))
     base = str(agent.cfg.get("api_base") or "").rstrip("/")
     own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
     # The provider's own key is not sent to another address, so "set OPENAI_API_KEY" would not help there.
-    unnamed = f"no API key{via}: {NAME_A_KEY}" if via and not env else ""
+    unnamed = f"no API key{via}: {NAME_A_KEY}" if via and not env and not has_cmd else ""
+    key_label = "api_key_command" if has_cmd else key_text(env)
     if provider == "anthropic":
-        key = key_text(env)
-        return (f"Anthropic API{via} · {key}" if key else f"Anthropic API · {unnamed}" if unnamed
+        return (f"Anthropic API{via} · {key_label}" if key_label else f"Anthropic API · {unnamed}" if unnamed
                 else "Anthropic API · no key: freehand login anthropic")
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
     if provider == "openai-chat":
-        return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
+        return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_label or 'no API key'}"
     kind = agent.meta.get("auth") or ""
     if kind == "chatgpt" or (not kind and plan_signs(agent.cfg)):
         return f"Using ChatGPT plan · Manage usage: {auth.USAGE_URL}"
-    if key_text(env):
-        return f"Using {key_text(env)}{via}"
+    if key_label:
+        return f"Using {key_label}{via}"
     if kind == "api_key":
         return f"Using an API key{via}"
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
@@ -2396,15 +2397,18 @@ class Interactive:
         found = []
         chatgpt = self.agent.meta.get("auth") == "chatgpt" or plan_signs(self.agent.cfg)
         env = str(self.agent.cfg.get("api_key_env") or "")
+        has_cmd = bool(self.agent.cfg.get("api_key_command"))
         if acct and acct.get("refresh_token"):
             found.append(f"ChatGPT sign-in ({acct.get('email') or acct.get('subject')})"
                          + ("" if acct.get("plan_usage") else ", plan usage not enabled") + (" (in use)" * chatgpt))
         from freehand.runtime import copilot
         if copilot.ready():
             found.append("GitHub Copilot (official runtime)")
+        if has_cmd:
+            found.append("api_key_command" + (" (in use)" if not chatgpt else ""))
         saved = store.api_keys()
         for name in sorted({v[2] for v in cli.KEY_SERVICES.values()} | set(saved)):
-            used = " (in use)" if name == env and not chatgpt else ""
+            used = " (in use)" if name == env and not chatgpt and not has_cmd else ""
             if os.environ.get(name):
                 found.append(f"{name} in the environment{used}")
             elif name in saved:
@@ -3120,7 +3124,8 @@ def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
         return ("gateway", str(gw.get("api_base") or ""), str(gw.get("api_key_env") or ""),
                 json.dumps(gw, sort_keys=True))
     return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
-            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+            str(cfg.get("api_key_env") or ""), json.dumps(cfg.get("api_key_command")),
+            str(cfg.get("auth") or "auto"))
 
 
 def models_scope(cfg: dict[str, Any]) -> str:
@@ -3202,8 +3207,8 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
-                                                    str(gw["api_base"]))]
+        gw_key = providers.resolve_api_key(gw, providers.get(provider))
+        return [m["slug"] for m in auth.list_models(gw_key, str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
@@ -3214,7 +3219,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
-    key = None if cfg.get("auth") == "none" else providers.request_key(str(cfg.get("api_key_env") or ""))
+    key = None if cfg.get("auth") == "none" else providers.resolve_api_key(cfg, providers.get(provider))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "

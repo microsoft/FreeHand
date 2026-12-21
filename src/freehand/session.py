@@ -43,14 +43,16 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
-USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
+USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "api_key_command",
+                 "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
-PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
+PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "api_key_command", "request_extra",
+                     "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
 INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
@@ -208,7 +210,8 @@ def gateway_route(model: str, gw: dict[str, Any]) -> dict[str, Any]:
     containing "gemini-") Chat Completions at the base, since some gateways serve them only there; the rest the
     Responses API. gw["accounts"] (prefix -> account) goes along: the runtime pins those models to that account."""
     base = str(gw["api_base"]).rstrip("/")
-    route = {"api_key_env": gw.get("api_key_env"), "auth": "api_key", "accounts": gw.get("accounts")}
+    route = {"api_key_env": gw.get("api_key_env"), "api_key_command": gw.get("api_key_command"),
+             "auth": "api_key", "accounts": gw.get("accounts")}
     if "claude-" in model:
         return {"provider": providers.ANTHROPIC, **route,
                 "api_base": gw.get("anthropic_api_base") or (base[:-3] if base.endswith("/v1") else base)}
@@ -409,7 +412,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return None
     if name == providers.RESPONSES and mode in ("auto", "chatgpt") and auth.Store().has_login():
         return None                         # (only OpenAI's own address gets the sign-in: agent.plan_signs)
-    if mode in ("auto", "api_key") and providers.api_key(env):
+    if mode in ("auto", "api_key") and (cfg.get("api_key_command") or providers.api_key(env)):
         return None
     if name == providers.ANTHROPIC:
         return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {env}.\n"
@@ -551,7 +554,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
                               "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
                               "auth": "auto",
-                              "api_key_env": None, "retry_budget_s": RETRY_BUDGET_S}
+                              "api_key_env": None, "api_key_command": None, "retry_budget_s": RETRY_BUDGET_S}
     if prov.api_base:
         config["api_base"] = prov.api_base
     same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
