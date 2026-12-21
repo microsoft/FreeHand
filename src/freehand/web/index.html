@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Freehand</title>
+<script src="/auth.js"></script>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/workbench.css">
@@ -31,8 +32,11 @@
       <button id="new" class="new" type="button" aria-current="page"><span>New conversation</span>
         <kbd data-key="N"></kbd></button>
       <button id="quick" class="nav-action" type="button" title="Quick switcher" aria-label="Quick switcher"></button>
-      <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
-              aria-label="Activity"><span>Activity</span></button>
+      <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations">
+        <span>Activity</span>
+        <span class="badge running" role="img" hidden></span>
+        <span class="badge unread" role="img" hidden></span>
+      </button>
     </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
@@ -136,7 +140,6 @@
 <script src="/file-icons.js"></script>
 <script src="/md.js"></script>
 <script src="/timeline.js"></script>
-<script src="/api/workbench/bootstrap.js"></script>
 <script src="/state.js"></script>
 <script src="/app.js"></script>
 <script src="/suggestions.js"></script>

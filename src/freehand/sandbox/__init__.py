@@ -194,7 +194,8 @@ class SandboxSession:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def attach(agent: Any, session_dir: Path, cwd: Path, raw_config: Any = None) -> SandboxSession | None:
+def attach(agent: Any, session_dir: Path, cwd: Path, raw_config: Any = None,
+           *, workdir: Path | None = None, strip_env_secrets: bool | None = None) -> SandboxSession | None:
     """Attach a SandboxSession to *agent* if sandboxing is enabled. Returns None when mode is `off`."""
     from freehand import mcp, session as sess
     settings = sess.load_settings()
@@ -206,13 +207,15 @@ def attach(agent: Any, session_dir: Path, cwd: Path, raw_config: Any = None) -> 
     if not config.enabled():
         agent.bash_runner = None
         return None
-    has_explicit_env_policy = bool(agent.cfg.get("shell_environment_policy"))
+    if strip_env_secrets is None:
+        strip_env_secrets = not bool(agent.cfg.get("shell_environment_policy"))
+    resolved_workdir = workdir if workdir is not None else Path(agent.cfg.get("workdir") or cwd)
     sbx = SandboxSession(
         config,
-        workdir=Path(agent.cfg.get("workdir") or cwd),
+        workdir=resolved_workdir,
         session_dir=session_dir,
         has_mcp_servers=bool(mcp.servers(settings)),
-        strip_env_secrets=not has_explicit_env_policy,
+        strip_env_secrets=strip_env_secrets,
     )
     agent.bash_runner = sbx.run_command
     return sbx

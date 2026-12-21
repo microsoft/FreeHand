@@ -636,14 +636,16 @@
         } else await refresh();
       };
       const remote = async (action) => {
+        const where = action === "push" && data.push_to ? ` Push goes to ${data.push_to}.` : "";
         if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
-          + "Pull is fast-forward only; push never force-pushes.", cap(action))) {
+          + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
           let upstream = "";
           if (action === "push" && !data.upstream) {
             upstream = await askText("Set upstream", "Remote name for this branch", data.remotes[0] || "origin");
             if (!upstream) return;
           }
-          await op(action, { confirm: true, upstream });
+          await op(action, { confirm: true, upstream,
+            ...(action === "push" && data.push_to && !upstream ? { expect: data.push_to } : {}) });
         }
       };
       const summary = el("span", "git-branch");
@@ -697,6 +699,11 @@
             name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
               f.path));
             const line = row(check, name);
+            if (f.unchecked) {
+              line.title = tr("A content filter this repository configures was not run, so this file may not have "
+                + "changed", "此仓库配置的内容过滤器未运行，该文件可能并未改动");
+              line.append(el("span", "git-unchecked", tr("not checked", "未计算")));
+            }
             line.dataset.path = f.path;
             if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
             list.append(line);
@@ -1006,6 +1013,9 @@
         // opened with nothing running, it shows what finished since it was looked at: what its badge counted
         if (first && !items.some((s) => s.busy) && items.some(unread)) filter = "unread";
         first = false;
+        draw();
+      };
+      const draw = () => {
         const shown = items.filter(tests[filter]);
         const ids = new Set(shown.map((s) => s.id));
         for (const [id, card] of cards) if (!ids.has(id)) { leave(card); cards.delete(id); }
@@ -1040,9 +1050,15 @@
       all.addEventListener("click", () => review(items.filter(tests[filter]).map((s) => s.id)));
       await load();
       if (!active(body)) return;
+      // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
+      addEventListener("freehand-read-change", draw);
       let tick = 0;
       const timer = setInterval(() => {
-        if (!active(body)) { clearInterval(timer); return; }
+        if (!active(body)) {
+          removeEventListener("freehand-read-change", draw);
+          clearInterval(timer);
+          return;
+        }
         for (const card of cards.values()) {
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
@@ -1851,8 +1867,23 @@
         return nodes;
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
-      const signIn = async (then, service = "chatgpt") => {
-        let { signin } = await api("/api/login", { service });
+      const signIn = async (then, service = "chatgpt", agreed = false) => {
+        let { signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service });
+        if (signin?.consent) {
+          // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
+          // code is issued, instead of authorizing on GitHub and being refused afterwards.
+          const ask = el("div", "card signin-consent", tr("Freehand runs the official Copilot runtime with its "
+            + "system keychain turned off, so your GitHub sign-in is kept in a file under "
+            + `${signin.consent} instead of the keychain.`,
+            "Freehand 运行官方 Copilot 运行时时关闭了系统钥匙串，因此你的 GitHub 登录信息会保存在 "
+            + `${signin.consent} 下的文件中，而不是钥匙串里。`));
+          ask.setAttribute("role", "group");
+          ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
+            button(tr("Continue", "继续"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
+          body.querySelector(".signin-consent")?.remove();
+          body.prepend(ask);
+          return;
+        }
         let opened = false;
         const notice = el("div", "card", tr("Starting sign-in…", "正在启动登录…"));
         notice.setAttribute("role", "status");
@@ -2358,6 +2389,8 @@
         if (fields.model.value.trim() !== selectedModel) throw new Error(tr(
           "The selected model changed. Review its limits and save again.", "所选模型已更改，请确认限额后重新保存。"));
         const next = { provider: provider.value, auth: authentication.value };
+        // Preserve advanced image budgets that have no dedicated form field.
+        if (values.image_max_bytes) next.image_max_bytes = values.image_max_bytes;
         if (!modelOnly) next.unbounded_connection_retries = network;
         const overrides = Object.create(null);
         for (const entry of modelRows.filter((r) => r.box.isConnected)) {
@@ -2365,6 +2398,8 @@
           if (!id || Object.hasOwn(overrides, id)) throw new Error(tr(
             "Each override needs a unique model ID.", "每项覆盖需要填写不重复的模型 ID。"));
           overrides[id] = {};
+          const bytes = values.model_options?.[id]?.image_max_bytes;
+          if (bytes) overrides[id].image_max_bytes = bytes;
           for (const [key, input] of Object.entries(entry.inputs)) {
             const value = input.value.trim();
             if (!value || (key === "service_tier" && provider.value !== "openai-responses")) continue;

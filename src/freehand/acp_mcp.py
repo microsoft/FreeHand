@@ -23,6 +23,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from freehand import mcp, session
+from freehand.runtime import pylaunch
 
 MAX_BYTES = 16 * 1024 * 1024
 MARKER = ".state/acp-mcp.json"
@@ -183,7 +184,10 @@ class Slot:
                 self.active = True
                 if self.proc is None:
                     self.replies = queue.Queue(maxsize=1)
-                    self.proc = subprocess.Popen([sys.executable, "-m", "freehand.acp_mcp"],
+                    # a frozen desktop CLI has no -m: its entry point (desktop/bundle_entry.py) runs the worker
+                    command = ([sys.executable, "__acp_mcp__"] if getattr(sys, "frozen", False)
+                               else pylaunch.module_command("freehand.acp_mcp"))
+                    self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                  stderr=subprocess.DEVNULL, start_new_session=True)
                     proc, replies = self.proc, self.replies
@@ -322,8 +326,12 @@ def worker() -> None:
             sys.stdout.flush()
 
 
-if __name__ == "__main__":
+def main() -> None:
     try:
         worker()
     except Exception:
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

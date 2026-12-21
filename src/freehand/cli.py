@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__
+from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
 from freehand.runtime import auth, providers
 
@@ -26,6 +27,7 @@ KEY_SERVICES = {
     "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),
     "anthropic": ("Anthropic", providers.ANTHROPIC, "ANTHROPIC_API_KEY"),
     "openrouter": ("OpenRouter", providers.CHAT, "OPENROUTER_API_KEY"),
+    "aimlapi": ("AI/ML API", providers.CHAT, "AIMLAPI_API_KEY"),
     "gemini": ("Google Gemini", providers.CHAT, "GEMINI_API_KEY"),
     "deepseek": ("DeepSeek", providers.CHAT, "DEEPSEEK_API_KEY"),
     "kimi": ("Moonshot Kimi", providers.CHAT, "MOONSHOT_API_KEY"),
@@ -61,7 +63,8 @@ def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, s
         body = {"model": model, "instructions": "You are a careful assistant.", "store": False, "stream": True,
                 "reasoning": {"effort": "high"}, "include": ["reasoning.encrypted_content"], "input": items}
         req = urllib.request.Request(f"{api_base.rstrip('/')}/responses", data=json.dumps(body).encode(), method="POST",
-                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
+                                              "User-Agent": runtime.Agent.user_agent})
         with urllib.request.urlopen(req, timeout=300) as resp:
             return runtime.read_stream(resp)
 
@@ -220,6 +223,20 @@ def remote_sign_in(port: int = auth.DEFAULT_PORT) -> str | None:
 
 def login_copilot(args: argparse.Namespace) -> int:
     from freehand.runtime import copilot
+    if not getattr(args, "allow_plaintext", False):
+        # Asked before the device code, so that an authorization on GitHub is never thrown away by a later "no".
+        print(copilot.storage_notice())
+        if not sys.stdin.isatty():
+            print("Copilot sign-in needs your agreement to that: pass --allow-plaintext, or use a supported "
+                  "environment token; see docs/copilot.md.", file=sys.stderr)
+            return 1
+        try:
+            agreed = input("Keep the sign-in in that file? [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            agreed = False
+        if not agreed:
+            print("Nothing was saved.")
+            return 1
 
     def notify(message: dict) -> None:
         data = message.get("login")
@@ -230,7 +247,7 @@ def login_copilot(args: argparse.Namespace) -> int:
                 webbrowser.open(data["url"])
     try:
         print("Starting the official Copilot runtime (first use may download it).", flush=True)
-        result = copilot.invoke("login", notify=notify, timeout=600)
+        result = copilot.invoke("login", notify=notify, timeout=600, data={"allow_plaintext": True})
         if not result.get("authenticated"):
             print("GitHub Copilot sign-in was not completed.", file=sys.stderr)
             return 1
@@ -377,7 +394,8 @@ def cmd_models(args: argparse.Namespace) -> int:
     prov = providers.get(name)
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
     base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
-    env = str((gw or {}).get("api_key_env") or (mine and settings.get("api_key_env")) or prov.api_key_env)
+    env = str(providers.key_env({"api_base": base, "api_key_env": (gw or {}).get("api_key_env")
+                                 or (mine and settings.get("api_key_env"))}, prov) or "")
     if not base:
         print('This provider has no address of its own: set "api_base" in config.json.', file=sys.stderr)
         return 1
@@ -389,7 +407,7 @@ def cmd_models(args: argparse.Namespace) -> int:
             models = auth.list_models(token, base)
             session.refresh_models(token, base, timeout=5)
         else:
-            key = providers.api_key(env)
+            key = providers.request_key(env)
             if not key and base.rstrip("/") == prov.api_base.rstrip("/"):
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
@@ -474,7 +492,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             return 1
         base = str(cfg.get("api_base") or "")
         env = str(cfg.get("api_key_env") or "")
-        key = providers.api_key(env)
+        try:
+            key = providers.request_key(env)
+        except auth.NeedLogin as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Freehand {__version__} check: {prov_name} at {base}")
         slugs = []
         try:
@@ -715,12 +737,24 @@ def cmd_sessions(args: argparse.Namespace) -> int:
             else:
                 print(text)
             return 0
-        if not args.yes and input(f"Delete session {d.name} ({session.info(d).get('title') or 'untitled'})? [y/N] ").lower() != "y":
-            return 1
-        import shutil
+        if not args.yes:
+            title = session.info(d).get("title") or "untitled"
+            try:
+                if input(f"Delete session {d.name} ({title})? [y/N] ").lower() != "y":
+                    return 1
+            except EOFError:
+                print("No answer; nothing was deleted (use -y).", file=sys.stderr)
+                return 1
         from freehand.runtime import calltrace
-        shutil.rmtree(d)
-        shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
+        try:
+            with session.locked(d):
+                safepath.remove(session.sessions_dir(), d)
+                trace = calltrace.trace_dir(d)
+                with contextlib.suppress(OSError):
+                    safepath.remove(trace.parent, trace)
+        except (OSError, RuntimeError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Deleted {d.name}")
         return 0
     rows = session.all_sessions()
@@ -1054,6 +1088,17 @@ def _fmt_bytes(n: int) -> str:
     return f"{n} B"
 
 
+def _proxy_display(value: str) -> str:
+    """Remove user information from a proxy URL before it is shown in a support diagnostic."""
+    import re
+    scheme = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", value)
+    start = scheme.end() if scheme else 0
+    # Up to the last "@", as urllib reads a proxy: a password may hold "#", "?", "/" or "@" without being encoded,
+    # and such a setting works. Nothing is parsed, so a malformed value is shown rather than stopping the check.
+    at = value.rfind("@")
+    return f"{value[:start]}***{value[at:]}" if at >= start else value
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     """Offline environment and security self-check: zero API calls, zero cost."""
     import os as _os
@@ -1093,7 +1138,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             safe = (mode & 0o077) == 0
             row(safe, fname, f"mode {oct(mode)}" + ("" if safe else f" (too open; run `chmod 600 {fp}`)"))
     # 4. Proxy & tools
-    proxies = [f"{k}={_os.environ[k]}" for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+    proxies = [f"{k}={_proxy_display(_os.environ[k])}" for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
                if _os.environ.get(k)]
     row(True, "proxy", ", ".join(proxies) if proxies else "none")
     editor = _os.environ.get("VISUAL") or _os.environ.get("EDITOR") or "unset"
@@ -1122,15 +1167,22 @@ def cmd_gc(args: argparse.Namespace) -> int:
     actions: list[str] = []
 
     def remove(path: Path, label: str) -> None:
+        """Remove *path*, which must be inside Freehand's home through real folders only: a link on the way (a
+        session's log/ pointing elsewhere, say) is never followed, and a link itself is removed, not its target."""
         nonlocal freed
-        size = _dir_bytes(path)
+        try:
+            safepath.check_within(home, path)
+        except (safepath.OutsideRoot, OSError):
+            actions.append(f"  skipped {label}: it is reached through a link or is not under {home}")
+            return
+        size = 0 if path.is_symlink() else _dir_bytes(path)
         freed += size
         actions.append(f"  {'would remove' if dry else 'removed'} {label} ({_fmt_bytes(size)})")
         if not dry:
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
+            try:
+                safepath.remove(home, path)
+            except (safepath.OutsideRoot, OSError) as exc:
+                actions.append(f"  could not remove {label}: {exc}")
 
     # 1. Trash entries older than --days
     trash = home / "trash"
@@ -1178,12 +1230,12 @@ def cmd_gc(args: argparse.Namespace) -> int:
                 remove(out_dir, f"sessions/{entry.name}/log/outputs")
     # 4. Stale snapshot repos (workdir gone) + git gc --auto on active ones
     snaps = home / "snapshots"
-    if snaps.is_dir():
+    if snaps.is_dir() and not snaps.is_symlink():
         for repo in sorted(snaps.iterdir()):
-            if not repo.is_dir():
-                continue
+            if repo.is_symlink() or not repo.is_dir():
+                continue                             # a snapshot repository is a real folder Freehand made
             wf = repo / "workdir"
-            if wf.is_file():
+            if wf.is_file() and not wf.is_symlink():
                 target = Path(wf.read_text(encoding="utf-8", errors="replace").strip())
                 # An unmounted drive looks like a deleted project, so the repo also has to be old.
                 if not target.exists() and repo.stat().st_mtime < cutoff:
@@ -1298,6 +1350,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
+    p.add_argument("--allow-plaintext", action="store_true", help="copilot: agree, without being asked, that the "
+                   "GitHub sign-in is kept in a file under Freehand's home instead of the system keychain")
     p.set_defaults(func=cmd_login)
     p = sub.add_parser("logout", help="revoke and remove the ChatGPT sign-in, or remove a saved API key")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES])

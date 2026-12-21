@@ -14,9 +14,10 @@ import time
 from typing import Any, Callable
 
 try:
-    from . import auth
+    from . import auth, pylaunch
 except ImportError:
     import auth
+    import pylaunch
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
@@ -55,6 +56,17 @@ def remember(status: dict[str, Any]) -> None:
         temp.unlink(missing_ok=True)
 
 
+def storage() -> Any:
+    """Where the official runtime keeps a device-code sign-in. Freehand starts it with its system keychain turned
+    off, so the sign-in is a file here and the person is asked before one is written."""
+    return auth.home() / "copilot-sdk"
+
+
+def storage_notice() -> str:
+    return ("Freehand runs the official Copilot runtime with its system keychain turned off, so your GitHub sign-in "
+            f"is kept in a file under {storage()} instead of the keychain.")
+
+
 def ready() -> bool:
     return available() and (bool(cached_status().get("authenticated")) or any(
         os.environ.get(k) for k in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")))
@@ -88,9 +100,9 @@ class Bridge:
                 env.pop(key)
         python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
         try:
-            proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
+            proc = subprocess.Popen(pylaunch.module_command("freehand.copilot_bridge", python=python),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+                                    text=True, encoding="utf-8", env={**pylaunch.child_env(env), "PYTHONUNBUFFERED": "1"}, start_new_session=os.name != "nt")
         except OSError:
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
         self.process = proc
@@ -189,10 +201,10 @@ class Bridge:
 
 
 def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = None,
-           timeout: float = 300) -> Any:
+           timeout: float = 300, data: dict[str, Any] | None = None) -> Any:
     bridge = Bridge()
     try:
-        result = bridge.request(operation, notify=notify, timeout=timeout)
+        result = bridge.request(operation, data, notify=notify, timeout=timeout)
         if operation in ("login", "status", "logout"):
             remember(result)
         return result

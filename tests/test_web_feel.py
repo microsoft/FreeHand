@@ -138,7 +138,7 @@ def test_archiving_and_deleting_can_be_undone_from_the_toast(page, tmp_path):
     page.wait_for("view.session === null && Boolean(document.querySelector('.toast button'))")
     ui.click(page, ".toast button")
     page.wait_for(f"view.session === {json.dumps(sid)}")
-    assert page.eval("fetch('/api/workbench/trash').then(r => r.json()).then(d => d.items.length)") == 0
+    assert page.eval("api('/api/workbench/trash').then(d => d.items.length)") == 0
 
 
 def test_back_to_latest_travels_and_keeps_following(page, tmp_path):
@@ -198,7 +198,7 @@ def test_chinese_covers_the_settings_pages_and_the_pickers(page):
     for english in ("thinking", "colours", "notification", "quiet", "hidden"):
         assert english not in text, english
     page.eval("dialog.close(); view.models = ['alpha']; prefetchModels = async () => {}; pickModelAndEffort()")
-    page.wait_for("document.querySelector('.pop.models input').placeholder === '搜索模型'")
+    page.wait_for("document.querySelector('.pop.models input').placeholder === '搜索模型、连接或来源'")
     page.wait_for("document.querySelector('.model-list .star').title.startsWith('加入收藏')")
     page.eval("closeMenus(); toast('archived: out of the list, and found by search', ['Undo', () => {}])")
     page.wait_for("document.querySelector('.toast').textContent.includes('已归档')")
