@@ -309,3 +309,35 @@ def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page.call("Page.reload")
     page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {json.dumps(one)}")
     assert page.eval("[input.value, view.files.length, view.images.map(i => i.name)]") == ["Alpha", 0, ["shot.png"]]
+
+
+def test_switching_to_a_draft_attached_in_another_tab_restores_attachments(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{two}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(two))}")
+
+    page.eval("setInput('PENDING-22'); grow(); attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File(['pixels'], 'square.png', {type: 'image/png'})])")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval("saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    page.wait_for(f"['drafts', 'draftFiles', 'draftImages'].every(k => "
+                  f"other.localStorage.getItem('freehand.' + k)?.includes({json.dumps(one)}))")
+
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    assert page.eval("[other.input.value, other.view.files.map(f => f.name), "
+                     "other.view.images.map(i => i.name)]") == ["PENDING-22", ["sample.txt"], ["square.png"]]
+    assert page.eval("other.view.images[0].url.startsWith('data:image/png;base64,')")
+
+    # Removing an attachment in the first tab also removes it when the second tab switches back without reloading.
+    page.eval(f"other.openSession({json.dumps(two)}).then(() => true)")
+    page.eval("document.querySelector('#thumbs .file button').click(); saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    page.wait_for(f"!other.localStorage.getItem('freehand.draftFiles')?.includes({json.dumps(one)})")
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    assert page.eval("[other.input.value, other.view.files.length, "
+                     "other.view.images.map(i => i.name)]") == ["PENDING-22", 0, ["square.png"]]
+    page.eval("other.close()")
