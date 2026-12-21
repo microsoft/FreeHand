@@ -11,7 +11,7 @@ import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import SnapshotConflict, Snapshots, ignores_case
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, ignores_case
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -332,6 +332,18 @@ def turns(tmp_path, files):
 LINES = "".join(f"line {i}\n" for i in range(1, 9))
 
 
+def test_a_checkpoint_dropped_by_undo_cannot_be_restored(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    c1 = turn("turn 1", {"a.txt": "a1\n"})
+    snaps.undo()
+    (work / "a.txt").write_text("later edit\n")
+    with pytest.raises(SnapshotError, match="no longer in this session"):
+        snaps.restore_to(c1)
+    with pytest.raises(SnapshotError, match="no longer in this session"):
+        snaps.preview_restore_to(c1)
+    assert (work / "a.txt").read_text() == "later edit\n"
+
+
 def test_rewind_takes_back_only_the_turns_lines_and_keeps_edits_made_between_them(tmp_path):
     work, snaps, turn = turns(tmp_path, {"a.txt": LINES, "b.txt": "b0\n"})
     c1 = turn("turn 1", {"a.txt": LINES.replace("line 1\n", "agent 1\n")})
@@ -389,6 +401,44 @@ def test_the_same_lines_changed_between_turns_stop_the_rewind_until_forced_and_c
     assert paths == ["a.txt"]
     snaps.restore_paths(before, paths)
     assert (work / "a.txt").read_text() == "a1-human\n" and (work / "b.txt").read_text() == "b0\n"
+
+
+@pytest.mark.parametrize("failure", ["write", "replace"])
+def test_an_interrupted_index_write_keeps_the_previous_checkpoints(tmp_path, monkeypatch, failure):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    turn("turn 1", {"a.txt": "a1\n"})
+    before = snaps.index.read_bytes()
+
+    def partial_write(path, data, **kwargs):
+        path.write_bytes(b"[")
+        raise OSError("no space left on device")
+
+    def failed_replace(src, dst):
+        raise OSError("no space left on device")
+
+    if failure == "write":
+        monkeypatch.setattr(Path, "write_text", partial_write)
+    else:
+        monkeypatch.setattr("freehand.snapshots.os.replace", failed_replace)
+    with pytest.raises(OSError, match="no space left on device"):
+        snaps._save([])
+    assert snaps.index.read_bytes() == before and len(snaps.entries()) == 1
+    assert not list(snaps.index.parent.glob(".snapshots.json.*.tmp"))
+
+
+def test_the_index_is_changed_while_the_snapshot_lock_is_held(tmp_path, monkeypatch):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
+    held = []
+    real = Snapshots._save
+
+    def spy(self, entries):
+        held.append(self._held)
+        return real(self, entries)
+    monkeypatch.setattr(Snapshots, "_save", spy)
+    commit = snaps.checkpoint("turn 1")
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    assert snaps.drop(commit) and not snaps.drop(commit)
+    assert held and set(held) == {1}               # every read-modify-write ran inside _locked()
 
 
 def test_undo_keeps_a_later_edit_elsewhere_in_the_file(tmp_path):

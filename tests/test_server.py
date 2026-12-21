@@ -16,7 +16,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import server, session
+from freehand import control, server, session
 
 
 class Client:
@@ -930,6 +930,128 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
     assert web.count("<img") == 1 and 'class="web-icon web-favicon"' in web
 
 
+@pytest.mark.parametrize("stop_first", [False, True])
+def test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order(project, monkeypatch, stop_first):
+    responding = threading.Event()
+    resume = threading.Event()
+
+    def first(_body):
+        responding.set()
+        if stop_first:
+            resume.wait(10)
+        return [say("First answer")]
+
+    srv = FakeResponses([first, [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    started, release = threading.Event(), threading.Event()
+    checkpoint = c.snaps.checkpoint
+    events = []
+    c.listeners.append(events.append)
+
+    def slow(label):
+        if label == "First question":
+            started.set()
+            release.wait(10)
+        return checkpoint(label)
+
+    monkeypatch.setattr(c.snaps, "checkpoint", slow)
+    try:
+        c.send("First question")
+        assert started.wait(5) and responding.wait(5)
+        if stop_first:
+            c.interrupt()
+            resume.set()
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        c.send("Second question")
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+        assert [r["commit"] for r in c.messages()] == [None, None]
+        first_status = "interrupted" if stop_first else "replied"
+        assert [e["status"] for e in events if e["type"] == "turn_end"] == [first_status, "replied"]
+        assert not any(e["type"] == "changes" for e in events)
+    finally:
+        resume.set()
+        release.set()
+        c.worker.join(5)
+        assert c._last_snap.wait(5)
+        srv.close()
+    entries = c.snaps.entries()
+    assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+    assert [r["commit"] for r in c.messages()] == [e["commit"] for e in entries]
+    assert all(e["end"] == e["commit"] for e in entries)
+    later = project.hub.cwd / "personal.txt"
+    later.write_text("mine")
+    assert c.undo()["files"] == []
+    assert later.read_text() == "mine"
+
+
+def test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint(project, monkeypatch):
+    import subprocess
+    from freehand.runtime import calltrace
+
+    srv = FakeResponses([[say("First answer")], [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    trace = calltrace.trace_dir(c.dir)
+    calltrace.Trace(trace).put({"x": 1})
+    saving, release = threading.Event(), threading.Event()
+    finish = c.snaps.finish
+
+    def slow_finish(commit, end):
+        saving.set()
+        release.wait(20)
+        finish(commit, end)
+
+    monkeypatch.setattr(c.snaps, "finish", slow_finish)
+    # Hold the checkpoint until the reply is idle, so finish runs in the background callback.
+    start = threading.Event()
+    checkpoint = c.snaps.checkpoint
+    monkeypatch.setattr(c.snaps, "checkpoint", lambda label: start.wait(20) and checkpoint(label))
+    cmd = [sys.executable, "-m", "freehand", "sessions", "rm", c.dir.name, "-y"]
+    try:
+        c.send("First question")
+        c.worker.join(5)
+        assert not c.busy
+        start.set()
+        assert saving.wait(5)
+        c.send("Second question")
+        c.worker.join(5)
+        assert not c.busy and not c._last_snap.is_set()
+        refused = subprocess.run(cmd, capture_output=True, timeout=10)
+        assert refused.returncode == 1 and b"checkpoint" in refused.stderr
+        assert c.dir.is_dir() and trace.is_dir()
+        with pytest.raises(RuntimeError, match="checkpoint"):
+            session.trash(c.dir)
+    finally:
+        start.set()
+        release.set()
+        srv.close()
+        assert c._last_snap.wait(5)
+    assert len(c.snaps.entries()) == 2
+    assert subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+    assert not c.dir.exists() and not trace.exists()
+
+
+def test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint(project):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    sid = c.dir.name
+    events = []
+    c.listeners.append(events.append)
+    with session.checkpointing(c.dir):
+        status, reply = project.request(f"/api/sessions/{sid}/delete", {})
+        assert status == 409 and "checkpoint" in reply["error"]
+        assert c.dir.is_dir() and not c.closed and project.hub.controller(sid) is c
+        assert not any(e["type"] == "deleted" for e in events)
+    assert project.request(f"/api/sessions/{sid}/delete", {}) == (200, {"ok": True})
+    assert not c.dir.exists() and c.closed
+
+
 def test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping(tmp_path, client, monkeypatch):
     """Stop must emit `stopping` right away and finish without blocking on an unfinished initial snapshot."""
     import http.server
@@ -1358,3 +1480,93 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(client):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+
+    def opened():
+        data = client.request(f"/api/sessions/{sid}")[1]
+        return data["said"], data["seq"]
+
+    def say(text):
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
+
+    assert opened() == ("", c.seq)
+    c.observe("model_call", {"turn": 1})
+    say("Half of ")
+    said, seq = opened()
+    assert said == "Half of "
+    say("a reply")
+    assert [e["delta"] for e in c.replay_after(seq)] == ["a reply"]      # what follows, neither lost nor repeated
+    assert opened()[0] == "Half of a reply"
+    c.agent.items.append({"role": "assistant", "content": "Half of a reply"})
+    assert opened()[0] == "Half of a reply"      # in memory, but history is read from the journal
+    c.agent.journal("assistant", text="Half of a reply")
+    assert opened()[0] == ""
+    c.observe("model_call", {"turn": 1})
+    say("Cut off")
+    c.emit({"type": "turn_end", "status": "error", "summary": "no connection"})
+    assert opened()[0] == ""                                             # not a reply being written any more
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay(client, monkeypatch, query):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    c.observe("model_call", {"turn": 1})
+    c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Complete answer"}})
+    target, name = (c.history_index, "page") if query else (control, "history")
+    read = getattr(target, name)
+
+    def finish_after_read(*args, **kwargs):
+        result = read(*args, **kwargs)
+        monkeypatch.setattr(target, name, read)
+        c.agent.items.append({"role": "assistant", "content": "Complete answer"})
+        c.agent.journal("assistant", text="Complete answer")
+        c.emit({"type": "turn_end", "status": "replied", "summary": ""})
+        return result
+
+    monkeypatch.setattr(target, name, finish_after_read)
+    data = client.request(f"/api/sessions/{sid}{query}")[1]
+    assert getattr(target, name) == read
+    answers = [e["text"] for e in data["history"] if e["type"] == "assistant"]
+    replay = c.replay_after(data["seq"])
+    suffix = "".join(e["delta"] for e in replay if e["type"] == "text")
+    assert "".join(answers) + data["said"] + suffix == "Complete answer"
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project, monkeypatch, query):
+    answer = "A reply in transit"
+    model = FakeResponses([[say(answer)]])
+    session.save_setting("api_base", model.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    path = f"/api/sessions/{c.dir.name}{query}"
+    entered, release = threading.Event(), threading.Event()
+    journal = c.agent.journal
+
+    def paused(kind, **fields):
+        if kind == "assistant":
+            entered.set()
+            release.wait(10)
+        journal(kind, **fields)
+
+    monkeypatch.setattr(c.agent, "journal", paused)
+    try:
+        c.send("A question")
+        assert entered.wait(5)
+        status, data = project.request(path)
+        assert status == 200
+        assert data["said"] == answer
+        assert not any(e["type"] == "assistant" for e in data["history"])
+    finally:
+        release.set()
+        c.worker.join(5)
+        model.close()
+    assert not any(e["type"] == "text" for e in c.replay_after(data["seq"]))
+    saved = project.request(path)[1]
+    assert not saved["said"]
+    assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
