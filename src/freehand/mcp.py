@@ -37,12 +37,22 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, pylaunch
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
 DAEMON_IDLE_S = 300.0
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,10}$")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would re-send the configured headers to whatever address a redirect names; a redirect is an error."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 class McpError(Exception):
@@ -129,6 +139,7 @@ class Stdio:
         except queue.Empty:
             raise McpError(f"no answer from the server in {timeout:g} seconds" + self.said()) from None
         if message is None:
+            self.inbox.put(None)
             try:
                 self.proc.wait(min(timeout, 0.1))
             except subprocess.TimeoutExpired:
@@ -166,7 +177,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _OPENER.open(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
@@ -189,6 +200,11 @@ class Http:
                     if body.strip():
                         self._take(body.decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                where = exc.headers.get("Location") or "another address"
+                raise McpError(f"the server redirected (HTTP {exc.code}) to {where}; redirects are not followed, "
+                               "because the configured headers are for this address only. Check the complete "
+                               "endpoint with the service provider before changing the server's url") from None
             detail = exc.read().decode("utf-8", "replace")[:500].strip()
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -292,21 +308,31 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
 
 
 def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    if isinstance(timeout, bool) or not (0 < timeout < float("inf")):
+        raise McpError("timeout must be a positive finite number")
+    body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    buf = bytearray()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
-        s.connect(str(sock_path))
-        s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
-        s.shutdown(socket.SHUT_WR)
-        chunks: list[bytes] = []
-        while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    raw = b"".join(chunks).decode("utf-8", "replace").strip()
+        try:
+            s.connect(str(sock_path))
+            s.sendall(body)
+            s.shutdown(socket.SHUT_WR)
+            while chunk := s.recv(65536):
+                buf.extend(chunk)
+        except TimeoutError:
+            raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+        except OSError as exc:
+            raise McpError(f"the persistent MCP proxy could not be reached ({exc.strerror or exc})") from None
+    raw = buf.decode("utf-8", "replace").strip()
     if not raw:
         raise McpError("the persistent MCP proxy closed without answering")
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise McpError("the persistent MCP proxy returned an invalid reply") from None
+    if not isinstance(data, dict):
+        raise McpError("the persistent MCP proxy returned an invalid reply")
     if data.get("error"):
         raise McpError(str(data["error"]))
     return data
@@ -376,7 +402,13 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                     try:
                         req = json.loads(buf.decode("utf-8", "replace") or "{}")
                         op = req.get("op")
+                        req_timeout = req.get("timeout")
                         with lock:
+                            client.timeout = (float(req_timeout)
+                                              if isinstance(req_timeout, (int, float))
+                                              and not isinstance(req_timeout, bool)
+                                              and 0 < req_timeout < float("inf")
+                                              else TIMEOUT_S)
                             if op == "ping":
                                 reply: dict[str, Any] = (
                                     {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
@@ -426,8 +458,9 @@ class PersistentClient:
             except (OSError, McpError, ValueError):
                 _unlink_socket(self.sock, sock_id)
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
-        prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "mcp", "_daemon", self.name],
+        command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
+                   else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
+        subprocess.Popen(command, env=pylaunch.child_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         deadline = time.time() + min(15.0, self.timeout)
@@ -449,11 +482,11 @@ class PersistentClient:
         pass
 
     def tools(self) -> list[dict[str, Any]]:
-        return list(_sock_call(self.sock, {"op": "tools"}, self.timeout).get("tools") or [])
+        return list(_sock_call(self.sock, {"op": "tools", "timeout": self.timeout}, self.timeout).get("tools") or [])
 
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return dict(_sock_call(self.sock, {"op": "call", "tool": tool, "arguments": arguments},
-                               self.timeout).get("result") or {})
+        payload = {"op": "call", "tool": tool, "arguments": arguments, "timeout": self.timeout}
+        return dict(_sock_call(self.sock, payload, self.timeout).get("result") or {})
 
 
 def open_client(name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> Any:

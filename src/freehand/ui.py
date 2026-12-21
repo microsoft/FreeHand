@@ -25,6 +25,7 @@ from typing import Any
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
+from rich.containers import Lines
 from rich.markdown import (
     CodeBlock,
     Heading,
@@ -39,10 +40,10 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
-                      usercommands)
+from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
+                      style, tui, usercommands)
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
@@ -118,7 +119,8 @@ NOT_VERBS = {"anything", "billing", "ceiling", "evening", "everything", "morning
 def compaction_note(data: dict[str, Any]) -> str:
     if data.get("error"):
         return "Context compaction skipped: " + str(data["error"])
-    return (f"Context compacted: {int(data.get('tokens_before') or 0):,} → "
+    head = "Context nearly full, compacted as a fallback" if data.get("fallback") else "Context compacted"
+    return (f"{head}: {int(data.get('tokens_before') or 0):,} → "
             f"~{int(data.get('estimated_tokens_after') or 0):,} tokens; original transcript archived")
 
 
@@ -253,6 +255,9 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
     return "OpenAI API"
 
 
+NAME_A_KEY = "--api-key-env names one"     # ends what plan_text says of another address that is sent no key
+
+
 def plan_text(agent: Agent) -> str:
     """How this session signs its requests: which credential, and the service when it is not the provider's own
     (a gateway). Its words match /status's list of credentials, so the two never seem to disagree."""
@@ -261,9 +266,12 @@ def plan_text(agent: Agent) -> str:
     base = str(agent.cfg.get("api_base") or "").rstrip("/")
     own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
+    # The provider's own key is not sent to another address, so "set OPENAI_API_KEY" would not help there.
+    unnamed = f"no API key{via}: {NAME_A_KEY}" if via and not env else ""
     if provider == "anthropic":
         key = key_text(env)
-        return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: freehand login anthropic"
+        return (f"Anthropic API{via} · {key}" if key else f"Anthropic API · {unnamed}" if unnamed
+                else "Anthropic API · no key: freehand login anthropic")
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
     if provider == "openai-chat":
@@ -275,7 +283,7 @@ def plan_text(agent: Agent) -> str:
         return f"Using {key_text(env)}{via}"
     if kind == "api_key":
         return f"Using an API key{via}"
-    return "Not signed in: /login, or set OPENAI_API_KEY"
+    return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
 def user_item_text(item: Any) -> str:
@@ -476,10 +484,47 @@ def tail_lines(body: str, limit: int, hint: str = "") -> list[str]:
     return [f"… +{len(lines) - limit + 1} earlier lines{hint}"] + lines[-(limit - 1):]
 
 
+_rich_wrap = Text.wrap
+
+
+def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
+    """Text.wrap, and on the full screen a mark at the end of each line it wrapped, which a copy joins to the next
+    (rich wraps a line of the text on its own and does not say where it did)."""
+    if not isinstance(console.file, tui.ScreenLog):
+        return _rich_wrap(self, console, width, **kwargs)
+    out = Lines()
+    for piece in self.split(allow_blank=True):
+        lines = list(_rich_wrap(piece, console, width, **kwargs))
+        if len(lines) > 1:
+            source = piece.copy()
+            source.expand_tabs(kwargs.get("tab_size", 8))
+            text, at = source.plain, 0
+            for k, line in enumerate(lines[:-1]):
+                shown, after = line.plain.strip(), lines[k + 1].plain.strip()
+                if not shown or not after:
+                    continue
+                at = text.find(shown, at)
+                end = at + len(shown) if at >= 0 else -1
+                nxt = text.find(after, end) if end >= 0 else -1
+                mark = tui.WRAP_JOIN if nxt == end >= 0 else tui.WRAP_SPACE
+                at = max(nxt, 0)
+                cut = len(line.plain.rstrip())
+                head, tail = line.divide([cut]) if cut < len(line) else (line, Text())
+                head.append(mark)
+                head.append_text(tail)
+                lines[k] = head
+        out.extend(lines)
+    return out
+
+
+Text.wrap = _wrap  # type: ignore[method-assign]
+
+
 def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) -> Text:
     """*body* rendered beside *mark* (before its first line) and *rest* (before the others; blank by default),
     without padding: no trailing spaces, and no blank lines above or below (rich puts them around lists and tables)."""
     rest = rest if rest is not None else Text(" " * mark.cell_len)
+    screen = isinstance(console.file, tui.ScreenLog)
     rows = []
     for line in console.render_lines(body, console.options.update(width=max(console.width - mark.cell_len, 10)), pad=False):
         segs = [seg for seg in line if not seg.control]
@@ -497,6 +542,8 @@ def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) ->
         if i:
             out.append("\n")
         out.append_text(mark if i == 0 else rest)
+        if screen:                         # a copy starts after it: the thread and the › are not the text
+            out.append(tui.TEXT_START)
         for seg in segs:
             out.append(seg.text, seg.style)
     return out
@@ -1277,6 +1324,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
+                                                   idle=lambda: not self.busy)
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1299,6 +1348,7 @@ class Interactive:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self.status_cmd.trigger()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1433,6 +1483,31 @@ class Interactive:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
 
+    def status_payload(self) -> dict[str, Any]:
+        """What the status-line command gets on stdin: what the session already knows about itself (issue #697)."""
+        agent = self.agent
+        cfg, meta = agent.cfg, agent.meta
+        t0 = meta.get("t0")
+        elapsed = round(max(0.0, time.time() - float(t0)), 1) if isinstance(t0, (int, float)) else None
+        return {
+            "session": self.dir.name,
+            "cwd": str(self.cwd),
+            "model": cfg.get("model"),
+            "provider": cfg.get("provider"),
+            "effort": cfg.get("reasoning_effort"),
+            "last_context_tokens": meta.get("last_context_tokens", 0),
+            "context_window": cfg.get("context_window"),
+            "input_tokens": meta.get("input_tokens", 0),
+            "output_tokens": meta.get("output_tokens", 0),
+            "cost_usd": meta.get("cost_usd", 0.0),
+            "elapsed_s": elapsed,
+            "status": meta.get("status"),
+        }
+
+    def status_line_text(self) -> str | None:
+        """The latest line the user's status-line command printed, shown above the footer."""
+        return self.status_cmd.line()
+
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
@@ -1445,12 +1520,10 @@ class Interactive:
             snap.wait()
 
     def add_image(self, data: bytes, label: str) -> str:
-        limit = int(self.agent.cfg.get("image_max_bytes") or 4_000_000)
-        if not image_mime(data):
-            self.flash(f"{label} is not a png, jpeg, gif or webp image")
-            return ""
-        if len(data) > limit:
-            self.flash(f"{label} is {size_text(len(data))}, above the {size_text(limit)} limit")
+        try:
+            data = attachments.prepare(data, attachments.budget(self.agent.cfg))
+        except ValueError as exc:
+            self.flash(f"{label} was not attached ({exc})")
             return ""
         n = len(self.images) + 1
         self.images[n] = (label, data)
@@ -1480,7 +1553,7 @@ class Interactive:
     def on_paste(self, data: str) -> str:
         path = inputs.image_path(data, self.cwd)
         if path:
-            token = self.add_image(path.read_bytes(), path.name)
+            token = self.add_image(attachments.read(path), path.name)
             if token:
                 self.image_paths[len(self.images)] = str(path)
                 return token + " "
@@ -1627,6 +1700,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1634,7 +1708,7 @@ class Interactive:
                 # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
                 # alternate screen it went with it, and nothing of the session was left to scroll back to or find
                 for line in self.log.lines[-SCROLLBACK_LINES:]:
-                    sys.stdout.write(line.rsplit("\r", 1)[-1] + "\x1b[0m\n")
+                    sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
 
@@ -1667,7 +1741,8 @@ class Interactive:
                     continue
                 prefill, self.prefill = self.prefill, ""
                 try:
-                    self.prompt.commands = self.menu_commands()
+                    self.prompt.skills = []
+                    self.prompt.commands = self.menu_commands(self.prompt.skills)
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
                 try:
@@ -1709,14 +1784,24 @@ class Interactive:
         text = self.expand_pastes(text)
         images: list[tuple[str, bytes]] = []
         labels: list[str] = []
+        budget = attachments.budget(self.agent.cfg)
+        problems: list[str] = []
         for n in dict.fromkeys(int(x) for x in re.findall(r"\[Image #(\d+)\]", text)):
             if n in self.images:
+                if len(images) >= attachments.IMAGES_MAX:
+                    problems.append(f"Only {attachments.IMAGES_MAX} images can be attached per message.")
+                    return text, images, labels, problems
                 label, data = self.images[n]
+                try:
+                    data = attachments.prepare(data, budget)  # the model may have changed since paste
+                except ValueError as exc:
+                    problems.append(f"{label} was not attached ({exc})")
+                    continue
                 images.append((label, data))
                 labels.append(f"[Image #{n}] {label} · {size_text(len(data))}")
-        found, problems = inputs.find_images(text, self.cwd, int(self.agent.cfg.get("image_max_bytes") or 4_000_000))
-        for path, _ in found:
-            data = path.read_bytes()
+        found, notes = inputs.find_images(text, self.cwd, budget, remaining=attachments.IMAGES_MAX - len(images))
+        problems.extend(notes)
+        for path, data in found:
             images.append((path.name, data))
             labels.append(f"{short_path(path)} · {size_text(len(data))}")
         return text, images, labels, problems
@@ -1764,6 +1849,9 @@ class Interactive:
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
+        if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
@@ -1817,7 +1905,12 @@ class Interactive:
         if self.busy:
             self.agent.queue_message(shared)
         else:
-            self.agent.add_user_context(shared)
+            try:
+                self.agent.add_user_context(shared)
+            except SessionBusy:
+                self.renderer.notice("The model is working on this session in another Freehand window or terminal; "
+                                     "this output was not shared.", "warn")
+                return
         later = "at its next step" if self.busy else "with your next message"
         self.renderer.info(Text(f"The model will see this output {later} (!! runs without sharing).", style="dim"))
 
@@ -1825,11 +1918,14 @@ class Interactive:
         """Whether this folder's own instructions, skills and commands are used (decided when the session began)."""
         return self.agent.cfg.get("project_instructions", True) is not False
 
-    def menu_commands(self) -> dict[str, str]:
+    def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        if skills is not None:
+            skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
-                for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
+                for c in commands}
         return {**COMMANDS, **mine}
 
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
@@ -1949,10 +2045,10 @@ class Interactive:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
-        try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False)
-        except (Cancelled, KeyboardInterrupt):
-            self.agent.tools_gate = None
+
+        def stopped() -> None:
+            # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
+            # another window had started meanwhile.
             # what the person read of a stopped reply is what the model goes on from, as in the browser
             cut = self._said.strip() if len(self.agent.items) == self._said_at else ""
             kept = said_item(self.agent.provider.name, cut) if cut else None
@@ -1963,6 +2059,11 @@ class Interactive:
                 self.agent.items.append(kept)
                 self.agent.save_transcript()
                 self.agent.save_meta()
+
+        try:
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+        except (Cancelled, KeyboardInterrupt):
+            self.agent.tools_gate = None
             self._said = ""
             self.wait_stage(cut=True)
             self.renderer.interrupted()
@@ -1994,6 +2095,7 @@ class Interactive:
         elapsed = time.time() - t0
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+        self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
@@ -2224,7 +2326,7 @@ class Interactive:
         last = entries[-1]
         changes = self.snaps.changes_since(last["commit"])
         if not changes:
-            self.snaps._save(entries[:-1])
+            self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")
             return
         names = {"A": "remove (added)", "M": "restore", "D": "restore (deleted)"}
@@ -2398,6 +2500,7 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
+            self.status_cmd.trigger()
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -2417,6 +2520,7 @@ class Interactive:
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
+            self.status_cmd.trigger()
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
@@ -3098,7 +3202,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
+        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
@@ -3110,7 +3214,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
-    key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
+    key = None if cfg.get("auth") == "none" else providers.request_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
@@ -3255,7 +3359,12 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
     agent.log_to_stderr = False
-    workdir = Path(agent.cfg.get("workdir") or Path.cwd())
+    # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
+    try:
+        saved_cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved_cfg = {}
+    workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,
@@ -3264,6 +3373,17 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     if json_out is not None:
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})
+    tidied: list[bool] = []
+
+    def stopped() -> None:
+        # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
+        # another process started on this session after the lock was let go.
+        tidied.append(True)
+        renderer.settle(finished=False)
+        renderer.close_line()
+        agent.interrupted()
+        agent.finish("interrupted", "interrupted by the user")
+
     try:
         if message is None:
             rc = agent.run()
@@ -3281,13 +3401,12 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
-            status, summary = agent.submit(message)       # leaves the session idle, for the next message
+            # leaves the session idle, for the next message
+            status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
-        renderer.settle(finished=False)
-        renderer.close_line()
-        agent.interrupted()
-        agent.finish("interrupted", "interrupted by the user")
+        if not tidied:
+            stopped()
         return 130, ""
     renderer.settle()
     renderer.close_line()

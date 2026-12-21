@@ -6,6 +6,91 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
+- Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
+
+### Fixed
+- Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
+
+## [0.1.6] - 2026-12-19
+
+### Added
+- Select AI/ML API from the connection picker or sign in with `freehand login aimlapi` (#253). The model picker
+  and composer now show the saved connection behind each model (#618).
+- Attach up to eight images of up to 20 MB each. Freehand resizes large images locally without changing the
+  original. Terminal resizing uses Pillow 13 on Python 3.11+; on Python 3.10, use a smaller image or attach it
+  in the browser (#620, #799). The desktop preview can copy or save an image (#619).
+
+### Changed
+- During long commands, Freehand can refresh an Anthropic prompt cache every 240 seconds by default. These are
+  paid requests. Set `cache_keepalive_s` to `0` to disable them (#715).
+- Web and desktop open long conversations faster, group attachments above each message and show activity even
+  when Conversations is collapsed. Shift+Enter keeps the caret in view in long drafts (#780, #680, #702, #703).
+- Copilot sessions report the active prompt window and imported context size (#679).
+- Harbor uses model-specific prices rather than a fixed rate and reports unknown cost instead of zero (#794).
+  Headless and Harbor runs omit the Bash `description` argument; interactive runs keep it (#795). See the
+  [benchmark guide](docs/benchmarks.md) for running with and without Harbor (#796).
+
+### Security
+- **Breaking:** A custom `api_base` no longer inherits `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Name the intended
+  key explicitly with `--api-key-env` or `api_key_env` (#498). Freehand trims surrounding whitespace and reports
+  invalid selected keys by setting name, not value (#677).
+- Configure the final API URL for custom gateways. Model and authentication requests no longer follow HTTP redirects
+  automatically (#803).
+- HTTP MCP connections no longer follow redirects (#588). Git panel reads avoid repository-configured hooks and
+  filters, pushes target the confirmed branch, and branch and remote names starting with `-` are refused. Local
+  helpers avoid importing project code; cleanup and undo stay inside their managed folders (#563, #743).
+- Desktop builds and updates use a patched semver 7 release (#716).
+
+### Fixed
+- Missing session counters no longer cause headless restarts to replace a conversation or reuse old command
+  output names (#676). Stopping a turn saves it under the session lock, and `freehand sessions rm` refuses to
+  delete a busy session and its trace (#497, #797).
+- A session with `max_cost_usd` stops before the next request if past spending is unknown, including between
+  parts of a summary. A zero budget stops before the first request (#675).
+- After compaction, Anthropic continuations omit thinking tied to the replaced history. If the service rejects
+  the compacted history as invalid, Freehand restores the original conversation and stops instead of repeatedly
+  paying for the same summary (#774).
+- Local image references are saved with the session for replay. Missing or incomplete images no longer block
+  subsequent requests (#678, #793). Chat Completions requests stay valid after transcript edits (#239).
+- A stream carrying only keep-alives is cut and retried after four idle timeouts (#483). Headless hooks and
+  command expansion use the configured session working directory (#199).
+- Undo no longer rewrites unrelated files when a filename contains wildcard characters (#559).
+
+## [0.1.5] - 2026-12-09
+
+### Changed
+- Context compaction has a last-resort fallback: while automatic summaries are off, Freehand summarizes once only
+  when the context would no longer fit the model's window (or the service reports an overflow), instead of ending
+  the turn as *context full*. Models that manage their own context never reach it.
+
+### Security
+- The terminal interface removes terminal control sequences from model replies, reasoning, commands and command
+  output before showing them (#420). Written raw, a file printed by `cat`, a web page the model read or the reply
+  itself could clear the screen, draw over the interface or set the clipboard.
+- `~/.freehand` (or `FREEHAND_HOME`) is private to your account (#412). It is created with mode 0700, and a
+  directory an earlier version left open to other local accounts is tightened the first time Freehand uses it.
+  Sessions and logs under it are plain text and were readable by other accounts on a shared machine.
+
+### Fixed
+- Copying a selection with the mouse in the terminal keeps the text as it was written: lines wrapped to fit the
+  terminal's width are joined again, and your own messages are copied without the indent beside them. The
+  selection now includes the character the drag ends on, and the highlight covers only the text that is copied
+  (#217).
+- Persistent MCP servers report socket timeouts and invalid proxy replies as single-line errors instead of Python
+  tracebacks, apply caller timeouts on daemon requests, and no longer wait out the timeout on calls after a
+  server closes standard output (#182).
+- Undoing a turn that renamed a file only in case (`Foo.txt` to `foo.txt`) keeps the file when the project is on
+  a drive that ignores case and the snapshots are not, as in WSL on `/mnt/c` (#425). Both names used to be
+  removed; the content now stays, under the new name.
+- A leftover `index.lock` in a session's snapshot store no longer turns `/undo` off for the rest of the session
+  (#439). The lock is cleared, and undo comes back when a later checkpoint succeeds after a one-off failure.
+- A persistent MCP server that crashed is started again on the next call, instead of staying unusable for as long
+  as calls kept it active (#153).
+- `send_reasoning` set in `~/.freehand/config.json` reaches new sessions (#392). The setting was dropped when a
+  session was created, so earlier reasoning was resent only for the hosts and models Freehand knows.
+
 ## [0.1.4] - 2026-12-08
 
 ### Added

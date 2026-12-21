@@ -52,6 +52,7 @@ modifications](CHANGELOG.md)
 
 ## Actualités
 
+- **[2026.12]** ⭐ Merci à toutes celles et ceux qui ont mis une étoile à Freehand ! Retrouvez-les tous sur la [page des stargazers](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Publication de [l'article Freehand](https://arxiv.org/abs/2612.02442) et mise en open source de `freehand-ai` sur [PyPI](https://pypi.org/project/freehand-ai/).
 
 ## Installation
@@ -190,8 +191,22 @@ score avec GPT-6 Sol (Codex 34.9% contre 29.2%), Claude Sonnet 5.5 (Claude Code 
 DeepSeek V4.1 Flash (DeepSeek Harness 28.9% contre 23.8%). Freehand est conçu pour les modèles de pointe ; avec un
 modèle plus petit, le harnais officiel de ce modèle vous conviendra peut-être mieux.
 
-Les autres systèmes de référence, les études d'ablation et les analyses figurent dans l'article ;
-[docs/benchmarks.md](docs/benchmarks.md) explique comment exécuter les benchmarks avec Freehand.
+Les autres systèmes de référence, les études d'ablation et les analyses figurent dans l'article.
+
+### Exécuter les benchmarks
+
+**Pour les benchmarks, utilisez le moteur d'exécution de Freehand en mode non interactif.** Il utilise la même boucle
+d'agent et le même prompt système de base que la version interactive, sans demander au modèle de décrire les commandes
+à l'utilisateur. Les messages de progression et les suggestions de questions de suivi sont désactivés par défaut.
+
+- **Benchmarks basés sur Harbor :** Utilisez l'[adaptateur Harbor](docs/benchmarks.md#using-harbor) intégré.
+- **Autres frameworks d'évaluation :** Lancez le [moteur de Freehand](src/freehand/runtime/) directement dans
+  l'environnement de la tâche. Avec l'API Responses par défaut, Python 3.9 ou ultérieur et sa bibliothèque standard
+  suffisent.
+- **Automatisation simple :** Utilisez `freehand -p` pour exécuter des tâches sans interaction avec votre configuration
+  locale.
+
+Pour l'installation et la configuration, consultez [Exécuter les benchmarks](docs/benchmarks.md).
 
 ## Modèles et fournisseurs
 
@@ -263,7 +278,8 @@ Si Freehand vous est utile dans vos recherches, merci de le citer :
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhao, Xinyi and Tian, Yurun and Li, Ji and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

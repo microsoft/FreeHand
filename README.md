@@ -48,6 +48,7 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## News
 
+- **[2026.12]** ⭐ Thank you to everyone who starred Freehand! See them all on the [stargazers page](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Released the [Freehand paper](https://arxiv.org/abs/2612.02442) and open-sourced `freehand-ai` on [PyPI](https://pypi.org/project/freehand-ai/).
 
 ## Install
@@ -144,6 +145,8 @@ For weaker models these presets are a crutch; for frontier models they become a 
 
 Automatic compaction is still available as an option and is off by default. If you prefer it, turn it on in
 **Settings → Context** or in `config.json`; see [docs/config.md](docs/config.md#optional-context-compaction).
+While it is off, a last-resort fallback summarizes only when the context would no longer fit the model's window, so
+a small model does not end its turn there.
 Its implementation is adapted from [pi](https://github.com/badlogic/pi-mono).
 
 Before the task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own meter:
@@ -181,8 +184,20 @@ With lower-tier models the order reverses. On Terminal-Bench 4 the first-party h
 28.9% vs. 23.8%). Freehand is built for frontier models; with a smaller model, that model's first-party harness may
 serve you better.
 
-The other baselines, ablations and analysis are in the paper; [docs/benchmarks.md](docs/benchmarks.md) shows how to
-run the benchmarks with Freehand.
+The other baselines, ablations and analysis are in the paper.
+
+### Running benchmarks
+
+**Use Freehand's headless runtime for benchmark evaluations.** It runs the same agent loop and base system prompt as
+the interactive product, without requiring the model to produce human-facing command descriptions. Interactive
+progress updates and follow-up suggestions are off by default.
+
+- **Harbor-based benchmarks:** Use the built-in [Harbor adapter](docs/benchmarks.md#using-harbor).
+- **Other evaluation frameworks:** Run the [Freehand runtime](src/freehand/runtime/) directly inside your task
+  environment. It requires only Python 3.9+ and the standard library for the default Responses API path.
+- **Simple automation:** Use `freehand -p` for non-interactive execution with your local configuration.
+
+See [Benchmark runs](docs/benchmarks.md) for setup and configuration.
 
 ## Models and providers
 
@@ -254,7 +269,8 @@ If you find Freehand useful in your research, please cite:
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhao, Xinyi and Tian, Yurun and Li, Ji and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

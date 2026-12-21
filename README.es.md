@@ -52,6 +52,7 @@ modelo sabe tomarlas bien: con modelos menos potentes, los arneses tradicionales
 
 ## Novedades
 
+- **[2026.12]** ⭐ ¡Gracias a todas las personas que han dado una estrella a Freehand! Puedes verlas todas en la [página de stargazers](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Publicamos el [artículo de Freehand](https://arxiv.org/abs/2612.02442) y lanzamos `freehand-ai` como código abierto en [PyPI](https://pypi.org/project/freehand-ai/).
 
 ## Instalación
@@ -190,8 +191,20 @@ alta con GPT-6 Sol (Codex 34.9% frente a 29.2%), Claude Sonnet 5.5 (Claude Code 
 DeepSeek V4.1 Flash (DeepSeek Harness 28.9% frente a 23.8%). Freehand está pensado para modelos de vanguardia; con un
 modelo más pequeño, es posible que el arnés oficial de ese modelo te sirva mejor.
 
-Los demás sistemas de referencia, los estudios de ablación y el análisis están en el artículo;
-[docs/benchmarks.md](docs/benchmarks.md) explica cómo ejecutar los benchmarks con Freehand.
+Los demás sistemas de referencia, los estudios de ablación y el análisis están en el artículo.
+
+### Cómo ejecutar los benchmarks
+
+**Para evaluar Freehand, usa su entorno de ejecución sin interfaz (headless).** Usa el mismo bucle del agente y el mismo
+prompt base del sistema que la versión interactiva, pero no pide al modelo que describa los comandos al usuario.
+Los avisos de progreso y las sugerencias de seguimiento están desactivados de forma predeterminada.
+
+- **Benchmarks basados en Harbor:** Usa el [adaptador de Harbor](docs/benchmarks.md#using-harbor) integrado.
+- **Otros marcos de evaluación:** Ejecuta el [runtime de Freehand](src/freehand/runtime/) directamente en el entorno de
+  la tarea. Para la API Responses predeterminada solo necesitas Python 3.9 o posterior y su biblioteca estándar.
+- **Automatización sencilla:** Usa `freehand -p` para ejecutar tareas sin interacción con tu configuración local.
+
+Consulta [Ejecución de benchmarks](docs/benchmarks.md) para obtener instrucciones de instalación y configuración.
 
 ## Modelos y proveedores
 
@@ -263,7 +276,8 @@ Si Freehand te resulta útil en tu investigación, te pedimos que lo cites:
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhao, Xinyi and Tian, Yurun and Li, Ji and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

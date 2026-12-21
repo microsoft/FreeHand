@@ -48,6 +48,7 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 
 ## ニュース
 
+- **[2026.12]** ⭐ Freehand にスターを付けてくださった皆さん、ありがとうございます！[Stargazers ページ](https://microsoft.github.io/FreeHand/stargazers/)で全員をご覧いただけます。
 - **[2026.12]** 📄 [Freehand の論文](https://arxiv.org/abs/2612.02442) を公開し、`freehand-ai` を [PyPI](https://pypi.org/project/freehand-ai/) でオープンソース化しました。
 
 ## インストール
@@ -172,7 +173,19 @@ API エンドポイントを使い、条件をそろえて並べて再実行し�
 29.2%）、Claude Sonnet 5.5（Claude Code 41.6% 対 34.9%）、DeepSeek V4.1 Flash（DeepSeek Harness 28.9% 対
 23.8%）のいずれでも、ファーストパーティのハーネスのほうがスコアが高くなりました。Freehand はフロンティアモデル向けに作られています。より小さなモデルを使う場合は、そのモデルのファーストパーティのハーネスのほうが適している可能性があります。
 
-その他のベースライン、アブレーション、分析は論文に掲載しています。Freehand でベンチマークを実行する方法は、[docs/benchmarks.md](docs/benchmarks.md) で説明しています。
+その他のベースライン、アブレーション、分析は論文に掲載しています。
+
+### ベンチマークの実行
+
+**ベンチマークには Freehand のヘッドレスランタイムを使用してください。** 対話版と同じエージェントループと基本システムプロンプトを使いますが、
+ユーザー向けのコマンド説明をモデルに求めません。進捗報告と次の質問の提案はデフォルトで無効です。
+
+- **Harbor ベースのベンチマーク：** 組み込みの [Harbor アダプター](docs/benchmarks.md#using-harbor)を使用します。
+- **その他の評価フレームワーク：** タスク環境内で [Freehand ランタイム](src/freehand/runtime/)を直接実行します。
+  デフォルトの Responses API を使う場合、Python 3.9 以降とその標準ライブラリだけで動作します。
+- **簡単な自動化：** `freehand -p` を使うと、ローカル設定をそのまま使って非対話形式で実行できます。
+
+セットアップと設定については、[ベンチマークの実行](docs/benchmarks.md)を参照してください。
 
 ## モデルとプロバイダー
 
@@ -239,7 +252,8 @@ AgentOpt シリーズのプロジェクトは今後も追加予定です。詳�
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhao, Xinyi and Tian, Yurun and Li, Ji and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

@@ -48,6 +48,7 @@ Freehand 得分最高、成本最低，平均耗时也最短。
 
 ## 动态
 
+- **[2026.12]** ⭐ 感谢每一位为 Freehand 点亮 star 的朋友！可在 [Stargazers 页面](https://microsoft.github.io/FreeHand/stargazers/)查看所有人。
 - **[2026.12]** 📄 发布 [Freehand 论文](https://arxiv.org/abs/2612.02442)，并在 [PyPI](https://pypi.org/project/freehand-ai/) 开源 `freehand-ai`。
 
 ## 安装
@@ -140,6 +141,7 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 
 自动压缩仍作为可选功能保留，默认关闭。如果你更喜欢它，可以在 **Settings → Context** 或 `config.json` 中打开，
 详见 [docs/config.md](docs/config.md#optional-context-compaction)。
+自动压缩关闭时，仍有一个兜底：只有上下文即将超出模型窗口时才压缩一次，避免小模型在这里中断。
 其实现改写自 [pi](https://github.com/badlogic/pi-mono)。
 
 任务开始前，模型看到的只有约 0.35K 个 token 和一个工具。每一轮结束后，模型还能看到自己的用量：上下文大小、token 数
@@ -173,7 +175,19 @@ Harness 以及同样只用 bash 的 mini-swe-agent。在同一批机器、同一
 （Claude Code 41.6% 对 34.9%）和 DeepSeek V4.1 Flash（DeepSeek Harness 28.9% 对 23.8%）上得分都更高。Freehand 面向前沿
 模型；用较小的模型时，该模型的第一方框架可能更合适。
 
-其他基线、消融实验和分析见论文；如何用 Freehand 跑这些基准见 [docs/benchmarks.md](docs/benchmarks.md)。
+其他基线、消融实验和分析见论文。
+
+### 运行基准测试
+
+**进行基准评测时，请使用 Freehand 的无交互运行时（Headless Runtime）。** 它与交互式产品共用相同的 Agent Loop 和基础系统提示词，
+但不要求模型生成面向用户的命令描述。交互式进度汇报和下一句建议默认关闭。
+
+- **基于 Harbor 的基准测试：** 使用内置的 [Harbor 适配器](docs/benchmarks.md#using-harbor)。
+- **其他评测框架：** 在任务环境中直接运行 [Freehand Runtime](src/freehand/runtime/)。使用默认的 Responses API 时，
+  仅需 Python 3.9+ 和标准库。
+- **简单自动化：** 使用 `freehand -p` 进行非交互式执行，同时保留本地配置。
+
+安装和配置方法见[基准测试文档](docs/benchmarks.md)。
 
 ## 模型与服务商
 
@@ -238,7 +252,8 @@ Freehand 属于微软研究院的 **AgentOpt** 系列。每个项目处理智能
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhao, Xinyi and Tian, Yurun and Li, Ji and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }
