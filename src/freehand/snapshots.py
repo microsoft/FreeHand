@@ -540,13 +540,16 @@ class Snapshots:
             raise error
 
         checked: set[Path] = set()
+        removing_files: set[Path] = set()
         try:
-            for _, path in changes:
+            for status, path in changes:
                 target = self.workdir / path
                 # Every path is checked before anything changes: a link on the way would carry the restore out of
                 # the working folder, so the whole restore is refused rather than done in part.
                 try:
-                    safepath.check_within(self.workdir, target)
+                    actual = safepath.check_within(self.workdir, target, removing_files=removing_files)
+                    if status == "A":  # A turn can replace a directory with a file removed before its children return.
+                        removing_files.add(actual)
                 except safepath.OutsideRoot:
                     raise SnapshotError(f"Cannot restore files: {path} is reached through a link or lies outside "
                                         f"{self.workdir}. No files were changed; checkpoints were kept.") from None

@@ -291,3 +291,32 @@ def test_undo_and_rewind_still_restore_ordinary_files(tmp_path):
     assert last["commit"] == commit
     assert (work / "sub" / "victim.txt").read_text() == "inside v1\n" and not (work / "sub" / "added.txt").exists()
     assert (outside / "victim.txt").read_text() == "outside data\n"
+
+
+@pytest.mark.parametrize("action", ["undo", "rewind", "restore"])
+def test_restore_directory_replaced_by_a_regular_file(tmp_path, action):
+    work, session = tmp_path / "work", tmp_path / "session"
+    session.mkdir()
+    folder = work / "sub"
+    folder.mkdir(parents=True)
+    child = folder / "old.txt"
+    child.write_text("original")
+    snaps = Snapshots(session, work)
+    commit = snaps.checkpoint("turn")
+    child.unlink()
+    folder.rmdir()
+    folder.write_text("replacement")
+    snaps.finish(commit, snaps.checkpoint("end"))
+    snaps._save([e for e in snaps.entries() if e["commit"] == commit])
+
+    with pytest.raises(SnapshotError):
+        snaps.restore_paths(commit, ["sub/old.txt"])  # The unselected replacement must stay put.
+    assert folder.read_text() == "replacement"
+    if action == "undo":
+        snaps.undo()
+    elif action == "rewind":
+        assert snaps.preview_restore_to(commit) and folder.read_text() == "replacement"
+        snaps.restore_to(commit)
+    else:
+        snaps.restore(commit)
+    assert child.read_text() == "original"
