@@ -41,7 +41,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
+                      style, tui, updates, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -1684,6 +1684,10 @@ class Interactive:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
         self.banner()
+        available = updates.notice()
+        if available:
+            self.renderer.notice(available)
+        updates.check_later()
         self.refresh_models_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
