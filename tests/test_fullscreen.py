@@ -4,10 +4,13 @@ from __future__ import annotations
 import re
 
 import pytest
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+from prompt_toolkit.styles import Style
 
 from fakes import FakeResponses, say
 from freehand import session
 from pty_driver import Pty, environment
+from repl_driver import wait_until
 
 
 @pytest.fixture
@@ -43,6 +46,37 @@ def test_quitting_gives_the_terminal_back_as_it_was(started):
     # what was said stays in the scrollback, written out once the alternate screen is gone
     after = re.sub(r"\x1b\[[0-9;?]*[@-~]", "", started.raw.rsplit("\x1b[?1049l", 1)[-1])
     assert "› hi" in after and "hello hello" in after and after.index("hello") < after.index("Session saved")
+
+
+@pytest.mark.parametrize("theme,foreground,background", [
+    ("dark", "f5f5f2", "26262b"), ("light", "0b0b0c", "e9e9e4"),
+])
+def test_sent_prompt_colors_reach_the_full_screen(tmp_path, isolated_home, theme, foreground, background):
+    srv = FakeResponses([[say("done")]])
+    session.save_setting("api_base", srv.url)
+    session.save_setting("theme", theme)
+    session.set_trust(tmp_path, True)
+    env = environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test", COLORTERM="truecolor",
+                      PROMPT_TOOLKIT_COLOR_DEPTH="DEPTH_24_BIT")
+    term = Pty(["a uniquely named prompt"], tmp_path, env, cols=40)
+    try:
+        term.wait_for("Worked for")
+        start = len(term.raw)
+        term.send("\x0c")
+        wait_until(lambda: "uniquely named prompt" in term.raw[start:], what="the redrawn prompt")
+        fragments = to_formatted_text(ANSI(term.raw[start:]))
+        cells = [(ch, st) for st, text, *_ in fragments for ch in text]
+        word = "uniquely named prompt"
+        at = "".join(ch for ch, _ in cells).index(word)
+        pt = Style.from_dict({})
+        for _, st in cells[at:at + len(word)]:
+            attrs = pt.get_attrs_for_style_str(st)
+            assert attrs.color == foreground and attrs.bgcolor == background and attrs.bold
+        term.send("\x04")
+        assert term.wait_exit() == 0
+    finally:
+        term.close()
+        srv.close()
 
 
 def test_shortcuts_can_be_paged_in_a_small_terminal(tmp_path, isolated_home):

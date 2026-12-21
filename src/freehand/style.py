@@ -126,7 +126,7 @@ def rich_theme(p: dict[str, str]) -> Theme:
     return Theme({
         "accent": p["accent"], "dim": p["dim"], "rule": p["rule"], "ok": p["ok"], "err": p["err"], "warn": p["warn"],
         "shell": p["shell"], "accent.bold": f"bold {p['accent']}", "shell.bold": f"bold {p['shell']}",
-        "band": f"on {p['band']}", "title": "bold", "code": p["code"],
+        "band": f"{p['text']} on {p['band']}", "title": "bold", "code": p["code"],
         "diff.add": f"on {p['add_bg']}", "diff.del": f"on {p['del_bg']}", "diff.add.sign": f"{p['add']} on {p['add_bg']}",
         "diff.del.sign": f"{p['del']} on {p['del_bg']}", "diff.hunk": p["accent"], "diff.file": "bold",
         "markdown.code": p["code"], "markdown.code_block": "none", "markdown.h1": "bold italic underline",

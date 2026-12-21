@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.data_structures import Size
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
@@ -194,6 +195,65 @@ def test_a_slash_command_is_echoed_without_starting_a_turn():
     r.command("/theme")                                                               # typed while the model works
     r.info(Text("Theme: dark"))
     assert buf.getvalue().splitlines()[-3:] == [" │", " › /theme", " │  Theme: dark"]  # beside the turn's thread
+
+
+def prompt_styles(fragments, word):
+    """The actual terminal attributes of each character in a word, after Rich and prompt_toolkit render it."""
+    cells = [(ch, st) for st, text, *_ in fragments for ch in text]
+    start = "".join(ch for ch, _ in cells).index(word)
+    pt = style.pt_style(DARK)
+    return [pt.get_attrs_for_style_str(st) for _, st in cells[start:start + len(word)]]
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("width", [32, 100])
+@pytest.mark.parametrize("fullscreen", [False, True], ids=["inline", "fullscreen"])
+def test_sent_prompt_uses_readable_foreground_on_its_band(theme, width, fullscreen):
+    # The terminal default foreground may be the opposite of the theme (for example, a dark terminal on a light OS).
+    output = tui.ScreenLog() if fullscreen else io.StringIO()
+    console = Console(file=output, force_terminal=True, color_system="truecolor", width=width)
+    r = ui.Renderer(console, theme=theme)
+    r.user("Alpha " + "word " * 12 + "Second", ["image"])
+    fragments = ([frag for line in output.view(30) for frag in line] if fullscreen
+                 else to_formatted_text(ANSI(output.getvalue())))
+    palette = style.PALETTES[theme]
+    for word in ("Alpha", "Second"):
+        for attrs in prompt_styles(fragments, word):
+            assert attrs.color == palette["text"].lower().lstrip("#")
+            assert attrs.bgcolor == palette["band"].lower().lstrip("#")
+            assert attrs.bold
+    for attrs in prompt_styles(fragments, "image"):
+        assert attrs.color == palette["dim"].lower().lstrip("#")
+        assert attrs.bgcolor == palette["band"].lower().lstrip("#")
+    assert contrast(palette["text"], palette["band"]) >= 4.5
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("fullscreen", [False, True], ids=["inline", "fullscreen"])
+def test_sent_prompt_respects_no_color(theme, fullscreen):
+    output = tui.ScreenLog() if fullscreen else io.StringIO()
+    console = Console(file=output, force_terminal=True, color_system="truecolor", no_color=True, width=40)
+    r = ui.Renderer(console, theme=theme)
+    r.user("Alpha")
+    fragments = ([frag for line in output.view(10) for frag in line] if fullscreen
+                 else to_formatted_text(ANSI(output.getvalue())))
+    for attrs in prompt_styles(fragments, "Alpha"):
+        assert not attrs.color and not attrs.bgcolor and attrs.bold
+
+
+def test_sent_prompt_changes_colors_when_the_fullscreen_theme_is_redrawn():
+    log = tui.ScreenLog()
+    console = Console(file=log, force_terminal=True, color_system="truecolor", width=40)
+    logc = tui.LogConsole(console, log)
+    r = ui.Renderer(console, theme="dark")
+    r.user("Alpha", ["image"])
+    for theme in ("dark", "light", "dark"):
+        r.set_theme(theme)
+        logc.redraw_from(0)
+        fragments = [frag for line in log.view(10) for frag in line]
+        for attrs in prompt_styles(fragments, "Alpha"):
+            assert attrs.color == style.PALETTES[theme]["text"].lower().lstrip("#")
+            assert attrs.bgcolor == style.PALETTES[theme]["band"].lower().lstrip("#")
 
 
 def test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal():
