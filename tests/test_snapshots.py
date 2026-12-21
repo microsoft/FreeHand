@@ -371,17 +371,27 @@ def test_the_same_lines_changed_between_turns_stop_the_rewind_until_forced_and_c
     assert (work / "a.txt").read_text() == "a1-human\n" and (work / "b.txt").read_text() == "b0\n"
 
 
-def test_an_interrupted_index_write_keeps_the_previous_checkpoints(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["write", "replace"])
+def test_an_interrupted_index_write_keeps_the_previous_checkpoints(tmp_path, monkeypatch, failure):
     work, snaps, turn = turns(tmp_path, {"a.txt": "a0\n"})
     turn("turn 1", {"a.txt": "a1\n"})
-    before = snaps.index.read_text()
+    before = snaps.index.read_bytes()
 
-    def full(src, dst):
+    def partial_write(path, data, **kwargs):
+        path.write_bytes(b"[")
         raise OSError("no space left on device")
-    monkeypatch.setattr("freehand.snapshots.os.replace", full)
-    with pytest.raises(OSError):
+
+    def failed_replace(src, dst):
+        raise OSError("no space left on device")
+
+    if failure == "write":
+        monkeypatch.setattr(Path, "write_text", partial_write)
+    else:
+        monkeypatch.setattr("freehand.snapshots.os.replace", failed_replace)
+    with pytest.raises(OSError, match="no space left on device"):
         snaps._save([])
-    assert snaps.index.read_text() == before and len(snaps.entries()) == 1
+    assert snaps.index.read_bytes() == before and len(snaps.entries()) == 1
+    assert not list(snaps.index.parent.glob(".snapshots.json.*.tmp"))
 
 
 def test_the_index_is_changed_while_the_snapshot_lock_is_held(tmp_path, monkeypatch):

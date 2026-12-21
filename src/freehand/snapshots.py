@@ -180,8 +180,13 @@ class Snapshots:
         """Through a temporary file: an interrupted write must not leave a truncated index that reads as no
         checkpoints at all (which silently drops the file history of every turn)."""
         tmp = self.index.with_name(f".{self.index.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
-        os.replace(tmp, self.index)
+        try:
+            tmp.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
+            os.replace(tmp, self.index)
+        except BaseException:
+            with contextlib.suppress(OSError):  # Cleanup must not hide the original write error.
+                tmp.unlink()
+            raise
 
     def _commit(self, message: str) -> str:
         with self._locked():
