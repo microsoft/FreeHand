@@ -137,6 +137,33 @@ def test_rejected_compaction_restores_history_and_stops_before_paying_again(tmp_
     assert resumed.start() and resumed.items == expected and not resumed.edited_pending
 
 
+@pytest.mark.parametrize("rejected", ["image", "reasoning"])
+def test_continuation_still_drops_a_rejected_image_or_stale_reasoning(tmp_path, rejected):
+    a, mod = agent(tmp_path, max_turns=3)
+    if rejected == "image":
+        a.items[-1]["content"].append({"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="})
+        error = "Invalid image: could not process image"
+    else:
+        a.items.append({"type": "reasoning", "id": "rs_old", "summary": [], "encrypted_content": "from-another-model"})
+        error = "The encrypted content for item rs_old could not be verified."
+    a.save_transcript()
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if a._compacting:
+            return {"status": "completed", "output": [say("checkpoint")], "usage": {"input_tokens": 100}}
+        if seen.count(False) == 1:
+            raise mod.ModelError(400, error)
+        return {"status": "completed", "output": [say("finished")], "usage": {"input_tokens": 100}}
+
+    a.call_model = respond
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert seen == [True, False, False]
+    assert c.text(a.items[0]["content"]) == c.PREFIX + "checkpoint" + c.SUFFIX
+    assert ("input_image" if rejected == "image" else "from-another-model") not in json.dumps(transcript(a.h))
+
+
 def test_rejected_compaction_does_not_promote_a_pending_manual_edit(tmp_path):
     a, mod = agent(tmp_path, max_turns=3)
     accepted = copy.deepcopy(a.items)

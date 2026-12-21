@@ -1263,6 +1263,37 @@ class Agent:
         self.log(f"model call failed {waited}: {err}")
         return err
 
+    def recover_rejected_request(self, exc: ModelError) -> bool:
+        """Repair the history a rejected request carried, when the error names something that can be removed."""
+        if exc.status == 400 and UNPAIRED.search(exc.body) and self.repair_tool_pairs():
+            return True
+        image_rejected = ((exc.status in (400, 422)
+                           and (re.search(r"\b(?:image|vision|multimodal)\b", exc.body, re.I)
+                                or image_input_error(exc.body)))
+                          or (exc.status == 200 and image_input_error(exc.body)))
+        if image_rejected and self.provider.strip_images(self.items):
+            # A rejected image part poisons every later request, including crash resumes: drop the attachments
+            # and keep going rather than losing the run.
+            # strip_images already leaves the existing rejection marker in place of each image.
+            if exc.status in (400, 422):
+                self.append_note(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
+                                 "so every image attached so far was removed from your transcript. "
+                                 "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
+            self.journal("image_strip", error=exc.body[:1000])
+            self.save_transcript()
+            self.save_meta()
+            return True
+        if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
+                and self.provider.strip_reasoning(self.items)):
+            # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
+            self.append_note("[harness] the API rejected earlier reasoning items (HTTP 400), so "
+                             "they were removed from your transcript. Error: " + exc.body[:1000])
+            self.journal("reasoning_strip", error=exc.body[:1000])
+            self.save_transcript()
+            self.save_meta()
+            return True
+        return False
+
     def failure_text(self, exc: ModelError) -> str:
         """A failed model call in words the person can act on: who answered, what it means, the service's own
         message, and what to do; the raw body stays in the call trace."""
@@ -1928,6 +1959,9 @@ class Agent:
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 if rollback is not None and exc.rejects_transcript_edit():
+                    # An image, stale reasoning or an unpaired call is rejected with or without the summary.
+                    if self.recover_rejected_request(exc):
+                        continue
                     # Retrying the restored, over-threshold history would pay for the same summary again.
                     self.items, self.edited_pending = rollback
                     self.context_est = _compaction.context_tokens(self)
@@ -1947,32 +1981,7 @@ class Agent:
                     self.save_transcript()
                     self.save_meta()
                     continue
-                if exc.status == 400 and UNPAIRED.search(exc.body) and self.repair_tool_pairs():
-                    continue
-                image_rejected = ((exc.status in (400, 422)
-                                   and (re.search(r"\b(?:image|vision|multimodal)\b", exc.body, re.I)
-                                        or image_input_error(exc.body)))
-                                  or (exc.status == 200 and image_input_error(exc.body)))
-                if image_rejected and self.provider.strip_images(self.items):
-                    # A rejected image part poisons every later request, including crash resumes: drop the attachments
-                    # and keep going rather than losing the run.
-                    # strip_images already leaves the existing rejection marker in place of each image.
-                    if exc.status in (400, 422):
-                        self.append_note(f"[harness] the API rejected an attached image (HTTP {exc.status}), "
-                                         "so every image attached so far was removed from your transcript. "
-                                         "Inspect such files with bash before viewing them. Error: " + exc.body[:1000])
-                    self.journal("image_strip", error=exc.body[:1000])
-                    self.save_transcript()
-                    self.save_meta()
-                    continue
-                if (exc.status == 400 and re.search(r"reasoning|encrypted|thinking|signature|thought", exc.body, re.I)
-                        and self.provider.strip_reasoning(self.items)):
-                    # Encrypted reasoning only verifies for the model that produced it, e.g. after /model.
-                    self.append_note("[harness] the API rejected earlier reasoning items (HTTP 400), so "
-                                     "they were removed from your transcript. Error: " + exc.body[:1000])
-                    self.journal("reasoning_strip", error=exc.body[:1000])
-                    self.save_transcript()
-                    self.save_meta()
+                if self.recover_rejected_request(exc):
                     continue
                 if exc.code == USAGE_LIMIT_CODE:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
