@@ -3,31 +3,62 @@
 Freehand runs natively on Windows 10 (1809 or later) and Windows 11. It can also run in Linux under WSL2, which
 behaves exactly like Linux; this page is about the native version.
 
+This preview runs from source. The published `freehand-ai` 0.1.6 on PyPI does not include Windows support.
+Choose [Desktop](#desktop-installation-x64) or [CLI and web](#cli-and-web-installation). You do not need to
+install both.
+
 ## What you need
 
-[Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`). The model's one tool runs
-bash commands, and on Windows they run in the Git Bash that Git for Windows installs. Freehand finds it next to
-`git` or in the usual installation folders; set `FREEHAND_BASH` to the full path of a `bash.exe` to use another one.
-`freehand doctor` shows which bash it found. WSL's `bash.exe` launcher is not used: it would run commands inside a
-Linux distribution, where the Windows paths of the session do not exist.
+- [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`). Freehand runs commands
+  in Git Bash, not WSL, so they use your Windows files and tools.
+- [uv](https://docs.astral.sh/uv/) to set up Python and the project dependencies.
+- **Desktop only:** [Node.js](https://nodejs.org/) 22.12 or later, including npm.
 
-## Build from your checkout
+Open PowerShell in the root of a Freehand checkout containing `install.ps1` and the `desktop` folder.
 
-Native Windows support is in this checkout, not in the 0.1.6 files already published on PyPI. The CLI and web
-interface use the same `freehand-ai` package and version as macOS and Linux. Until a release includes these
-changes, use a checkout containing `install.ps1`, Git for Windows and [uv](https://docs.astral.sh/uv/).
+## Desktop installation (x64)
 
-- **CLI or web:** In PowerShell from the checkout root run `.\install.ps1`. This builds the checkout locally
-  using Python 3.12. Run `freehand doctor` to check Git Bash and `freehand login` to sign in. Change to your
-  project folder and run `freehand` or `freehand web`. If a new terminal cannot find `freehand`, run
-  `uv tool update-shell` and reopen the terminal. In mintty, use `winpty freehand` for the interactive UI.
-- **Desktop (x64):** Install Node 22.12 or newer. From the checkout root run `uv sync --locked`, `cd desktop`,
-  `npm ci`, then `npm run dist`. Your local, unsigned `dist/Freehand-Beta-Setup-VERSION.exe` includes the CLI.
-  Windows may display a SmartScreen warning. Do not redistribute local builds as official software.
-- **Git Bash not found:** Open a new terminal after installing Git for Windows. For a custom location, set
-  `$env:FREEHAND_BASH = 'D:\Tools\Git\bin\bash.exe'` before running Freehand there. A desktop app opened from
-  the Start menu uses your Windows user environment, not settings made in one terminal. Restart it after changes.
-  You can still read past conversations without Bash.
+Build the installer on Windows x64. It includes the CLI, so you can skip `install.ps1`.
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+1. Open the `dist` folder inside `desktop` and double-click `Freehand-Beta-Setup-*.exe`. The filename includes
+   the version number. This local build is unsigned, so Windows SmartScreen may show a warning. Do not distribute
+   it as an official installer.
+2. Open **Freehand** from the Start menu, sign in and choose a project folder. The app starts its local service
+   automatically; you do not need to run `freehand web`.
+
+**Try it without installing:** Run `npm start` instead of `npm run dist` after `npm ci`. To update a local build,
+pull the latest changes, repeat the build from the repository root and run the new installer.
+
+## CLI and web installation
+
+In PowerShell at the repository root, install the CLI with Python 3.12, check Git Bash and sign in:
+
+```powershell
+.\install.ps1
+freehand doctor
+freehand login
+```
+
+Change to your project folder and run `freehand` for the terminal interface or `freehand web` for the browser.
+
+## Troubleshooting
+
+- **Git Bash not found:** Reopen PowerShell after installing Git for Windows. `freehand doctor` shows which shell
+  Freehand found. For a custom installation, set `$env:FREEHAND_BASH = 'D:\Tools\Git\bin\bash.exe'` before launch.
+  For the Start menu shortcut, set `FREEHAND_BASH` in your Windows user environment and restart the app. You can
+  still read past conversations without Bash.
+- **`freehand` not found in a new terminal:** After installing the CLI, run `uv tool update-shell` and reopen
+  PowerShell. The desktop app uses its own bundled CLI.
+- **`npm` not found:** Check that Node.js and npm are installed, then reopen PowerShell. Run `node --version`
+  and `npm --version` to check that both commands are available.
+- **Interactive UI in mintty:** Run `winpty freehand` or use Windows Terminal or PowerShell.
 
 ## What differs from macOS and Linux
 

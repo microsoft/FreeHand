@@ -48,6 +48,8 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 
 ## ニュース
 
+- **[2026.12]** 🪟 **Windows ネイティブ対応のプレビューを開始しました。** WSL なしで CLI、ウェブ版、デスクトップ版（x64）を利用できます。
+  [ソースからのビルド手順](docs/windows.md)をご覧ください。
 - **[2026.12]** ⭐ Freehand にスターを付けてくださった皆さん、ありがとうございます！[Stargazers ページ](https://microsoft.github.io/FreeHand/stargazers/)で全員をご覧いただけます。
 - **[2026.12]** 📄 [Freehand の論文](https://arxiv.org/abs/2612.02442) を公開し、`freehand-ai` を [PyPI](https://pypi.org/project/freehand-ai/) でオープンソース化しました。
 

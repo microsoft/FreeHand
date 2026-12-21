@@ -50,6 +50,8 @@ DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높�
 
 ## 소식
 
+- **[2026.12]** 🪟 **Windows 네이티브 지원을 미리 사용해 보세요.** WSL 없이 CLI, 웹 인터페이스, x64 데스크톱 앱을 실행할 수 있습니다.
+  [소스에서 빌드하는 방법](docs/windows.md)을 확인하세요.
 - **[2026.12]** ⭐ Freehand에 스타를 눌러 주신 모든 분께 감사드립니다! [Stargazers 페이지](https://microsoft.github.io/FreeHand/stargazers/)에서 모두 확인할 수 있습니다.
 - **[2026.12]** 📄 [Freehand 논문](https://arxiv.org/abs/2612.02442)을 공개하고 `freehand-ai`를 [PyPI](https://pypi.org/project/freehand-ai/)에 오픈소스로 출시했습니다.
 
