@@ -612,21 +612,24 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+def _header(d: Path) -> dict[str, Any] | None:
     try:
         data = json.loads((d / "session.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def info(d: Path) -> dict[str, Any]:
+    data = _header(d)
+    if data is None:
         return {}
-    if not isinstance(data, dict):
-        return {}
-    try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    data["turns"] = meta.get("turn", 0)
-    data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
+    _activity(d, data)
+    complete_row(data)
+    return data
+
+
+def _activity(d: Path, data: dict[str, Any]) -> None:
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
         records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
@@ -634,11 +637,40 @@ def info(d: Path) -> dict[str, Any]:
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
-    data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
+    if not data.get("title"):
+        data.pop("title", None)  # Distinguish an unresolved fallback from one that returned an empty title.
+    # An actual message time is enough for inclusion and ordering. The picker needs the cost and call
+    # count only when drawing a row. Sessions without a timestamp still sort by metadata as before.
+    if data["asked"]:
+        data.pop("meta", None)
+    else:
+        _metadata(data)
+        data["asked"] = data["updated"]
+
+
+def _metadata(data: dict[str, Any]) -> None:
+    d = data["path"]
+    try:
+        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    data["turns"] = meta.get("turn", 0)
+    path = d / ".state" / "meta.json" if meta else d / "session.json"
+    try:
+        data["updated"] = path.stat().st_mtime
+    except FileNotFoundError:  # A second window can move the session to the trash while the picker is open.
+        data["updated"] = data["asked"]
     data["meta"] = meta
-    return data
+
+
+def complete_row(data: dict[str, Any]) -> None:
+    if "meta" not in data:
+        _metadata(data)
+    if "title" not in data:
+        data["title"] = first_user_text(data["path"])
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
@@ -681,15 +713,45 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def all_sessions() -> list[dict[str, Any]]:
-    """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
-    first."""
+def _sessions(exclude: Path | None, cwd: Path | None = None,
+              interactive_only: bool = False) -> Iterator[dict[str, Any]]:
     root = sessions_dir()
     if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
-                  reverse=True)
+        return
+    folder = str(cwd) if cwd is not None else None
+    for d in root.iterdir():
+        if d == exclude or not d.is_dir():
+            continue
+        data = _header(d)
+        if data is None or (folder is not None and data.get("cwd") != folder):
+            continue
+        if interactive_only and not data.get("interactive"):
+            continue
+        _activity(d, data)
+        if data["has_messages"] or data.get("turns"):
+            yield data
+
+
+def resume_candidates(cwd: Path | None, exclude: Path | None = None,
+                      *, interactive_only: bool = True) -> list[dict[str, Any]]:
+    """Activity in resume order, without opening transcripts. None means every folder and mode."""
+    saved = _sessions(exclude, cwd, cwd is not None and interactive_only)
+    return sorted(saved, key=lambda s: s["asked"], reverse=True)
+
+
+def _listing(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for row in rows:
+        complete_row(row)
+    return rows
+
+
+def has_other_sessions(current: Path) -> bool:
+    return any(_sessions(current))
+
+
+def all_sessions(*, exclude: Path | None = None) -> list[dict[str, Any]]:
+    """Every session with a message or model call, most recently written to first."""
+    return _listing(resume_candidates(None, exclude))
 
 
 def find(prefix: str) -> Path | None:
@@ -946,14 +1008,9 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     return "\n".join(out)
 
 
-def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
+def for_cwd(cwd: Path, interactive_only: bool = True, *, exclude: Path | None = None) -> list[dict[str, Any]]:
     """Sessions started in *cwd* (the interactive ones, unless told otherwise), most recently used first."""
-    root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
-                   and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
+    return _listing(resume_candidates(cwd, exclude, interactive_only=interactive_only))
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #

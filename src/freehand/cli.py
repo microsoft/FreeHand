@@ -678,7 +678,7 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
             print(f"No single session matches {wanted!r}." if not matches else f"{wanted!r} is ambiguous.", file=sys.stderr)
             return None
         return matches[0]
-    found = session.for_cwd(cwd)
+    found = session.resume_candidates(cwd)
     if not found:
         print("No earlier session in this directory; starting a new one.", file=sys.stderr)
         return None

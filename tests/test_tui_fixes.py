@@ -725,6 +725,42 @@ def test_alt_up_and_down_move_between_your_messages_and_end_goes_to_the_newest()
     assert log.offset == 0
 
 
+def test_resume_filters_beyond_the_first_page_and_renames_the_right_session(tmp_path, monkeypatch):
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    target = session.create(tmp_path, interactive=True)
+    (target / "messages.json").write_text('[{"time": 1}]')
+    (target / "transcript.json").write_text('[{"role": "user", "content": "needle"}]')
+    for i in range(tui.PICKER_ROWS + 2):
+        other = session.create(tmp_path, interactive=True)
+        (other / "messages.json").write_text(json.dumps([{"time": i + 2}]))
+    reads = []
+    original = session.first_user_text
+
+    def title(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(session, "first_user_text", title)
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        drv.send("/resume\r")
+        asked(drv, "Resume a session")
+        wait_until(lambda: len(reads) >= tui.PICKER_ROWS, what="first page")
+        assert len(reads) == tui.PICKER_ROWS and target not in reads
+        drv.send("needle\x12")
+        asked(drv, "Rename the session")
+        assert reads.count(target) == 1
+        drv.send("\x15renamed\r")
+        asked(drv, "Resume a session")
+        assert session.info(target)["title"] == "renamed"
+        drv.send("\x1b")
+        back(drv)
+    finally:
+        if drv.app.asking:
+            drv.send("\x1b")
+        drv.quit()
+
+
 def test_resume_lists_this_folder_then_every_folder_and_renames_and_deletes(tmp_path):
     other = tmp_path / "other"
     other.mkdir()

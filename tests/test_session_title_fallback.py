@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -78,3 +79,35 @@ def test_edge_case_title_keeps_other_projects_listed_and_forks_without_changing_
     assert session.info(branch)["title"] == f"{expected or 'Untitled'} (branch)"
     assert json.loads((branch / "transcript.json").read_text(encoding="utf-8")) == json.loads(before)
     assert (saved / "transcript.json").read_bytes() == before
+
+
+def test_folder_picker_skips_history_for_sessions_it_cannot_show(tmp_path, monkeypatch):
+    here = saved_session(tmp_path, "local title")
+    current = saved_session(tmp_path, "current")
+    other = saved_session(tmp_path / "other", "other project")
+    batch = session.create(tmp_path, interactive=False)
+    (batch / "messages.json").write_text('[{"time": 2}]', encoding="utf-8")
+    read = Path.read_text
+
+    def check(path, *args, **kwargs):
+        if path.parent in (current, other, batch):
+            assert path.name == "session.json" and path.parent != current
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", check)
+        rows = session.for_cwd(tmp_path, exclude=current)
+        assert [(row["path"], row["title"]) for row in rows] == [(here, "local title")]
+    assert [r["path"] for r in session.for_cwd(tmp_path, False, exclude=current)] == [batch, here]
+    assert {r["path"] for r in session.all_sessions(exclude=current)} == {here, other, batch}
+
+
+def test_empty_folder_checks_for_other_sessions_without_reading_titles(tmp_path, monkeypatch):
+    current = saved_session(tmp_path, "current")
+    other = session.create(tmp_path / "other", interactive=True)
+    monkeypatch.setattr(session, "first_user_text", lambda _: pytest.fail("not displaying titles"))
+    for contents in ("invalid", "[]"):
+        (other / "messages.json").write_text(contents, encoding="utf-8")
+        assert not session.has_other_sessions(current)
+    (other / "messages.json").write_text('[{"time": 1}]', encoding="utf-8")
+    assert session.has_other_sessions(current)
