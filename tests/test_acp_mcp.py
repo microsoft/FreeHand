@@ -14,7 +14,25 @@ import pytest
 
 from freehand import acp_mcp, mcp, session
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="ACP needs Unix sockets; not available on Windows yet")
+
+def _pid_alive(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD(0)
+        return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(handle)
 
 
 @contextlib.contextmanager
@@ -99,7 +117,8 @@ def test_two_sessions_same_name_http_auth_and_session_ids_are_isolated(tmp_path,
         finally:
             b1.close()
             b2.close()
-        assert not b1.root.exists() and not b2.root.exists()
+        if b1.root is not None:
+            assert not b1.root.exists() and not b2.root.exists()
         with remote(one) as stale, pytest.raises(mcp.McpError, match="reconnect"):
             stale.tools()
 
@@ -179,9 +198,7 @@ for line in sys.stdin:
         b.close()
     assert proc.poll() is not None
     for _ in range(50):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not _pid_alive(child):
             break
         time.sleep(.02)
     else:
@@ -250,7 +267,7 @@ def test_failed_broker_setup_releases_lease_and_private_socket(tmp_path, monkeyp
         return root
 
     def fail_marker(path, data):
-        if str(path).endswith(acp_mcp.MARKER):
+        if path.as_posix().endswith(acp_mcp.MARKER):
             raise OSError("disk write failed")
         original_write(path, data)
 
@@ -258,7 +275,32 @@ def test_failed_broker_setup_releases_lease_and_private_socket(tmp_path, monkeyp
     monkeypatch.setattr(session, "_atomic_write_json", fail_marker)
     with pytest.raises(OSError):
         acp_mcp.Broker(tmp_path, {})
-    assert roots and all(not root.exists() for root in roots)
+    if acp_mcp._use_unix():
+        assert roots and all(not root.exists() for root in roots)
     monkeypatch.setattr(session, "_atomic_write_json", original_write)
     b = acp_mcp.Broker(tmp_path, {})
     b.close()
+
+
+def test_tcp_loopback_broker_requires_matching_token(tmp_path, monkeypatch):
+    monkeypatch.setattr(acp_mcp, "_use_unix", lambda: False)
+    with http_server("loopback") as (spec, seen, _, _):
+        b = acp_mcp.Broker(tmp_path, acp_mcp.validate([spec], tmp_path))
+        try:
+            marker_path = tmp_path / acp_mcp.MARKER
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            assert marker["socket"].startswith("tcp://127.0.0.1:") and marker["token"]
+            with pytest.raises(mcp.McpError):
+                acp_mcp._tcp_call(marker["socket"], {"name": "host", "method": "tools", "timeout": 3}, 3)
+            with pytest.raises(mcp.McpError):
+                acp_mcp._tcp_call(marker["socket"], {"name": "host", "method": "tools", "timeout": 3,
+                                                     "token": "wrong-token"}, 3)
+            assert not seen
+            with remote(tmp_path) as client:
+                assert mcp.result_text(client.call("echo", {})) == "loopback"
+            marker.pop("token")
+            marker_path.write_text(json.dumps(marker), encoding="utf-8")
+            with pytest.raises(mcp.McpError, match="unreadable"):
+                acp_mcp.servers(session.load_settings(), tmp_path)
+        finally:
+            b.close()

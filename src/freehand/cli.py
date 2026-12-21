@@ -1273,10 +1273,7 @@ def utf8_when_redirected() -> None:
 def windows_problem(command: str | None) -> str | None:
     """Why this command cannot run on Windows as it is, or None. A session's commands run in Git Bash, so starting one
     without it would leave the model with a tool that only fails; the commands that start none still work."""
-    if command == "acp":
-        return ("`freehand acp` is not available on native Windows yet: it needs Unix sockets. "
-                "Run it inside WSL2, or use `freehand` and `freehand web` here.")
-    if command in (None, "check") and osutil.find_bash() is None:
+    if command in (None, "check", "acp") and osutil.find_bash() is None:
         return f"Freehand runs the model's commands in Git Bash, and {osutil.NO_BASH}."
     return None
 
