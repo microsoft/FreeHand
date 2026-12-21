@@ -59,8 +59,12 @@ DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높�
 macOS(Apple Silicon 및 Intel), Linux x64, Windows x64를 대상으로 합니다. [desktop/README.md](desktop/README.md)를 참고하세요.
 
 **네이티브 Windows:** PyPI에 게시된 0.1.6 버전은 Windows를 지원하지 않습니다.
-[Git for Windows](https://git-scm.com/download/win)와 [uv](https://docs.astral.sh/uv/)를 설치한 뒤 PowerShell에서
-저장소 루트로 이동하여 `.\install.ps1`과 `freehand doctor`를 차례로 실행하세요. [Windows 가이드](docs/windows.md)를 참고하세요.
+
+- **데스크톱 앱:** [Windows x64 앱을 소스에서 빌드](#windows-x64)하세요. CLI를 따로 설치할 필요가 없습니다.
+- **CLI 및 웹:** [Git for Windows](https://git-scm.com/download/win)와 [uv](https://docs.astral.sh/uv/)를 설치하세요.
+  저장소 루트에서 PowerShell을 열고 `.\install.ps1`을 실행한 뒤 `freehand doctor`로 Git Bash를 확인하세요.
+
+업데이트 방법과 제한 사항은 [Windows 가이드](docs/windows.md)를 참고하세요.
 
 macOS 또는 Linux에서는 다음 명령을 실행합니다.
 
@@ -106,6 +110,27 @@ freehand web              # the same sessions in a browser window
 
 데스크톱 앱은 선택 사항입니다. 파일, 변경 사항, Git, 터미널이 대화 옆에 표시되며, 세션과 설정을 터미널과 공유하므로 한쪽에서 시작한 세션을 다른 쪽에서 이어갈 수 있습니다.
 
+로그인은 앱에서 하거나 `freehand login`으로 할 수 있습니다. 자세한 내용은 [desktop/README.md](desktop/README.md),
+[docs/web-ui.md](docs/web-ui.md), [docs/workbench.md](docs/workbench.md)에 있습니다.
+
+#### Windows x64
+
+Windows 미리 보기 버전은 소스에서 빌드합니다. [Git for Windows](https://git-scm.com/download/win),
+[uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22.12 이상을 설치하세요.
+저장소 루트에서 PowerShell을 열고 다음 명령을 실행하세요.
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+`desktop\dist` 폴더의 `Freehand-Beta-Setup-*.exe`를 두 번 클릭해 설치한 뒤 시작 메뉴에서 **Freehand**를 여세요.
+직접 빌드한 설치 파일은 서명되지 않았으며 CLI를 포함합니다. 설치하지 않고 사용해 보려면 마지막 명령인 `npm run dist` 대신 `npm start`를 실행하세요.
+
+#### macOS 및 Linux
+
 서명되지 않은 미리 보기 설치 파일(macOS Apple Silicon `.dmg`/`.zip` 및 Linux `.AppImage`, `.deb`, `.rpm`)은
 [GitHub Releases](https://github.com/microsoft/FreeHand/releases)에서 다운로드할 수 있습니다. 서명 및 공증된 macOS
 빌드는 아직 배포되지 않았으므로, **Freehand.app**을 **Applications**로 옮긴 뒤 처음 실행하기 전에 터미널에서 다음 명령을 한 번 실행해 격리 속성을 해제하세요.
@@ -122,9 +147,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-로그인은 앱에서 하거나 `freehand login`으로 할 수 있습니다. 자세한 내용은 [desktop/README.md](desktop/README.md),
-[docs/web-ui.md](docs/web-ui.md), [docs/workbench.md](docs/workbench.md)에 있습니다.
 
 ## 핵심 아이디어
 

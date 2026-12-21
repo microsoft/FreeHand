@@ -69,10 +69,13 @@ pip install freehand-ai
 # or: uv tool install freehand-ai
 ```
 
-**Native Windows (Preview):** The published PyPI 0.1.6 does not include Windows support. Install
-[Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/), then run `.\install.ps1`
-in PowerShell from the root of this checkout. Run `freehand doctor` to check Git Bash. See the
-[Windows guide](docs/windows.md) for Desktop builds, updates and limitations.
+**Native Windows (Preview):** The published PyPI 0.1.6 does not include Windows support.
+
+- **Desktop:** [Build the Windows x64 app](#windows-x64). No separate CLI installation is needed.
+- **CLI and web:** Install [Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/).
+  From the root of this checkout, run `.\install.ps1` in PowerShell, then `freehand doctor` to check Git Bash.
+
+See the [Windows guide](docs/windows.md) for updates and limitations.
 
 On macOS and Linux, the script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own
 Python 3.12. With uv, use `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
@@ -105,6 +108,28 @@ Every command, key, slash command and setting is in [docs/usage.md](docs/usage.m
 The desktop app is optional. It puts files, changes, Git and a terminal next to the conversation, and shares its
 sessions and settings with the terminal, so a session started in one continues in the other.
 
+Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
+[docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
+
+#### Windows x64
+
+The Windows preview is available from source. Install [Git for Windows](https://git-scm.com/download/win),
+[uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or later. Open PowerShell at the root of
+this repository and run:
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+Double-click `Freehand-Beta-Setup-*.exe` in `desktop\dist` and open **Freehand** from the Start menu. The local
+installer is unsigned and includes the CLI. To try the app without installing it, run `npm start` instead of
+`npm run dist`.
+
+#### macOS and Linux
+
 Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip` and Linux `.AppImage`, `.deb` and `.rpm`) are
 available on [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Because signed and notarized macOS
 builds are not published yet, drag **Freehand.app** into **Applications** and clear the quarantine attribute once
@@ -121,9 +146,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
-[docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
 
 ## The idea
 

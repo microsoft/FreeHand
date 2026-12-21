@@ -58,9 +58,12 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 詳しくは [desktop/README.md](desktop/README.md) を参照してください。
 
 **ネイティブ Windows:** PyPI で公開済みの 0.1.6 は Windows 非対応です。
-[Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
-PowerShell でリポジトリのルートから `.\install.ps1`、続いて `freehand doctor` を実行してください。
-詳しくは [Windows ガイド](docs/windows.md) を参照してください。
+
+- **デスクトップ版：** [Windows x64 版をソースからビルド](#windows-x64)します。CLI を別途インストールする必要はありません。
+- **CLI とウェブ版：** [Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
+  PowerShell でリポジトリのルートから `.\install.ps1` を実行します。次に `freehand doctor` で Git Bash を確認してください。
+
+更新方法と制限事項については [Windows ガイド](docs/windows.md) を参照してください。
 
 macOS または Linux の場合：
 
@@ -105,6 +108,28 @@ freehand web              # the same sessions in a browser window
 
 デスクトップアプリは必須ではありません。ファイル、変更内容、Git、ターミナルが会話の横に並び、セッションと設定はターミナル版と共有されるため、一方で始めたセッションをもう一方で続けられます。
 
+サインインはアプリから行うか、`freehand login` を使用します。詳しくは
+[desktop/README.md](desktop/README.md)、[docs/web-ui.md](docs/web-ui.md)、
+[docs/workbench.md](docs/workbench.md) を参照してください。
+
+#### Windows x64
+
+Windows プレビュー版はソースからビルドします。[Git for Windows](https://git-scm.com/download/win)、
+[uv](https://docs.astral.sh/uv/)、[Node.js](https://nodejs.org/) 22.12 以降をインストールし、
+リポジトリのルートで PowerShell を開いて次のコマンドを実行してください。
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+`desktop\dist` 内の `Freehand-Beta-Setup-*.exe` をダブルクリックしてインストールし、スタートメニューから **Freehand** を開きます。
+このインストーラーは未署名で、CLI も含まれています。インストールせずに試すには、最後の `npm run dist` の代わりに `npm start` を実行してください。
+
+#### macOS と Linux
+
 未署名のプレビュー版インストーラー（macOS Apple Silicon 向け `.dmg`/`.zip` および Linux 向け `.AppImage`、`.deb`、`.rpm`）は
 [GitHub Releases](https://github.com/microsoft/FreeHand/releases) からダウンロードできます。署名・公証済みの macOS
 ビルドはまだ公開していないため、**Freehand.app** を **Applications** にドラッグした後、初回起動前にターミナルで一度だけ次を実行して検疫属性を解除してください：
@@ -121,9 +146,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-サインインはアプリから行うか、`freehand login` を使用します。詳しくは
-[desktop/README.md](desktop/README.md)、[docs/web-ui.md](docs/web-ui.md)、[docs/workbench.md](docs/workbench.md) を参照してください。
 
 ## 考え方
 

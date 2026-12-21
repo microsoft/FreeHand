@@ -61,9 +61,13 @@ Plataformas compatibles: **macOS, Linux y Windows (versión preliminar)**, inclu
 se puede compilar para macOS (Apple Silicon e Intel), Linux x64 y Windows x64; consulta
 [desktop/README.md](desktop/README.md).
 
-**Windows nativo:** La versión 0.1.6 de PyPI no incluye este soporte. Instala
-[Git for Windows](https://git-scm.com/download/win) y [uv](https://docs.astral.sh/uv/). En PowerShell ejecuta
-`.\install.ps1` desde la raíz de este repositorio y luego `freehand doctor`. Consulta la [guía](docs/windows.md).
+**Windows nativo:** La versión 0.1.6 de PyPI no es compatible con Windows.
+
+- **Escritorio:** [Compila la aplicación para Windows x64](#windows-x64). No necesitas instalar la CLI por separado.
+- **CLI y web:** Instala [Git for Windows](https://git-scm.com/download/win) y [uv](https://docs.astral.sh/uv/).
+  Abre PowerShell en la raíz del repositorio, ejecuta `.\install.ps1` y comprueba Git Bash con `freehand doctor`.
+
+Consulta la [guía de Windows](docs/windows.md) para conocer las opciones de actualización y las limitaciones.
 
 En macOS o Linux:
 
@@ -110,6 +114,28 @@ Todos los comandos, teclas, comandos de barra diagonal y opciones de configuraci
 La aplicación de escritorio es opcional: los archivos, los cambios, Git y una terminal aparecen junto a la
 conversación, y comparte sus sesiones y su configuración con la interfaz de terminal.
 
+Inicia sesión desde la aplicación o con `freehand login`. Encontrarás más información en
+[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) y [docs/workbench.md](docs/workbench.md).
+
+#### Windows x64
+
+La versión preliminar de Windows se compila desde el código fuente. Instala
+[Git for Windows](https://git-scm.com/download/win), [uv](https://docs.astral.sh/uv/) y
+[Node.js](https://nodejs.org/) 22.12 o posterior. Abre PowerShell en la raíz del repositorio y ejecuta:
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+En `desktop\dist`, haz doble clic en `Freehand-Beta-Setup-*.exe` para instalar **Freehand** y abre la aplicación
+desde el menú Inicio. El instalador local no está firmado e incluye la CLI. Para probar la aplicación sin instalarla,
+sustituye `npm run dist` por `npm start`.
+
+#### macOS y Linux
+
 Los instaladores de vista previa sin firmar (macOS Apple Silicon `.dmg`/`.zip` y Linux `.AppImage`, `.deb` y `.rpm`)
 están disponibles en [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Como todavía no hay
 compilaciones firmadas y notarizadas para macOS, arrastra **Freehand.app** a **Applications** y elimina el atributo
@@ -127,9 +153,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-Inicia sesión desde la aplicación o con `freehand login`. Encontrarás más información en
-[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) y [docs/workbench.md](docs/workbench.md).
 
 ## La idea
 

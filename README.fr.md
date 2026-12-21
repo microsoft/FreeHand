@@ -61,9 +61,13 @@ Plateformes prises en charge : **macOS, Linux et Windows (préversion)**, y comp
 pour ordinateur ciblent macOS (Apple Silicon et Intel), Linux x64 et Windows x64 ; voir
 [desktop/README.md](desktop/README.md).
 
-**Windows natif :** La version 0.1.6 publiée sur PyPI ne prend pas en charge Windows. Installez
-[Git for Windows](https://git-scm.com/download/win) et [uv](https://docs.astral.sh/uv/). Dans PowerShell, exécutez
-`.\install.ps1` à la racine du dépôt, puis `freehand doctor`. Consultez le [guide Windows](docs/windows.md).
+**Windows natif :** La version 0.1.6 publiée sur PyPI ne prend pas en charge Windows.
+
+- **Bureau :** [Compilez l’application pour Windows x64](#windows-x64). Inutile d’installer la CLI séparément.
+- **CLI et web :** Installez [Git for Windows](https://git-scm.com/download/win) et [uv](https://docs.astral.sh/uv/).
+  À la racine du dépôt, exécutez `.\install.ps1` dans PowerShell, puis `freehand doctor` pour vérifier Git Bash.
+
+Consultez le [guide Windows](docs/windows.md) pour les mises à jour et les limites de cette préversion.
 
 Sur macOS ou Linux :
 
@@ -111,6 +115,28 @@ Toutes les commandes, touches, commandes slash et paramètres sont décrits dans
 L'application de bureau est facultative : les fichiers, les modifications, Git et un terminal sont affichés à côté de
 la conversation, et elle partage ses sessions et ses paramètres avec le terminal.
 
+Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
+[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
+
+#### Windows x64
+
+La préversion Windows se compile à partir des sources. Installez [Git for Windows](https://git-scm.com/download/win),
+[uv](https://docs.astral.sh/uv/) et [Node.js](https://nodejs.org/) 22.12 ou une version ultérieure.
+Ouvrez PowerShell à la racine du dépôt et exécutez les commandes suivantes :
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+Dans `desktop\dist`, double-cliquez sur `Freehand-Beta-Setup-*.exe` pour installer **Freehand**, puis ouvrez
+l’application depuis le menu Démarrer. Cet installeur local non signé inclut la CLI. Pour essayer l’application
+sans l’installer, remplacez `npm run dist` par `npm start`.
+
+#### macOS et Linux
+
 Des installeurs d'aperçu non signés (macOS Apple Silicon `.dmg`/`.zip` et Linux `.AppImage`, `.deb` et `.rpm`) sont
 disponibles sur [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Les versions macOS signées et
 notariées n'étant pas encore publiées, glissez **Freehand.app** dans **Applications** puis supprimez une fois
@@ -128,9 +154,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
-[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
 
 ## L'idée
 
