@@ -2558,7 +2558,7 @@
         ? document.documentElement.dataset.theme : "system";
       const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };
       const font = select([["system", tr("System", "系统")], ["serif", tr("Serif", "衬线")],
-        ["mono", tr("Monospace", "等宽")]], prefs.font, (v) => change("font", v));
+        ["mono", tr("Monospace", "等宽")], ["openmono", "OpenMono"]], prefs.font, (v) => change("font", v));
       // a size to pick from a list, as in the system's own settings, not a number to type and check
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);

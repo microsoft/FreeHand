@@ -57,7 +57,7 @@
 .wb-review { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; }
 .terminal-screen { min-height: 320px; height: 45vh; max-height: 75vh; resize: vertical; overflow: auto; margin: 0;
   background: #101318; color: #e6edf3; border: 1px solid #38404c; border-radius: 8px; padding: 10px;
-  font: 13px/19px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; cursor: text; tab-size: 8; }
+  font: 13px/19px var(--mono); white-space: pre; cursor: text; tab-size: 8; }
 .terminal-screen:focus { outline: 2px solid #618eef; outline-offset: 2px; }
 .preview-pdf, .dev-preview { width: 100%; height: 70vh; border: 1px solid var(--hair); border-radius: 8px;
   background: white; max-width: 100%; }
@@ -86,7 +86,8 @@
 .draft-storage-status[hidden] { display: none; }
 :root { --user-font-size: 14px; }
 #input, #log .say, #log .user { font-size: var(--user-font-size); }
-:root[data-font="mono"] #input, :root[data-font="mono"] #log .say { font-family: ui-monospace, monospace; }
+:root[data-font="mono"] #input, :root[data-font="mono"] #log .say { font-family: var(--mono); }
+:root[data-font="openmono"] #input, :root[data-font="openmono"] #log .say { font-family: var(--mono); }
 :root[data-font="serif"] #input, :root[data-font="serif"] #log .say { font-family: Georgia, "Songti SC", serif; }
 :root[data-density="compact"] #sessions .row { padding-top: 3px; padding-bottom: 3px; }
 :root[data-density="compact"] .workbench { gap: 8px; }
