@@ -114,6 +114,14 @@ def test_russian_covers_the_shell_and_context_settings(client, chrome_page):
     assert chrome_page.eval("window.freehandTranslate('2 models')") == "2 модели"
     assert chrome_page.eval("window.freehandTranslate('5 models')") == "5 моделей"
     assert chrome_page.eval("window.freehandTranslate('11 conversations')") == "11 диалогов"
+    assert chrome_page.eval("window.freehandTranslate('Load earlier messages')") == "Загрузить более ранние сообщения"
+    assert chrome_page.eval("window.freehandTranslate('Running: 2')") == "Работает: 2"
+    assert chrome_page.eval("window.freehandTranslate('1 conversation working')") == "1 диалог работает"
+    assert chrome_page.eval("window.freehandTranslate('3 conversations working')") == "3 диалога работают"
+    assert chrome_page.eval("window.freehandTranslate('1 conversation finished since you last looked')") \
+        == "1 диалог завершился с последнего просмотра"
+    assert chrome_page.eval("window.freehandTranslate('2 conversations finished since you last looked')") \
+        == "2 диалога завершились с последнего просмотра"
     chrome_page.wait_for("$('settings').textContent === 'Настройки'")
     chrome_page.eval("freehandWorkbench.open('compaction')")
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
