@@ -3,13 +3,14 @@ write the whole context a second time."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 
 import pytest
 
 from fake_providers import FakeAnthropic, text, tool_use
-from fakes import FakeResponses, call, load_runtime, make_session, meta, say, transcript
+from fakes import FakeResponses, call, load_runtime, make_session, meta, py_cmd, say, transcript
 
 PRICES = {"input": 1e-5, "cached_input": 1e-6, "cache_write": 1.25e-5, "output": 5e-5}
 
@@ -58,7 +59,9 @@ def test_a_long_command_keeps_the_cache_warm_with_the_last_request_and_no_reply(
 
 
 def test_no_keepalive_for_a_short_command_or_when_turned_off(tmp_path, monkeypatch):
-    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="echo quick")], [text("done")]])
+    keepalive_s = 1.5 if os.name == "nt" else 0.3
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="echo quick")], [text("done")]],
+                 cache_keepalive_s=keepalive_s)
     assert srv.keepalives == [] and "cache_keepalives" not in meta(h)
     srv, h = run(tmp_path / "off", monkeypatch, [[tool_use("bash", 1, command="sleep 0.8")], [text("done")]],
                  cache_keepalive_s=0)
@@ -190,8 +193,10 @@ def test_stop_refreshing_as_soon_as_cost_limit_reached(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("end", ["timeout", "cancel", "exit"])
 def test_stalled_refresh_does_not_hold_up_command(tmp_path, monkeypatch, end):
-    cmd = "sleep 0.7" if end == "exit" else "sleep 1.5; echo late"
-    srv = FakeAnthropic([[tool_use("bash", 1, command=cmd, timeout_s=1)], [text("done")]])
+    cmd = (py_cmd("import time; time.sleep(0.5)") if end == "exit"
+           else py_cmd("import time; time.sleep(2.5); print('late')"))
+    timeout_s = 2 if (end == "exit" and os.name == "nt") else 1
+    srv = FakeAnthropic([[tool_use("bash", 1, command=cmd, timeout_s=timeout_s)], [text("done")]])
     h = claude(tmp_path, srv.url, monkeypatch, cache_keepalive_s=0.15)
     mod = load_runtime(h)
     agent = mod.Agent(h)

@@ -692,6 +692,7 @@ def test_unusable_sdk_window_is_not_a_measurement(value):
 
 
 def test_copilot_status_includes_new_tool_output_without_billing_it(tmp_path, monkeypatch):
+    from fakes import py_cmd
     seen = []
 
     class Bridge:
@@ -701,7 +702,7 @@ def test_copilot_status_includes_new_tool_output_without_billing_it(tmp_path, mo
             if len(seen) == 1:
                 output = {"role": "assistant", "content": "", "tool_calls": [
                     {"id": "one", "type": "function", "function": {"name": "bash",
-                     "arguments": json.dumps({"command": "printf '%04000d' 1"})}}]}
+                     "arguments": json.dumps({"command": py_cmd("print('0' * 3999 + '1', end='')")})}}]}
             return {"output": output, "usage": {"input_tokens": 30}, "status": "completed",
                     "_provider_context_window": 200000, "_provider_context_tokens": 150000}
 

@@ -46,8 +46,9 @@ def test_truncate_middle_keeps_head_and_tail(tmp_path):
 
 
 def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
+    cmd = py_cmd("from pathlib import Path; Path('hello.txt').write_text('hello\\n', encoding='utf-8'); print('hello')")
     srv = FakeResponses([
-        [say("Let me create the file."), call("bash", 1, command="echo hello > hello.txt && cat hello.txt && ls")],
+        [say("Let me create the file."), call("bash", 1, command=cmd)],
         [say("hello.txt written")],
     ])
     try:

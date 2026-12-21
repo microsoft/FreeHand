@@ -5,7 +5,6 @@ each takes it on a file descriptor of its own.
 """
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import threading
@@ -13,9 +12,10 @@ import threading
 import pytest
 from rich.console import Console
 
-from fakes import FakeResponses, call, say, transcript
+from fakes import FakeResponses, call, py_cmd, say, transcript
 from repl_driver import wait_until
 from freehand import server, session, ui
+from freehand.runtime import osutil
 from freehand.runtime.agent import Agent, SessionBusy
 
 
@@ -68,7 +68,8 @@ def test_submit_tidies_a_stopped_turn_before_it_lets_the_lock_go(tmp_path):
 
 
 def test_a_turn_stopped_in_the_browser_cannot_replace_one_started_in_another_window(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo begun; sleep 30")], [say("the other window's answer")]])
+    srv = FakeResponses([[call("bash", 1, command=py_cmd("import time; print('begun', flush=True); time.sleep(30)"))],
+                         [say("the other window's answer")]])
     seen, taken = [], []
     try:
         session.save_setting("api_base", srv.url)
@@ -125,9 +126,8 @@ def test_output_is_not_shared_into_a_turn_another_window_is_running(tmp_path):
                          console=Console(file=output, width=160, force_terminal=False))
     for d in (c.dir, app.dir):
         (d / ".state").mkdir(exist_ok=True)
-    with open(c.dir / ".state" / "session.lock", "a+") as web, open(app.dir / ".state" / "session.lock", "a+") as tty:
-        fcntl.flock(web, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with osutil.file_lock(osutil.session_lock_path(c.dir), exclusive=True, blocking=False, dir_mode=0o777), \
+            osutil.file_lock(osutil.session_lock_path(app.dir), exclusive=True, blocking=False, dir_mode=0o777):
         before = [saved(d) for d in (c.dir, app.dir)]
         event = c.shell("echo from-the-browser")
         app.shell("!echo from-the-terminal")
@@ -167,7 +167,7 @@ def test_a_message_run_without_the_interface_is_tidied_once_under_the_lock(tmp_p
 
 
 def test_only_one_of_two_windows_gets_to_run_a_turn_at_a_time(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="sleep 30")]])
+    srv = FakeResponses([[call("bash", 1, command=py_cmd("import time; time.sleep(30)"))]])
     try:
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)

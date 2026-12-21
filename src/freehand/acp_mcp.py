@@ -6,13 +6,12 @@ A separate process group per server lets cancellation stop HTTP requests as well
 from __future__ import annotations
 
 import contextlib
-import fcntl
+import hmac
 import json
-import os
 import queue
 import re
+import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -23,7 +22,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from freehand import mcp, session
-from freehand.runtime import pylaunch
+from freehand.runtime import osutil, pylaunch
 
 MAX_BYTES = 16 * 1024 * 1024
 MARKER = ".state/acp-mcp.json"
@@ -122,8 +121,33 @@ def servers(settings: dict[str, Any], directory: Path) -> dict[str, dict[str, An
     if bound is not None:
         # Tombstones prevent removed client servers from silently becoming global servers on a later load.
         for name in set(bound["names"] + bound.get("removed", [])):
-            known[name] = {"_acp_socket": bound["socket"], "_acp_removed": name not in bound["names"]}
+            known[name] = {
+                "_acp_socket": bound["socket"],
+                "_acp_token": bound.get("token", ""),
+                "_acp_removed": name not in bound["names"],
+            }
     return known
+
+
+def _tcp_call(endpoint: str, req: dict[str, Any], timeout: float) -> dict[str, Any]:
+    host, _, port_str = endpoint[len("tcp://"):].rpartition(":")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect((host, int(port_str)))
+        sock.sendall((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
+        sock.shutdown(socket.SHUT_WR)
+        buf = bytearray()
+        while not buf.endswith(b"\n"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > MAX_BYTES:
+                raise mcp.McpError("Session MCP response exceeded maximum size.")
+    data = json.loads(buf.decode("utf-8", "replace").strip() or "{}")
+    if not isinstance(data, dict) or "error" in data:
+        raise mcp.McpError(str(data.get("error") if isinstance(data, dict) else "invalid reply"))
+    return data
 
 
 class Remote:
@@ -140,9 +164,12 @@ class Remote:
         if self.spec.get("_acp_removed"):
             raise mcp.McpError("This MCP server is no longer supplied by the ACP client.")
         try:
-            return mcp._sock_call(Path(self.spec["_acp_socket"]),
-                                  {"name": self.name, "method": method, "timeout": self.timeout, **params},
-                                  self.timeout + 2)["result"]
+            endpoint = str(self.spec["_acp_socket"])
+            payload: dict[str, Any] = {"name": self.name, "method": method, "timeout": self.timeout, **params}
+            if endpoint.startswith("tcp://"):
+                payload["token"] = str(self.spec.get("_acp_token") or "")
+                return _tcp_call(endpoint, payload, self.timeout + 2)["result"]
+            return mcp._sock_call(Path(endpoint), payload, self.timeout + 2)["result"]
         except (OSError, ValueError, KeyError, mcp.McpError):
             raise mcp.McpError("Session MCP request failed or disconnected; reconnect the ACP client.") from None
 
@@ -159,19 +186,24 @@ class Slot:
         self.lock = threading.Lock()
         self.guard = threading.RLock()
         self.proc: subprocess.Popen | None = None
+        self.job: int | None = None
         self.active = False
         self.replies: queue.Queue = queue.Queue(maxsize=1)
 
     def stop(self) -> None:
         with self.guard:
             proc, self.proc = self.proc, None
+            job, self.job = self.job, None
             if proc:
                 # Killing the whole group also closes any browser/MCP descendants started by the server.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
-                proc.stdin.close()
-                proc.stdout.close()
+                osutil.kill_process_tree(proc, job)
+                with contextlib.suppress(OSError):
+                    proc.wait(timeout=5)
+                for pipe in (proc.stdin, proc.stdout):
+                    if pipe is not None:
+                        with contextlib.suppress(OSError):
+                            pipe.close()
+            osutil.close_process_job(job)
 
     def request(self, msg: dict[str, Any], allowed: Callable[[], bool]) -> Any:
         # Do not execute queued tool calls after their CLI process has timed out or its turn was cancelled.
@@ -187,9 +219,18 @@ class Slot:
                     # a frozen desktop CLI has no -m: its entry point (desktop/bundle_entry.py) runs the worker
                     command = ([sys.executable, "__acp_mcp__"] if getattr(sys, "frozen", False)
                                else pylaunch.module_command("freehand.acp_mcp"))
-                    self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
-                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                    job = osutil.create_process_job()
+                    try:
+                        self.proc = subprocess.Popen(
+                            command, env=osutil.prepare_shell_env(pylaunch.child_env()),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, **osutil.popen_group_kwargs(),
+                        )
+                    except OSError:
+                        osutil.close_process_job(job)
+                        raise
+                    osutil.assign_process_job(job, self.proc)
+                    self.job = job
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 
@@ -223,11 +264,11 @@ class Slot:
 class Broker:
     def __init__(self, directory: Path, specs: dict[str, dict[str, Any]]):
         self.directory = directory
-        state = directory / ".state"
-        state.mkdir(exist_ok=True)
-        self.lease = (state / "acp.lock").open("a")
+        lock_path = osutil.session_lock_path(directory, name="acp.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lease = lock_path.open("a+")
         try:
-            fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            osutil._lock_handle(self.lease.fileno(), exclusive=True, blocking=False)
         except OSError:
             self.lease.close()
             raise ValueError("This session is already connected to another ACP client.") from None
@@ -237,12 +278,23 @@ class Broker:
         self.slots = {name: Slot(name, spec) for name, spec in specs.items()}
         self.root: Path | None = None
         self.sock: socket.socket | None = None
+        self.token: str = ""
         try:
             old = binding(directory, reconnect=True) or {}
-            self.root = Path(tempfile.mkdtemp(prefix="freehand-acp-", dir="/tmp"))
-            self.path = self.root / "mcp.sock"
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.bind(str(self.path))
+            if hasattr(socket, "AF_UNIX"):
+                tmp_parent = None if osutil.IS_WINDOWS else "/tmp"
+                self.root = Path(tempfile.mkdtemp(prefix="freehand-acp-", dir=tmp_parent))
+                self.path = self.root / "mcp.sock"
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.bind(str(self.path))
+                endpoint = str(self.path)
+            else:
+                self.token = secrets.token_hex(16)
+                self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                self.sock.bind(("127.0.0.1", 0))
+                port = int(self.sock.getsockname()[1])
+                endpoint = f"tcp://127.0.0.1:{port}"
             self.sock.listen(16)
             self.sock.settimeout(.1)
             removed = sorted(set(old.get("names", []) + old.get("removed", [])) - specs.keys())
@@ -250,15 +302,19 @@ class Broker:
             info = metadata(directory)
             info["acp_mcp_names"] = sorted(set(removed) | specs.keys())
             session._atomic_write_json(directory / "session.json", info)
-            session._atomic_write_json(directory / MARKER, {"socket": str(self.path), "names": list(specs),
-                                                           "removed": removed})
+            marker_data: dict[str, Any] = {"socket": endpoint, "names": list(specs), "removed": removed}
+            if self.token:
+                marker_data["token"] = self.token
+            session._atomic_write_json(directory / MARKER, marker_data)
             self.thread = threading.Thread(target=self.serve, name="freehand-acp-mcp", daemon=True)
             self.thread.start()
         except Exception:
             if self.sock:
                 self.sock.close()
             if self.root:
-                shutil.rmtree(self.root)
+                shutil.rmtree(self.root, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                osutil._unlock_handle(self.lease.fileno())
             self.lease.close()
             raise
 
@@ -284,6 +340,8 @@ class Broker:
                         msg = json.loads(stream.readline(MAX_BYTES + 1))
                     if self.closed.is_set():
                         return
+                    if self.token and not hmac.compare_digest(str(msg.get("token") or ""), self.token):
+                        raise PermissionError("unauthorized")
                     result = self.slots[msg["name"]].request(
                         msg, lambda: not self.closed.is_set() and self.epoch == epoch)
                     answer = {"result": result}
@@ -307,11 +365,15 @@ class Broker:
         for slot in self.slots.values():
             slot.stop()
         self.thread.join(1)
-        shutil.rmtree(self.root)
+        if self.root:
+            shutil.rmtree(self.root, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            osutil._unlock_handle(self.lease.fileno())
         self.lease.close()
 
 
 def worker() -> None:
+    osutil.enable_windows_console()
     hello = json.loads(sys.stdin.buffer.readline(MAX_BYTES + 1))
     with mcp.Client(hello["name"], hello["spec"]) as client:
         for raw in sys.stdin.buffer:

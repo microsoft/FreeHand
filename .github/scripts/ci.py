@@ -80,6 +80,8 @@ def prepare_chrome(binary, platform, temporary):
 def run_parallel(shards, command):
     if shards < 1 or not command:
         raise ValueError('parallel requires shards >= 1 and a command')
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
     def run_one(index):
         cmd = [arg.replace('{shard}', str(index)) for arg in command]
@@ -87,7 +89,10 @@ def run_parallel(shards, command):
             if arg.startswith('--junitxml='):
                 Path(arg.split('=', 1)[1]).parent.mkdir(parents=True, exist_ok=True)
         cmd.append(f'--shard={index}/{shards}')
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.run(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding='utf-8', errors='replace',
+        )
         return index, proc.returncode, proc.stdout
 
     with ThreadPoolExecutor(max_workers=shards) as pool:

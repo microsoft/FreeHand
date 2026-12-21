@@ -229,4 +229,4 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
     package_header = packaging.split("    steps:\n", 1)[0]
     for secret_var in ("CSC_LINK:", "CSC_KEY_PASSWORD:", "APPLE_API_KEY_ID:", "APPLE_API_ISSUER:"):
         assert secret_var not in package_header
-    assert "startsWith(matrix.os, 'macos-') && !inputs.allow_unsigned && secrets.MAC_CSC_LINK" in packaging
+    assert "!inputs.allow_unsigned && runner.os == 'macOS' && secrets.MAC_CSC_LINK" in packaging

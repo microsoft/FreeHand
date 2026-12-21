@@ -4,12 +4,17 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import os
 import re
 import tempfile
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable
+
+try:
+    from . import osutil as _osutil
+except ImportError:
+    import osutil as _osutil  # noqa: E402
 
 
 PREFIX = "freehand-image:"
@@ -85,7 +90,12 @@ def local_data(raw: str, workdir: Path, home: Path | None = None, limit: int = M
         url = urllib.parse.urlsplit(raw)
         if url.netloc.lower() not in ("", "localhost") or not url.path.startswith("/"):
             raise ValueError("not a local file URL.")
-        raw = urllib.parse.unquote(url.path, errors="strict")
+        unquoted = urllib.parse.unquote(url.path, errors="strict")
+        # On Windows, file:///C:/path produces url.path == "/C:/path"; url2pathname strips the leading slash.
+        if _osutil.IS_WINDOWS and re.match(r"^/[A-Za-z]:/", unquoted):
+            raw = urllib.request.url2pathname(url.path)
+        else:
+            raw = unquoted
     if "\x00" in raw:
         raise ValueError("local image path contains a NUL byte.")
     path = (workdir / Path(raw).expanduser()).resolve()
@@ -110,7 +120,7 @@ def _store(home: Path, data: bytes) -> str:
         try:
             with file:
                 file.write(data)
-            os.replace(file.name, target)
+            _osutil.replace_file(Path(file.name), target)
         finally:
             Path(file.name).unlink(missing_ok=True)
     return PREFIX + digest
@@ -181,9 +191,10 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
 
 def capture(agent: Any) -> list[dict[str, Any]]:
     def freeze(url: str) -> str | None:
-        if url[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
+        # URI schemes have >= 2 characters (e.g. http:, https:, data:); single-letter C:\ is a Windows drive path.
+        if url[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]+:", url):
             return None
-        workdir = Path(agent.cfg.get("workdir") or "/app")
+        workdir = Path(agent.cfg.get("workdir") or _osutil.default_workdir())
         cap = agent.cfg.get("image_max_bytes")
         limit = min(cap, MAX_BYTES) if type(cap) is int and cap > 0 else MAX_BYTES
         return _store(agent.h, local_data(url, workdir, agent.h, limit))

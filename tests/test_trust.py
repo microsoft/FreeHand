@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, call, load_runtime, make_session, py_cmd, say, transcript
 from freehand import cli, session
 from freehand.inputs import FileIndex
 from freehand.runtime import agent as runtime
@@ -34,7 +34,9 @@ def test_the_tool_is_bash_with_a_command_description_and_timeout(tmp_path):
 def test_commands_run_with_the_persons_permissions(tmp_path):
     # Arguments a model learnt elsewhere (Codex's sandbox_permissions) are not an error: the command just runs.
     (tmp_path / "work" / ".git").mkdir(parents=True)
-    srv = FakeResponses([[call("bash", 1, command="echo hook > .git/hook && echo written",
+    cmd = py_cmd("from pathlib import Path; "
+                 "Path('.git/hook').write_text('hook\\n', encoding='utf-8'); print('written')")
+    srv = FakeResponses([[call("bash", 1, command=cmd,
                                sandbox_permissions="require_escalated", justification="?")], [say("done")]])
     try:
         h = make_session(tmp_path, srv.url, sandbox="read-only")

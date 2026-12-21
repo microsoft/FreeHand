@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from types import SimpleNamespace
@@ -81,10 +82,11 @@ def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_pat
         "elif mode == 'empty':\n"
         "    print()\n"
         "elif mode == 'slow':\n"
-        "    time.sleep(2.0)\n"
+        "    time.sleep(3.0)\n"
         "    print('too late')\n"
     )
-    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 0.2})
+    timeout_s = 1.2 if os.name == "nt" else 0.2
+    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": timeout_s})
 
     payload = {"model": "gpt-6.1-sol", "last_context_tokens": 1234}
     updates: list[int] = []

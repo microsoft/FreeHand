@@ -98,4 +98,28 @@ def isolated_home(tmp_path, monkeypatch):
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
+    if os.name == "nt":
+        # Non-admin Windows accounts without Developer Mode lack SeCreateSymbolicLinkPrivilege (WinError 1314).
+        from pathlib import Path
+        orig_symlink_to = Path.symlink_to
+        orig_os_symlink = os.symlink
+
+        def _guarded_symlink_to(self, target, target_is_directory=False):
+            try:
+                return orig_symlink_to(self, target, target_is_directory=target_is_directory)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    pytest.skip("Windows symlink privilege unavailable (requires Developer Mode or Administrator)")
+                raise
+
+        def _guarded_os_symlink(src, dst, target_is_directory=False, *, dir_fd=None):
+            try:
+                return orig_os_symlink(src, dst, target_is_directory=target_is_directory, dir_fd=dir_fd)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    pytest.skip("Windows symlink privilege unavailable (requires Developer Mode or Administrator)")
+                raise
+
+        monkeypatch.setattr(Path, "symlink_to", _guarded_symlink_to)
+        monkeypatch.setattr(os, "symlink", _guarded_os_symlink)
     return home

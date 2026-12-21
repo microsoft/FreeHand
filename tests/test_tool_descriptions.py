@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 
 import pytest
 from rich.console import Console
@@ -72,7 +73,7 @@ def test_headless_runs_omit_description_even_with_progress_updates(tmp_path, pro
             schema = tool.get("parameters", tool.get("input_schema"))
             assert set(schema["properties"]) == {"command", "timeout_s"}
             assert schema["required"] == ["command"]
-            assert "bash -lc" in tool["description"]
+            assert ("PowerShell" if os.name == "nt" else "bash -lc") in tool["description"]
     finally:
         srv.close()
 

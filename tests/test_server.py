@@ -14,7 +14,7 @@ import urllib.request
 import pytest
 
 from fake_providers import FakeChat
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, py_cmd, say
 from repl_driver import wait_until
 from freehand import control, server, session
 
@@ -95,7 +95,8 @@ def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_p
 
 
 def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client):
-    srv = FakeResponses([[call("bash", 1, command="echo hi > made.txt && cat made.txt")], [say("Made **made.txt**.")],
+    cmd = py_cmd("from pathlib import Path; Path('made.txt').write_text('hi\\n', encoding='utf-8'); print('hi')")
+    srv = FakeResponses([[call("bash", 1, command=cmd)], [say("Made **made.txt**.")],
                          [say("Second answer.")]])
     try:
         session.save_setting("api_base", srv.url)

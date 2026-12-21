@@ -171,6 +171,8 @@ def test_a_chatgpt_sign_in_is_never_sent_to_another_address_or_over_a_named_key(
 
 
 def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("POSIX 0700 mode check")
     fresh = tmp_path / "fresh"
     monkeypatch.setenv("FREEHAND_HOME", str(fresh))
     assert auth.home() == fresh

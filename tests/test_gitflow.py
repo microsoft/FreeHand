@@ -194,14 +194,17 @@ def test_an_unreadable_checkpoint_is_explained_not_dumped(client, monkeypatch):
 
 
 def test_push_rejects_leading_dash_branch_name(client):
+    import os
     from freehand.workbench import WorkbenchError
     cwd = client.hub.cwd
     repo(cwd)
     evil = cwd / "evil.sh"
-    evil.write_text("#!/bin/sh\ntouch PWNED_BY_GITFLOW_PUSH\n")
+    evil.write_text("#!/bin/sh\ntouch PWNED_BY_GITFLOW_PUSH\n", encoding="utf-8", newline="\n")
     evil.chmod(0o755)
-    git(cwd, "update-ref", "refs/heads/--receive-pack=./evil.sh", "HEAD")
-    git(cwd, "symbolic-ref", "HEAD", "refs/heads/--receive-pack=./evil.sh")
+    # Windows NTFS forbids a path segment ending with "." (`--receive-pack=.`), so omit "./" there.
+    ref = "refs/heads/--receive-pack=evil.sh" if os.name == "nt" else "refs/heads/--receive-pack=./evil.sh"
+    git(cwd, "update-ref", ref, "HEAD")
+    git(cwd, "symbolic-ref", "HEAD", ref)
     git(cwd, "remote", "add", "origin", ".")
 
     with pytest.raises(WorkbenchError, match="Invalid branch name"):

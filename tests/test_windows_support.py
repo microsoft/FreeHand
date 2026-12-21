@@ -59,6 +59,90 @@ def test_atomic_write_cleans_up_temp_file_on_failure(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_write_json_retries_only_replace_on_transient_reader_and_bounds_persistent_reader(tmp_path, monkeypatch):
+    """Regression coverage (PR #201 / Loop3373): transient sharing conflicts retry only os.replace (never re-running
+    the model or tool), while a persistent reader stays time-bounded, preserves the old file, and removes the temp."""
+    monkeypatch.setattr(osutil, "IS_WINDOWS", True)
+    sleeps: list[float] = []
+    monkeypatch.setattr(osutil.time, "sleep", lambda dt: sleeps.append(dt))
+
+    # 1. Transient open reader released after the first denied replace: write_json succeeds with no leftover temp file.
+    path = tmp_path / "transcript.json"
+    original = rt.write_json(path, {"items": []})
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def fail_once(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            err = PermissionError("access denied by open reader")
+            err.winerror = 5
+            raise err
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(osutil.os, "replace", fail_once)
+    updated = {"items": [{"role": "user", "content": "test"}]}
+    assert rt.write_json(path, updated) == path.read_bytes()
+    assert calls["n"] == 2
+    assert len(sleeps) == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["transcript.json"]
+
+    # 2. Persistent open reader: wait is bounded, original file stays intact, temp file is cleaned up.
+    sleeps.clear()
+    persistent_calls = {"n": 0}
+
+    def always_denied(src, dst):
+        persistent_calls["n"] += 1
+        err = PermissionError("persistent reader")
+        err.winerror = 5
+        raise err
+
+    monkeypatch.setattr(osutil.os, "replace", always_denied)
+    before = path.read_bytes()
+    with pytest.raises(PermissionError):
+        rt.write_json(path, {"items": [{"role": "user", "content": "never"}]})
+    assert persistent_calls["n"] == 20
+    assert len(sleeps) == 19 and sum(sleeps) < 2.5
+    assert path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["transcript.json"]
+    assert before != original
+
+
+def test_agent_transient_write_json_conflict_does_not_repeat_command_or_model_call(tmp_path, monkeypatch):
+    """A transient WinError 5 when saving transcript.json retries only os.replace, never repeating the command."""
+    from fakes import py_cmd
+
+    monkeypatch.setattr(osutil, "IS_WINDOWS", True)
+    monkeypatch.setattr(osutil.time, "sleep", lambda _: None)
+    counter = tmp_path / "runs.txt"
+    cmd = py_cmd(f"from pathlib import Path; p = Path({str(counter)!r}); "
+                 "p.write_text((p.read_text() if p.exists() else '') + 'x', encoding='utf-8')")
+    srv = FakeResponses([[call("bash", 1, command=cmd)], [say("done")]])
+    real_replace = os.replace
+    injected = {"done": False}
+
+    def deny_first_transcript_replace(src, dst):
+        if not injected["done"] and Path(dst).name == "transcript.json" and Path(dst).exists():
+            injected["done"] = True
+            err = PermissionError("antivirus or concurrent reader")
+            err.winerror = 5
+            raise err
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(osutil.os, "replace", deny_first_transcript_replace)
+    try:
+        d = session.create(tmp_path, interactive=False, overrides={"api_base": srv.url})
+        (d / "task.md").write_text("run once\n", encoding="utf-8")
+        a = rt.Agent(d)
+        a.log_to_stderr = False
+        assert a.run() == 0
+    finally:
+        srv.close()
+    assert injected["done"] is True
+    assert counter.read_text(encoding="utf-8") == "x"
+    assert len(srv.requests) == 2
+
+
 def test_shellenv_windows_core_env_is_case_insensitive_and_deduplicates_set(monkeypatch):
     monkeypatch.setattr(shellenv.os, "name", "nt")
     env = {
@@ -365,3 +449,49 @@ console.log('WEB_PATH_HELPERS_OK');
     res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
     assert res.returncode == 0, res.stderr
     assert "WEB_PATH_HELPERS_OK" in res.stdout
+
+
+def test_ci_parallel_reads_utf8_child_output_without_pythonutf8(monkeypatch):
+    """Regression coverage (PR #201 / konkomaji): ci.py parallel must pass encoding='utf-8' to subprocess.run."""
+    import importlib.util
+
+    ci_path = Path(__file__).resolve().parents[1] / ".github" / "scripts" / "ci.py"
+    spec = importlib.util.spec_from_file_location("freehand_ci_script_under_test", ci_path)
+    assert spec and spec.loader
+    ci_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ci_mod)
+
+    seen_kwargs: list[dict[str, object]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_kwargs.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok ✓ héllo\n")
+
+    monkeypatch.setattr(ci_mod.subprocess, "run", fake_run)
+    assert ci_mod.run_parallel(1, ["pytest"]) == 0
+    assert seen_kwargs[0].get("encoding") == "utf-8"
+    assert seen_kwargs[0].get("errors") == "replace"
+
+
+def test_find_shell_skips_windowsapps_store_alias(monkeypatch, tmp_path):
+    """Avoid Microsoft Store WindowsApps\\pwsh.exe aliases that launch outside Win32 Job Objects."""
+    monkeypatch.setattr(osutil, "IS_WINDOWS", True)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "pf86"))
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "win"))
+
+    def fake_which(name: str):
+        if name == "pwsh":
+            return r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\pwsh.EXE"
+        if name == "powershell.exe":
+            return r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        return None
+
+    monkeypatch.setattr(osutil.shutil, "which", fake_which)
+    assert osutil.find_shell() == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+    # When a direct Program Files PowerShell 7 binary exists, prefer it over both WindowsApps and PowerShell 5.1.
+    direct = tmp_path / "pf" / "PowerShell" / "7" / "pwsh.exe"
+    direct.parent.mkdir(parents=True)
+    direct.write_bytes(b"")
+    assert osutil.find_shell() == str(direct)

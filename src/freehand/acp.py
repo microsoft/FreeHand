@@ -395,6 +395,53 @@ class Stdio:
 
     def write(self) -> None:
         fd = sys.stdout.fileno()
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenThread.restype = wintypes.HANDLE
+            k32.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
+            k32.CancelSynchronousIo.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+            tid = k32.GetCurrentThreadId()
+            # THREAD_TERMINATE (0x0001) is required by CancelSynchronousIo.
+            th = k32.OpenThread(0x0001, False, tid)
+            try:
+                while not self.stopped.is_set():
+                    try:
+                        data = memoryview(self.queue.get(timeout=.1))
+                    except queue.Empty:
+                        if self.done.is_set():
+                            return
+                        continue
+                    stalled = threading.Event()
+
+                    def _on_stall() -> None:
+                        stalled.set()
+                        self.stopped.set()
+                        if th:
+                            k32.CancelSynchronousIo(th)
+
+                    timer = threading.Timer(self.STALL_S, _on_stall)
+                    timer.daemon = True
+                    timer.start()
+                    try:
+                        while data and not self.stopped.is_set():
+                            data = data[os.write(fd, data):]
+                    finally:
+                        timer.cancel()
+                    if stalled.is_set():
+                        return
+            except OSError:
+                pass
+            finally:
+                if th:
+                    k32.CloseHandle(th)
+                self.stopped.set()
+            return
         os.set_blocking(fd, False)
         try:
             while not self.stopped.is_set():
@@ -420,6 +467,27 @@ class Stdio:
             self.stopped.set()                 # however the writer ends, no sender is left waiting for room
 
 
+def _win_stdin_ready(fd: int, timeout: float = .05) -> int:
+    """Return >0 when stdin pipe has bytes to read, 0 on timeout, -1 on EOF/error without holding a ReadFile lock."""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    avail = wintypes.DWORD(0)
+    deadline = time.monotonic() + timeout
+    while True:
+        ok = k32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
+        if not ok:
+            return -1 if ctypes.get_last_error() in (109, 232, 233) else 1
+        if avail.value > 0:
+            return int(avail.value)
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(0.005)
+
+
 def run(overrides: dict[str, Any] | None = None) -> int:
     wire = Stdio()
     server = Server(wire.send, overrides)
@@ -433,9 +501,17 @@ def run(overrides: dict[str, Any] | None = None) -> int:
     try:
         fd = sys.stdin.fileno()
         while not wire.stopped.is_set():
-            if not select.select([fd], [], [], .1)[0]:
-                continue
-            chunk = os.read(fd, 65536)
+            if os.name == "nt":
+                ready = _win_stdin_ready(fd, .05)
+                if ready < 0:
+                    break
+                if ready == 0:
+                    continue
+                chunk = os.read(fd, min(ready, 65536))
+            else:
+                if not select.select([fd], [], [], .1)[0]:
+                    continue
+                chunk = os.read(fd, 65536)
             if not chunk:
                 break
             buffer += chunk

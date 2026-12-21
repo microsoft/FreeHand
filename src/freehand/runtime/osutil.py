@@ -302,18 +302,15 @@ def detached_popen_kwargs() -> dict[str, Any]:
 
 def create_process_job() -> int | None:
     """Create a Win32 Job Object for grouping a command and its descendants without killing detached children on
-    normal exit (TerminateJobObject is called explicitly only on timeout/cancel)."""
+    normal exit (TerminateJobObject is called explicitly only on timeout/cancel).
+
+    Intentionally leaves JOB_OBJECT_LIMIT_BREAKAWAY_OK unset so trampoline launchers (such as uv venv python.exe
+    shims) cannot escape TerminateJobObject on timeout or cancellation.
+    """
     if not IS_WINDOWS:
         return None
     job = _kernel32.CreateJobObjectW(None, None)
     if not job:
-        return None
-    info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-    info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_BREAKAWAY_OK
-    if not _kernel32.SetInformationJobObject(
-        job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
-    ):
-        _kernel32.CloseHandle(job)
         return None
     return int(job)
 
@@ -402,16 +399,32 @@ def resolve_executable(program: str) -> str:
     return shutil.which(program) or program
 
 
+def _is_windowsapps_alias(path: str) -> bool:
+    """Microsoft Store MSIX App Execution Aliases launch the real process outside the caller's Win32 Job Object."""
+    return "windowsapps" in {p.lower() for p in Path(path).parts}
+
+
 def find_shell() -> str:
     """The shell Freehand runs commands in: bash/sh on POSIX, PowerShell (pwsh preferred) on Windows."""
     if not IS_WINDOWS:
         return shutil.which("bash") or shutil.which("sh") or "bash"
-    for candidate in ("pwsh", "powershell.exe", "powershell"):
+    pwsh = shutil.which("pwsh")
+    if pwsh and not _is_windowsapps_alias(pwsh):
+        return pwsh
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if base:
+            direct = Path(base) / "PowerShell" / "7" / "pwsh.exe"
+            if direct.is_file():
+                return str(direct)
+    for candidate in ("powershell.exe", "powershell"):
         found = shutil.which(candidate)
-        if found:
+        if found and not _is_windowsapps_alias(found):
             return found
     sysroot = os.environ.get("SystemRoot", r"C:\Windows")
-    return str(Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+    default_ps = Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if default_ps.is_file():
+        return str(default_ps)
+    return pwsh or str(default_ps)
 
 
 def shell_name() -> str:
