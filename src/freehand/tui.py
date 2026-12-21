@@ -146,7 +146,7 @@ def _clip_fragments(frags: Fragments, width: int) -> Fragments:
     return out
 
 
-def hold_screen(app: Application[Any]) -> None:
+def hold_screen(app: Application[Any], log: ScreenLog) -> None:
     """Keep the alternate screen when `app` ends: the session's apps run one after another on one fixed screen,
     and the host leaves it once, at the end. Erasing goes to the top left by absolute position: after a resize the
     terminal may have moved the cursor, and prompt_toolkit's relative moves would then draw everything askew."""
@@ -158,7 +158,8 @@ def hold_screen(app: Application[Any]) -> None:
             renderer.output.cursor_goto(0, 0)
             renderer.output.flush()
             return
-        render(app, layout, is_done)
+        with log.frame_lock:
+            render(app, layout, is_done)
 
     def erase(leave_alternate_screen: bool = True) -> None:
         out = renderer.output
@@ -189,6 +190,8 @@ class ScreenLog:
         self.height = 0
         self.width = 0                         # of the pane, as last drawn
         self.on_change = on_change
+        self.show_activity: Callable[[], bool] = lambda: True
+        self.frame_lock = threading.RLock()  # a receipt must replace the activity line in the same frame
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
@@ -785,7 +788,7 @@ class InputArea:
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
-            hold_screen(self.app)
+            hold_screen(self.app, log)
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
@@ -1285,7 +1288,7 @@ class InputArea:
 
     # ---- layout ------------------------------------------------------------------------------------------------ #
     def _layout(self) -> HSplit:
-        busy = Condition(lambda: self.host.busy)
+        active = Condition(lambda: self.host.busy and (self.log is None or self.log.show_activity()))
         staging = Condition(lambda: self.slam is not None)
 
         def prefix(line: int, wrap: int) -> Fragments:
@@ -1308,10 +1311,10 @@ class InputArea:
         finding = Condition(lambda: self.finding is not None)
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
-            Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
+            Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if active() else []), height=1),
             ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
                                                 wrap_lines=False),
-                                         Window(height=1)]), filter=busy & ~staging),
+                                         Window(height=1)]), filter=active & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
             Window(char="─", height=1, style=rule),
             ConditionalContainer(self.input_window, filter=~finding),
@@ -1571,7 +1574,7 @@ def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output:
         mouse_support=Condition(lambda: log is not None and mouse_capture[0]), refresh_interval=refresh,
         input=input, output=output)
     if log is not None:
-        hold_screen(app)
+        hold_screen(app, log)
     app.ttimeoutlen = 0.05
     return app
 
