@@ -412,6 +412,10 @@ def cmd_models(args: argparse.Namespace) -> int:
                 print(session.credentials_problem({"provider": name}) or f"Set {env}.", file=sys.stderr)
                 return 1
             if name == providers.ANTHROPIC:
+                if not key:  # the SDK would fall back to ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN for this address
+                    print(f"Set {env}." if env else 'Name the variable that holds the key for this address '
+                          '("api_key_env" in config.json).', file=sys.stderr)
+                    return 1
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
                           for m in session.refresh_models(key, base, name, timeout=5)]
             else:
