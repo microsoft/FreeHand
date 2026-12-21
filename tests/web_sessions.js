@@ -3,11 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[3], "utf8");
+const sessionStatus = app.indexOf("const seen =");
+assert.ok(sessionStatus > 0, "the session status code is not where it was");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function browser(render = false) {
   const requests = [], streams = [], shown = [];
-  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], unfolded: new Set(), state: null,
+  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], sidebar: null, state: null,
                  stream: null, overview: null };
   let visible = [], hash = "";
   const input = { value: "", focus() {} };
@@ -53,7 +55,7 @@ function browser(render = false) {
     clipTitle: (text) => String(text || "").split("\n")[0], freshly() {}, settle: (change) => change(),
   });
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
-  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), app.indexOf("const SHOWN =")), context);
+  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
   vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
@@ -96,7 +98,7 @@ const cases = {
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });
-    vm.runInContext(app.slice(app.indexOf("const SHOWN ="), app.indexOf("function sessionRow(")), context);
+    vm.runInContext(app.slice(sessionStatus, app.indexOf("function sessionRow(")), context);
     vm.runInContext(`
       const rows = ["quiet", "draft", "working1", "fresh", "spaces", "working2", "image", "file", "new"]
         .map((id) => ({ id, updated: 100, busy: id.startsWith("working") }));
