@@ -109,6 +109,7 @@ def test_usage_tells_this_sessions_use_and_names_the_chatgpt_page_only_with_that
         drv.turn("hello")
         drv.send("/usage\r")
         wait_until(lambda: "This session: 1 model call ·" in drv.out, what="the usage line")
+        assert "tok/s" in drv.out and "first token" in drv.out    # how fast it wrote, and how long it took to start
         assert "chatgpt.com" not in drv.out                        # signed in with a key, not with ChatGPT
         drv.quit()
     finally:
