@@ -878,16 +878,19 @@ class Agent:
             self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
-        """Take back the latest matching message, unless the live transport may already have it."""
+        return self.withdraw_pending(text) is not None
+
+    def withdraw_pending(self, text: str) -> list[dict[str, Any]] | None:
+        """Take back the latest matching message. An empty list means text only, None means not withdrawn."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
                 queued, images = self._inbox[i]
                 if queued == text:
-                    if self._steer is not None and not images:
-                        return False
+                    if self._steer is not None and not images:  # the live transport may already have it
+                        return None
                     del self._inbox[i]
-                    return True
-            return False
+                    return images
+            return None
 
     def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
         """Take queued messages with their image parts, in delivery order."""

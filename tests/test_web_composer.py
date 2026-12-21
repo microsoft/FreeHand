@@ -421,6 +421,26 @@ def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page
     assert len(controller.deferred) == 1
 
 
+def test_failed_turn_restores_steer_and_image_before_a_newer_draft(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]; "
+              "input.value='correction'; send('steer').then(() => true)")
+    page.wait_for("view.waiting.length === 1")
+    page.eval("setInput('new draft'); grow()")
+    controller.work("initial request", [])
+    page.wait_for("!view.state.busy && !view.waiting.length")
+    assert page.eval("input.value") == "correction\n\nnew draft"
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
+    page.wait_for("JSON.parse(localStorage.getItem('freehand.draftImages') || '{}')[view.session]?.length === 1")
+    assert page.eval("freehandStorage.flush()")
+    page.navigate(page.eval("location.href"))
+    page.wait_for(f"view.session === '{controller.dir.name}' && view.stream?.readyState === 1")
+    assert page.eval("input.value") == "correction\n\nnew draft"
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
+
+
 def test_delivery_does_not_remove_identical_deferred_followup_or_resurrect_it(page, queued_session):
     controller = queued_session
     queue_text(page, "same")

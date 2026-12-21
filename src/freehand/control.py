@@ -813,12 +813,7 @@ class Controller:
         self.mine()
         self.busy = False
         self.stopping = False
-        if self.deferred:
-            # A failed turn must not silently discard the follow-ups it never started.
-            self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
-                       "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
-                                   "url": (image_part(data) or {}).get("image_url")}
-                                  for _, images in self.deferred for name, data in images]})
+        self.return_waiting()
         self.queued.clear()
         self.waiting.clear()
         self.deferred.clear()
@@ -829,6 +824,29 @@ class Controller:
         if stopped is not None:
             self.emit({**stopped, "state": state})
         self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+
+    def return_waiting(self) -> None:
+        # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
+        # Withdrawal takes the newest match, so walk backwards and restore the original order in the draft.
+        unsent = deque()
+        for entry in reversed(self.waiting):
+            if entry["mode"] == "queue":
+                if not self.deferred:  # Stop already returned the follow-ups.
+                    continue
+                text, files = self.deferred.pop()
+                images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                           "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+            else:
+                text = entry["text"]
+                parts = self.agent.withdraw_pending(text)
+                if parts is None:
+                    continue
+                images = [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
+                          for im, part in zip(entry["images"], parts)]
+            unsent.appendleft((text, images))
+        if unsent:
+            self.emit({"type": "returned", "texts": [text for text, _ in unsent],
+                       "images": [im for _, images in unsent for im in images]})
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
