@@ -91,8 +91,7 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
         agent.start()
         agent.observer = ctrl_c_on_second_tool
         with pytest.raises(KeyboardInterrupt):
-            agent.submit("run two commands")
-        agent.interrupted()
+            agent.submit("run two commands")      # tidies the stopped turn itself, before the lock is let go
         agent.observer = None
         assert agent.submit("never mind") == ("replied", "ok")
     finally:
@@ -463,3 +462,28 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     finally:
         srv.close()
     assert len(srv.requests) == 2
+
+
+def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("claude rules")
+    assert [f.name for f in session.project_files(tmp_path)] == ["CLAUDE.md"]
+    session.save_setting("instruction_fallbacks", [])
+    assert session.project_files(tmp_path) == []
+    session.save_setting("instruction_fallbacks", ["RULES.md"])
+    (tmp_path / "RULES.md").write_text("r")
+    assert [f.name for f in session.project_files(tmp_path)] == ["RULES.md"]
+    (tmp_path / "AGENTS.md").write_text("a")
+    assert [f.name for f in session.project_files(tmp_path)] == ["AGENTS.md"]
+
+
+def test_instruction_fallbacks_ignores_paths_hidden_names_and_duplicates(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (tmp_path / "OUTSIDE.md").write_text("x")
+    (sub / ".hidden.md").write_text("x")
+    (sub / "RULES.md").write_text("r")
+    bad = ["../OUTSIDE.md", "sub/RULES.md", str(tmp_path / "OUTSIDE.md"), "..", ".", ".hidden.md", "a\\b.md", 3, ""]
+    session.save_setting("instruction_fallbacks", bad)
+    assert session.project_files(sub) == []
+    session.save_setting("instruction_fallbacks", [*bad, "RULES.md", "RULES.md"])
+    assert [f.name for f in session.project_files(sub)] == ["RULES.md"]

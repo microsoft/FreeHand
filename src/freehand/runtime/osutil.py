@@ -155,14 +155,15 @@ def default_workdir() -> str:
     return os.getcwd() if IS_WINDOWS else "/app"
 
 
-def session_lock_path(session_dir: Path, home_dir: Path | None = None) -> Path:
+def session_lock_path(session_dir: Path, home_dir: Path | None = None, *, name: str = "session.lock") -> Path:
     """Where a session's advisory lock lives. On Windows it sits outside *session_dir* so trashing the folder can
     hold the lock across shutil.move without WinError 32."""
     if not IS_WINDOWS:
-        return session_dir / ".state" / "session.lock"
+        return session_dir / ".state" / name
     root = home_dir or Path(os.environ.get("FREEHAND_HOME") or (Path.home() / ".freehand"))
     key = hashlib.sha256(norm_path_key(session_dir).encode("utf-8")).hexdigest()[:20]
-    return root / "locks" / f"session-{key}.lock"
+    stem = Path(name).stem or "session"
+    return root / "locks" / f"{stem}-{key}.lock"
 
 
 # ---- file locking ------------------------------------------------------------------------------------------------- #

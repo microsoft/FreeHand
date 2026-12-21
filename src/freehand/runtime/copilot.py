@@ -13,11 +13,12 @@ import time
 from typing import Any, Callable
 
 try:
-    from . import auth
+    from . import auth, pylaunch
     from . import osutil as _osutil
 except ImportError:
     import auth
     import osutil as _osutil
+    import pylaunch
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
@@ -46,6 +47,17 @@ def remember(status: dict[str, Any]) -> None:
     # Only display metadata lives here. Credentials remain in the official runtime's credential store.
     data = {"authenticated": bool(status.get("authenticated")), "login": str(status.get("login") or "")}
     _osutil.atomic_write_text(auth.home() / "copilot-status.json", json.dumps(data))
+
+
+def storage() -> Any:
+    """Where the official runtime keeps a device-code sign-in. Freehand starts it with its system keychain turned
+    off, so the sign-in is a file here and the person is asked before one is written."""
+    return auth.home() / "copilot-sdk"
+
+
+def storage_notice() -> str:
+    return ("Freehand runs the official Copilot runtime with its system keychain turned off, so your GitHub sign-in "
+            f"is kept in a file under {storage()} instead of the keychain.")
 
 
 def ready() -> bool:
@@ -83,9 +95,10 @@ class Bridge:
         python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
         job = _osutil.create_process_job()
         try:
-            proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
+            proc = subprocess.Popen(pylaunch.module_command("freehand.copilot_bridge", python=python),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=_osutil.prepare_shell_env(env),
+                                    text=True, encoding="utf-8",
+                                    env=_osutil.prepare_shell_env({**pylaunch.child_env(env), "PYTHONUNBUFFERED": "1"}),
                                     **_osutil.popen_group_kwargs())
         except OSError:
             _osutil.close_process_job(job)
@@ -189,10 +202,10 @@ class Bridge:
 
 
 def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = None,
-           timeout: float = 300) -> Any:
+           timeout: float = 300, data: dict[str, Any] | None = None) -> Any:
     bridge = Bridge()
     try:
-        result = bridge.request(operation, notify=notify, timeout=timeout)
+        result = bridge.request(operation, data, notify=notify, timeout=timeout)
         if operation in ("login", "status", "logout"):
             remember(result)
         return result

@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import osutil
+from freehand.runtime import osutil, pylaunch
 
 
 class Terminal:
@@ -43,7 +43,7 @@ class Terminal:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
             shell = os.environ.get("SHELL") or "/bin/bash"
             command = ([sys.executable, "__terminal__", shell] if getattr(sys, "frozen", False)
-                       else [sys.executable, "-m", "freehand.terminal_child", shell])
+                       else pylaunch.module_command("freehand.terminal_child", shell))
             self.process = subprocess.Popen(command, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
                                             start_new_session=True, env=env)
         except BaseException:

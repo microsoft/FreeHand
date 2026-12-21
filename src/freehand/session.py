@@ -16,8 +16,13 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-from freehand import modelmetadata
-from freehand.runtime import auth, osutil, providers
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
+from freehand import modelmetadata, safepath
+from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -41,12 +46,13 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "next_question", "send_reasoning", "image_max_bytes",
+                 "context_window", "max_output_tokens", "model_options", "service_tier",
+                 "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options", "service_tier")
-PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
+                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
@@ -54,6 +60,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "aimlapi": {"label": "AI/ML API", "provider": providers.CHAT, "api_key_env": "AIMLAPI_API_KEY",
+                "api_base": "https://api.aimlapi.com/v1", "model": "anthropic/claude-opus-5.5"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
@@ -258,16 +266,19 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
+    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
+    routed = config.get("provider") == providers.COPILOT and model == "auto"
     options = config.get("model_options") or {}
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+        changed: dict[str, Any] = {"context_window": window or (None if routed else context_window(model))}
     else:
         defaults = config.get("model_defaults") or {}
-        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
+        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
+                                                "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-        if not changed.get("context_window"):
+        if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
@@ -378,7 +389,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             return copilot.INSTALL
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
-    env = str(cfg.get("api_key_env") or prov.api_key_env)
+    env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
@@ -529,7 +540,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
                               "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
                               "auth": "auto",
-                              "api_key_env": prov.api_key_env, "retry_budget_s": RETRY_BUDGET_S}
+                              "api_key_env": None, "retry_budget_s": RETRY_BUDGET_S}
     if prov.api_base:
         config["api_base"] = prov.api_base
     same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
@@ -542,13 +553,15 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
-                                ("reasoning_effort", "context_window", "max_output_tokens",
+                                ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
                                  "request_extra", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    # Last, once the address is settled: the provider's own key only goes to the provider's own address.
+    config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
 
 
@@ -691,7 +704,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
-    for name in ("images", "snapshots.git"):
+    for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
@@ -726,18 +739,53 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
+@contextlib.contextmanager
+def _file_lock(d: Path, name: str, *, shared: bool = False) -> Iterator[None]:
+    # A session that never ran has no locks yet. Check that the session itself lives under sessions_dir().
+    lock = safepath.check_within(sessions_dir(), d / ".state" / name)
+    if osutil.IS_WINDOWS:
+        lock_path = osutil.session_lock_path(d, name=name)
+        try:
+            with osutil.file_lock(lock_path, exclusive=not shared, blocking=False, dir_mode=0o777):
+                yield
+        except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
+        return
+    if fcntl is None:
+        yield
+        return
+    lock.parent.mkdir(exist_ok=True)
+    with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as f:
+        try:
+            fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
+        yield
+
+
+def checkpointing(d: Path) -> contextlib.AbstractContextManager[None]:
+    # Several text turns can finish before their checkpoints. Don't block the next model call.
+    return _file_lock(d, "checkpoint.lock", shared=True)
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep the session idle, including checkpoint callbacks still writing after a text reply."""
+    with _file_lock(d, "session.lock"), _file_lock(d, "checkpoint.lock"):
+        yield
+
+
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    lock_path = osutil.session_lock_path(d)
-    try:
-        with osutil.file_lock(lock_path, exclusive=True, blocking=False, dir_mode=0o777):
-            return _move_to_trash(d)
-    except BlockingIOError:
-        raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                           "first") from None
+    with locked(d):
+        return _move_to_trash(d)
 
 
 def _move_to_trash(d: Path) -> Path:
@@ -960,8 +1008,16 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
+    fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    if not isinstance(fallbacks, list):
+        fallbacks = INSTRUCTION_FALLBACKS
+    names = ["AGENTS.md"]
+    for n in fallbacks:
+        # plain, visible file names only: no separators, `.`/`..`, hidden names or absolute paths
+        if isinstance(n, str) and n and Path(n).name == n and not n.startswith(".") and "\\" not in n and n not in names:
+            names.append(n)
     for d in reversed(dirs):
-        for name in PROJECT_FILES:
+        for name in names:
             if (d / name).is_file():
                 found.append(d / name)
                 break
@@ -1042,7 +1098,8 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
-def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> str:
+def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
+                  mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
@@ -1061,7 +1118,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
-    names = list(mcp.servers(load_settings()))
+    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
@@ -1069,7 +1126,8 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
 
 def own_command() -> str:
     """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
-    else this interpreter (a source checkout, or a PATH without the installation's directory)."""
+    else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
+    bundled CLI is the program itself, not a Python that takes `-m`."""
     import shutil
     import sys
     found = shutil.which("freehand")
@@ -1081,4 +1139,6 @@ def own_command() -> str:
         ):
             return "freehand"
     quoted = osutil.quote_shell_arg(sys.executable)
+    if getattr(sys, "frozen", False):
+        return f"& {quoted}" if osutil.IS_WINDOWS else quoted
     return f"& {quoted} -m freehand" if osutil.IS_WINDOWS else f"{quoted} -m freehand"

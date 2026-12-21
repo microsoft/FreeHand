@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -29,8 +30,17 @@ from typing import Any, Callable, Iterator
 
 try:
     from . import osutil as _osutil
-except ImportError:
+    from .tcp import connect_tcp
+except ImportError:  # standalone runtime
     import osutil as _osutil
+    from tcp import connect_tcp
+
+try:
+    from .. import __version__ as _version
+except (ImportError, ValueError):  # copied into a container, where the package around it is absent
+    _version = ""
+# Some gateways refuse urllib's own "Python-urllib/3.x" (Cloudflare answers 403, error 1010).
+USER_AGENT = f"freehand/{_version}" if _version else "freehand"
 
 AGENT_NAME = "Freehand"
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
@@ -54,8 +64,25 @@ class NeedLogin(AuthError):
     """No usable credentials: the user has to run `freehand login`."""
 
 
+_PRIVATE_HOMES: set[str] = set()
+
+
 def home() -> Path:
-    return Path(os.environ.get("FREEHAND_HOME") or (Path.home() / ".freehand"))
+    """$FREEHAND_HOME (default ~/.freehand), kept private to its owner (0700) like ~/.ssh.
+
+    Everything under it (sessions, transcripts, traces, snapshots, logs) is written with the default umask, so the
+    directory itself is what keeps other local accounts out. A home created or left wider by an older version is
+    tightened the first time this process uses it."""
+    path = Path(os.environ.get("FREEHAND_HOME") or (Path.home() / ".freehand"))
+    key = str(path)
+    if key not in _PRIVATE_HOMES:
+        _PRIVATE_HOMES.add(key)
+        with contextlib.suppress(OSError):
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if not _osutil.IS_WINDOWS and hasattr(os, "getuid"):
+                if path.stat().st_mode & 0o077 and path.stat().st_uid == os.getuid():
+                    path.chmod(0o700)
+    return path
 
 
 def auth_base() -> str:
@@ -87,19 +114,57 @@ def error_code(body: str) -> str | None:
     return err if isinstance(err, str) else data.get("code")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def api_opener(*, track: Callable[[Any], Any] | None = None,
+               check_cancel: Callable[[], None] | None = None) -> urllib.request.OpenerDirector:
+    """Only the configured endpoint may receive an API request, including its headers and body."""
+    def create(*args: Any, **kwargs: Any) -> Any:
+        sock = connect_tcp(*args, **kwargs, check_cancel=check_cancel)
+        return track(sock) if track else sock
+
+    class _HTTPConn(http.client.HTTPConnection):
+        def connect(self) -> None:
+            self._create_connection = create
+            super().connect()
+
+    class _HTTPSConn(http.client.HTTPSConnection):
+        def connect(self) -> None:
+            self._create_connection = create
+            super().connect()
+            if track:
+                track(self.sock)
+
+    class _HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req: urllib.request.Request) -> Any:
+            return self.do_open(_HTTPConn, req)
+
+    class _HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request) -> Any:
+            # Only the context: Python 3.12 dropped HTTPSHandler._check_hostname and HTTPSConnection's
+            # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
+            return self.do_open(_HTTPSConn, req, context=self._context)
+
+    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler())
+
+
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:
     req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(), method="POST", headers={
-        "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+        "User-Agent": USER_AGENT})
+    with api_opener().open(req, timeout=timeout) as resp:
         raw = resp.read()
     return json.loads(raw) if raw.strip() else {}
 
 
 def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+    with api_opener().open(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
         return json.loads(resp.read())
 
 

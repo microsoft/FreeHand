@@ -37,6 +37,8 @@ jobs:
       MAC_SIGNED: ${{ !inputs.allow_unsigned }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -93,6 +95,7 @@ jobs:
       - name: Build self-contained CLI and installers
         shell: bash
         working-directory: desktop
+        # Signing material reaches only the macOS build step, never the dependency installs or the tests above.
         env:
           CSC_LINK: ${{ startsWith(matrix.os, 'macos-') && !inputs.allow_unsigned && secrets.MAC_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ startsWith(matrix.os, 'macos-') && !inputs.allow_unsigned && secrets.MAC_CSC_KEY_PASSWORD || '' }}
@@ -147,12 +150,14 @@ jobs:
       MAC_SIGNED: ${{ !inputs.allow_unsigned }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts             # no dependency script runs beside a write-scoped token
         working-directory: desktop
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

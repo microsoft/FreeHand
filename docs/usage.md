@@ -18,6 +18,7 @@ freehand --provider anthropic        # Claude through the Anthropic API (ANTHROP
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
 freehand skills           # the skills a session here is told about
+freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
@@ -264,8 +265,8 @@ rename.
 Not there: editing the transcript by hand (`/context` in the terminal opens it in your editor).
 
 The server listens on 127.0.0.1 only and answers only requests that carry the token in the address it printed (the
-page keeps it in a cookie). Anyone who has that address while the server runs can run commands as you, so do not
-share it, and do not put the port behind a proxy.
+page keeps it in this origin's storage, not a cookie). Anyone who has that address while the server runs can run
+commands as you, so do not share it, and do not put the port behind a proxy.
 
 The desktop app in [`desktop/`](../desktop/README.md) is a window around this page, with the system's folder dialog,
 an application menu, and a mark in the Dock when a turn ends in the background. Its server keeps running when the
@@ -350,6 +351,18 @@ is off when the working directory is your home directory.
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
 
+## Long commands and the prompt cache
+
+While a command runs, Freehand can refresh the Anthropic prompt cache rather than pay to rewrite the conversation
+when its five-minute lifetime ends. By default it repeats the last cached request every 240 seconds from request
+start, with `max_tokens: 0`. It never generates a reply or sends refreshes while waiting for you.
+
+Each refresh is a paid request. Reported usage counts toward the session total and is logged as `cache_keepalive`
+in `log/journal.jsonl`. Freehand skips refreshes when prices are unknown or the cache has already expired, and
+stops refreshing that request on a miss or error. It also stops if the next read would use up the savings or exceed
+`max_cost_usd`. Set `cache_keepalive_s` to `0` or `null` to turn it off, or `cache_keepalive_max` to limit refreshes
+per command.
+
 ## Prices
 
 The cost shown to you and to the model comes from a built-in table of list prices
@@ -369,11 +382,24 @@ first finishing what it was doing. A response that ends in a command is not cont
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
 
+### Local images in an edited transcript
+
+An explicit image attachment in a user message can point to a local image, for example a `file:///tmp/shot.png`
+URL or a path relative to the session's working directory. Freehand reads only regular PNG, JPEG, GIF or WebP
+files under the working directory, the session's `images` folder or the system temporary directories. The limit
+is 20 MB or a smaller configured `image_max_bytes`. Plain text paths and tool arguments do not attach files.
+
+When Freehand takes up a local attachment, the image is copied to `image-blobs/` in that session. The transcript
+keeps a short content reference. Each request sends the saved image, even if the original file later changes or
+is deleted. Add the path again to show a newer screenshot. If a local file cannot be used, a text note replaces
+only that attachment. Keep `image-blobs/` with the transcript when moving a session; forks copy it automatically.
+
 ### Optional fixed-threshold context compaction
 
 By default, the model decides what to keep by editing its own transcript. To enable automatic rolling summaries,
 open **Settings → Context** in the browser or desktop app: turn on **Summarize automatically**, set where it
 starts (a token threshold), and choose how much recent context to keep. Save for new conversations, or for the current conversation and
 new defaults. A running turn finishes before the setting changes. Turning it off restores model-managed behavior
-for future requests; existing summaries remain. See [configuration](config.md#optional-context-compaction) for
+for future requests; existing summaries remain. While it is off, a last-resort fallback still summarizes once
+if the context would no longer fit the model's window. See [configuration](config.md#optional-context-compaction) for
 JSON settings, per-model overrides, archives, token estimates and the information that summaries may lose.
