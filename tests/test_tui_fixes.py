@@ -189,6 +189,18 @@ def test_backspace_takes_a_paste_placeholder_out_whole_and_the_history_keeps_the
 
 
 # ---- 4. failures and retries ----------------------------------------------------------------------------------------
+def test_a_retry_puts_a_streamed_steer_back_in_the_queue_display(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO(), width=100), pt_output=DummyOutput())
+    app.observe("model_call", {"turn": 1})
+    app.queued.extend(["change direction", "later message"])
+    app.observe("steering", {"text": "change direction"})
+    waiting = plain(app.activity())
+    assert "change direction" not in waiting and "later message" in waiting
+    app.observe("retry", {"reason": "connection cut", "wait_s": 1})
+    assert "change direction" in plain(app.activity())
+
+
 def test_a_retry_counts_down_and_says_what_the_service_said():
     r = ui.Renderer(Console(file=io.StringIO()), live=True, draw_spinner=False)
     r("model_call", {"turn": 1})

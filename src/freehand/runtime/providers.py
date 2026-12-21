@@ -446,15 +446,16 @@ class Responses:
                     else:
                         if kind == "response.created":
                             with lock:
-                                if state["current"] is not None:      # a continuation: it carries what was steered in
-                                    output.extend(self.user([{"type": "input_text", "text": t}])
-                                                  for t in state["accepted"])
-                                    consumed.extend(state["accepted"])
-                                    state["accepted"] = []
+                                accepted, state["accepted"] = state["accepted"], []
                                 state["current"] = (d.get("response") or {}).get("id")
                                 early, state["early"] = state["early"], []
                                 for text in early:
                                     send_steer(text)
+                            # Show the steer before its continuation, but keep it queued until the call succeeds.
+                            for text in accepted:
+                                output.append(self.user([{"type": "input_text", "text": text}]))
+                                consumed.append(text)
+                                agent.observe("steering", text=text)
                             items, streaming = [], True
                         agent._on_stream(kind, d)
                         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
