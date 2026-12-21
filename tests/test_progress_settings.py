@@ -36,13 +36,13 @@ def test_headless_and_older_sessions_stay_off(tmp_path):
     from freehand.runtime.agent import Agent
 
     d = session.create(tmp_path, interactive=False)
-    assert "progress_updates" not in json.loads((d / "config.json").read_text())
+    assert "progress_updates" not in json.loads((d / "config.json").read_text(encoding="utf-8"))
     assert progress.PROMPT not in Agent(d).prompt
     d = session.create(tmp_path, interactive=True)
-    cfg = json.loads((d / "config.json").read_text())
+    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     assert cfg["progress_updates"] is True
     del cfg["progress_updates"]                      # written before interactive sessions defaulted to on
-    (d / "config.json").write_text(json.dumps(cfg))
+    (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     assert progress.PROMPT not in Agent(d).prompt
 
 
@@ -53,14 +53,14 @@ def test_settings_reject_non_booleans(client, value):
 
 def test_current_session_can_enable_disable_and_resume_without_rewriting_prompt_file(client, tmp_path):
     sid, c = create(client, tmp_path)
-    prompt = (c.dir / "prompt.md").read_text()
+    prompt = (c.dir / "prompt.md").read_text(encoding="utf-8")
     for value in (True, False):
         status, result = client.request(f"/api/sessions/{sid}/config", {"key": "progress_updates", "value": value})
         assert status == 200 and result["state"]["progress_updates"] is value
         assert (progress.PROMPT in c.agent.prompt) is value
-        assert (c.dir / "prompt.md").read_text() == prompt
+        assert (c.dir / "prompt.md").read_text(encoding="utf-8") == prompt
         assert session.read_settings()["progress_updates"] is value
-        assert json.loads((c.dir / "config.json").read_text())["progress_updates"] is value
+        assert json.loads((c.dir / "config.json").read_text(encoding="utf-8"))["progress_updates"] is value
         c.agent.start()
         assert (progress.PROMPT in c.agent.prompt) is value
     assert client.request(f"/api/sessions/{sid}/config", {"key": "progress_updates", "value": 1})[0] == 409

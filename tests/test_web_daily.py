@@ -277,7 +277,7 @@ def test_shell_escape_during_process_start_is_not_lost(client, monkeypatch):
 def test_settings_does_not_disable_the_files_panel_and_can_be_reopened(daily, client, after_settings):
     folder = client.hub.cwd / "daily-folder"
     folder.mkdir()
-    (folder / "daily.txt").write_text("File panel still works after Settings")
+    (folder / "daily.txt").write_text("File panel still works after Settings", encoding="utf-8")
     daily.eval("freehandPanels.openPanel('files')")
     daily.wait_for("Boolean(document.querySelector('.file-name'))")
     for _ in range(2 if after_settings == "reopen" else 1):

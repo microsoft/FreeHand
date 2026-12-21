@@ -30,7 +30,7 @@ def test_local_link_type_icons_are_escaped_local_svg(name, kind, icon):
     html = markdown(f"[document]({name})")
     assert f'class="i file-type type-{kind} fi-{icon}"' in html and 'aria-hidden="true"' in html
     assert "style=" not in html                       # the page's CSP allows no style attribute
-    css = (Path(server.__file__).parent / "web" / "file-icons.css").read_text()
+    css = (Path(server.__file__).parent / "web" / "file-icons.css").read_text(encoding="utf-8")
     assert f".fi-{icon} {{ --fi-light: #" in css
     assert '<svg' in html and 'data-file=' in html
     assert 'src=' not in html
@@ -40,7 +40,7 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     sid = client.request("/api/sessions", {})[1]["id"]
     prefix = f"/api/sessions/{sid}/file-preview?path="
     html = '<script>window.pwned=1</script><img src=x onerror=alert(1)>'
-    (client.hub.cwd / "source.html").write_text(html)
+    (client.hub.cwd / "source.html").write_text(html, encoding="utf-8")
     code, data = client.request(prefix + "source.html")
     assert code == 200 and data["text"] == html and data["kind"] == "html"
     assert data["can_browse"] and not data["can_open"]
@@ -58,7 +58,7 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     (client.hub.cwd / "escape.txt").symlink_to("/etc/hosts")
     for path in ("escape.txt", "/etc/hosts", "missing.txt", "file://remote/etc/hosts", "", "%00"):
         assert client.request(prefix + quote(path, safe=""))[0] in (400, 404)
-    (client.hub.cwd / "中文.md").write_text("# 标题\n\n**正文**")
+    (client.hub.cwd / "中文.md").write_text("# 标题\n\n**正文**", encoding="utf-8")
     assert client.request(prefix + quote("中文.md"))[1]["text"].startswith("# 标题")
     (client.hub.cwd / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     assert client.request(prefix + "image.png")[1]["kind"] == "image"
@@ -129,8 +129,8 @@ def test_work_summary_distinguishes_failed_from_stopped(page):
 def test_preview_tabs_markdown_source_html_and_stale_requests(client, chrome_page):
     page = chrome_page
     sid = client.request("/api/sessions", {})[1]["id"]
-    (client.hub.cwd / "readme.md").write_text("# Hello\n\n[file](source.html)")
-    (client.hub.cwd / "source.html").write_text('<script>window.pwned=true</script>')
+    (client.hub.cwd / "readme.md").write_text("# Hello\n\n[file](source.html)", encoding="utf-8")
+    (client.hub.cwd / "source.html").write_text('<script>window.pwned=true</script>', encoding="utf-8")
     page.navigate(server.address(client.httpd, client.hub))
     page.eval(f"openSession({json.dumps(sid)})")
     page.eval(f"previewFile({json.dumps(sid)}, 'readme.md')")

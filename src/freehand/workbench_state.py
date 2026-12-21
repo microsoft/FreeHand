@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterator
 
-from freehand.runtime import auth
+from freehand.runtime import auth, privacy
 
 KEYS = {"folded", "next", "theme", "sidebar", "drawer", "codeWrap", "wide", "noside"}
 LIMIT = 48_000_000
@@ -19,7 +19,7 @@ def connect() -> Iterator[sqlite3.Connection]:
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = root / "workbench.sqlite3"
     db = sqlite3.connect(path, timeout=10)
-    path.chmod(0o600)
+    privacy.tighten_file(path)
     db.execute("CREATE TABLE IF NOT EXISTS ui (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS revisions (key TEXT, client TEXT, seq INTEGER, PRIMARY KEY (key, client))")
     try:

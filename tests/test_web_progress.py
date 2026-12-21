@@ -55,13 +55,13 @@ def test_scope_can_change_defaults_without_changing_the_open_conversation(page, 
     page.wait_for(f"document.querySelector('{SWITCH}').getAttribute('aria-checked') === 'false'")
     assert session.read_settings()["progress_updates"] is False
     assert page.eval("view.state.progress_updates") is True
-    assert json.loads(config.read_text())["progress_updates"] is True
+    assert json.loads(config.read_text(encoding="utf-8"))["progress_updates"] is True
     page.eval("const scope2 = document.querySelector('.progress-scope select'); scope2.value = 'current'; "
               "scope2.dispatchEvent(new Event('change', {bubbles:true}))")
     assert checked(page) is True
     ui.click(page, SWITCH)
     page.wait_for("view.state.progress_updates === false")
-    assert json.loads(config.read_text())["progress_updates"] is False and no_question(page)
+    assert json.loads(config.read_text(encoding="utf-8"))["progress_updates"] is False and no_question(page)
     ui.review_screenshots(page, "progress-current-session")
     page.set_viewport(390, 844)
     assert page.eval("document.querySelector('.progress-scope').scrollWidth "

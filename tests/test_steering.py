@@ -38,7 +38,7 @@ def test_a_message_sent_while_the_model_writes_steers_the_running_response(tmp_p
              if i.get("type") == "message" and i.get("role") != "developer"]
     assert kinds[-3:] == [("message", "assistant"), ("message", "user"), ("message", "assistant")]
     assert agent.take_inbox() == [] and agent.meta["model_calls"] == 2
-    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(e["kind"] == "user" and e.get("steered") and e["text"] == "stop, say steered" for e in journal)
 
 

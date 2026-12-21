@@ -75,7 +75,7 @@ def crashable_server(tmp_path, capsys):
     if not hasattr(socket, "AF_UNIX"):
         pytest.skip("Unix sockets required")
     script = tmp_path / "crashable_mcp.py"
-    script.write_text(CRASHABLE_SERVER)
+    script.write_text(CRASHABLE_SERVER, encoding="utf-8")
     assert cli.main(["mcp", "add", "crashy", "--persistent", "--", sys.executable, str(script)]) == 0
     capsys.readouterr()
     spec = session.load_settings()["mcp_servers"]["crashy"]
@@ -161,13 +161,13 @@ def test_normal_tool_error_keeps_persistent_server_alive(crashable_server, capsy
 def test_unlink_socket_keeps_a_replacement_file_at_the_same_path(tmp_path):
     path = tmp_path / "server.sock"
     other = tmp_path / "replacement.sock"
-    path.write_text("old")
+    path.write_text("old", encoding="utf-8")
     old_id = mcp._socket_id(path)
-    other.write_text("new")
+    other.write_text("new", encoding="utf-8")
     other.replace(path)
     assert mcp._socket_id(path) != old_id
     mcp._unlink_socket(path, old_id)
-    assert path.exists() and path.read_text() == "new"
+    assert path.exists() and path.read_text(encoding="utf-8") == "new"
     mcp._unlink_socket(path, mcp._socket_id(path))
     assert not path.exists()
 

@@ -16,6 +16,7 @@ from prompt_toolkit.history import FileHistory
 
 from freehand import attachments
 from freehand.runtime.agent import truncate_middle
+from freehand.runtime.shell import command_argv, process_group_kwargs, stop_group
 from freehand.session import GIT
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
@@ -52,20 +53,26 @@ def _image_file(raw: str, cwd: Path, *, shell_escaped: bool) -> Path | None:
         return path
     if PureWindowsPath(raw).is_absolute():
         # Terminal can paste Windows paths into WSL unchanged; wslpath knows the actual drive and UNC mounts.
-        if sys.platform != "linux":
-            return None
-        try:
-            out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, timeout=2)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        translated = out.stdout.rstrip("\r\n")
-        if out.returncode == 0 and Path(translated).is_absolute():
-            return existing(translated, cwd)
-        return None
+        if sys.platform == "linux":
+            try:
+                out = subprocess.run(["wslpath", "-a", "-u", raw], capture_output=True, text=True, encoding="utf-8", timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            else:
+                translated = out.stdout.rstrip("\r\n")
+                if out.returncode == 0 and Path(translated).is_absolute():
+                    found = existing(translated, cwd)
+                    if found is not None:
+                        return found
     if shell_escaped:
-        unescaped = re.sub(r"\\(.)", r"\1", raw)
-        if unescaped != raw:
-            return existing(unescaped, cwd)
+        # A shell escapes a space with a backslash. On Windows that backslash is also the path separator, so the
+        # whole path cannot be unescaped there: only the escaped spaces are.
+        for unescaped in (re.sub(r"\\(.)", r"\1", raw), re.sub(r"\\ ", " ", raw)):
+            if unescaped == raw:
+                continue
+            found = existing(unescaped, cwd)
+            if found is not None:
+                return found
     return None
 
 
@@ -90,8 +97,10 @@ class FileIndex:
     def _scan(self) -> list[str]:
         try:
             # NUL delimiters preserve names that Git otherwise quotes, including tabs, quotes and backslashes.
+            # Git writes paths as bytes in the repository's encoding; the names are decoded as UTF-8 because the
+            # console's code page (the default for text output on Windows) would turn them into mojibake.
             out = subprocess.run([*GIT, "ls-files", "-z", "-co", "--exclude-standard"],
-                                 cwd=self.root, capture_output=True, text=True, timeout=5)
+                                 cwd=self.root, capture_output=True, encoding="utf-8", errors="replace", timeout=5)
             if out.returncode == 0:
                 return [f for f in out.stdout.split("\0") if f and not GENERATED.search(f)][:MAX_FILES]
         except (OSError, subprocess.SubprocessError):
@@ -100,6 +109,8 @@ class FileIndex:
         for dirpath, dirnames, filenames in os.walk(self.root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
             rel = os.path.relpath(dirpath, self.root)
+            if rel != ".":
+                rel = Path(rel).as_posix()          # the paths are shown and sent as they are written: with slashes
             found += [p for p in (f if rel == "." else f"{rel}/{f}" for f in filenames) if not GENERATED.search(p)]
             if len(found) >= MAX_FILES:
                 break
@@ -227,12 +238,12 @@ def clipboard_image() -> bytes | None:
                         return data or None
             return None
         if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
-            types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
+            types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, encoding="utf-8", timeout=5).stdout
             if "image/png" in types.split():
                 return subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout or None
         if shutil.which("xclip"):
             targets = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"], capture_output=True,
-                                     text=True, timeout=5).stdout
+                                     text=True, encoding="utf-8", timeout=5).stdout
             if "image/png" in targets.split():
                 return subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True,
                                       timeout=5).stdout or None
@@ -257,8 +268,8 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
-    proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+    proc = subprocess.Popen(command_argv(command), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, **process_group_kwargs())
     if started:
         started(proc)
     chunks = output if output is not None else []
@@ -273,7 +284,7 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     except BaseException:                         # Ctrl-C in the terminal: the command goes with it
         stop_shell(proc)
         raise
-    return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
+    return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n"), max_chars, None)
 
 
 def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
@@ -284,13 +295,4 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(2)
-    except (OSError, subprocess.TimeoutExpired):
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    proc.wait()
+    stop_group(proc)

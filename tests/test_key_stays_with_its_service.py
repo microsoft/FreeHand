@@ -45,7 +45,7 @@ def test_a_chat_address_set_by_hand_is_not_sent_the_openai_key(tmp_path, monkeyp
         srv.close()
     assert result == ("replied", "ok")                       # a local server that needs no key still answers
     assert "authorization" not in srv.headers[0] and OPENAI not in json.dumps(srv.headers)
-    assert json.loads((d / "config.json").read_text())["api_key_env"] is None
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["api_key_env"] is None
 
 
 def test_the_key_named_for_an_address_is_the_one_it_is_sent(tmp_path, keys):
@@ -75,7 +75,7 @@ def test_a_responses_address_set_by_hand_is_not_sent_the_openai_key(tmp_path, ke
         srv.close()
     assert result == ("replied", "ok")
     assert not [h for h in srv.headers if "Authorization" in h]
-    assert json.loads((d / "config.json").read_text())["api_key_env"] is None
+    assert json.loads((d / "config.json").read_text(encoding="utf-8"))["api_key_env"] is None
 
 
 def test_a_session_saved_by_an_older_version_without_a_key_name_does_not_fall_back_to_the_openai_key(tmp_path, keys):
@@ -83,9 +83,9 @@ def test_a_session_saved_by_an_older_version_without_a_key_name_does_not_fall_ba
     try:
         d = session.create(tmp_path, interactive=True, overrides={"provider": "openai-chat", "api_base": srv.url,
                                                                  "model": "some-model"})
-        cfg = json.loads((d / "config.json").read_text())
+        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         del cfg["api_key_env"]                               # the runtime's default used to stand in for it
-        (d / "config.json").write_text(json.dumps(cfg))
+        (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         agent = Agent(d)
         agent.start()
         agent.submit("hi")

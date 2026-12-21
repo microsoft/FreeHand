@@ -43,7 +43,7 @@ def test_core_files_trigger_benchmark_and_runtime_reminder():
 
 
 def test_pr_hygiene_workflow_checks_out_only_trusted_default_branch():
-    workflow = (ROOT / ".github/workflows/pr-hygiene.yml").read_text()
+    workflow = (ROOT / ".github/workflows/pr-hygiene.yml").read_text(encoding="utf-8")
     assert "pull_request_target:" in workflow
     assert "ref: ${{ github.event.repository.default_branch }}" in workflow
     assert "pull_request.head" not in workflow

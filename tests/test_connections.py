@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from fakes import assert_private_to_owner
 from freehand import connections, session, ui
 from freehand.runtime import auth
 import test_workbench as wb
@@ -55,8 +56,8 @@ def test_same_model_in_two_connections_is_not_ambiguous(client):
     rows = {p["id"]: p for p in state(client)["items"]}
     assert rows[a]["config"]["api_key_env"] != rows[b]["config"]["api_key_env"]
     assert rows[a]["credential"]["source"] == "saved"
-    assert "fake-a" not in json.dumps(rows) and "fake-b" not in session.settings_path().read_text()
-    assert (auth.home() / "auth.json").stat().st_mode & 0o777 == 0o600
+    assert "fake-a" not in json.dumps(rows) and "fake-b" not in session.settings_path().read_text(encoding="utf-8")
+    assert_private_to_owner(auth.home() / "auth.json")
     for cid, host in [(a, "a"), (b, "b"), (a, "a")]:
         assert post(client, operation="activate", id=cid)[0] == 200
         cfg = session.new_config(client.hub.cwd, interactive=True)

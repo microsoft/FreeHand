@@ -71,13 +71,18 @@ function harness(first) {
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
       };
       if (name === "node:fs") return { readFileSync(file) {
-        assert.equal(file, "/unused/state.json");
+        // the path is built with the platform's own separator, so it is compared without one
+        assert.equal(file.replace(/\\/g, "/"), "/unused/state.json");
         return JSON.stringify({ session: "#session/s1" });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
       if (name === "node:path") return path;
       if (name === "./package.json") return { freehandDevelopment: true };
       if (name === "./notice") return { createNotices: () => ({ close() {} }) };
+      // the CLI is found by the real ./cli module; here it is the one the harness names
+      if (name === "./cli") return {
+        discoverCli: () => "/fake/freehand", stop: () => {}, getInstallHelp: () => "", developmentBin: () => null,
+      };
       if (name === "./recovery") return {
         read: () => h.recovery, ack: () => { h.recovery = {}; },
       };

@@ -14,23 +14,23 @@ def git(cwd: Path, *args: str) -> str:
     # Background maintenance can remove a transient lock between the before/after byte comparisons.
     return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@localhost",
                            "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
-                          cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+                          cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
 
 def repository(path: Path, git_dir: Path | None = None) -> None:
     path.mkdir(parents=True, exist_ok=True)
     git(path, "init", "-q", *([f"--separate-git-dir={git_dir}"] if git_dir else []))
-    (path / "tracked.txt").write_text("original\n")
+    (path / "tracked.txt").write_text("original\n", encoding="utf-8")
     git(path, "add", "tracked.txt")
     git(path, "commit", "-qm", "initial")
 
 
 def advance(path: Path) -> None:
-    (path / "tracked.txt").write_text("local commit\n")
+    (path / "tracked.txt").write_text("local commit\n", encoding="utf-8")
     git(path, "add", "tracked.txt")
     git(path, "commit", "-qm", "local-only commit")
-    (path / "tracked.txt").write_text("uncommitted edit\n")
-    (path / "draft.txt").write_text("untracked draft\n")
+    (path / "tracked.txt").write_text("uncommitted edit\n", encoding="utf-8")
+    (path / "draft.txt").write_text("untracked draft\n", encoding="utf-8")
 
 
 def finish(snaps: Snapshots, commit: str) -> None:
@@ -46,7 +46,7 @@ def workspace(tmp_path):
     work, session = tmp_path / "work", tmp_path / "session"
     work.mkdir()
     session.mkdir()
-    (work / "a.txt").write_text("before\n")
+    (work / "a.txt").write_text("before\n", encoding="utf-8")
     return Snapshots(session, work)
 
 
@@ -61,8 +61,8 @@ def test_undo_checks_the_whole_plan_before_touching_any_files(workspace, outer_g
         repository(inner)
     commit = snaps.checkpoint("edit the project and inner repository")
     assert commit
-    (work / "a.txt").write_text("changed\n")
-    (work / "added.txt").write_text("new outer file\n")
+    (work / "a.txt").write_text("changed\n", encoding="utf-8")
+    (work / "added.txt").write_text("new outer file\n", encoding="utf-8")
     if change == "added":
         repository(inner)
     advance(inner)
@@ -81,7 +81,7 @@ def test_every_restore_entry_point_protects_the_repository(workspace, operation)
     snaps, work = workspace, workspace.workdir
     repository(work / "inner")
     commit = snaps.checkpoint("change both")
-    (work / "a.txt").write_text("changed\n")
+    (work / "a.txt").write_text("changed\n", encoding="utf-8")
     advance(work / "inner")
     finish(snaps, commit)
     before, entries = contents(work), snaps.entries()
@@ -98,12 +98,12 @@ def test_ordinary_file_restore_does_not_block_an_unaffected_repository(workspace
     inner = work / "inner"
     repository(inner)
     commit = snaps.checkpoint("change ordinary files")
-    (work / "a.txt").write_text("changed\n")
+    (work / "a.txt").write_text("changed\n", encoding="utf-8")
     if selective:
         advance(inner)
     else:
-        (inner / "tracked.txt").write_text("uncommitted edit\n")
-        (inner / "draft.txt").write_text("untracked draft\n")
+        (inner / "tracked.txt").write_text("uncommitted edit\n", encoding="utf-8")
+        (inner / "draft.txt").write_text("untracked draft\n", encoding="utf-8")
     finish(snaps, commit)
     before, entries = contents(inner), snaps.entries()
     if selective:
@@ -112,7 +112,7 @@ def test_ordinary_file_restore_does_not_block_an_unaffected_repository(workspace
     else:
         assert snaps.undo(require_end=True)[1] == [("M", "a.txt")]
         assert snaps.entries() == []
-    assert (work / "a.txt").read_text() == "before\n" and contents(inner) == before
+    assert (work / "a.txt").read_text(encoding="utf-8") == "before\n" and contents(inner) == before
 
 
 @pytest.mark.parametrize("kind", ["gitfile", "worktree", "submodule"])
@@ -127,8 +127,13 @@ def test_git_files_and_linked_worktrees_are_also_protected(workspace, tmp_path, 
             git(storage, "worktree", "add", "-qb", "inner-work", str(inner))
         else:
             git(snaps.workdir, "init", "-q")
-            git(snaps.workdir, "-c", "protocol.file.allow=always",
-                "submodule", "add", "-q", str(storage), "inner")
+            # git submodule is a shell script; where the git installation cannot run it, the case is skipped.
+            added = subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@localhost",
+                                    "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+                                    "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(storage), "inner"],
+                                   cwd=snaps.workdir, capture_output=True, text=True, encoding="utf-8")
+            if added.returncode != 0:
+                pytest.skip(f"git submodule cannot run here: {added.stderr.strip()[:200]}")
     assert (inner / ".git").is_file()
     commit = snaps.checkpoint("edit inner")
     advance(inner)
@@ -141,7 +146,7 @@ def test_git_files_and_linked_worktrees_are_also_protected(workspace, tmp_path, 
 
 def test_restoring_a_file_does_not_delete_a_directory_containing_a_repository(workspace):
     snaps, work = workspace, workspace.workdir
-    (work / "container").write_text("was a file\n")
+    (work / "container").write_text("was a file\n", encoding="utf-8")
     commit = snaps.checkpoint("replace a file with a directory")
     (work / "container").unlink()
     repository(work / "container" / "deep" / "inner")
@@ -155,7 +160,7 @@ def test_restoring_old_child_paths_does_not_write_into_a_new_repository(workspac
     snaps, work = workspace, workspace.workdir
     inner = work / "inner"
     inner.mkdir()
-    (inner / "old.txt").write_text("old content\n")
+    (inner / "old.txt").write_text("old content\n", encoding="utf-8")
     commit = snaps.checkpoint("replace a directory with a repository")
     (inner / "old.txt").unlink()
     repository(inner)
@@ -183,12 +188,12 @@ def test_removing_a_symlink_to_a_repository_leaves_the_repository_alone(workspac
 
 def test_an_unreadable_directory_aborts_the_plan_before_any_changes(workspace, monkeypatch):
     snaps, work = workspace, workspace.workdir
-    (work / "container").write_text("was a file\n")
+    (work / "container").write_text("was a file\n", encoding="utf-8")
     commit = snaps.checkpoint("replace a file with a directory")
     (work / "container").unlink()
     (work / "container").mkdir()
-    (work / "container" / "keep.txt").write_text("keep this\n")
-    (work / "added.txt").write_text("also keep this\n")
+    (work / "container" / "keep.txt").write_text("keep this\n", encoding="utf-8")
+    (work / "added.txt").write_text("also keep this\n", encoding="utf-8")
     before, entries = contents(work), snaps.entries()
 
     def unreadable(top, *, onerror, followlinks):

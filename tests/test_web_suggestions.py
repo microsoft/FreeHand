@@ -178,7 +178,7 @@ def test_current_scope_default_scope_and_mobile_layout_for_next_question(page, t
     page.wait_for("Boolean(document.querySelector('dialog.stacked[open]'))")
     ui.click(page, "dialog.stacked .btn.ink")
     page.wait_for("view.state.next_question === true")
-    assert json.loads((session.sessions_dir() / sid / "config.json").read_text())["next_question"] is True
+    assert json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))["next_question"] is True
     page.set_viewport(390, 844)
     assert page.eval("document.querySelector('.suggestion-scope').scrollWidth "
                      "<= document.querySelector('.suggestion-scope').clientWidth")

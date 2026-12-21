@@ -57,18 +57,25 @@ def test_cli_rapid_interrupt_during_running_command_stays_clean(tmp_path, isolat
     assert "Recovered cleanly." in drv.out and "Traceback" not in drv.out
 
 
-def test_windows_shows_friendly_wsl2_guidance_instead_of_crashing(monkeypatch, capsys):
+def test_windows_cli_runs_natively_without_wsl2_block(monkeypatch, capsys):
     import sys
     from freehand import cli
 
     monkeypatch.setattr(sys, "platform", "win32")
-    rc = cli.main([])
-    err = capsys.readouterr().err
-    assert rc == 2 and "WSL2" in err and "wsl --install" in err
     # --version still works cleanly on win32
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
+    capsys.readouterr()
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert cli.main(["doctor"]) == 0
+    doctor = capsys.readouterr()
+    assert "doctor" in doctor.out and "WSL2" not in doctor.err
+
+    rc = cli.main([])
+    err = capsys.readouterr().err
+    assert rc == 2 and "freehand -p" in err and "WSL2" not in err
 
 
 def test_trace_finds_headless_session_in_cwd_and_check_keeps_toplevel_flags(tmp_path, isolated_home, monkeypatch,

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import types
 
@@ -32,7 +33,7 @@ def google_home(tmp_path, monkeypatch):
 
 def sign_in(google_home):
     google_home.mkdir(parents=True, exist_ok=True)
-    (google_home / "application_default_credentials.json").write_text("{}")
+    (google_home / "application_default_credentials.json").write_text("{}", encoding="utf-8")
 
 
 class Creds:
@@ -106,12 +107,37 @@ def test_the_sign_in_is_looked_for_where_gcloud_keeps_it(google_home, monkeypatc
     assert auth.google_problem() == auth.GOOGLE_INSTALL
 
 
+def test_the_sign_in_is_looked_for_where_gcloud_keeps_it_on_every_platform(tmp_path, monkeypatch):
+    """CLOUDSDK_CONFIG names gcloud's own configuration wherever gcloud runs it: a Windows person keeps theirs in
+    %APPDATA%, but naming the directory is what decides, not the platform."""
+    named = tmp_path / "my-gcloud"
+    named.mkdir()
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(named))
+    assert auth.google_credentials_file() is None
+    (named / "application_default_credentials.json").write_text("{}", encoding="utf-8")
+    assert auth.google_credentials_file() == named / "application_default_credentials.json"
+    # A file named outright is the one that counts.
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(named / "application_default_credentials.json"))
+    assert auth.google_credentials_file() == named / "application_default_credentials.json"
+    # Without a directory named, the usual place for this platform is used.
+    monkeypatch.delenv("CLOUDSDK_CONFIG")
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    usual = (tmp_path / "appdata" / "gcloud" if os.name == "nt" else tmp_path / "user" / ".config" / "gcloud")
+    assert auth.google_credentials_file() is None
+    (usual).mkdir(parents=True)
+    (usual / "application_default_credentials.json").write_text("{}", encoding="utf-8")
+    assert auth.google_credentials_file() == usual / "application_default_credentials.json"
+
+
 def login(*args):
     return cli.main(["login", *args])
 
 
 def new_config(tmp_path):
-    return json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    return json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
 
 
 def test_login_vertex_names_the_project_and_saves_no_key(tmp_path, google_home, monkeypatch, capsys):

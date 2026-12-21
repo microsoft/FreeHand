@@ -91,7 +91,7 @@ def test_opt_in_prompt_and_reminder_reach_all_providers_without_extra_calls(tmp_
             assert (progress.REMINDER in json.dumps(request)) is (enabled and i >= 5)
         notes = json.dumps(transcript(a.h))
         assert notes.count(progress.REMINDER) == int(enabled)
-        records = [json.loads(line) for line in (a.log_dir / "journal.jsonl").read_text().splitlines()]
+        records = [json.loads(line) for line in (a.log_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
         assert len([r for r in records if r["kind"] == "progress_reminder"]) == int(enabled)
     finally:
         srv.close()
@@ -151,7 +151,7 @@ def test_prompt_reloads_do_not_duplicate_and_disabling_restores_original(tmp_pat
         a = agent(tmp_path, srv, progress_updates=True)
         a.load_prompt()
         assert a.prompt.count("## Progress updates") == 1
-        assert "## Progress updates" not in (a.h / "prompt.md").read_text()
+        assert "## Progress updates" not in (a.h / "prompt.md").read_text(encoding="utf-8")
         a.cfg["progress_updates"] = False
         a.load_prompt()
         assert a.prompt == expected_prompt(a.h)
@@ -160,4 +160,4 @@ def test_prompt_reloads_do_not_duplicate_and_disabling_restores_original(tmp_pat
 
 
 def test_progress_module_parses_on_python_39():
-    ast.parse(Path(progress.__file__).read_text(), feature_version=(3, 9))
+    ast.parse(Path(progress.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))

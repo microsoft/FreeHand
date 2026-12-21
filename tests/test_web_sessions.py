@@ -20,7 +20,7 @@ def test_browser_session_switching(case):
     result = subprocess.run(
         [node, str(Path(__file__).with_name("web_sessions.js")), case,
          str(Path(server.__file__).parent / "web" / "app.js")],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "ok\n", "the session operation did not settle"

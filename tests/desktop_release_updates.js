@@ -21,6 +21,7 @@ function fixture(t) {
     ["Freehand-macos-15-intel", "latest-mac.yml", ["Freehand-0.2.0-mac.zip", "Freehand-0.2.0.dmg"]],
     ["Freehand-ubuntu-24.04", "latest-linux.yml",
       ["Freehand-0.2.0.AppImage", "freehand-desktop_0.2.0_amd64.deb", "freehand-desktop-0.2.0.x86_64.rpm"]],
+    ["Freehand-windows-latest", "latest.yml", ["Freehand-Setup-0.2.0.exe"]],
   ];
   for (const [directory, manifest, names] of groups) {
     const dir = path.join(input, directory);
@@ -28,15 +29,25 @@ function fixture(t) {
     const files = names.map((name) => {
       const content = Buffer.from(`Offline artifact ${name}`);
       fs.writeFileSync(path.join(dir, name), content);
-      if (manifest === "latest-mac.yml") fs.writeFileSync(path.join(dir, `${name}.blockmap`), "blockmap");
+      if (manifest === "latest-mac.yml") {
+        // Mac manifest requires blockmap for all files (both .zip and .dmg)
+        fs.writeFileSync(path.join(dir, `${name}.blockmap`), "blockmap");
+      } else if (manifest === "latest.yml") {
+        // Windows manifest requires blockmap only for .exe
+        if (name.endsWith(".exe")) {
+          fs.writeFileSync(path.join(dir, `${name}.blockmap`), "blockmap");
+        }
+      }
       return { url: name, sha512: crypto.createHash("sha512").update(content).digest("base64"), size: content.length };
     });
     fs.writeFileSync(path.join(dir, manifest), yaml.dump({ version, files, releaseDate: "2026-12-03T00:00:00.000Z" }));
   }
+  // The portable Windows zip is published beside the manifest, never inside it.
+  fs.writeFileSync(path.join(input, "Freehand-windows-latest", "Freehand-0.2.0-win.zip"), "portable zip");
   return { input, output, manifest: path.join(input, "Freehand-macos-15/latest-mac.yml") };
 }
 
-test("merged manifests select the correct Mac zip and Linux package in the real updater", async (t) => {
+test("merged manifests select the correct Mac zip, Linux package, and Windows installer in the real updater", async (t) => {
   const f = fixture(t);
   await merge(f.input, f.output, options);
   const base = new URL("https://github.com/microsoft/FreeHand/releases/download/v0.2.0/");
@@ -55,8 +66,12 @@ test("merged manifests select the correct Mac zip and Linux package in the real 
   assert.ok(findFile(resolveFiles(linux, base), "AppImage").url.pathname.endsWith(".AppImage"));
   assert.equal(linux.files.length, 3);
   assert.ok(findFile(resolveFiles(linux, base), "rpm").url.pathname.endsWith(".x86_64.rpm"));
+  const win = parseUpdateInfo(fs.readFileSync(path.join(f.output, "latest.yml"), "utf8"));
+  assert.equal(win.path, "Freehand-Setup-0.2.0.exe");
+  assert.ok(findFile(resolveFiles(win, base), "exe").url.pathname.endsWith("Freehand-Setup-0.2.0.exe"));
+  assert.equal(win.files.length, 1);
   const checksums = fs.readFileSync(path.join(f.output, "SHA256SUMS-desktop.txt"), "utf8").trim().split("\n");
-  assert.equal(checksums.length, 13);
+  assert.equal(checksums.length, 17);
   for (const line of checksums) {
     const [hash, name] = line.split("  ");
     assert.equal(hash, crypto.createHash("sha256").update(fs.readFileSync(path.join(f.output, name))).digest("hex"));
@@ -84,6 +99,7 @@ for (const corruption of ["version", "sha512", "size", "missing-arch", "missing-
     }
     if (corruption === "missing-blockmap") {
       fs.unlinkSync(path.join(f.input, "Freehand-macos-15/Freehand-0.2.0-arm64-mac.zip.blockmap"));
+      fs.unlinkSync(path.join(f.input, "Freehand-windows-latest/Freehand-Setup-0.2.0.exe.blockmap"));
     }
     await assert.rejects(merge(f.input, f.output, options));
     assert.equal(fs.existsSync(f.output), false);
@@ -156,4 +172,18 @@ test("publication rejects mismatched channel/signing metadata and unexpected fil
   fs.writeFileSync(path.join(f.output, "unrelated.txt"), "not a release asset");
   assert.throws(() => publish(f.output, options, gh.run), /exactly the merged desktop assets/);
   assert.ok(gh.calls.every((args) => args[0] === "api"));
+});
+
+test("Windows merged manifest lists only the NSIS exe; the portable zip is copied as a separate asset", async (t) => {
+  const f = fixture(t);
+  await merge(f.input, f.output, options);
+  const base = new URL("https://github.com/microsoft/FreeHand/releases/download/v0.2.0/");
+  const win = parseUpdateInfo(fs.readFileSync(path.join(f.output, "latest.yml"), "utf8"));
+  assert.equal(win.path, "Freehand-Setup-0.2.0.exe");
+  const files = resolveFiles(win, base);
+  const exe = findFile(files, "exe");
+  assert.ok(exe.url.pathname.endsWith("Freehand-Setup-0.2.0.exe"));
+  assert.equal(win.files.length, 1);
+  assert.ok(fs.existsSync(path.join(f.output, "Freehand-Setup-0.2.0.exe.blockmap")));
+  assert.ok(fs.existsSync(path.join(f.output, "Freehand-0.2.0-win.zip")));
 });

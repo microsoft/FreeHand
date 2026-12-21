@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import io
 import json
-import stat
 import sys
 
 import pytest
 
-from fakes import FakeResponses, call, meta, say
+from fakes import FakeResponses, assert_private_to_owner, call, meta, say
 from repl_driver import Driver, wait_until
 from freehand import cli, session
 from freehand.runtime import auth, providers
@@ -18,20 +17,20 @@ from freehand.runtime import auth, providers
 def test_settings_that_are_not_valid_json_stop_the_command_line_and_are_never_written_over(isolated_home, capsys):
     isolated_home.mkdir(parents=True)
     broken = '{"model": "gpt-6-astra", "gateway": {"api_base": "http://127.0.0.1:4000/v1"},\n "theme": "dark",}\n'
-    (isolated_home / "config.json").write_text(broken)
+    (isolated_home / "config.json").write_text(broken, encoding="utf-8")
 
     assert cli.main(["sessions"]) == 2
     err = capsys.readouterr().err
     assert "config.json is not valid JSON (line 2, column " in err and "Fix it" in err
     with pytest.raises(session.SettingsError):
         session.save_setting("theme", "light")          # e.g. /theme in a session that was already open
-    assert (isolated_home / "config.json").read_text() == broken
+    assert (isolated_home / "config.json").read_text(encoding="utf-8") == broken
     assert session.load_settings() == {}
 
 
 def test_settings_must_be_a_json_object(isolated_home, capsys):
     isolated_home.mkdir(parents=True)
-    (isolated_home / "config.json").write_text('["model"]\n')
+    (isolated_home / "config.json").write_text('["model"]\n', encoding="utf-8")
     assert cli.main(["status"]) == 2
     assert "must hold a JSON object" in capsys.readouterr().err
 
@@ -39,7 +38,7 @@ def test_settings_must_be_a_json_object(isolated_home, capsys):
 def test_a_setting_is_saved_next_to_the_others(isolated_home):
     session.save_setting("model", "gpt-6-astra")
     session.save_setting("theme", "light")
-    assert json.loads((isolated_home / "config.json").read_text()) == {"model": "gpt-6-astra", "theme": "light"}
+    assert json.loads((isolated_home / "config.json").read_text(encoding="utf-8")) == {"model": "gpt-6-astra", "theme": "light"}
     names = sorted(p.name for p in isolated_home.iterdir())
     assert "config.json" in names and not any(n.endswith(".tmp") for n in names)   # no temporary file is left
 
@@ -66,7 +65,7 @@ def test_a_gateway_or_a_local_server_needs_no_credentials():
 def test_a_saved_api_key_signs_requests_and_is_never_printed(tmp_path, monkeypatch, capsys, isolated_home):
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-saved-key\n"))
     assert cli.main(["login", "openai"]) == 0
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+    assert_private_to_owner(isolated_home / "auth.json")
     assert providers.api_key("OPENAI_API_KEY") == "sk-saved-key"
     assert session.credentials_problem({"provider": "openai-responses"}) is None
     assert cli.main(["status"]) == 0
@@ -99,7 +98,7 @@ def test_the_only_credential_decides_the_provider_of_new_sessions(tmp_path, monk
     settings = session.load_settings()
     assert settings["provider"] == "anthropic" and "model" not in settings
     assert settings["connections"]["current"]["config"]["model"] == "gpt-6-astra"
-    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
+    cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text(encoding="utf-8"))
     assert cfg["provider"] == "anthropic" and cfg["model"] == "claude-opus-5-5"
 
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-openai\n"))             # a second one changes nothing by itself
@@ -137,11 +136,11 @@ def test_a_message_without_credentials_is_kept_in_the_input_and_nothing_is_sent(
 
 # ---- what the first message carries -------------------------------------------------------------------------------- #
 def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolated_home):
-    (tmp_path / "AGENTS.md").write_text("project rules")
+    (tmp_path / "AGENTS.md").write_text("project rules", encoding="utf-8")
     plain = session.context_block(tmp_path)
     assert "user_instructions" not in plain and "<skills>" not in plain       # nothing there, nothing added
     isolated_home.mkdir(parents=True, exist_ok=True)
-    (isolated_home / "AGENTS.md").write_text("always answer in French\n")
+    (isolated_home / "AGENTS.md").write_text("always answer in French\n", encoding="utf-8")
     block = session.context_block(tmp_path)
     mine = isolated_home / "AGENTS.md"
     assert f'<user_instructions path="{mine}">\nalways answer in French\n</user_instructions>' in block
@@ -154,10 +153,10 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
     mine = isolated_home / "skills" / "release"
     mine.mkdir(parents=True)
     (mine / "SKILL.md").write_text("---\nname: release\ndescription: >\n  Cut a release:\n  tag, build, publish.\n"
-                                   "---\n# Steps\n")
+                                   "---\n# Steps\n", encoding="utf-8")
     theirs = tmp_path / ".agents" / "skills" / "db-migrations"
     theirs.mkdir(parents=True)
-    (theirs / "SKILL.md").write_text('---\ndescription: "Write and test a schema migration"\n---\nbody\n')
+    (theirs / "SKILL.md").write_text('---\ndescription: "Write and test a schema migration"\n---\nbody\n', encoding="utf-8")
     (tmp_path / ".agents" / "skills" / "not-a-skill").mkdir()
 
     found = session.skills(tmp_path)
@@ -183,10 +182,10 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
 # ---- headless ------------------------------------------------------------------------------------------------------ #
 def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypatch):
     (auth.home() / "commands").mkdir(parents=True)
-    (auth.home() / "commands" / "fix-issue.md").write_text("Fix issue $ARGUMENTS, with a test.")
+    (auth.home() / "commands" / "fix-issue.md").write_text("Fix issue $ARGUMENTS, with a test.", encoding="utf-8")
     work = tmp_path / "work"
     (work / ".freehand" / "commands").mkdir(parents=True)
-    (work / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.")
+    (work / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.", encoding="utf-8")
     srv = FakeResponses([[say("one")], [say("two")], [say("three")], [say("four")]])
     try:
         session.save_setting("api_base", srv.url)
@@ -206,7 +205,7 @@ def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypat
 
 def test_print_mode_uses_a_trusted_projects_commands(tmp_path, monkeypatch):
     (tmp_path / ".freehand" / "commands").mkdir(parents=True)
-    (tmp_path / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.")
+    (tmp_path / ".freehand" / "commands" / "theirs.md").write_text("The project's own way.", encoding="utf-8")
     session.set_trust(tmp_path, True)
     srv = FakeResponses([[say("done")]])
     try:
@@ -251,9 +250,9 @@ def test_print_mode_resume_gets_a_full_max_turns_budget(tmp_path, monkeypatch, c
         d = session.find(first[0]["id"])
         assert d is not None and meta(d)["turn"] == previous_calls
         config_path = d / "config.json"
-        config = json.loads(config_path.read_text())
+        config = json.loads(config_path.read_text(encoding="utf-8"))
         config["max_turns"] = 2
-        config_path.write_text(json.dumps(config))
+        config_path.write_text(json.dumps(config), encoding="utf-8")
 
         monkeypatch.setattr(sys, "stdin", io.StringIO("second task\n"))
         assert cli.main(["--resume", d.name, "-p", "-", "--json"]) == 0

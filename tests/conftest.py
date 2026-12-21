@@ -84,7 +84,11 @@ def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "freehand-home"
     monkeypatch.setenv("FREEHAND_HOME", str(home))
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
-    for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
+    for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON",
+                "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY",
+                "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "DASHSCOPE_API_KEY", "ZAI_API_KEY",
+                "ZHIPU_API_KEY", "MINIMAX_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+                "AWS_BEARER_TOKEN_BEDROCK", "AZURE_OPENAI_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)      # tests talk to fake servers only
     # naming a session takes a model call of its own, which scripted fake servers do not expect; tests of it turn it on
@@ -93,3 +97,13 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
     return home
+
+
+@pytest.fixture(autouse=True)
+def _close_drivers():
+    yield
+    import sys
+    mod = sys.modules.get("repl_driver")
+    if mod is not None:
+        for drv in list(mod.Driver._live):
+            drv.close()

@@ -155,8 +155,8 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
     try:
         mine = isolated_home / "commands"
         mine.mkdir(parents=True)
-        (mine / "hello.md").write_text("---\ndescription: say hello\n---\nSay hello to $ARGUMENTS.\n")
-        (mine / "model.md").write_text("not this one\n")                # the page's own /model stays the page's
+        (mine / "hello.md").write_text("---\ndescription: say hello\n---\nSay hello to $ARGUMENTS.\n", encoding="utf-8")
+        (mine / "model.md").write_text("not this one\n", encoding="utf-8")                # the page's own /model stays the page's
         status, listed = client.request("/api/commands")
         names = {c["name"]: c for c in listed["commands"]}
         assert status == 200 and {"hello", "init", "review"} <= set(names) and "model" not in names
@@ -178,7 +178,7 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
 
 def _listed(d, title, asked):
     session.set_title(d, title)
-    (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
+    (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]), encoding="utf-8")
 
 
 def test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project(tmp_path, isolated_home):
@@ -201,7 +201,7 @@ def test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project(tm
         assert listed["projects"][0]["archived"] == 1 and listed["projects"][0]["count"] == 2
         hits = client.request("/api/search?q=talk%201")[1]["hits"]        # archived, and still found
         assert [(h["id"], h["archived"]) for h in hits] == [(middle, True)]
-        assert json.loads((session.sessions_dir() / middle / "session.json").read_text())["archived"] is True
+        assert json.loads((session.sessions_dir() / middle / "session.json").read_text(encoding="utf-8"))["archived"] is True
         client.request(f"/api/sessions/{middle}/flag", {"name": "archived", "on": False})
         assert len(state()["sessions"]) == 3
 

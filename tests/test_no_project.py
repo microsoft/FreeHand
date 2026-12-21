@@ -24,7 +24,7 @@ def client(tmp_path):
 
 
 def record(d, text, when=1):
-    (d / "messages.json").write_text(json.dumps([{"text": text, "time": when}]))
+    (d / "messages.json").write_text(json.dumps([{"text": text, "time": when}]), encoding="utf-8")
     session.set_title(d, text)
 
 
@@ -36,22 +36,22 @@ def test_workspace_is_unique_persistent_and_separate_from_session_metadata(isola
     assert Path(a["cwd"]) == isolated_home / "workspaces" / first.name
     assert Path(b["cwd"]) == isolated_home / "workspaces" / second.name
     assert a["cwd"] != b["cwd"] and Path(a["cwd"]).is_dir() and Path(b["cwd"]).is_dir()
-    cfg = json.loads((first / "config.json").read_text())
+    cfg = json.loads((first / "config.json").read_text(encoding="utf-8"))
     assert cfg["workdir"] == a["cwd"] and cfg["project_instructions"] is False
     assert not (Path(a["cwd"]) / "transcript.json").exists()
     output = Path(a["cwd"]) / "kept.txt"
-    output.write_text("keep this")
+    output.write_text("keep this", encoding="utf-8")
     assert Controller(first, Path(a["cwd"])).state()["project"] is None
     session.trash(first)
-    assert output.read_text() == "keep this"
+    assert output.read_text(encoding="utf-8") == "keep this"
 
 
 def test_legacy_sessions_still_belong_to_their_folder(tmp_path):
     d = session.create(tmp_path, interactive=True)
     path = d / "session.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     assert data.pop("project") == str(tmp_path)
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     record(d, "older session")
     hub = server.Hub(tmp_path)
     assert hub.controller(d.name).state()["project"] == str(tmp_path)
@@ -60,7 +60,7 @@ def test_legacy_sessions_still_belong_to_their_folder(tmp_path):
 
 
 def test_no_project_api_does_not_inherit_the_launch_folder_or_ask_for_trust(client, isolated_home):
-    (client.hub.cwd / "launch.txt").write_text("not in the workspace")
+    (client.hub.cwd / "launch.txt").write_text("not in the workspace", encoding="utf-8")
     assert client.request("/api/sessions", {})[1]["code"] == "needs_trust"
     status, state = client.request("/api/state?no_project=1")
     assert status == 200 and state["cwd"] is state["project"] is None
@@ -71,8 +71,8 @@ def test_no_project_api_does_not_inherit_the_launch_folder_or_ask_for_trust(clie
     assert status == 200
     c = client.hub.controller(made["id"])
     assert c.cwd != client.hub.cwd and c.state()["project"] is None
-    c.shell("printf scratch > local.txt", share=False)
-    assert (c.cwd / "local.txt").read_text() == "scratch"
+    c.shell("echo scratch > local.txt", share=False)
+    assert (c.cwd / "local.txt").read_text(encoding="utf-8").strip() == "scratch"
     assert not (client.hub.cwd / "local.txt").exists()
     query = quote(str(c.cwd), safe="")
     assert client.request(f"/api/files?cwd={query}&q=local")[1]["files"] == ["local.txt"]
@@ -84,9 +84,9 @@ def test_no_project_only_loads_personal_commands_and_skills(client, isolated_hom
     session.set_trust(folder, True)
     for base, name in [(folder / ".freehand", "projectonly"), (isolated_home, "personal")]:
         (base / "commands").mkdir(parents=True)
-        (base / "commands" / f"{name}.md").write_text(f"A {name} command")
+        (base / "commands" / f"{name}.md").write_text(f"A {name} command", encoding="utf-8")
         (base / "skills" / name).mkdir(parents=True)
-        (base / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nA skill")
+        (base / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nA skill", encoding="utf-8")
     names = {c["name"] for c in client.request("/api/commands?no_project=1")[1]["commands"]}
     assert "personal" in names and "projectonly" not in names
     skills = client.request("/api/settings?no_project=1")[1]["skills"]
@@ -128,16 +128,16 @@ def test_no_project_group_pagination_pins_archives_and_search(client, monkeypatc
 
 
 def test_model_runs_in_workspace_and_reopen_and_branches_keep_it(client):
-    srv = FakeResponses([[call("bash", 1, command="pwd; printf made > result.txt")], [say("Saved result.txt.")]])
+    srv = FakeResponses([[call("bash", 1, command="pwd; echo made > result.txt")], [say("Saved result.txt.")]])
     try:
         session.save_setting("api_base", srv.url)
         sid = client.request("/api/sessions", {"project": None})[1]["id"]
         c = client.hub.controller(sid)
         # Even if files are later put there, No project's project instructions stay disabled.
-        (c.cwd / "AGENTS.md").write_text("DO NOT LOAD THIS PROJECT INSTRUCTION")
+        (c.cwd / "AGENTS.md").write_text("DO NOT LOAD THIS PROJECT INSTRUCTION", encoding="utf-8")
         assert client.request(f"/api/sessions/{sid}/message", {"text": "make a file"})[0] == 200
         wait_until(lambda: not c.busy, what="workspace turn")
-        assert (c.cwd / "result.txt").read_text() == "made"
+        assert (c.cwd / "result.txt").read_text(encoding="utf-8").strip() == "made"
         text = srv.requests[0]["input"][0]["content"][0]["text"]
         assert f"cwd: {c.cwd}" in text and "DO NOT LOAD THIS" not in text
         assert c.state()["undo_off"] is None
@@ -147,9 +147,9 @@ def test_model_runs_in_workspace_and_reopen_and_branches_keep_it(client):
         for branch in [session.fork(c.dir), c.branch(0)]:
             info = session.info(branch)
             assert info["project"] is None and info["cwd"] == str(c.cwd)
-            assert json.loads((branch / "config.json").read_text())["workdir"] == str(c.cwd)
+            assert json.loads((branch / "config.json").read_text(encoding="utf-8"))["workdir"] == str(c.cwd)
         session.trash(c.dir)
-        assert (c.cwd / "result.txt").read_text() == "made"
+        assert (c.cwd / "result.txt").read_text(encoding="utf-8").strip() == "made"
         assert server.Hub(client.hub.cwd).controller(branch.name).cwd == c.cwd
     finally:
         srv.close()

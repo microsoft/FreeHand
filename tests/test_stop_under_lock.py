@@ -1,11 +1,10 @@
 """A stopped turn is tidied while its session lock is held, so another Freehand on the session cannot be overwritten.
 
-Two Agent objects on one session folder stand for two processes: the lock is a flock on the session's lock file, and
-each takes it on a file descriptor of its own.
+Two Agent objects on one session folder stand for two processes: the lock is an exclusive lock on the session's lock
+file, and each takes it on a file handle of its own.
 """
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import threading
@@ -16,11 +15,12 @@ from rich.console import Console
 from fakes import FakeResponses, call, say, transcript
 from repl_driver import wait_until
 from freehand import server, session, ui
+from freehand.runtime import filelock
 from freehand.runtime.agent import Agent, SessionBusy
 
 
 def journal(d):
-    return [json.loads(line) for line in (d / "log" / "journal.jsonl").read_text().splitlines()]
+    return [json.loads(line) for line in (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def said_by_the_person(d):
@@ -64,7 +64,7 @@ def test_submit_tidies_a_stopped_turn_before_it_lets_the_lock_go(tmp_path):
     assert [e["kind"] for e in journal(d)].count("interrupt") == 1
     outputs = [i["output"] for i in transcript(d) if i.get("type") == "function_call_output"]
     assert outputs == ["[interrupted by the user before this finished]"]
-    assert json.loads((d / ".state" / "meta.json").read_text())["status"] == "idle" and free(d)
+    assert json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))["status"] == "idle" and free(d)
 
 
 def test_a_turn_stopped_in_the_browser_cannot_replace_one_started_in_another_window(tmp_path):
@@ -98,7 +98,7 @@ def test_a_turn_stopped_in_the_browser_cannot_replace_one_started_in_another_win
     finally:
         srv.close()
     assert said_by_the_person(c.dir) == ["wait a while", "from the other window"]
-    assert json.loads((c.dir / ".state" / "meta.json").read_text())["status"] == "idle"
+    assert json.loads((c.dir / ".state" / "meta.json").read_text(encoding="utf-8"))["status"] == "idle"
 
 
 def test_output_shared_between_turns_goes_after_what_another_window_did(tmp_path):
@@ -126,8 +126,8 @@ def test_output_is_not_shared_into_a_turn_another_window_is_running(tmp_path):
     for d in (c.dir, app.dir):
         (d / ".state").mkdir(exist_ok=True)
     with open(c.dir / ".state" / "session.lock", "a+") as web, open(app.dir / ".state" / "session.lock", "a+") as tty:
-        fcntl.flock(web, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(tty, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        filelock.take(web, blocking=False)
+        filelock.take(tty, blocking=False)
         before = [saved(d) for d in (c.dir, app.dir)]
         event = c.shell("echo from-the-browser")
         app.shell("!echo from-the-terminal")
@@ -147,7 +147,7 @@ def test_a_message_run_without_the_interface_is_tidied_once_under_the_lock(tmp_p
         session.save_setting("api_base", srv.url)
         d = session.create(tmp_path, interactive=True)
         console = Console(file=io.StringIO(), width=80, force_terminal=False)
-        (d / "task.md").write_text("say first")
+        (d / "task.md").write_text("say first", encoding="utf-8")
         assert ui.run_headless(d, console=console)[0] == 0
         finish, was_free = ui.Agent.finish, []
 
@@ -163,7 +163,7 @@ def test_a_message_run_without_the_interface_is_tidied_once_under_the_lock(tmp_p
     assert was_free == [False]
     kinds = [e["kind"] for e in journal(d)]
     assert kinds.count("interrupt") == 1 and kinds[-1] == "finish"
-    assert json.loads((d / ".state" / "meta.json").read_text())["status"] == "interrupted" and free(d)
+    assert json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))["status"] == "interrupted" and free(d)
 
 
 def test_only_one_of_two_windows_gets_to_run_a_turn_at_a_time(tmp_path):

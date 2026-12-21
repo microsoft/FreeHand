@@ -14,11 +14,11 @@ def test_markdown_export_closes_a_command_that_never_received_a_result(tmp_path,
     saved = session.create(tmp_path, interactive=True)
     (saved / "log").mkdir(exist_ok=True)
     (saved / ".state").mkdir(exist_ok=True)
-    (saved / ".state" / "meta.json").write_text('{"model_calls": 1}')
+    (saved / ".state" / "meta.json").write_text('{"model_calls": 1}', encoding="utf-8")
     entries = [{"kind": "tool_call", "tool": "bash", "args": json.dumps({"command": "sleep 10"})}]
     if continued:
         entries += [{"kind": "interrupt"}, {"kind": "assistant", "text": "The command was stopped."}]
-    (saved / "log" / "journal.jsonl").write_text("\n".join(json.dumps(item) for item in entries))
+    (saved / "log" / "journal.jsonl").write_text("\n".join(json.dumps(item) for item in entries), encoding="utf-8")
     tokens = MarkdownIt().parse(session.export_markdown(saved))
     code = [token.content for token in tokens if token.type == "fence"]
     assert code == ["$ sleep 10\n"]

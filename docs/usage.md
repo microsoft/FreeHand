@@ -155,8 +155,28 @@ the `/` menu. It sends a message as you would type it; Freehand's own commands k
 
 Freehand gives the model one tool, bash, and MCP does not change that: a server is reached with a command.
 
+## UTCP manuals
+
+Freehand can also call [UTCP](https://github.com/universal-tool-calling-protocol/python-utcp) manuals directly. Install
+the optional support with `uv tool install --with utcp --with utcp-http freehand-ai`, then add manuals under
+`utcp_servers` in `~/.freehand/config.json`:
+
+```json
+{
+  "utcp_servers": {
+    "weather": {
+      "call_template_type": "http",
+      "url": "https://example.com/utcp"
+    }
+  }
+}
+```
+
+Use `freehand utcp tools weather` to inspect tools and `freehand utcp call weather weather_tool '{}'` to call one.
+Environment placeholders such as `${WEATHER_TOKEN}` are expanded only when the manual is opened.
+
 ```bash
-freehand mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes   # a server started as a process
+freehand mcp add files -- bunx -y @modelcontextprotocol/server-filesystem ~/notes   # a server started as a process
 freehand mcp add docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'   # one over HTTP
 freehand mcp                      # list them; `freehand mcp remove NAME` removes one
 freehand mcp tools files          # a server's tools, one line each

@@ -22,7 +22,7 @@ def test_numbering_continues_across_image_formats(tmp_path):
     folder = tmp_path / "images"
     folder.mkdir()
     (folder / "0007.jpg").write_bytes(b"saved jpeg")
-    (folder / "notes.txt").write_text("ignore me")
+    (folder / "notes.txt").write_text("ignore me", encoding="utf-8")
     image = export.store_image(tmp_path, PNG)
     assert image.name == "0008.png"
     assert (folder / "0007.jpg").read_bytes() == b"saved jpeg"

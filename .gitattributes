@@ -1,0 +1,11 @@
+# One line ending everywhere. The wheel and the source distribution have to carry the same bytes no matter which
+# platform builds them, the desktop icons stay the ones they were rendered from, and the shell scripts of the runtime
+# keep working when a developer builds them on Windows.
+* text=auto eol=lf
+
+# Binary assets keep their bytes.
+*.png binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.webp binary
