@@ -444,6 +444,27 @@ class Hub:
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
 
+    def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
+        """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
+        kind = query.get("kind")
+        needle = query.get("q", "").strip().casefold()
+        if kind == "projects":
+            projects = self.projects(self.location(query), limit=10**6)
+            rows = [{k: p[k] for k in ("name", "path", "count", "missing", "archived")} for p in projects]
+        elif kind == "conversations" or (kind == "sessions" and query.get("path")):
+            project = query["path"] if kind == "sessions" else None
+            rows = [self.row(s) for s in self.listed_sessions() if s.get("interactive") and not s.get("archived")
+                    and session.project_path(s) == project]
+            rows.sort(key=lambda r: not r["pinned"])
+        else:
+            raise ApiError(400, "Choose a sidebar list.")
+        key = "name" if kind == "projects" else "title"
+        matches = [r for r in rows if needle in r[key].casefold()] if needle else rows
+        offset = int(query["offset"]) if query.get("offset", "").isdecimal() else 0
+        pages = int(query["pages"]) if query.get("pages", "").isdecimal() else 1
+        page = matches[offset:offset + max(pages, 1) * MAX_LISTED]
+        return {"rows": page, "total": len(rows), "matches": len(matches)}
+
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
         found = self.listed_sessions()
         projects = self.projects(cwd, limit=10**6, every=every, found=found)
@@ -940,6 +961,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
+        elif parts == ["api", "sidebar"]:
+            self.json(hub.sidebar(query))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()

@@ -23,6 +23,8 @@ All notable changes to Freehand are recorded here. The format follows
   in the browser (#620, #799). The desktop preview can copy or save an image (#619).
 
 ### Changed
+- Web and desktop keep the sidebar compact. Browse and search all conversations, sessions in a project or
+  projects in place, then go back without losing your spot or interrupting the open chat.
 - During long commands, Freehand can refresh an Anthropic prompt cache every 240 seconds by default. These are
   paid requests. Set `cache_keepalive_s` to `0` to disable them (#715).
 - Web and desktop open long conversations faster, group attachments above each message and show activity even
