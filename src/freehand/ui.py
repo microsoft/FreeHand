@@ -3018,9 +3018,9 @@ class Interactive:
         it to the trash (asked first)."""
         everywhere = False
         while True:
-            found = [s for s in (session.all_sessions() if everywhere else session.for_cwd(self.cwd))
-                     if s["path"] != self.dir]
-            if not found and not everywhere and not [s for s in session.all_sessions() if s["path"] != self.dir]:
+            found = (session.all_sessions(exclude=self.dir) if everywhere
+                     else session.for_cwd(self.cwd, exclude=self.dir))
+            if not found and not everywhere and not session.has_other_sessions(self.dir):
                 self.say("No earlier sessions.", "dim")
                 return
             keys = ("ctrl+a this folder" if everywhere else "ctrl+a every folder") + " · ctrl+r rename · ctrl+d delete"
