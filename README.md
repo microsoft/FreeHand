@@ -28,8 +28,8 @@
 
 **An agent harness that leaves the decisions to the model.**
 
-Freehand gives a frontier model a runtime description of about 200 words, one `bash` tool, and control over its own
-context. Against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek Harness, on five benchmarks with three model
+Freehand gives a frontier model a runtime description of about 200 words, `bash`, and control over its own context.
+Against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek Harness, on five benchmarks with three model
 families, it scored highest and cost least in every setting we ran, and it was fastest on average.
 
 **Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
@@ -139,7 +139,7 @@ For weaker models these presets are a crutch; for frontier models they become a 
 | Decision | Typical harness | Freehand |
 |---|---|---|
 | How to approach the task (strategy) | rules, workflows and reminders in a long system prompt | a purely descriptive runtime prompt, with no rules |
-| What tools to use (execution) | dozens of pre-designed tools | one `bash` tool, from which the model builds what the task needs |
+| What tools to use (execution) | dozens of pre-designed tools | `bash` for execution, `request_user_input` in chat |
 | How long a command runs (execution) | fixed timeouts and poll intervals | the model sets each command's timeout and can run jobs detached |
 | What stays in context (memory) | automatic compaction at a fixed threshold | the model manages its own context at runtime |
 
@@ -149,8 +149,11 @@ While it is off, a last-resort fallback summarizes only when the context would n
 a small model does not end its turn there.
 Its implementation is adapted from [pi](https://github.com/badlogic/pi-mono).
 
-Before the task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own meter:
-context size, tokens (with the cached share), cost and elapsed time.
+In the terminal, browser and desktop app, the model can ask up to four questions at a time with
+`request_user_input`. Choose an option or type your own answer. Use Tab to switch questions and Esc to decline.
+You can review multiple answers before submitting. Unattended runs expose only `bash`.
+
+After every turn the model sees its own meter: context size, tokens (with the cached share), cost and elapsed time.
 
 The model-facing side stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
 browser interface (`freehand web`) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
