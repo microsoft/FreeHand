@@ -69,6 +69,45 @@ def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_pat
     assert inputs.image_path(f"{tmp_path}/Screenshot\\ 2026-11-03\\ at\\ 11.27.37\u202fAM.png", tmp_path) is not None
 
 
+@pytest.mark.parametrize("result", ["png", "text", "empty", "oversized", "exit", "timeout", "no interop"])
+def test_wsl_clipboard_without_linux_readers(monkeypatch, result):
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: name if name == "powershell.exe" else None)
+    monkeypatch.setattr(inputs.attachments, "INPUT_MAX", len(PNG))
+
+    def run(args, **kwargs):
+        assert args[:-1] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command"]
+        assert "Clipboard]::GetImage()" in args[-1] and "OpenStandardOutput()" in args[-1]
+        assert kwargs == {"stdin": subprocess.DEVNULL, "capture_output": True, "timeout": 5}
+        if result == "timeout":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if result == "no interop":
+            raise OSError("Exec format error")
+        data = {"text": b"clipboard text", "empty": b"", "oversized": PNG + b"!"}.get(result, PNG)
+        return subprocess.CompletedProcess(args, 1 if result == "exit" else 0, data, b"")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    assert inputs.clipboard_image() == (PNG if result == "png" else None)
+
+
+@pytest.mark.parametrize("wsl, reader", [(False, None), (True, "wl-paste"), (True, "xclip")])
+def test_no_windows_clipboard_outside_wsl_or_with_a_linux_reader(monkeypatch, wsl, reader):
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.setenv("WSL_INTEROP", "/mock" if wsl else "")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: name if name in (reader, "powershell.exe") else None)
+
+    def run(args, **kwargs):
+        assert args[0] == reader
+        return subprocess.CompletedProcess(args, 0, "text/plain", "")
+
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    assert inputs.clipboard_image() is None
+
+
 @pytest.fixture
 def wsl_image(tmp_path, monkeypatch):
     # The converter owns the mount layout; it need not be /mnt/c or even the C drive.

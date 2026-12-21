@@ -15,7 +15,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
 from freehand import attachments
-from freehand.runtime.agent import truncate_middle
+from freehand.runtime.agent import image_mime, truncate_middle
 from freehand.session import GIT
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
@@ -206,9 +206,27 @@ def find_images(text: str, cwd: Path, max_bytes: int = attachments.OUTPUT_MAX, *
     return images, problems
 
 
+def _wsl_clipboard_image() -> bytes | None:
+    if not shutil.which("powershell.exe"):
+        return None
+    # Keep binary data out of PowerShell's text pipeline and bound it before it crosses into WSL.
+    script = ("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms; "
+              "$image = [System.Windows.Forms.Clipboard]::GetImage(); "
+              "if ($null -eq $image) { exit 0 }; "
+              "$png = [System.IO.MemoryStream]::new(); "
+              "$image.Save($png, [System.Drawing.Imaging.ImageFormat]::Png); "
+              f"if ($png.Length -gt {attachments.INPUT_MAX}) {{ exit 1 }}; "
+              "$png.WriteTo([Console]::OpenStandardOutput())")
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+                         stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    if out.returncode == 0 and len(out.stdout) <= attachments.INPUT_MAX and image_mime(out.stdout) == "image/png":
+        return out.stdout
+    return None
+
+
 def clipboard_image() -> bytes | None:
     """The image on the clipboard as PNG bytes, or None. macOS reads it with osascript (PNG, or TIFF converted with
-    sips); Linux with wl-paste on Wayland or xclip on X11."""
+    sips); Linux with wl-paste on Wayland or xclip on X11; WSL without either reader uses Windows Forms."""
     try:
         if sys.platform == "darwin":
             with tempfile.TemporaryDirectory() as tmp:
@@ -226,7 +244,8 @@ def clipboard_image() -> bytes | None:
                         data = Path(path).read_bytes()
                         return data or None
             return None
-        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        wayland = os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste")
+        if wayland:
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
                 return subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout or None
@@ -236,6 +255,9 @@ def clipboard_image() -> bytes | None:
             if "image/png" in targets.split():
                 return subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True,
                                       timeout=5).stdout or None
+        elif (not wayland and sys.platform == "linux"
+              and (os.environ.get("WSL_INTEROP") or os.environ.get("WSL_DISTRO_NAME"))):
+            return _wsl_clipboard_image()
     except (OSError, subprocess.SubprocessError):
         return None
     return None
