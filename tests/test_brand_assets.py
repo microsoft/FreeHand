@@ -65,7 +65,7 @@ def test_desktop_rasters_are_current_and_have_the_expected_canvas():
 def test_desktop_packages_use_the_current_icons():
     build = json.loads((ROOT / "desktop/package.json").read_text())["build"]
     assert build["mac"]["icon"] == "build/icon-mac.png"
-    assert build["linux"]["icon"] == "build/icon.png"
+    assert build["linux"]["icon"] == "build/icons"
     assert {"build/icon.png", "build/icon-mac.png"} <= set(build["files"])
 
 
