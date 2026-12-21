@@ -443,10 +443,13 @@ def test_mobile_viewport_locks_zoom_uses_16px_fields_and_docks_composer_flush(cl
     chrome_page.set_viewport(1440, 900)
     chrome_page.eval("log.replaceChildren(el('div', 'you', 'Hello'))")
     viewport = chrome_page.eval("document.querySelector('meta[name=viewport]').content")
-    tokens = ("width=device-width", "initial-scale=1", "maximum-scale=1", "viewport-fit=cover")
-    assert all(t in viewport for t in tokens)
-    assert chrome_page.eval("[getComputedStyle($('input')).fontSize, $('hint').checkVisibility(), "
-                            "innerHeight - $('composer').getBoundingClientRect().bottom >= 40]") == ["14px", True, True]
+    tokens = ("width=device-width", "initial-scale=1", "maximum-scale=1", "viewport-fit=cover",
+              "interactive-widget=resizes-content")
+    assert all(t in viewport for t in tokens) and "user-scalable=no" not in viewport
+    assert chrome_page.eval("[getComputedStyle($('input')).fontSize, getComputedStyle($('input')).touchAction,"
+                            " $('hint').checkVisibility(),"
+                            " innerHeight - $('composer').getBoundingClientRect().bottom >= 40]") == [
+        "14px", "auto", True, True]
 
     for width, height in [(402, 874), (390, 844), (320, 620)]:
         chrome_page.set_viewport(width, height)
@@ -463,6 +466,12 @@ def test_mobile_viewport_locks_zoom_uses_16px_fields_and_docks_composer_flush(cl
     chrome_page.eval("setInput('!pwd'); grow(); $('title').contentEditable = 'true'")
     fields = "['input', 'title', 'find', 'findtext'].map(id => getComputedStyle($(id)).fontSize)"
     assert chrome_page.eval(fields) == ["16px", "16px", "16px", "16px"]
+    chrome_page.eval("$('title').setAttribute('contenteditable', '')")
+    assert chrome_page.eval("getComputedStyle($('title')).fontSize") == "16px"
+    assert chrome_page.eval("[getComputedStyle(document.body).touchAction, getComputedStyle($('input')).touchAction,"
+                            " getComputedStyle(document.querySelector('.resize-handle')).touchAction,"
+                            " getComputedStyle(document.documentElement).textSizeAdjust]") == [
+        "manipulation", "manipulation", "none", "100%"]
     chrome_page.eval("$('title').removeAttribute('contenteditable'); setInput(''); grow(); "
                      "document.documentElement.style.setProperty('--user-font-size', '18px')")
     assert chrome_page.eval("[getComputedStyle($('input')).fontSize, getComputedStyle($('next-question')).fontSize, "

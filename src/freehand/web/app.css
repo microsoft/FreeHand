@@ -1825,9 +1825,13 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
   }
 }
 
-/* Mobile browsers zoom into fields under 16px on focus, pushing menus out of view. */
+/* Prevent mobile text inflation on rotation and focus/double-tap zoom on fields under 16px. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @media (max-width: 760px), (pointer: coarse) {
-  input, textarea, select, [contenteditable="true"] { font-size: 16px !important; }
+  html, body, button, a, input, textarea, select, [contenteditable="true"], [contenteditable=""] {
+    touch-action: manipulation;
+  }
+  input, textarea, select, [contenteditable="true"], [contenteditable=""] { font-size: 16px !important; }
   #composer #input, #composer #next-question { font-size: max(16px, var(--user-font-size, 16px)) !important; }
   #dock { padding-bottom: max(4px, calc(env(safe-area-inset-bottom) * .42)); }
   #hint { display: none; }
