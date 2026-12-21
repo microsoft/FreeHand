@@ -1389,7 +1389,7 @@ async function mountWidget(meta, host, arguments_, result) {
   const frame = el("iframe", "widget-frame");
   frame.title = `${meta.tool} — ${meta.server}`;
   // The proxy, on the previews origin: that is why the document inside it can carry a real CSP header.
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
   frame.referrerPolicy = "no-referrer";
   frame.src = data.url;
   host.replaceChildren(frame);
@@ -2954,7 +2954,7 @@ function drawFilePreview() {
     } else if (tab.data.kind === "html" && !tab.source) {
       const frame = el("iframe", "preview-html");
       frame.title = tab.data.name;
-      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("sandbox", "allow-scripts allow-forms");
       frame.referrerPolicy = "no-referrer";
       frame.src = tab.data.preview_url;
       panel.classList.add("html-document");

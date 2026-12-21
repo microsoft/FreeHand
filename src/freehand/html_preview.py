@@ -76,7 +76,7 @@ def widget_csp(declared: Any, origin: str, same_origin: bool = False) -> str:
     def only(key: str) -> str:
         return " ".join(listed(key)) or "'none'"
 
-    sandbox = "sandbox allow-scripts allow-same-origin" if same_origin else "sandbox allow-scripts"
+    sandbox = "sandbox allow-scripts allow-same-origin allow-forms" if same_origin else "sandbox allow-scripts allow-forms"
     return (f"{sandbox}; default-src 'none'; object-src 'none'; "
             f"script-src 'unsafe-inline' {sources('resourceDomains')}; "
             f"style-src 'unsafe-inline' {sources('resourceDomains')}; "
@@ -114,7 +114,7 @@ class HTMLPreviews:
             self._start()
             grant = secrets.token_urlsafe(24)
             self.widgets[grant] = {"html": html, "csp": widget_csp(csp, self.origin(), same_origin),
-                                   "sandbox": "allow-scripts allow-same-origin" if same_origin else "allow-scripts"}
+                                   "sandbox": "allow-scripts allow-same-origin allow-forms" if same_origin else "allow-scripts allow-forms"}
             while len(self.widgets) > WIDGET_MAX:
                 self.widgets.pop(next(iter(self.widgets)))
             return f"{self.origin()}/w/{grant}/"
@@ -166,7 +166,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         if not csp:
             source = f"http://127.0.0.1:{self.server.server_port}/{grant}/" if grant else "'none'"
-            csp = ("sandbox allow-scripts; default-src 'none'; "
+            csp = ("sandbox allow-scripts allow-forms; default-src 'none'; "
                    f"script-src 'unsafe-inline' {source}; style-src 'unsafe-inline' {source}; "
                    f"img-src data: blob: {source}; font-src data: {source}; media-src {source}; "
                    f"connect-src {source}; base-uri 'none'; form-action 'none'; object-src 'none'")
@@ -183,7 +183,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         elif len(pieces) == 2:                               # the proxy the page mounts and talks to
             page = PROXY_PAGE.replace("__VIEW_SANDBOX__", str(entry.get("sandbox") or "allow-scripts"))
             self.respond(200, page.encode("utf-8"), "text/html; charset=utf-8", csp=(
-                "sandbox allow-scripts allow-same-origin; default-src 'none'; script-src 'unsafe-inline'; "
+                "sandbox allow-scripts allow-same-origin allow-forms; default-src 'none'; script-src 'unsafe-inline'; "
                 "style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'; "
                 "object-src 'none'"))
         else:                                                # the view's document, under the policy it declared
