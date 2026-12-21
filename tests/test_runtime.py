@@ -286,20 +286,70 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
     assert meta(h)["status"] == "done"
 
 
-@pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
-@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
-def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
-    requests = []
-    edit = "\n".join([
+def edit_transcript(statement):
+    return "\n".join([
         "python3 - <<'PY'",
         "import json, os",
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
-        "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
+        statement,
         "p.write_text(json.dumps(t))",
         "PY",
     ])
+
+
+def test_compaction_leaving_a_tool_result_keeps_the_whole_turn_locally(tmp_path):
+    edit = edit_transcript("t['items'] = [i for i in t['items'] if i.get('type') != 'function_call']")
+    srv = FakeResponses([[call("bash", 1, command="echo first")], [call("bash", 2, command=edit)], [say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=3)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3 and meta(h)["status"] == "done"
+    sent = srv.requests[2]["input"]
+    prefix = srv.requests[1]["input"]
+    assert sent[:len(prefix)] == prefix
+    assert [i["type"] for i in sent if i.get("call_id") == "call_bash_2"] == ["function_call", "function_call_output"]
+    assert any("could not be loaded" in t and "call_bash_1" in t for t in developer_texts(sent))
+    assert meta(h)["transcript_edits"] == 0 and not meta(h)["transcript_edit_pending"]
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["edited-offline", "saved-pending-edit"])
+def test_resume_checks_tool_results_before_sending(tmp_path, pending):
+    srv = FakeResponses([[say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.items = [say("keep this")]
+        agent.save_transcript()
+        agent.items.append(agent.provider.tool_result("orphan", "invalid edit"))
+        if pending:
+            agent.edited_pending = True
+            agent.save_transcript()
+        else:
+            (h / "transcript.json").write_text(json.dumps({"items": agent.items}))
+        agent.save_meta()
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+    sent = srv.requests[0]["input"]
+    assert sent[0]["content"][0]["text"] == "keep this"
+    assert not any(i.get("call_id") == "orphan" for i in sent)
+    assert any("could not be loaded" in t and "orphan" in t for t in developer_texts(sent))
+    assert not meta(h)["transcript_edit_pending"]
+
+
+@pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
+@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
+def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
+    requests = []
+    # A gateway can still reject a locally consistent history.
+    edit = edit_transcript(f"t['items'].append({say('edited history')!r})")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -308,9 +358,9 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
-            if any(i.get("call_id") == "orphan" for i in request["input"]):
+            if len(requests) == 2:
                 error = {"code": "validation_error",
-                         "message": "No tool call found for function call output with call_id orphan."}
+                         "message": "No tool call found for function call output with call_id call_bash_1."}
                 if rejection == "http-400":
                     reply(self, 400, {"error": error})
                 elif rejection == "response.failed":
@@ -341,7 +391,8 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert result.returncode == 0, result.stderr
     assert len(requests) == 3
     assert requests[2]["input"][0] == requests[0]["input"][0]
-    assert not any(i.get("call_id") == "orphan" for i in transcript(h))
+    assert "edited history" in json.dumps(requests[1]["input"])
+    assert "edited history" not in json.dumps(transcript(h))
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
     assert meta(h)["bash_calls"] == 1 and meta(h)["transcript_edit_pending"] is False
