@@ -3652,15 +3652,16 @@ function stopListening() {
 }
 
 // What is typed (and the images attached) belongs to the session it was typed in, a new session included: switching
-// keeps it there and brings back the other one's. The text outlives a reload (localStorage), the images do not.
+// keeps it there and brings back the other one's.
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-for (const images of Object.values(draftImages)) {
+function restoreImageURLs(images) {
   for (const image of images) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
     image.url = `data:${mime};base64,${image.data}`;
   }
 }
+for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -3670,11 +3671,11 @@ const copyAttachments = (all) => Object.fromEntries(
   Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
+const sameAttachments = (a = [], b = []) => a.length === b.length
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
 function saveAttachments(name, all) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
-  const same = (a = [], b = []) => a.length === b.length
-    && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-  const changed = Object.keys({ ...before, ...now }).filter((key) => !same(before[key], now[key]));
+  const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
@@ -3694,13 +3695,38 @@ function saveDrafts() {
     saveAttachments("freehand.draftFiles", draftFiles);
   } catch { /* full or private */ }
 }
-addEventListener("storage", (event) => {               // typed in another tab: known here, for a switch to it
-  if (event.key !== "freehand.drafts") return;
+function syncAttachments(name, before, stored) {
+  const all = name === "freehand.draftImages" ? draftImages : draftFiles;
+  const saved = attachmentsSaved[name];
+  // Only apply changes from this event. Large images can be saved on the server but absent from localStorage.
+  for (const key of Object.keys({ ...before, ...stored })) {
+    if (key === draftKey() || sameAttachments(before[key], stored[key])) continue;
+    // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
+    if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) continue;
+    const list = stored[key];
+    if (list?.length) {
+      if (all === draftImages) restoreImageURLs(list);
+      all[key] = list;
+      saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
+    } else {
+      delete all[key];
+      delete saved[key];
+    }
+  }
+}
+addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
+  if (event.key !== "freehand.drafts" && !Object.hasOwn(attachmentsSaved, event.key)) return;
   try {
     const stored = JSON.parse(event.newValue || "{}");
-    for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
-    for (const [key, text] of Object.entries(stored)) {
-      if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+    if (event.key !== "freehand.drafts") {
+      syncAttachments(event.key, JSON.parse(event.oldValue || "{}"), stored);
+    } else {
+      for (const key of Object.keys(drafts)) {
+        if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+      }
+      for (const [key, text] of Object.entries(stored)) {
+        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+      }
     }
     if (view.overview) drawSessions();               // a pen may have come or gone
   } catch { /* not ours to read */ }
