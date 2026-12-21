@@ -625,19 +625,11 @@ def info(d: Path) -> dict[str, Any]:
     if data is None:
         return {}
     _activity(d, data)
-    data["title"] = data.get("title") or first_user_text(d)
+    complete_row(data)
     return data
 
 
 def _activity(d: Path, data: dict[str, Any]) -> None:
-    try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    data["turns"] = meta.get("turn", 0)
-    data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
         records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
@@ -645,9 +637,40 @@ def _activity(d: Path, data: dict[str, Any]) -> None:
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
-    data["asked"] = data["asked"] or data["updated"]
     data["path"] = d
+    if not data.get("title"):
+        data.pop("title", None)  # Distinguish an unresolved fallback from one that returned an empty title.
+    # An actual message time is enough for inclusion and ordering. The picker needs the cost and call
+    # count only when drawing a row. Sessions without a timestamp still sort by metadata as before.
+    if data["asked"]:
+        data.pop("meta", None)
+    else:
+        _metadata(data)
+        data["asked"] = data["updated"]
+
+
+def _metadata(data: dict[str, Any]) -> None:
+    d = data["path"]
+    try:
+        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    data["turns"] = meta.get("turn", 0)
+    path = d / ".state" / "meta.json" if meta else d / "session.json"
+    try:
+        data["updated"] = path.stat().st_mtime
+    except FileNotFoundError:  # A second window can move the session to the trash while the picker is open.
+        data["updated"] = data["asked"]
     data["meta"] = meta
+
+
+def complete_row(data: dict[str, Any]) -> None:
+    if "meta" not in data:
+        _metadata(data)
+    if "title" not in data:
+        data["title"] = first_user_text(data["path"])
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
@@ -705,16 +728,21 @@ def _sessions(exclude: Path | None, cwd: Path | None = None,
         if interactive_only and not data.get("interactive"):
             continue
         _activity(d, data)
-        if data["turns"] or data["has_messages"]:
+        if data["has_messages"] or data.get("turns"):
             yield data
 
 
-def _listing(rows: Iterator[dict[str, Any]]) -> list[dict[str, Any]]:
-    sessions = sorted(rows, key=lambda s: s["asked"], reverse=True)
-    # A fallback title reads the transcript. Only pay for sessions the person can pick.
-    for row in sessions:
-        row["title"] = row.get("title") or first_user_text(row["path"])
-    return sessions
+def resume_candidates(cwd: Path | None, exclude: Path | None = None,
+                      *, interactive_only: bool = True) -> list[dict[str, Any]]:
+    """Activity in resume order, without opening transcripts. None means every folder and mode."""
+    saved = _sessions(exclude, cwd, cwd is not None and interactive_only)
+    return sorted(saved, key=lambda s: s["asked"], reverse=True)
+
+
+def _listing(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for row in rows:
+        complete_row(row)
+    return rows
 
 
 def has_other_sessions(current: Path) -> bool:
@@ -723,7 +751,7 @@ def has_other_sessions(current: Path) -> bool:
 
 def all_sessions(*, exclude: Path | None = None) -> list[dict[str, Any]]:
     """Every session with a message or model call, most recently written to first."""
-    return _listing(_sessions(exclude))
+    return _listing(resume_candidates(None, exclude))
 
 
 def find(prefix: str) -> Path | None:
@@ -982,7 +1010,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
 
 def for_cwd(cwd: Path, interactive_only: bool = True, *, exclude: Path | None = None) -> list[dict[str, Any]]:
     """Sessions started in *cwd* (the interactive ones, unless told otherwise), most recently used first."""
-    return _listing(_sessions(exclude, cwd, interactive_only))
+    return _listing(resume_candidates(cwd, exclude, interactive_only=interactive_only))
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #

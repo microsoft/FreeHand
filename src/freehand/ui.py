@@ -2128,7 +2128,7 @@ class Interactive:
         if key in self.overrides:                       # picked since --model/--effort: /new keeps the pick
             self.overrides[key] = value
 
-    def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "",
+    def select(self, title: str, rows: tui.PickerRows, initial: int = 0, subtitle: str = "",
                filterable: bool = True, **more: Any) -> Any:
         self.asking = title
         try:
@@ -3018,8 +3018,7 @@ class Interactive:
         it to the trash (asked first)."""
         everywhere = False
         while True:
-            found = (session.all_sessions(exclude=self.dir) if everywhere
-                     else session.for_cwd(self.cwd, exclude=self.dir))
+            found = session.resume_candidates(None if everywhere else self.cwd, self.dir)
             if not found and not everywhere and not session.has_other_sessions(self.dir):
                 self.say("No earlier sessions.", "dim")
                 return
@@ -3035,11 +3034,11 @@ class Interactive:
                 if what == "all":
                     everywhere = not everywhere
                 elif at is not None and what == "rename":
-                    title = self.ask("Rename the session", default=str(found[at].get("title") or ""))
+                    title = self.ask("Rename the session", default=_session_title(found[at]))
                     if title:
                         session.set_title(found[at]["path"], title)
                 elif at is not None and what == "delete":
-                    title = tui.fit(str(found[at].get("title") or found[at]["path"].name), 50)
+                    title = tui.fit(_session_title(found[at]) or found[at]["path"].name, 50)
                     trash = short_path(auth.home() / "trash")
                     sure = self.select(f"Delete “{title}”?", [("No, keep it", ""), (
                         "Yes, delete it", f"moved to {trash}, from where it can come back")], filterable=False)
@@ -3296,10 +3295,16 @@ def code_blocks(text: str) -> list[tuple[str, str]]:
             for m in re.finditer(r"^ {0,3}(```|~~~)[ \t]*([^\n`]*)\n(.*?)^ {0,3}\1[ \t]*$", text, re.M | re.S)]
 
 
-def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tuple[str, str]]:
-    rows = []
-    for s in found:
-        m = s.get("meta") or {}
+def _session_title(s: dict[str, Any]) -> str:
+    session.complete_row(s)
+    return str(s["title"])
+
+
+def session_rows(found: list[dict[str, Any]], folders: bool = False) -> tui.LazyRows:
+    def row(i: int) -> tuple[str, str]:
+        s = found[i]
+        session.complete_row(s)
+        m = s["meta"]
         cost = ""
         if m.get("cost_known", True) and float(m.get("cost_usd") or 0) >= 0.01:
             cost = f" · {'≈' if m.get('auth') == 'chatgpt' else ''}${float(m.get('cost_usd') or 0):.2f}"
@@ -3308,10 +3313,10 @@ def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tup
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart
-            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}{cost}"))
-        else:
-            rows.append((title, f"{tui.ago(s['updated'])} · {calls}{cost}"))
-    return rows
+            return tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}{cost}"
+        return title, f"{tui.ago(s['updated'])} · {calls}{cost}"
+
+    return tui.LazyRows(len(found), row)
 
 
 class JsonEvents:
