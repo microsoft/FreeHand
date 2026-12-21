@@ -365,6 +365,49 @@ def test_web_e2e_amazon_bedrock_is_added_in_the_region_named(tmp_path, isolated_
         httpd.server_close()
 
 
+def test_web_e2e_opencode_go_preset_and_limits_card(tmp_path, isolated_home, chrome_page, monkeypatch):
+    from freehand import limits
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    limits._cache.clear()
+    monkeypatch.setattr(limits, "opencode_go", lambda _key: {
+        "source": "OpenCode Go usage API", "manage": limits.OPENCODE_CONSOLE, "service": "OpenCode Go plan",
+        "state": "ok", "windows": [
+            {"id": "rolling", "minutes": 300, "used_percent": 12.0, "resets_at": None},
+            {"id": "weekly", "minutes": 10080, "used_percent": 41.0, "resets_at": None},
+            {"id": "monthly", "minutes": 43200, "used_percent": 80.0, "resets_at": None}]})
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("document.getElementById('settings').click()")
+        tile = '#dialog .service-tile[data-service="opencode-go"]'
+        chrome_page.wait_for(f"Boolean(document.querySelector({tile!r}))")
+        chrome_page.eval(f"document.querySelector({tile!r}).click()")
+        chrome_page.wait_for("Boolean(document.querySelector('#dialog input[type=password]'))")
+        chrome_page.eval("""(() => {
+            document.querySelector('#dialog input[type=password]').value = 'opencode-test-key';
+            [...document.querySelectorAll('#dialog button.ink')].find(b => b.textContent === 'Add connection').click();
+        })()""")
+        chrome_page.wait_for("[...document.querySelectorAll('#dialog .model-conn')]"
+                             ".some(c => c.textContent.includes('OpenCode Go') && c.textContent.includes('Ready'))")
+        settings = session.load_settings()
+        assert settings["provider"] == providers.CHAT and settings["api_key_env"] == "OPENCODE_API_KEY"
+        assert settings["api_base"] == "https://opencode.ai/inference/go/openai/v1"
+        assert settings["model"] == "kimi-k3.1-pro"
+        chrome_page.eval("[...document.querySelectorAll('#dialog button')]"
+                         ".find(b => b.textContent.trim() === 'Usage').click()")
+        chrome_page.wait_for("Boolean(document.querySelector('#dialog .usage-limit-group'))")
+        text = chrome_page.eval("document.querySelector('#dialog .usage-limit-group').textContent")
+        assert "OpenCode Go" in text and "5h limit" in text and "Weekly limit" in text and "Monthly limit" in text
+        assert "Reported by the OpenCode Go usage API." in text and "signed in to" not in text
+    finally:
+        limits._cache.clear()
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_web_e2e_azure_openai_is_added_with_its_resource_and_deployment(tmp_path, isolated_home, chrome_page,
                                                                         monkeypatch):
     monkeypatch.delenv("AZURE_OPENAI_API_KEY", raising=False)

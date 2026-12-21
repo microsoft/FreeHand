@@ -225,7 +225,8 @@ def key_text(env: str) -> str:
         env and providers.api_key(env) else ""
 
 
-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
+# subscriptions: paid by the month, not by the token
+PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot", "OpenCode Go plan")
 
 
 def service_text(cfg: dict[str, Any], kind: str = "") -> str:
@@ -233,6 +234,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
     *kind* is the credential its last call was signed with, when it has made one."""
     provider = str(cfg.get("provider") or "openai-responses")
     base = str(cfg.get("api_base") or "").rstrip("/")
+    if session.is_opencode_go(provider, base):
+        return "OpenCode Go plan"
     try:
         own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     except Exception:  # noqa: BLE001  a provider this version does not know
@@ -248,7 +251,7 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
     if provider == "openai-chat":
         for spec in session.SERVICES.values():
             if spec["provider"] == provider and str(spec.get("api_base") or "").rstrip("/") == base:
-                return f"{spec['label']} API"
+                return f"{spec['label']} {'plan' if spec.get('plan') else 'API'}"
         return urlparse_host(base) if base else "No service set"
     if kind == "chatgpt" or (not kind and plan_signs(cfg)):
         return "ChatGPT plan"
