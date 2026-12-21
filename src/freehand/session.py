@@ -291,6 +291,18 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     return changed
 
 
+def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Apply --model and --effort to a resumed session's config for this run. A new model brings its own context
+    window and output limits, as /model and a new session give it, so the context meter and compaction follow the
+    model in use rather than the one the session was saved with."""
+    if not overrides:
+        return
+    if "model" in overrides:
+        config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    config.update(overrides)
+    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+
+
 def save_setting(key: str, value: Any) -> None:
     """Set one key. Raises SettingsError rather than replace a file it could not read."""
     with _settings_lock():

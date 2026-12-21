@@ -3392,7 +3392,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
-            agent.cfg.update(overrides or {})
+            session.apply_run_overrides(agent.cfg, overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
                 console.print(Text(problem))
