@@ -6,15 +6,27 @@ import sys
 import time
 from types import SimpleNamespace
 
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 
 from fakes import FakeResponses, say
 from repl_driver import Driver, wait_until
-from test_terminal import Sized, plain
+from test_terminal import plain
 from freehand import hooks, session, style, tui
+
+
+class Screen(DummyOutput):
+    """A terminal of a known size: the status row drops rows on a short one."""
+
+    def __init__(self, columns: int, rows: int = 40) -> None:
+        self.columns, self.rows = columns, rows
+
+    def get_size(self) -> Size:
+        return Size(rows=self.rows, columns=self.columns)
 
 
 def test_status_line_config_parsing(tmp_path):
@@ -25,10 +37,12 @@ def test_status_line_config_parsing(tmp_path):
         "command": "echo hi",
         "timeout_s": hooks.DEFAULT_FOOTER_TIMEOUT_S,
         "refresh_s": None,
+        "max_lines": hooks.DEFAULT_STATUS_MAX_LINES,
     }
 
     session.save_setting("status_line", {"command": "python3 line.py", "timeout_s": 2.5, "refresh_s": 30})
-    assert hooks.status_line_command() == {"command": "python3 line.py", "timeout_s": 2.5, "refresh_s": 30.0}
+    assert hooks.status_line_command() == {"command": "python3 line.py", "timeout_s": 2.5, "refresh_s": 30.0,
+                                           "max_lines": hooks.DEFAULT_STATUS_MAX_LINES}
 
     session.save_setting("status_line", {"command": "   "})
     assert hooks.status_line_command() is None
@@ -38,6 +52,7 @@ def test_status_line_config_parsing(tmp_path):
         "command": "echo ok",
         "timeout_s": hooks.DEFAULT_FOOTER_TIMEOUT_S,
         "refresh_s": None,
+        "max_lines": hooks.DEFAULT_STATUS_MAX_LINES,
     }
 
     # the boolean status_line of a session's own config is not a command
@@ -47,7 +62,15 @@ def test_status_line_config_parsing(tmp_path):
     # footer_command stays accepted as the name PR #251 gave it
     session.save_setting("status_line", None)
     session.save_setting("footer_command", {"command": "echo legacy", "timeout_s": 1.0})
-    assert hooks.status_line_command() == {"command": "echo legacy", "timeout_s": 1.0, "refresh_s": None}
+    assert hooks.status_line_command() == {"command": "echo legacy", "timeout_s": 1.0, "refresh_s": None,
+                                           "max_lines": hooks.DEFAULT_STATUS_MAX_LINES}
+
+
+def test_max_lines_defaults_to_five_and_is_clamped_between_one_and_ten():
+    for raw, expected in ((None, 5), (1, 1), (3, 3), (0, 1), (-4, 1), (10, 10), (50, 10), ("4", 4), ("bad", 5),
+                          (True, 5), (2.9, 2)):
+        session.save_setting("status_line", {"command": "echo ok"} | ({} if raw is None else {"max_lines": raw}))
+        assert hooks.status_line_command()["max_lines"] == expected, raw
 
 
 def test_periodic_status_refresh_has_a_one_second_floor():
@@ -64,7 +87,7 @@ def test_status_line_settings_do_not_change_existing_hook_timeouts():
     assert [spec["timeout_s"] for spec in hooks.configured("post_turn")] == [1, 1, 1, 10, 120, 15]
 
 
-def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_path):
+def test_status_line_keeps_its_lines_up_to_max_lines_and_clears_on_error_or_timeout(tmp_path):
     state_file = tmp_path / "mode.txt"
     script = tmp_path / "line.py"
     script.write_text(
@@ -74,7 +97,12 @@ def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_pat
         f"mode = Path({str(state_file)!r}).read_text().strip()\n"
         "if mode == 'ok':\n"
         "    print(f\"m={payload['model']} tok={payload['last_context_tokens']}\")\n"
-        "    print('ignored-second-line')\n"
+        "    print('second-line')\n"
+        "    print('   ')\n"
+        "    print('third-line')\n"
+        "elif mode == 'many':\n"
+        "    for n in range(1, 9):\n"
+        "        print(f'row-{n}')\n"
         "elif mode == 'fail':\n"
         "    print('ignored error output')\n"
         "    sys.exit(2)\n"
@@ -84,16 +112,21 @@ def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_pat
         "    time.sleep(2.0)\n"
         "    print('too late')\n"
     )
-    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 0.2})
+    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 0.2, "max_lines": 3})
 
     payload = {"model": "gpt-6.1-sol", "last_context_tokens": 1234}
     updates: list[int] = []
     runner = hooks.StatusLineCommand(lambda: dict(payload), cwd=tmp_path, on_update=lambda: updates.append(1))
     try:
+        want = "m=gpt-6.1-sol tok=1234\nsecond-line\nthird-line"
         state_file.write_text("ok")
         runner.trigger()
-        wait_until(lambda: runner.line() == "m=gpt-6.1-sol tok=1234", what="initial status line")
+        wait_until(lambda: runner.line() == want, what="initial status line")
         assert len(updates) == 1
+
+        state_file.write_text("many")
+        runner.trigger()
+        wait_until(lambda: runner.line() == "row-1\nrow-2\nrow-3", what="capped to max_lines")
 
         state_file.write_text("fail")
         runner.trigger()
@@ -101,7 +134,7 @@ def test_status_line_takes_the_first_line_and_clears_on_error_or_timeout(tmp_pat
 
         state_file.write_text("ok")
         runner.trigger()
-        wait_until(lambda: runner.line() == "m=gpt-6.1-sol tok=1234", what="restored status line")
+        wait_until(lambda: runner.line() == want, what="restored status line")
 
         state_file.write_text("slow")
         t0 = time.monotonic()
@@ -157,7 +190,7 @@ def test_tui_status_row_preserves_ansi_and_truncates_to_width():
     area = tui.InputArea(
         host, commands={"/help": "help"}, files=None, history=InMemoryHistory(),
         style=style.pt_style(style.PALETTES["dark"]),
-        input=create_pipe_input().__enter__(), output=Sized(20),
+        input=create_pipe_input().__enter__(), output=Screen(20),
     )
     rendered = area._status_row()
     assert "\n" not in plain(rendered)
@@ -168,6 +201,23 @@ def test_tui_status_row_preserves_ansi_and_truncates_to_width():
     assert any("ansiblue" in st and "bold" in st and t == "中" for st, t in rendered)
     # The built-in footer itself is untouched
     assert "gpt-6.1-sol" in plain(area._footer())
+    # Several lines become several rows, each clipped to the width, blank lines skipped
+    host.status_line_text = lambda: "\x1b[1;34mfirst\x1b[0m row\n\n  \nsecond \x1b[32mline\x1b[0m here"
+    rows = area._status_row()
+    assert plain(rows).split("\n") == ["first row", "second line here"]
+    assert all(get_cwidth(row) <= 20 for row in plain(rows).split("\n"))
+    assert any("ansiblue" in st and t == "f" for st, t in rows)
+    assert any("ansigreen" in st for st, _ in rows)
+
+    # A short terminal shows fewer rows rather than pushing the input box up
+    host.status_line_text = lambda: "\n".join(f"row-{n}" for n in range(1, 9))
+    short = tui.InputArea(
+        host, commands={"/help": "help"}, files=None, history=InMemoryHistory(),
+        style=style.pt_style(style.PALETTES["dark"]),
+        input=create_pipe_input().__enter__(), output=Screen(20, rows=10),
+    )
+    assert plain(short._status_row()).split("\n") == [f"row-{n}" for n in range(1, 5)]
+
     # With no status line the row is empty
     host.status_line_text = lambda: None
     assert area._status_row() == []
@@ -185,7 +235,7 @@ def test_interactive_status_line_runs_on_start_and_post_turn_without_model_visib
         f"with open({str(dump_file)!r}, 'a') as f:\n"
         "    f.write(json.dumps(p) + '\\n')\n"
         "print(f\"\\x1b[36m{p['model']}\\x1b[0m {p['status']} tok={p['last_context_tokens']}\")\n"
-        "print('second line never shown')\n"
+        "print('second line also shown')\n"
     )
     session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 5.0})
 
@@ -197,8 +247,9 @@ def test_interactive_status_line_runs_on_start_and_post_turn_without_model_visib
         })
         drv = Driver(d, tmp_path, width=100)
         try:
-            wait_until(lambda: bool(drv.app.status_line_text()), what="session start status line")
-            assert "second line never shown" not in (drv.app.status_line_text() or "")
+            wait_until(lambda: "second line also shown" in (drv.app.status_line_text() or ""),
+                       what="session start status line")
+            assert len((drv.app.status_line_text() or "").splitlines()) == 2
             drv.turn("hello")
             wait_until(
                 lambda: len(dump_file.read_text().splitlines()) >= 2 and "idle" in (drv.app.status_line_text() or ""),
@@ -232,4 +283,4 @@ def test_interactive_status_line_runs_on_start_and_post_turn_without_model_visib
     assert isinstance(last["elapsed_s"], (int, float))
     # Model never sees status-line output
     sent_json = json.dumps(srv.requests)
-    assert "tok=" not in sent_json and "second line never shown" not in sent_json
+    assert "tok=" not in sent_json and "second line also shown" not in sent_json

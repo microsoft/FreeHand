@@ -12,12 +12,13 @@ Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash`
 stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
 
-The status-line command (`status_line` or `footer_command` in the same file) prints one line shown above the
-terminal footer; the model never sees it.
+The status-line command (`status_line` or `footer_command` in the same file) prints lines shown above the
+terminal footer; the model never sees them.
 """
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import tempfile
 import threading
@@ -31,6 +32,8 @@ EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
+DEFAULT_STATUS_MAX_LINES = 5
+MAX_STATUS_LINES = 10
 
 
 def _clamp_timeout(raw: Any, default: float = DEFAULT_TIMEOUT_S, *, minimum: float = 1.0) -> float:
@@ -62,9 +65,10 @@ def configured(event: str) -> list[dict[str, Any]]:
 
 
 def _command_spec(raw: Any) -> dict[str, Any] | None:
-    """One user status-line command: {"command": str, "timeout_s": float, "refresh_s": float | None}."""
+    """One user status-line command: {"command": str, "timeout_s": float, "refresh_s": float | None, "max_lines": int}."""
     if isinstance(raw, str) and raw.strip():
-        return {"command": raw.strip(), "timeout_s": DEFAULT_FOOTER_TIMEOUT_S, "refresh_s": None}
+        return {"command": raw.strip(), "timeout_s": DEFAULT_FOOTER_TIMEOUT_S, "refresh_s": None,
+                "max_lines": DEFAULT_STATUS_MAX_LINES}
     if not isinstance(raw, dict):
         return None
     command = raw.get("command")
@@ -75,11 +79,23 @@ def _command_spec(raw: Any) -> dict[str, Any] | None:
     if raw.get("refresh_s") is not None:
         try:
             val = float(raw["refresh_s"])
-            if val > 0:
+            if math.isfinite(val) and val > 0:
                 refresh_s = max(1.0, val)
         except (TypeError, ValueError):
             refresh_s = None
-    return {"command": command.strip(), "timeout_s": timeout_s, "refresh_s": refresh_s}
+    return {"command": command.strip(), "timeout_s": timeout_s, "refresh_s": refresh_s,
+            "max_lines": _clamp_lines(raw.get("max_lines"))}
+
+
+def _clamp_lines(raw: Any) -> int:
+    """How many stdout lines of the status command to show: 1..MAX_STATUS_LINES, 5 when unset or unusable."""
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_STATUS_MAX_LINES
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_STATUS_MAX_LINES
+    return max(1, min(value, MAX_STATUS_LINES))
 
 
 def status_line_command() -> dict[str, Any] | None:
@@ -155,7 +171,7 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
 
 
 def run_status_line_command(spec: dict[str, Any], payload: dict[str, Any], cwd: Path | None = None) -> str | None:
-    """Run the status-line command once and return its first stdout line on exit 0, else None.
+    """Run the status-line command once: its non-empty stdout lines on exit 0 (up to max_lines), else None.
 
     A non-zero exit, a timeout or empty output shows nothing and never fails a turn (issue #697)."""
     try:
@@ -164,9 +180,10 @@ def run_status_line_command(spec: dict[str, Any], payload: dict[str, Any], cwd: 
         return None
     if returncode != 0:
         return None
-    # The first line only, as Claude Code and Copilot CLI status-line commands show it.
-    first = out.replace("\r", "").split("\n", 1)[0]
-    return first if first.strip() else None
+    # Every non-empty line, up to max_lines: a status line may use more than one row, as Claude Code's does.
+    limit = _clamp_lines(spec.get("max_lines"))
+    lines = [line for line in out.replace("\r\n", "\n").split("\n") if line.strip()]
+    return "\n".join(lines[:limit]) if lines else None
 
 
 class StatusLineCommand:
@@ -187,7 +204,7 @@ class StatusLineCommand:
         self._thread: threading.Thread | None = None
 
     def line(self) -> str | None:
-        """Latest line produced by the command (safe to call while drawing)."""
+        """Latest output produced by the command (safe to call while drawing)."""
         with self._lock:
             return self._line
 
