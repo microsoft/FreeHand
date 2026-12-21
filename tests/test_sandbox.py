@@ -309,7 +309,8 @@ def test_agent_bash_runner_hook_and_cancel(tmp_path):
     result = agent.tool_bash({"command": "echo hi", "timeout_s": 5}, 1)
     assert "hello from sandbox" in result
     assert "[exit 0," in result
-    assert events == [f"run:echo hi:{work}", "wait:5", "close"]
+    expected_wait = "wait:0.1" if sys.platform == "win32" else "wait:5"
+    assert events == [f"run:echo hi:{work}", expected_wait, "close"]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt live test")

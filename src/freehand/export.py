@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from freehand import __version__, session
+from freehand.runtime import osutil
 from freehand.runtime.agent import image_mime
 
 MAX_OUTPUT_LINES = 400
@@ -74,7 +75,7 @@ OLD_TEXT_CUT = 4000                                    # before 0.1 the journal 
 def _known_calls(d: Path) -> dict[str, Any]:
     """Tool calls and replies still in transcript.json, keyed the way the old journal cut them, to restore them."""
     try:
-        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "transcript.json")))
     except (OSError, ValueError):
         return {}
     out: dict[str, Any] = {}
@@ -318,7 +319,7 @@ def export_html(d: Path) -> str:
     s = session.info(d)
     meta = s.get("meta") or {}
     try:
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
     except (OSError, ValueError):
         cfg = {}
     title = s.get("title") or d.name

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import textwrap
 import threading
 import time
@@ -46,6 +47,7 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter, usercommands
+from freehand.runtime import osutil
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -578,14 +580,17 @@ class LogControl(UIControl):
 
 
 def copy_to_clipboard(text: str, output: Any) -> None:
-    """pbcopy, xclip or wl-copy when there is one; otherwise OSC 52, which asks the terminal itself (also over ssh)."""
+    """pbcopy, xclip or wl-copy (clip on Windows) when there is one; otherwise OSC 52, which asks the terminal itself
+    (also over ssh)."""
     import base64
     import shutil
     import subprocess
-    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+    windows = sys.platform == "win32"
+    for cmd in ([["clip"]] if windows else (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"])):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
+                # clip reads the console's code page unless the text starts with a UTF-16 byte order mark
+                subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"), timeout=2, check=True)
                 return
             except (OSError, subprocess.SubprocessError):
                 break
@@ -608,13 +613,19 @@ class ShellMark(Processor):
                               display_to_source=lambda i: min(i, n) if i <= n else i - 1)
 
 
-def editor_command(path: str, text: str) -> list[str]:
-    """$VISUAL or $EDITOR (else nano or vi) on *path*, told to put the cursor at the end of *text* where its
-    command line takes a place to start at: going on from where the input left off."""
-    import shlex
+def default_editor() -> str:
     import shutil
-    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    argv = shlex.split(raw) or ["vi"]
+    if sys.platform == "win32":
+        return "notepad"
+    return "nano" if shutil.which("nano") else "vi"
+
+
+def editor_command(path: str, text: str) -> list[str]:
+    """$VISUAL or $EDITOR (else nano or vi; Notepad on Windows) on *path*, told to put the cursor at the end of
+    *text* where its command line takes a place to start at: going on from where the input left off."""
+    import shutil
+    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or default_editor()
+    argv = osutil.split_command(raw) or [default_editor()]
     lines = text.split("\n")
     line, col = len(lines), len(lines[-1]) + 1
     found = shutil.which(argv[0])
@@ -871,7 +882,7 @@ class InputArea:
 
         def run() -> int | None:
             try:
-                return subprocess.call(argv)
+                return subprocess.call(osutil.resolve_command(argv))    # `code` is code.cmd on Windows
             except OSError:
                 return None
             finally:
@@ -918,6 +929,8 @@ class InputArea:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
         self.buffer.history.append_string(self.buffer.text)
         self.buffer.reset()
+        # reset() leaves the history to be read back at the next repaint; ↑ can arrive before that, on Windows often
+        self.buffer.load_history_if_not_yet_loaded()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:
