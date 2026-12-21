@@ -45,6 +45,28 @@ def test_file_index_outside_git_skips_hidden_and_dependency_dirs(tmp_path):
     assert inputs.FileIndex(tmp_path).list() == ["notes.md"]
 
 
+def test_file_index_keeps_working_when_a_git_path_is_not_utf8(tmp_path):
+    import os
+
+    if os.name == "nt":
+        pytest.skip("Windows paths are Unicode")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "ok.txt").write_text("")
+    bad = os.path.join(os.fsencode(tmp_path), b"bad-\xff.txt")
+    try:
+        fd = os.open(bad, os.O_CREAT | os.O_WRONLY, 0o644)
+    except OSError:
+        pytest.skip("this filesystem rejects non-UTF-8 names")
+    os.close(fd)
+    try:
+        subprocess.run(["git", "-C", str(tmp_path), "add", "-f", "--", os.fsdecode(bad)], check=True)
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("git cannot track a non-UTF-8 path here")
+    idx = inputs.FileIndex(tmp_path)
+    assert "ok.txt" in idx.list()
+    assert idx.matches("ok")[0] == "ok.txt"
+
+
 def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     (tmp_path / "Screen Shot.png").write_bytes(PNG)
     (tmp_path / "pics").mkdir()
