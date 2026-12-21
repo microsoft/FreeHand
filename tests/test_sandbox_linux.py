@@ -118,6 +118,39 @@ def test_bwrap_workspace_isolation_transcript_and_secrets(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(not _bwrap_available(), reason="bubblewrap (bwrap) unavailable in this environment")
+def test_bwrap_workspace_local_denied_read_paths(tmp_path):
+    """Relative denied_read_paths (e.g. `.env`, `secrets`) inside a writable workspace stay hidden and read-only."""
+    fh, sdir, work, _ = _make_session_fixture(tmp_path)
+    (work / ".env").write_text("DB_PASS=super-secret-db\n", encoding="utf-8")
+    (work / "secrets").mkdir()
+    (work / "secrets" / "prod.key").write_text("PRIVATE-PROD-KEY\n", encoding="utf-8")
+
+    sbx = sandbox.SandboxSession(
+        sandbox.parse_config({
+            "mode": "workspace",
+            "backend": "bwrap",
+            "network": "off",
+            "denied_read_paths": [".env", "secrets"],
+        }),
+        workdir=work, session_dir=sdir, freehand_home=fh,
+    )
+    try:
+        agent = Agent(sdir)
+        agent.cfg["workdir"] = str(work)
+        agent.bash_runner = sbx.run_command
+
+        res_env = agent.tool_bash({"command": f"cat {work}/.env"}, 1)
+        assert "super-secret-db" not in res_env
+        res_sec = agent.tool_bash({"command": f"cat {work}/secrets/prod.key"}, 2)
+        assert "PRIVATE-PROD-KEY" not in res_sec
+        # Overwriting the masked .env must not touch the host file.
+        agent.tool_bash({"command": f"echo clobber > {work}/.env"}, 3)
+        assert (work / ".env").read_text(encoding="utf-8") == "DB_PASS=super-secret-db\n"
+    finally:
+        sbx.close()
+
+
+@pytest.mark.skipif(not _bwrap_available(), reason="bubblewrap (bwrap) unavailable in this environment")
 def test_bwrap_readonly_mode_blocks_workspace_writes(tmp_path):
     fh, sdir, work, _ = _make_session_fixture(tmp_path)
     sbx = sandbox.SandboxSession(

@@ -12,9 +12,12 @@ around Freehand (or opt into the built-in OS sandbox), and inside it every decis
   **Landlock LSM** fallback) on Linux and **Seatbelt** (`/usr/bin/sandbox-exec`) on macOS:
   - Writes are limited to the working directory (omitted in `read-only`), a private temporary directory, and the active
     session's `transcript.json`. `.git/hooks`, `.git/config`, and other session files stay read-only.
-  - `~/.freehand/` (including `auth.json` and `config.json`) and common credential locations (`~/.ssh`, `~/.aws`,
-    `~/.gnupg`, `~/.kube`, etc.) are hidden from sandboxed commands, and `*KEY*`/`*SECRET*`/`*TOKEN*` environment
-    variables are scrubbed unless `shell_environment_policy` or `sandbox.allow_env_secrets` says otherwise.
+  - `~/.freehand/` (including `auth.json` and `config.json`), common credential locations (`~/.ssh`, `~/.aws`,
+    `~/.gnupg`, `~/.kube`, keyrings, browser profiles, etc.), and any configured `sandbox.denied_read_paths` (including
+    workspace-relative paths such as `[".env"]`) are hidden from sandboxed commands, and `*KEY*`/`*SECRET*`/`*TOKEN*`
+    environment variables are scrubbed unless `shell_environment_policy` or `sandbox.allow_env_secrets` says otherwise.
+    User-configured `pre_bash` hooks still run on the host before each sandboxed command, so external policy engines or
+    deterministic pre-exec checks compose with the OS sandbox.
   - Outbound network access is blocked by default (`--sandbox-network off`). Setting `allowlist` or `full` routes
     traffic through a host-side HTTP/SOCKS5 proxy that blocks loopback (`127.0.0.1`, `::1`), RFC1918, CGNAT and cloud
     metadata (`169.254.169.254`) addresses. Because the proxy does not terminate TLS, `allowlist` mode checks the

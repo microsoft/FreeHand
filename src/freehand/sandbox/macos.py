@@ -81,13 +81,14 @@ def build_seatbelt_profile(policy: SandboxPolicy, *, proxy_port: int | None = No
         lines.extend(ro_rules)
         lines[-1] += ")"
 
-    # Deny reading sensitive host files and directories (~/.freehand, ~/.ssh, ~/.aws, Keychains, ...).
+    # Deny reading (and overwriting) sensitive host or workspace-local secret files (~/.freehand, ~/.ssh, Keychains,
+    # browser profiles, user-configured denied_read_paths).
     deny_read_rules: list[str] = []
     for path in policy.denied_read_paths:
         for variant in _path_variants(path):
             deny_read_rules.append(f"  (subpath {_sbpl_quote(variant)})")
     if deny_read_rules:
-        lines.append("(deny file-read*")
+        lines.append("(deny file-read* file-write*")
         lines.extend(deny_read_rules)
         lines[-1] += ")"
 

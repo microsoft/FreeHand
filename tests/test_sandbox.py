@@ -9,7 +9,7 @@ import pytest
 from freehand import cli, sandbox, session
 from freehand.runtime.agent import Agent
 from freehand.sandbox.backend import SandboxBackend, SandboxError
-from freehand.sandbox.linux import build_bwrap_argv
+from freehand.sandbox.linux import _landlock_ro_paths, build_bwrap_argv
 from freehand.sandbox.macos import _sbpl_quote, build_seatbelt_profile
 
 
@@ -82,12 +82,19 @@ def test_build_policy_protects_git_and_freehand_home(tmp_path):
     assert fh.resolve() in pol.denied_read_paths
     assert (tmp_path / ".ssh").resolve() in pol.denied_read_paths
     assert (tmp_path / "Library" / "Keychains").resolve() in pol.denied_read_paths
+    assert (tmp_path / "Library" / "Application Support" / "Google" / "Chrome").resolve() in pol.denied_read_paths
+    assert (tmp_path / "Library" / "Cookies").resolve() in pol.denied_read_paths
 
-    ro_cfg = sandbox.parse_config("read-only")
+    ro_cfg = sandbox.parse_config({"mode": "read-only", "denied_read_paths": [".env", "secrets"]})
     ro_pol = sandbox.build_policy(ro_cfg, workdir=work, session_dir=sdir, freehand_home=fh, tmpdir=tdir,
                                   home_dir=tmp_path, platform_name="linux")
     assert work.resolve() not in ro_pol.writable_paths
     assert tdir.resolve() in ro_pol.writable_paths
+    assert (work / ".env").resolve() in ro_pol.denied_read_paths
+    assert (work / "secrets").resolve() in ro_pol.denied_read_paths
+    assert (tmp_path / ".local" / "share" / "keyrings").resolve() in ro_pol.denied_read_paths
+    assert (tmp_path / ".config" / "google-chrome").resolve() in ro_pol.denied_read_paths
+    assert (tmp_path / ".mozilla" / "firefox").resolve() in ro_pol.denied_read_paths
 
 
 def test_build_policy_protects_git_worktree_pointer(tmp_path):
@@ -115,12 +122,15 @@ def test_seatbelt_profile_generation_and_rule_order(tmp_path):
     tdir.mkdir()
 
     pol = sandbox.build_policy(sandbox.parse_config({"mode": "workspace", "network": "allowlist",
-                                                     "allowed_domains": ["github.com"]}),
+                                                     "allowed_domains": ["github.com"],
+                                                     "denied_read_paths": [".env"]}),
                                workdir=work, session_dir=sdir, freehand_home=fh, tmpdir=tdir,
                                home_dir=tmp_path, platform_name="darwin")
     sb = build_seatbelt_profile(pol, proxy_port=45678, mcp_socket=tmp_path / "mcp.sock")
     assert "(version 1)" in sb
     assert "(deny file-write*)" in sb
+    assert "(deny file-read* file-write*" in sb
+    assert _sbpl_quote(str((work / ".env").resolve())) in sb
     assert "(deny network*)" in sb
     assert '(allow network-outbound (remote tcp "localhost:45678"))' in sb
     # Specific protections must come AFTER broader allows (last matching rule wins in SBPL).
@@ -164,6 +174,61 @@ def test_bwrap_argv_compilation(tmp_path):
     assert ["--ro-bind", cfg_str, cfg_str] in [argv[i:i + 3] for i in range(len(argv) - 2)]
     assert ["--ro-bind", hooks_str, hooks_str] in [argv[i:i + 3] for i in range(len(argv) - 2)]
     assert argv[-4:] == ["--", "/bin/bash", "-lc", "echo hi"]
+
+
+def test_bwrap_argv_masks_workspace_local_denied_paths_after_bind(tmp_path):
+    """Workspace-local denied_read_paths (e.g. `.env`, `secrets/`) must be masked AFTER `--bind workdir workdir`."""
+    work = tmp_path / "work"
+    (work / "secrets").mkdir(parents=True)
+    (work / "secrets" / "key.pem").write_text("SECRET\n", encoding="utf-8")
+    env_file = work / ".env"
+    env_file.write_text("API_KEY=secret\n", encoding="utf-8")
+    tdir = tmp_path / "tdir"
+    tdir.mkdir()
+    cfg = sandbox.parse_config({"mode": "workspace", "denied_read_paths": [".env", "secrets"]})
+    pol = sandbox.build_policy(cfg, workdir=work, session_dir=None, freehand_home=tmp_path / "fh",
+                               tmpdir=tdir, home_dir=tmp_path, platform_name="linux")
+    argv = build_bwrap_argv(pol, inner_argv=["/bin/true"], cwd=work, bwrap_bin="/usr/bin/bwrap")
+    triples = [argv[i:i + 3] for i in range(len(argv) - 2)]
+    pairs = [argv[i:i + 2] for i in range(len(argv) - 1)]
+    bind_idx = triples.index(["--bind", str(work.resolve()), str(work.resolve())])
+    env_idx = triples.index(["--ro-bind", "/dev/null", str(env_file.resolve())])
+    sec_idx = pairs.index(["--tmpfs", str((work / "secrets").resolve())])
+    assert env_idx > bind_idx
+    assert sec_idx > bind_idx
+
+
+def test_landlock_ro_paths_keeps_non_denied_subtrees_under_home(tmp_path, monkeypatch):
+    """Landlock descends into ~/.local and ~/.config so toolchains stay readable while nested secrets stay hidden."""
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".local" / "share" / "keyrings").mkdir(parents=True)
+    (home / ".local" / "share" / "uv").mkdir(parents=True)
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".config" / "gh").mkdir(parents=True)
+    (home / ".config" / "google-chrome").mkdir(parents=True)
+    (home / ".ssh").mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    tdir = tmp_path / "tdir"
+    tdir.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: home))
+    pol = sandbox.build_policy(sandbox.parse_config("workspace"), workdir=work, session_dir=None,
+                               freehand_home=home / ".freehand", tmpdir=tdir, home_dir=home, platform_name="linux")
+    ro = set(_landlock_ro_paths(pol))
+    assert str(home / ".local" / "bin") in ro
+    assert str(home / ".local" / "share" / "uv") in ro
+    assert str(home / ".config" / "git") in ro
+    for secret in (
+        home / ".ssh",
+        home / ".local" / "share" / "keyrings",
+        home / ".config" / "gh",
+        home / ".config" / "google-chrome",
+    ):
+        assert str(secret) not in ro
+        assert str(home) not in ro
+        assert str(home / ".local") not in ro
+        assert str(home / ".config") not in ro
 
 
 def test_bwrap_argv_resolves_symlinked_denied_paths(tmp_path):

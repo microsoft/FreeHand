@@ -446,3 +446,38 @@ def test_mcp_bridge_authentication_and_cli_routing(tmp_path, monkeypatch, capsys
         os.environ.pop(TOKEN_ENV, None)
         assert isinstance(sandbox.doctor_status("off")[1], str)
         assert Path(tmp_path).exists()
+
+
+def test_connect_verified_shares_deadline_across_addresses(monkeypatch):
+    """Multi-address DNS responses must share one connect deadline rather than multiplying the timeout."""
+    from freehand.sandbox import proxy as proxy_mod
+
+    now = [100.0]
+    seen_timeouts: list[float] = []
+
+    class FakeSocket:
+        def settimeout(self, t):
+            seen_timeouts.append(t)
+
+        def connect(self, sockaddr):
+            now[0] += 3.0
+            raise OSError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(proxy_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        proxy_mod.socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.35", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.36", port)),
+        ],
+    )
+    monkeypatch.setattr(proxy_mod.socket, "socket", lambda *a, **k: FakeSocket())
+
+    with pytest.raises(OSError, match="timed out"):
+        proxy_mod.connect_verified("example.com", 443, timeout=5.0)
+    assert seen_timeouts == [5.0, 2.0]

@@ -29,9 +29,30 @@ def _shell_path() -> str:
     return shutil.which("bash") or shutil.which("sh") or "/bin/bash"
 
 
+def _collect_non_denied(root: Path, denied: tuple[Path, ...], out: list[Path], max_depth: int = 4) -> None:
+    """Add *root* (or its non-denied subtrees when *root* contains a denied subpath) for Landlock RO rules."""
+    try:
+        resolved = root.resolve()
+    except OSError:
+        return
+    if any(_is_under(resolved, d) for d in denied):
+        return
+    if not any(_is_under(d, resolved) for d in denied):
+        out.append(root)
+        return
+    if max_depth <= 0 or not root.is_dir() or root.is_symlink():
+        return
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        _collect_non_denied(entry, denied, out, max_depth=max_depth - 1)
+
+
 def _landlock_ro_paths(policy: SandboxPolicy) -> list[str]:
     """System and toolchain paths allowed read-only under Landlock while keeping denied_read_paths excluded."""
-    denied = set(policy.denied_read_paths)
+    denied = tuple(policy.denied_read_paths)
     home = Path.home().resolve()
     candidates: list[Path] = [
         Path("/usr"), Path("/lib"), Path("/lib64"), Path("/lib32"),
@@ -40,18 +61,12 @@ def _landlock_ro_paths(policy: SandboxPolicy) -> list[str]:
         Path(sys.prefix).resolve(),
         Path(sys.base_prefix).resolve(),
     ]
-    # Add non-secret top-level entries under $HOME so user toolchains (~/.local, ~/.cargo, ~/.nvm, ...) keep working.
+    # Add non-secret subtrees under $HOME so toolchains (~/.local/bin, ~/.cargo, ~/.nvm, ~/.config/git) keep working
+    # while nested secret directories (~/.local/share/keyrings, ~/.config/gh, browser profiles) remain excluded.
     if home.is_dir():
-        try:
-            for entry in sorted(home.iterdir()):
-                resolved = entry.resolve()
-                if any(_is_under(resolved, d) or _is_under(d, resolved) for d in denied):
-                    continue
-                candidates.append(entry)
-        except OSError:
-            pass
+        _collect_non_denied(home, denied, candidates, max_depth=4)
     if policy.mode == "read-only":
-        candidates.append(policy.workdir)
+        _collect_non_denied(policy.workdir, denied, candidates, max_depth=4)
     if policy.outputs_dir is not None and policy.outputs_dir.exists():
         candidates.append(policy.outputs_dir)
     if policy.session_dir is not None:
@@ -106,10 +121,24 @@ def build_bwrap_argv(policy: SandboxPolicy, *, inner_argv: list[str], cwd: Path,
     ]
     tmp_root = Path("/tmp")
 
-    # Mask sensitive host paths before exposing writable workspace or the active session's transcript.
+    def _mask_denied(targets: list[Path], *, allow_under_tmp: bool) -> None:
+        masked_dirs: list[Path] = []
+        masked_files: set[Path] = set()
+        for target in targets:
+            if not allow_under_tmp and _is_under(target, tmp_root):
+                continue  # Already masked by --tmpfs /tmp.
+            if any(_is_under(target, m) for m in masked_dirs):
+                continue
+            if target.is_dir():
+                argv.extend(["--tmpfs", str(target)])
+                masked_dirs.append(target)
+            elif target not in masked_files:
+                argv.extend(["--ro-bind", "/dev/null", str(target)])
+                masked_files.add(target)
+
     # Resolve symlinks (e.g. Stow/WSL dotfiles) so bwrap mounts onto the real target rather than failing on a symlink.
-    masked_dirs: list[Path] = []
-    masked_files: set[Path] = set()
+    outside_denied: list[Path] = []
+    inside_writable_denied: list[Path] = []
     for denied in policy.denied_read_paths:
         if not denied.exists():
             continue
@@ -117,16 +146,13 @@ def build_bwrap_argv(policy: SandboxPolicy, *, inner_argv: list[str], cwd: Path,
             target = denied.resolve()
         except OSError:
             continue
-        if _is_under(target, tmp_root):
-            continue  # Already masked by --tmpfs /tmp.
-        if any(_is_under(target, m) for m in masked_dirs):
-            continue
-        if target.is_dir():
-            argv.extend(["--tmpfs", str(target)])
-            masked_dirs.append(target)
-        elif target not in masked_files:
-            argv.extend(["--ro-bind", "/dev/null", str(target)])
-            masked_files.add(target)
+        if any(_is_under(target, w) for w in policy.writable_paths):
+            inside_writable_denied.append(target)
+        else:
+            outside_denied.append(target)
+
+    # Mask sensitive host paths outside writable mounts before exposing writable workspace or session transcript.
+    _mask_denied(outside_denied, allow_under_tmp=False)
 
     # If the Python interpreter's prefix lives under /tmp (e.g. a test venv), keep it readable inside --tmpfs /tmp.
     for prefix in dict.fromkeys((Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve())):
@@ -136,11 +162,18 @@ def build_bwrap_argv(policy: SandboxPolicy, *, inner_argv: list[str], cwd: Path,
     # If workdir lives under /tmp in read-only mode, expose it read-only so `--tmpfs /tmp` does not hide it.
     if policy.workdir not in policy.writable_paths and _is_under(policy.workdir, tmp_root) and policy.workdir.exists():
         argv.extend(["--ro-bind", str(policy.workdir), str(policy.workdir)])
+        # Re-mask any denied paths inside a read-only workdir located under /tmp.
+        ro_work_denied = [t for t in outside_denied if _is_under(t, policy.workdir)]
+        _mask_denied(ro_work_denied, allow_under_tmp=True)
 
     # Bind private session tmpdir and writable workspace paths.
     for path in policy.writable_paths:
         if path.exists():
             argv.extend(["--bind", str(path), str(path)])
+
+    # Mask denied paths inside writable mounts (e.g. workspace-local `.env` or secrets) AFTER `--bind` so they stay
+    # hidden instead of being uncovered by the parent bind mount.
+    _mask_denied(inside_writable_denied, allow_under_tmp=True)
 
     # Re-protect sensitive VCS/config paths inside writable paths (e.g. .git/hooks, .git/config).
     for ro_path in policy.readonly_paths:

@@ -145,6 +145,13 @@ def _resolve(path: Path | str) -> Path:
     return Path(os.path.expanduser(str(path))).resolve()
 
 
+def _resolve_from(path: Path | str, base: Path) -> Path:
+    expanded = Path(os.path.expanduser(str(path)))
+    if not expanded.is_absolute():
+        expanded = base / expanded
+    return expanded.resolve()
+
+
 def _dedupe(paths: list[Path]) -> tuple[Path, ...]:
     seen: set[Path] = set()
     out: list[Path] = []
@@ -178,14 +185,41 @@ def default_denied_read_paths(freehand_home: Path, home_dir: Path | None = None,
         home / ".terraform.d",
     ]
     if platform_name == "darwin":
-        paths.append(home / "Library" / "Keychains")
+        app_support = home / "Library" / "Application Support"
+        paths.extend([
+            home / "Library" / "Keychains",
+            home / "Library" / "Cookies",
+            home / "Library" / "Safari",
+            app_support / "Google" / "Chrome",
+            app_support / "Chromium",
+            app_support / "BraveSoftware",
+            app_support / "Microsoft Edge",
+            app_support / "Firefox",
+        ])
+    elif platform_name == "linux":
+        paths.extend([
+            home / ".local" / "share" / "keyrings",
+            home / ".mozilla" / "firefox",
+            home / ".config" / "google-chrome",
+            home / ".config" / "chromium",
+            home / ".config" / "BraveSoftware",
+            home / ".config" / "microsoft-edge",
+        ])
     elif platform_name == "win32":
         appdata = os.environ.get("APPDATA")
         local_appdata = os.environ.get("LOCALAPPDATA")
         if appdata:
-            paths.append(_resolve(Path(appdata) / "Microsoft" / "Credentials"))
+            paths.extend([
+                _resolve(Path(appdata) / "Microsoft" / "Credentials"),
+                _resolve(Path(appdata) / "Mozilla" / "Firefox"),
+            ])
         if local_appdata:
-            paths.append(_resolve(Path(local_appdata) / "Microsoft" / "Credentials"))
+            paths.extend([
+                _resolve(Path(local_appdata) / "Microsoft" / "Credentials"),
+                _resolve(Path(local_appdata) / "Google" / "Chrome" / "User Data"),
+                _resolve(Path(local_appdata) / "Microsoft" / "Edge" / "User Data"),
+                _resolve(Path(local_appdata) / "BraveSoftware"),
+            ])
     return paths
 
 
@@ -198,7 +232,10 @@ def _git_protected_paths(workdir: Path) -> list[Path]:
         dotgit = base / ".git"
         if dotgit.is_dir():
             for rel in ("hooks", "config"):
-                target = (dotgit / rel).resolve()
+                logical = dotgit / rel
+                if logical == workdir or workdir in logical.parents:
+                    out.append(logical)
+                target = logical.resolve()
                 if target == workdir or workdir in target.parents:
                     out.append(target)
             break
@@ -224,8 +261,7 @@ def _git_protected_paths(workdir: Path) -> list[Path]:
                         out.append(target)
             break
     gitmodules = workdir / ".gitmodules"
-    if gitmodules.exists():
-        out.append(gitmodules.resolve())
+    out.append(gitmodules.resolve() if gitmodules.exists() else gitmodules)
     return out
 
 
@@ -244,7 +280,7 @@ def build_policy(config: SandboxConfig, *, workdir: Path, session_dir: Path | No
     if config.mode == "workspace":
         writable.append(resolved_work)
     for extra in config.writable_paths:
-        writable.append(_resolve(extra))
+        writable.append(_resolve_from(extra, resolved_work))
 
     readonly: list[Path] = []
     if config.mode == "workspace" and config.protect_git:
@@ -255,7 +291,7 @@ def build_policy(config: SandboxConfig, *, workdir: Path, session_dir: Path | No
 
     denied = default_denied_read_paths(resolved_fh, home_dir=home_dir, platform_name=platform_name)
     for extra in config.denied_read_paths:
-        denied.append(_resolve(extra))
+        denied.append(_resolve_from(extra, resolved_work))
 
     return SandboxPolicy(
         mode=config.mode,

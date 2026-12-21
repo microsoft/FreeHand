@@ -147,7 +147,7 @@ class SandboxSession:
                 self.proxy.start()
             if self._has_mcp:
                 mcp_sock = self._bridge_dir / "mcp.sock"
-                self.mcp_bridge = McpBridge(unix_path=mcp_sock)
+                self.mcp_bridge = McpBridge(unix_path=mcp_sock, session_dir=self.session_dir)
                 self.mcp_bridge.start()
         except BaseException:
             self.close()
@@ -210,11 +210,12 @@ def attach(agent: Any, session_dir: Path, cwd: Path, raw_config: Any = None,
     if strip_env_secrets is None:
         strip_env_secrets = not bool(agent.cfg.get("shell_environment_policy"))
     resolved_workdir = workdir if workdir is not None else Path(agent.cfg.get("workdir") or cwd)
+    has_mcp = bool(mcp.servers(settings)) or (session_dir / ".state" / "acp-mcp.json").exists()
     sbx = SandboxSession(
         config,
         workdir=resolved_workdir,
         session_dir=session_dir,
-        has_mcp_servers=bool(mcp.servers(settings)),
+        has_mcp_servers=has_mcp,
         strip_env_secrets=strip_env_secrets,
     )
     agent.bash_runner = sbx.run_command

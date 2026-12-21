@@ -63,9 +63,11 @@ class McpBridge:
     """Host-side authenticated socket server executing configured MCP calls outside the sandbox."""
 
     def __init__(self, *, unix_path: Path | None = None,
+                 session_dir: Path | None = None,
                  servers_loader: Callable[[], dict[str, dict[str, Any]]] | None = None,
                  client_opener: Callable[[str, dict[str, Any], float], Any] | None = None) -> None:
         self.unix_path = unix_path
+        self.session_dir = session_dir
         self.token = secrets.token_hex(16)
         self._servers_loader = servers_loader
         self._client_opener = client_opener
@@ -135,7 +137,14 @@ class McpBridge:
         if self._servers_loader is not None:
             return self._servers_loader()
         from freehand import mcp, session
-        return mcp.servers(session.load_settings())
+        settings = session.load_settings()
+        if self.session_dir is not None and (self.session_dir / ".state" / "acp-mcp.json").exists():
+            try:
+                from freehand import acp_mcp
+                return acp_mcp.servers(settings, self.session_dir)
+            except ImportError:
+                pass
+        return mcp.servers(settings)
 
     def _open_client(self, name: str, spec: dict[str, Any], timeout: float) -> Any:
         if self._client_opener is not None:

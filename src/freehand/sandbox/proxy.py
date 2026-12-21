@@ -140,10 +140,15 @@ def connect_verified(host: str, port: int, *, timeout: float = _CONNECT_TIMEOUT_
             ip = str(sockaddr[0])
             if is_blocked_ip(ip):
                 raise PermissionError(f"blocked target address {ip} for {host}")
+    deadline = time.monotonic() + timeout
     last_exc: OSError | None = None
     for family, socktype, proto, _, sockaddr in infos:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            last_exc = socket.timeout("timed out")
+            break
         sock = socket.socket(family, socktype, proto)
-        sock.settimeout(timeout)
+        sock.settimeout(remaining)
         try:
             sock.connect(sockaddr)
             return sock
