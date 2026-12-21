@@ -53,9 +53,8 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
-Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
-**Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
-see [desktop/README.md](desktop/README.md) for build details.
+Supported platforms: **macOS, Linux and Windows (Preview)** (also Linux under WSL2). Desktop builds target
+macOS (Apple Silicon and Intel), Linux (x64) and Windows (x64); see [desktop/README.md](desktop/README.md) for details.
 
 On macOS or Linux:
 
@@ -63,16 +62,21 @@ On macOS or Linux:
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-Or install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
+On macOS or Linux, you can also install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
 
 ```bash
 pip install freehand-ai
 # or: uv tool install freehand-ai
 ```
 
-The script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own Python 3.12. If you
-already have uv, the same thing is `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` upgrades the uv tool installation. To work on Freehand itself, see [Development](#development).
+**Native Windows (Preview):** The published PyPI 0.1.6 does not include Windows support. Install
+[Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/), then run `.\install.ps1`
+in PowerShell from the root of this checkout. Run `freehand doctor` to check Git Bash. See the
+[Windows guide](docs/windows.md) for Desktop builds, updates and limitations.
+
+On macOS and Linux, the script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own
+Python 3.12. With uv, use `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
+`freehand update` upgrades a uv installation there. To work on Freehand itself, see [Development](#development).
 
 ## Quick start
 

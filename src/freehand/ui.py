@@ -42,7 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
                       style, tui, usercommands)
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -1545,7 +1545,8 @@ class Interactive:
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
         if not data:
-            self.flash("No image on the clipboard (Cmd+V pastes text)")
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
+            self.flash("No image on the clipboard" + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
@@ -2118,7 +2119,7 @@ class Interactive:
     def set_session_config(self, key: str, value: Any) -> None:
         self.agent.cfg[key] = value
         path = self.dir / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text(path))
         cfg[key] = value
         session._atomic_write_json(path, cfg)
 
@@ -2171,7 +2172,7 @@ class Interactive:
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -2578,10 +2579,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
+                "notepad" if sys.platform == "win32" else "vi")
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(osutil.resolve_command(osutil.split_command(editor) + [str(path)]))
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2812,7 +2814,7 @@ class Interactive:
             return False
         before = self.dir
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
         if usable:
@@ -3361,7 +3363,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:
-        saved_cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+        saved_cfg = json.loads(osutil.read_text((session_dir / "config.json")))
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())

@@ -391,7 +391,15 @@ const when = (ts) => {
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
+// Paths come from the server, not the browser's OS. A backslash in a POSIX filename is literal.
+const windowsPath = (path) => /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+const pathKey = (path) => windowsPath(path) ? path.replaceAll("\\", "/") : path;
+const baseName = (path) => pathKey(path).split("/").filter(Boolean).pop() || "/";
+function joinPath(root, relative) {
+  if (!relative) return root;
+  const sep = windowsPath(root) && root.includes("\\") ? "\\" : "/";
+  return root + (root.endsWith(sep) ? "" : sep) + relative.replaceAll("/", sep);
+}
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
 const effortName = (effort, offered) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
@@ -6117,14 +6125,14 @@ async function openSettings(tab = null, adding = null) {
       },
       skills() {
         // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
-        const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        const mine = pathKey(joinPath(data.home, "skills/"));
+        const project = data.skills.filter((skill) => !pathKey(skill.path).startsWith(mine));
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
         }
         pane.append(el("h3", "", "Instructions for every conversation"));
-        const where = data.instructions || `${data.home}/AGENTS.md`;
+        const where = data.instructions || joinPath(data.home, "AGENTS.md");
         const copyPath = el("button", "btn", "Copy path");
         copyPath.type = "button";
         copyPath.addEventListener("click", () => copy(where, "path copied"));

@@ -55,9 +55,12 @@ DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높�
 
 ## 설치
 
-지원 플랫폼은 **macOS와 Linux**입니다. CLI와 웹 인터페이스는 WSL2의 Linux에서도 실행됩니다. **네이티브 Windows는 곧
-지원될 예정입니다.** 데스크톱 빌드는 macOS(Apple Silicon 및 Intel)와 Linux(x64)를 대상으로 하며, 빌드에 관한 자세한
-내용은 [desktop/README.md](desktop/README.md)에 있습니다.
+지원 플랫폼은 **macOS, Linux, Windows(미리 보기)**입니다. WSL2의 Linux에서도 실행됩니다. 데스크톱 빌드는
+macOS(Apple Silicon 및 Intel), Linux x64, Windows x64를 대상으로 합니다. [desktop/README.md](desktop/README.md)를 참고하세요.
+
+**네이티브 Windows:** PyPI에 게시된 0.1.6 버전은 Windows를 지원하지 않습니다.
+[Git for Windows](https://git-scm.com/download/win)와 [uv](https://docs.astral.sh/uv/)를 설치한 뒤 PowerShell에서
+저장소 루트로 이동하여 `.\install.ps1`과 `freehand doctor`를 차례로 실행하세요. [Windows 가이드](docs/windows.md)를 참고하세요.
 
 macOS 또는 Linux에서는 다음 명령을 실행합니다.
 
@@ -65,7 +68,7 @@ macOS 또는 Linux에서는 다음 명령을 실행합니다.
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-또는 [PyPI](https://pypi.org/project/freehand-ai/)에서 바로 설치할 수 있습니다(Python 3.10+):
+macOS와 Linux에서는 [PyPI](https://pypi.org/project/freehand-ai/)에서 바로 설치할 수 있습니다(Python 3.10+):
 
 ```bash
 pip install freehand-ai

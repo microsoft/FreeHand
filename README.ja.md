@@ -53,9 +53,14 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 
 ## インストール
 
-対応プラットフォームは **macOS と Linux** です。CLI と Web インターフェイスは WSL2 上の
-Linux でも動作します。**Windows へのネイティブ対応は近日予定です**。デスクトップ版のビルド対象は macOS（Apple Silicon と
-Intel）と Linux（x64）です。ビルドの詳細は [desktop/README.md](desktop/README.md) を参照してください。
+対応プラットフォームは **macOS、Linux、Windows（プレビュー版）** です。WSL2 上の Linux でも動作します。
+デスクトップ版は macOS（Apple Silicon と Intel）、Linux x64、Windows x64 向けです。
+詳しくは [desktop/README.md](desktop/README.md) を参照してください。
+
+**ネイティブ Windows:** PyPI で公開済みの 0.1.6 は Windows 非対応です。
+[Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
+PowerShell でリポジトリのルートから `.\install.ps1`、続いて `freehand doctor` を実行してください。
+詳しくは [Windows ガイド](docs/windows.md) を参照してください。
 
 macOS または Linux の場合：
 
@@ -63,7 +68,7 @@ macOS または Linux の場合：
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-または [PyPI](https://pypi.org/project/freehand-ai/) から直接インストール（Python 3.10+）：
+macOS と Linux では [PyPI](https://pypi.org/project/freehand-ai/) から直接インストール（Python 3.10+）：
 
 ```bash
 pip install freehand-ai

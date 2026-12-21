@@ -57,9 +57,13 @@ modifications](CHANGELOG.md)
 
 ## Installation
 
-Plateformes prises en charge : **macOS et Linux**. La CLI et l'interface web fonctionnent aussi sous Linux dans WSL2.
-**Windows natif : bientôt disponible.** Les versions de bureau ciblent macOS (Apple Silicon et Intel) et Linux (x64) ;
-consultez [desktop/README.md](desktop/README.md) pour les détails de compilation.
+Plateformes prises en charge : **macOS, Linux et Windows (préversion)**, y compris Linux sous WSL2. Les versions
+pour ordinateur ciblent macOS (Apple Silicon et Intel), Linux x64 et Windows x64 ; voir
+[desktop/README.md](desktop/README.md).
+
+**Windows natif :** La version 0.1.6 publiée sur PyPI ne prend pas en charge Windows. Installez
+[Git for Windows](https://git-scm.com/download/win) et [uv](https://docs.astral.sh/uv/). Dans PowerShell, exécutez
+`.\install.ps1` à la racine du dépôt, puis `freehand doctor`. Consultez le [guide Windows](docs/windows.md).
 
 Sur macOS ou Linux :
 
@@ -67,7 +71,8 @@ Sur macOS ou Linux :
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-Ou installez depuis [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
+Sur macOS ou Linux, vous pouvez aussi installer Freehand depuis
+[PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
 
 ```bash
 pip install freehand-ai

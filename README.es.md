@@ -57,9 +57,13 @@ modelo sabe tomarlas bien: con modelos menos potentes, los arneses tradicionales
 
 ## Instalación
 
-Plataformas compatibles: **macOS y Linux**. La CLI y la interfaz web también funcionan en Linux dentro de WSL2.
-**Windows nativo: próximamente.** La aplicación de escritorio se compila para macOS (Apple Silicon e Intel) y Linux
-(x64); consulta [desktop/README.md](desktop/README.md) para ver los detalles de compilación.
+Plataformas compatibles: **macOS, Linux y Windows (versión preliminar)**, incluido Linux en WSL2. La aplicación
+se puede compilar para macOS (Apple Silicon e Intel), Linux x64 y Windows x64; consulta
+[desktop/README.md](desktop/README.md).
+
+**Windows nativo:** La versión 0.1.6 de PyPI no incluye este soporte. Instala
+[Git for Windows](https://git-scm.com/download/win) y [uv](https://docs.astral.sh/uv/). En PowerShell ejecuta
+`.\install.ps1` desde la raíz de este repositorio y luego `freehand doctor`. Consulta la [guía](docs/windows.md).
 
 En macOS o Linux:
 
@@ -67,7 +71,7 @@ En macOS o Linux:
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-O instálalo desde [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
+En macOS o Linux también puedes instalarlo desde [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
 
 ```bash
 pip install freehand-ai
