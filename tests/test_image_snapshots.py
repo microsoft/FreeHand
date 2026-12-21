@@ -10,7 +10,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, make_session, say, transcript
 from freehand import session
-from freehand.runtime import providers
+from freehand.runtime import imagefiles, providers
 from freehand.runtime.agent import Agent
 from test_anthropic_images import GIF, JPEG, PNG, WEBP
 
@@ -158,9 +158,18 @@ def test_legacy_history_resolves_localhost_uri_before_first_request(tmp_path):
         srv.close()
 
 
+# A camera photo carries a complete thumbnail in its EXIF segment; an animated GIF has a block per frame.
+EXIF_JPEG = JPEG[:2] + b"\xff\xe1" + (len(JPEG) + 8).to_bytes(2, "big") + b"Exif\x00\x00" + JPEG + JPEG[2:]
+TWO_FRAME_GIF = GIF[:-1] + b"\x21\xf9\x04\x00\x3b\x00\x00\x00" + GIF[25:]
+
+
+def test_complete_images_with_thumbnails_or_frames_are_recognised():
+    assert imagefiles._looks_complete(EXIF_JPEG) and imagefiles._looks_complete(TWO_FRAME_GIF)
+
+
 @pytest.mark.parametrize("damaged", [PNG[:8], PNG[:-1], PNG[:-13] + bytes([PNG[-13] ^ 1]) + PNG[-12:],
-                                     JPEG[:-2], GIF[:-1], WEBP[:-1]],
-                         ids=["header", "png", "png-crc", "jpeg", "gif", "webp"])
+                                     JPEG[:-2], GIF[:-1], WEBP[:-1], EXIF_JPEG[:-2], TWO_FRAME_GIF[:-4]],
+                         ids=["header", "png", "png-crc", "jpeg", "gif", "webp", "jpeg-thumbnail", "gif-frames"])
 def test_damaged_local_image_is_not_frozen_or_sent_beside_a_valid_image(tmp_path, damaged):
     srv = FakeChat([{"content": "ok"}] * 2)
     try:
