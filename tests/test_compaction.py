@@ -137,6 +137,29 @@ def test_rejected_compaction_restores_history_and_stops_before_paying_again(tmp_
     assert resumed.start() and resumed.items == expected and not resumed.edited_pending
 
 
+def test_rejected_forced_summary_preserves_a_background_result(tmp_path):
+    a, mod = agent(tmp_path, max_turns=3, compaction={"enabled": False})
+    original = copy.deepcopy(a.items)
+    delivered = []
+
+    def respond():
+        if a._compacting:
+            a.tool_bash({"command": "echo finished", "background": True}, 1)
+            with a._inbox_lock:
+                assert a._inbox_lock.wait_for(lambda: a._finished, timeout=5)
+                delivered.append(user(a._finished[0][1]))
+            return {"status": "completed", "output": [say("checkpoint")]}
+        if not delivered:
+            raise mod.ModelError(400, "prompt is too long")
+        assert a.items[-1] == delivered[0]
+        raise mod.ModelError(422, "messages.1.content: invalid type")
+
+    a.call_model = respond
+    assert a.run_turn()[0] == "error"
+    assert len(delivered) == 1 and "finished" in delivered[0]["content"][0]["text"]
+    assert transcript(a.h) == a.items == original + delivered
+
+
 def test_rejected_compaction_does_not_promote_a_pending_manual_edit(tmp_path):
     a, mod = agent(tmp_path, max_turns=3)
     accepted = copy.deepcopy(a.items)

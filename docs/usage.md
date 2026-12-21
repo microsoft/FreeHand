@@ -75,7 +75,7 @@ input and a footer with the model, context use and cost.
 | Alt+Enter, Ctrl-J | new line (Shift+Enter too, in terminals that tell it apart) |
 | Ctrl-G, Ctrl-X Ctrl-E | write the message in `$VISUAL` or `$EDITOR`; what is saved comes back to send |
 | Ctrl-Z | suspend to the shell; `fg` brings it back |
-| Esc, Ctrl-C | stop the turn (the model call and the running command); the model keeps what it had written |
+| Esc, Ctrl-C | interrupt the model or foreground command; background commands continue and wake the session |
 | Esc Esc | clear the input (↑ brings it back), or rewind to before one of your messages |
 | Ctrl-V | paste an image (or drag an image file in) |
 | Ctrl-O | show the commands' output in full (a running one as it comes), and fold it again |
@@ -102,6 +102,8 @@ sharing.
 | `/vim` | vim keys in the input, or the usual ones again (`editor_mode` in config) |
 | `/mouse` | leave selection and scrolling to the terminal, or take them back (`mouse` in config) |
 | `/export` | save the session as a self-contained web page |
+| `/ps` | list running background commands in this terminal session, with their job IDs and process IDs |
+| `/stop` | request termination of one background command by job ID, e.g. `/stop t001_c1` (see `/ps`) |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
@@ -278,6 +280,10 @@ after ten minutes with nothing running and no window open.
 `freehand -p TASK` works on one task and prints the model's summary on stdout; what it does on the way goes to
 stderr. The exit status is 0 when the run ended normally, 1 on an error or a reached usage limit, 2 when it could
 not start (no credentials, no task) and 130 when interrupted.
+
+If the model starts a background Bash command, `freehand -p` waits for it even after the model replies. Freehand
+sends the result back to the model when the command finishes. It makes no model calls while waiting. If the run
+reaches `max_turns` or `max_cost_usd`, Freehand stops any remaining background commands before exiting.
 
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and
