@@ -555,6 +555,8 @@
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {
+      // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
+      if (root.id === "drawer" && root.hidden) continue;
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;

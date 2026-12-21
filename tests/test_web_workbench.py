@@ -20,6 +20,30 @@ def start(page, client, sid):
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
 
 
+def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    (client.hub.cwd / 'data.csv').write_text('name,value\nsample,42\n')
+    start(page, client, sid)
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("Boolean(document.querySelector('#drawer .data-table'))")
+    page.eval("$('drawer-close').click()")
+    assert page.eval("$('drawer').hidden && Boolean(document.querySelector('#drawer .data-table'))")
+
+    # Count walks rather than timing them: even a tiny table exposes the extra work on every UI update.
+    page.eval("""window.drawerWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (root === $('drawer')) window.drawerWalks++;
+            return walk(root, ...args);
+        };
+        freehandLanguage('zh')""")
+    assert page.eval('window.drawerWalks') == 0
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("$('drawer-title').textContent === '文件预览'")
+    assert page.eval("document.querySelector('#drawer .data-table td').textContent") == 'sample'
+
+
 def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd
