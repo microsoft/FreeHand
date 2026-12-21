@@ -259,6 +259,45 @@ def test_browser_office_document_stays_visible_as_failed_and_blocks_send(attachm
     assert model.requests[0]["input"][0]["content"][0]["text"].endswith('Read the document')
 
 
+@pytest.mark.parametrize("restore_last", [False, True], ids=["session-url", "last-session"])
+def test_reloading_a_session_preserves_the_new_conversation_draft(attachments, restore_last):
+    page, _ = attachments
+    sid = json.dumps(page.eval("api('/api/sessions', {}).then(made => made.id)"))
+    page.eval(f"openSession({sid}).then(() => true)")
+    click(page, "#new")
+    key = page.eval("draftKey()")
+    page.eval("setInput('New draft'); grow(); document.createElement('canvas').toBlob(blob => "
+              "attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File([blob], 'shot.png', {type: 'image/png'})]))")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval(f"openSession({sid}).then(() => true)")
+    page.eval("setInput('Existing draft'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+
+    def saved():
+        state = workbench_state.read()
+        return [json.loads(state.get("freehand." + name, "{}")).get(key)
+                for name in ("drafts", "draftFiles", "draftImages")]
+
+    before = saved()
+    assert all(before)
+    if restore_last:
+        page.eval("history.replaceState(null, '', location.pathname)")
+    page.eval("window.beforeReload = true")
+    page.call("Page.reload")
+    page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {sid} "
+                  "&& view.stream?.readyState === 1")
+    assert page.eval("input.value === 'Existing draft' && $('thumbs').hidden")
+    # Check the server before switching back: opening the draft could save it again.
+    page.eval("saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    assert saved() == before
+    click(page, "#new")
+    assert page.eval("input.value") == "New draft"
+    assert page.eval("view.files.map(f => [f.name, f.text])") == [["sample.txt", "notes"]]
+    page.wait_for("document.querySelector('#thumbs img')?.naturalWidth > 0")
+
+
 def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page, _ = attachments
     one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
