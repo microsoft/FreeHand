@@ -4412,10 +4412,13 @@ function attach(files, asPaths = false) {
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push(data);
-      draftFiles[key] = texts;
-      draftImages[key] = images;
+      const all = image ? draftImages : draftFiles;
+      const list = (all[key] ||= []);
+      list.push(text ? { name: file.name, size: file.size, text: data } : data);
+      if (draftKey() === key) {
+        if (image) view.images = list;
+        else view.files = list;
+      }
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
     }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
       .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
