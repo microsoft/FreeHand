@@ -20,15 +20,10 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, session, ui
-from freehand.runtime import imagefiles
+from freehand.runtime import imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
-
-try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -347,7 +342,7 @@ class Controller:
         self.mcp_refresh: str | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
         try:
-            marker = json.loads((self.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
+            marker = json.loads(osutil.read_text((self.dir / ".state" / "workbench.json")))
         except (OSError, ValueError):
             marker = {}
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
@@ -471,7 +466,7 @@ class Controller:
             return
         path = self.dir / ".state" / "workbench.json"
         try:
-            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker = json.loads(osutil.read_text(path))
             if not isinstance(marker, dict):
                 return
             marker.pop("turn_id", None)
@@ -517,18 +512,18 @@ class Controller:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
         could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        if not osutil.can_lock() or self.busy:
             return False
         try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
+            fd = os.open(session.session_lock_path(self.dir), os.O_RDONLY)
         except OSError:
             return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            osutil.lock(fd, exclusive=False, blocking=False)
         except OSError:
             return True
         else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            osutil.unlock(fd)
             return False
         finally:
             os.close(fd)
@@ -688,6 +683,8 @@ class Controller:
                 self.elsewhere = True
                 raise ControlError("The model is working on this session in another Freehand window or terminal. "
                                    "Your message stays in the input: send it once that turn is done.")
+            if osutil.WINDOWS and not osutil.find_bash():
+                raise ControlError(f"Freehand needs Git Bash: {osutil.NO_BASH}. Then restart Freehand and send again.")
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
@@ -950,7 +947,7 @@ class Controller:
 
     def messages(self) -> list[dict[str, Any]]:
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -1013,7 +1010,7 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        if box and inputs.stopped(box[0]):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
@@ -1318,7 +1315,7 @@ class Controller:
                     raise ControlError(str(exc)) from None
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((self.dir / "config.json")))
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
         self.agent.cfg.update(changes)

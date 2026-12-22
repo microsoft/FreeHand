@@ -18,6 +18,7 @@ terminal footer; the model never sees it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import session
+from freehand.runtime import osutil
 
 EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
@@ -116,6 +118,15 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
 def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
                     cwd: Path | None = None) -> tuple[int, str, str]:
     """Run *command* with *payload* JSON on stdin via temporary files so background children never stall EOF."""
+    # Hooks and the personal footer must use the same shell as the session, not cmd.exe.
+    env = None
+    argv: str | list[str] = command
+    if osutil.WINDOWS:
+        bash = osutil.find_bash()
+        if not bash:
+            raise OSError(osutil.NO_BASH)
+        env = dict(os.environ)
+        argv = osutil.bash_argv(bash, command, env, login=False)
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     # Files, not pipes: run() waits for EOF on captured pipes, which a background process the hook started
     # keeps open long after the hook itself exited, so the hook would be waited on until its timeout.
@@ -125,7 +136,8 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
         stdin.write(body)
         stdin.seek(0)
         done = subprocess.run(
-            command, shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
+            argv, shell=not osutil.WINDOWS, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             timeout=timeout_s, cwd=str(cwd) if cwd and cwd.is_dir() else None,
         )
         return done.returncode, _read_stream(stdout, strip=False), _read_stream(stderr, strip=True)

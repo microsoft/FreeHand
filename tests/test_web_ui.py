@@ -58,7 +58,7 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     (client.hub.cwd / "escape.txt").symlink_to("/etc/hosts")
     for path in ("escape.txt", "/etc/hosts", "missing.txt", "file://remote/etc/hosts", "", "%00"):
         assert client.request(prefix + quote(path, safe=""))[0] in (400, 404)
-    (client.hub.cwd / "中文.md").write_text("# 标题\n\n**正文**")
+    (client.hub.cwd / "中文.md").write_text("# 标题\n\n**正文**", encoding="utf-8")
     assert client.request(prefix + quote("中文.md"))[1]["text"].startswith("# 标题")
     (client.hub.cwd / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     assert client.request(prefix + "image.png")[1]["kind"] == "image"

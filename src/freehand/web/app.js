@@ -89,7 +89,7 @@ const view = {
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
-  userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
+  userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
   assetTimer: null,
 };
@@ -100,7 +100,6 @@ const recall = (key, fallback) => {
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
-view.unfolded = new Set();                            // projects showing every session, not only the latest few
 view.next = recall("next", null);                     // the model and effort picked before there is a session
 
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
@@ -391,7 +390,15 @@ const when = (ts) => {
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
+// Paths come from the server, not the browser's OS. A backslash in a POSIX filename is literal.
+const windowsPath = (path) => /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+const pathKey = (path) => windowsPath(path) ? path.replaceAll("\\", "/") : path;
+const baseName = (path) => pathKey(path).split("/").filter(Boolean).pop() || "/";
+function joinPath(root, relative) {
+  if (!relative) return root;
+  const sep = windowsPath(root) && root.includes("\\") ? "\\" : "/";
+  return root + (root.endsWith(sep) ? "" : sep) + relative.replaceAll("/", sep);
+}
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
 const effortName = (effort, offered) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
@@ -2975,22 +2982,25 @@ function hint() {
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
-// Projects past the first few dozen, and the sessions of a project past its first few dozen, are asked for when the
-// person asks to see them ("Show more"): the list is complete, and what is polled stays small.
-async function loadOverview(cwd, current = () => true) {
+async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
-  if (view.projectsShown) query.set("projects", String(view.projectsShown));
-  if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
-  if (view.unfolded.has(null)) query.set("all_no_project", "1");
   const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
+  if (view.sidebar && !refreshSidebar) {
+    // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
+    const { kind, group } = view.sidebar;
+    const summary = (o) => kind === "projects"
+      ? [o.projects_total, o.projects.map((p) => [p.path, p.count, p.archived, p.missing])]
+      : sessionGroups(o).find((p) => p.path === group.path);
+    refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
+  }
   view.overview = data;
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
@@ -3007,6 +3017,7 @@ async function loadOverview(cwd, current = () => true) {
   if (!view.state || pickerName() !== previousName) drawModel();
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
+  if (view.sidebar && refreshSidebar) loadSidebarPage();
   return data;
 }
 
@@ -3039,7 +3050,7 @@ async function loadCommands(cwd = view.cwd) {
   }
 }
 
-const SHOWN = 6;                                      // leave room for both conversations and projects
+const RECENT = { conversations: 3, sessions: 6, projects: 4 };
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
@@ -3138,7 +3149,7 @@ function sessionRow(s, meta) {
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {    // through the list, as in a menu
+    if (!view.sidebar && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       const rows = [...$("sessions").querySelectorAll(".row")];
       const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
@@ -3168,7 +3179,7 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
-function projectHead(p, open) {
+function projectHead(p, open, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
@@ -3195,8 +3206,13 @@ function projectHead(p, open) {
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name", p.name), tools);
-  if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (browse) {
+    head.classList.add("row", "folder");
+    head.classList.toggle("current", open);
+    tools.before(el("span", "meta", plural(p.count, "session")));
+  } else if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
   const fold = () => {
+    if (browse) { browseSidebar("sessions", p); return; }
     if (open) view.folded.add(p.path); else view.folded.delete(p.path);
     keep("folded", [...view.folded]);
     drawSessions();
@@ -3213,30 +3229,120 @@ function projectHead(p, open) {
   return head;
 }
 
+// Keep the selected item in a short list without expanding every row before it.
+function recent(items, limit, selected) {
+  const rows = items.slice(0, limit);
+  const current = items.find(selected);
+  if (current && !rows.includes(current)) rows[limit - 1] = current;
+  return rows;
+}
+
 function appendSessions(box, group) {
-  const sessions = orderSessions(group.sessions);
-  const at = sessions.findIndex((s) => s.id === view.session);
-  const count = view.unfolded.has(group.path) ? sessions.length : Math.max(SHOWN, at + 1);
-  for (const s of sessions.slice(0, count)) box.append(sessionRow(s, when(s.updated)));
-  if (!group.sessions.length) {
-    const kind = group.path === null ? "conversations" : "sessions";
-    box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
+  const kind = group.path === null ? "conversations" : "sessions";
+  const rows = recent(orderSessions(group.sessions), RECENT[kind], (s) => s.id === view.session);
+  for (const s of rows) box.append(sessionRow(s, when(s.updated)));
+  if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
+  if (group.count > rows.length) box.append(viewAll(kind, group));
+}
+
+function viewAll(kind, group) {
+  const button = el("button", "all", `View all ${kind}`);
+  button.append(icon("chev"));
+  button.dataset.browse = group?.path || kind;
+  button.addEventListener("click", () => browseSidebar(kind, group));
+  return button;
+}
+
+// A project reached through All projects goes back to the same filtered list, then to the original sidebar.
+function browseSidebar(kind, group) {
+  if (!find.parentNode.hidden) search(false);
+  const parent = view.sidebar, scroll = $("sessions").scrollTop;
+  const total = group?.count ?? view.overview.projects_total;
+  view.sidebar = { kind, group, parent, scroll, query: "", rows: [], total };
+  showSidebarPage();
+  loadSidebarPage();
+}
+
+function backSidebar() {
+  const { parent, scroll, kind, group } = view.sidebar;
+  view.sidebar = parent;
+  if (parent) {
+    showSidebarPage();
+    loadSidebarPage();
+  } else {
+    drawSessions();
+    const target = [...$("sessions").querySelectorAll("[data-browse]")]
+      .find((b) => b.dataset.browse === (group?.path || kind));
+    target?.focus({ preventScroll: true });
   }
-  if (group.count > count) {
-    const all = el("button", "all", `Show ${group.count - count} more`);
-    all.type = "button";
-    all.addEventListener("click", guard(async () => {
-      const had = view.unfolded.has(group.path);
-      view.unfolded.add(group.path);
-      if (had || group.sessions.length >= group.count) drawSessions();
-      else { all.disabled = true; await loadOverview(); }      // the rest of them, from the server
-    }));
-    box.append(all);
-  } else if (view.unfolded.has(group.path) && group.count > SHOWN) {
-    const fewer = el("button", "all", "Show fewer");
-    fewer.type = "button";
-    fewer.addEventListener("click", () => { view.unfolded.delete(group.path); drawSessions(); });
-    box.append(fewer);
+  $("sessions").scrollTop = scroll;
+}
+
+function showSidebarPage() {
+  const { kind, query } = view.sidebar;
+  const field = $("history-find");
+  field.value = query;
+  field.placeholder = `Search ${kind}`;
+  field.setAttribute("aria-label", field.placeholder);
+  drawSessions();
+  $("sessions").scrollTop = 0;
+  $("history-back").focus({ preventScroll: true });
+}
+
+async function loadSidebarPage(more = false) {
+  const page = view.sidebar;
+  const { kind, group, rows, query } = page;
+  const params = new URLSearchParams({ kind, q: query });
+  if (group?.path) params.set("path", group.path);
+  if (more) params.set("offset", rows.length);
+  else if (page.pages) params.set("pages", page.pages);
+  const request = page.request = {};
+  page.failed = false;
+  try {
+    const path = `/api/sidebar?${params}`;
+    const data = await api(kind === "projects" ? withCwd(path) : path);
+    if (page !== view.sidebar || page.request !== request) return;
+    page.pages = more ? page.pages + 1 : page.pages || 1;
+    page.rows = more ? rows.concat(data.rows) : data.rows;
+    page.matches = data.matches;
+    page.total = data.total;
+  } catch {
+    if (page !== view.sidebar || page.request !== request) return;
+    page.failed = true;
+  }
+  page.request = null;
+  drawSessions();
+}
+
+function sidebarPeriod(s, today) {
+  if (s.pinned) return "Pinned";
+  const days = Math.round((today - new Date(s.asked * 1000).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days <= 7 ? "Previous 7 days" : "Earlier";
+}
+
+function drawSidebarPage(page) {
+  const { kind, group, rows, total } = page;
+  const title = kind === "projects" ? "All projects" : kind === "conversations" ? "Conversations" : group.name;
+  const count = kind === "sessions" ? plural(total, "session") : total;
+  const name = el("span", kind === "sessions" ? "name raw" : "name", title);
+  $("history-back").replaceChildren(icon("back"), name, el("span", "meta", count));
+  const list = $("history-list"), today = new Date().setHours(0, 0, 0, 0);
+  list.replaceChildren();
+  let previous;
+  for (const item of rows) {
+    const period = kind === "projects" ? "Recently active" : sidebarPeriod(item, today);
+    if (period !== previous) list.append(el("div", "period", period));
+    previous = period;
+    list.append(kind === "projects" ? projectHead(item, item.path === view.cwd, true)
+      : sessionRow(item, when(item.updated)));
+  }
+  if (page.failed) {
+    const retry = el("button", "quiet", "Try again");
+    retry.addEventListener("click", () => loadSidebarPage());
+    list.append(retry);
+  } else if (!rows.length) {
+    const empty = page.query ? "No matches" : `No ${kind} yet`;
+    list.append(el("div", "empty", page.matches === undefined ? "Loading…" : empty));
   }
 }
 
@@ -3260,6 +3366,16 @@ function drawSessionLists() {
   conversations.replaceChildren();
   list.replaceChildren();
   results.replaceChildren();
+  $("sidebar-history").hidden = !view.sidebar;
+  if (view.sidebar) {
+    for (const id of SECTIONS) $(id).hidden = true;
+    results.hidden = true;
+    drawSidebarPage(view.sidebar);
+    drawActivity();
+    drawTitle();
+    return;
+  }
+  $("history-list").replaceChildren();
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
@@ -3299,7 +3415,8 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  for (const p of projects) {
+  const shown = recent(projects, RECENT.projects, (p) => p.path === view.cwd);
+  for (const p of shown) {
     const open = !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
     box.append(projectHead(p, open));
@@ -3307,17 +3424,7 @@ function drawSessionLists() {
     list.append(box);
   }
   if (!projects.length) list.append(el("div", "none", "No projects yet"));
-  const more = (view.overview?.projects_total || 0) - projects.length;
-  if (more > 0) {                                     // the projects past the first ones
-    const all = el("button", "all projects", `Show ${plural(more, "more project")}`);
-    all.type = "button";
-    all.addEventListener("click", guard(async () => {
-      all.disabled = true;
-      view.projectsShown = projects.length + 60;
-      await loadOverview();
-    }));
-    list.append(all);
-  }
+  if ((view.overview?.projects_total ?? projects.length) > shown.length) list.append(viewAll("projects"));
   drawActivity();
   drawTitle();
   markStuck();
@@ -3655,12 +3762,15 @@ function stopListening() {
 // keeps it there and brings back the other one's. The text outlives a reload (localStorage), the images do not.
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-for (const images of Object.values(draftImages)) {
+function hydrateDraftImages(images) {
   for (const image of images) {
+    if (!image?.data) continue;
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
     image.url = `data:${mime};base64,${image.data}`;
   }
+  return images;
 }
+for (const images of Object.values(draftImages)) hydrateDraftImages(images);
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -3668,13 +3778,13 @@ const draftsTouched = new Set();                      // only these are this tab
 // copy of them as this tab last loaded or saved them.
 const copyAttachments = (all) => Object.fromEntries(
   Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
+const sameAttachments = (a = [], b = []) => a.length === b.length
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 function saveAttachments(name, all) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
-  const same = (a = [], b = []) => a.length === b.length
-    && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-  const changed = Object.keys({ ...before, ...now }).filter((key) => !same(before[key], now[key]));
+  const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
@@ -3694,15 +3804,45 @@ function saveDrafts() {
     saveAttachments("freehand.draftFiles", draftFiles);
   } catch { /* full or private */ }
 }
-addEventListener("storage", (event) => {               // typed in another tab: known here, for a switch to it
-  if (event.key !== "freehand.drafts") return;
+addEventListener("storage", (event) => {           // typed or attached in another tab: known here for a switch
+  if (event.key === "freehand.drafts") {
+    try {
+      const stored = JSON.parse(event.newValue || "{}");
+      for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+      for (const [key, text] of Object.entries(stored)) {
+        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+      }
+      if (view.overview) drawSessions();               // a pen may have come or gone
+    } catch { /* not ours to read */ }
+    return;
+  }
+  if (event.key !== "freehand.draftImages" && event.key !== "freehand.draftFiles") return;
   try {
+    const isImage = event.key === "freehand.draftImages";
+    const all = isImage ? draftImages : draftFiles;
+    const saved = attachmentsSaved[event.key];
     const stored = JSON.parse(event.newValue || "{}");
-    for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
-    for (const [key, text] of Object.entries(stored)) {
-      if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+    const locked = (key) => !sameAttachments(all[key], saved[key])
+      || attachmentReads.some((r) => r.key === key && Boolean(r.image) === isImage);
+    for (const key of Object.keys(all)) {
+      if (!(key in stored) && key !== draftKey() && !locked(key)) {
+        delete all[key];
+        delete saved[key];
+      }
     }
-    if (view.overview) drawSessions();               // a pen may have come or gone
+    for (const [key, list] of Object.entries(stored)) {
+      if (key === draftKey() || locked(key) || !Array.isArray(list)) continue;
+      const next = list.map((item) => ({ ...item }));
+      if (isImage) hydrateDraftImages(next);
+      if (next.length) {
+        all[key] = next;
+        saved[key] = next.map((item) => ({ ...item }));
+      } else {
+        delete all[key];
+        delete saved[key];
+      }
+    }
+    if (view.overview) drawSessions();                 // a pen may have come or gone
   } catch { /* not ours to read */ }
 });
 // a reload or a closed window within the wait would lose the last words typed
@@ -4272,10 +4412,13 @@ function attach(files, asPaths = false) {
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push(data);
-      draftFiles[key] = texts;
-      draftImages[key] = images;
+      const all = image ? draftImages : draftFiles;
+      const list = (all[key] ||= []);
+      list.push(text ? { name: file.name, size: file.size, text: data } : data);
+      if (draftKey() === key) {
+        if (image) view.images = list;
+        else view.files = list;
+      }
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
     }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
       .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
@@ -6117,14 +6260,14 @@ async function openSettings(tab = null, adding = null) {
       },
       skills() {
         // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
-        const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        const mine = pathKey(joinPath(data.home, "skills/"));
+        const project = data.skills.filter((skill) => !pathKey(skill.path).startsWith(mine));
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
         }
         pane.append(el("h3", "", "Instructions for every conversation"));
-        const where = data.instructions || `${data.home}/AGENTS.md`;
+        const where = data.instructions || joinPath(data.home, "AGENTS.md");
         const copyPath = el("button", "btn", "Copy path");
         copyPath.type = "button";
         copyPath.addEventListener("click", () => copy(where, "path copied"));
@@ -6409,8 +6552,44 @@ $("latest").addEventListener("click", () => {
   lastScrollTop = log.scrollTop;
   log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
 });
+const historyFind = $("history-find");
+historyFind.before(icon("search"));
+$("history-back").addEventListener("click", backSidebar);
+$("sessions").addEventListener("scroll", () => {
+  const page = view.sidebar, root = $("sessions");
+  if (!page || page.request || page.failed || page.rows.length >= (page.matches ?? 0)) return;
+  if (root.scrollHeight - root.clientHeight - root.scrollTop < 160) loadSidebarPage(true);
+}, { passive: true });
+let historyTimer;
+historyFind.addEventListener("input", () => {
+  const page = view.sidebar;
+  Object.assign(page, { query: historyFind.value, rows: [], pages: 0, matches: undefined, request: null,
+    failed: false });
+  $("sessions").scrollTop = 0;
+  drawSidebarPage(page);
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => { if (view.sidebar === page) loadSidebarPage(); }, 180);
+});
+$("sidebar-history").addEventListener("keydown", (event) => {
+  if (composing(event) || event.defaultPrevented) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    backSidebar();
+  } else if (event.target === historyFind && event.key === "Enter") {
+    event.preventDefault();
+    $("history-list").querySelector(".row")?.click();
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const rows = [historyFind, ...$("history-list").querySelectorAll(".row")];
+    const at = rows.indexOf(event.target);
+    if (at < 0) return;
+    event.preventDefault();
+    rows[at + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+  }
+});
 const find = $("find");
 function search(on) {
+  if (on && view.sidebar) { view.sidebar = null; drawSessions(); }
   find.parentNode.hidden = !on;
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
   find.value = view.filter = "";
@@ -6805,6 +6984,7 @@ window.addEventListener("hashchange", () => {
     if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
-    loadOverview().catch(() => {});
+    // Poll the overview, not every page the user has already scrolled through.
+    loadOverview(undefined, undefined, false).catch(() => {});
   }, 3000);
 })();
