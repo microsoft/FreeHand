@@ -574,9 +574,12 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None, agent: str | None = None) -> int:
+              resume: str | None = None, agent: str | None = None, fork: bool = False,
+              parent: str | None = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
-    task is the next message of an earlier session; `-` reads the task from standard input."""
+    task is the next message of an earlier session; `-` reads the task from standard input. *fork* sends it to a
+    copy of that session, which is left as it was and need not be idle. *parent* (else $FREEHAND_SESSION) is the
+    session a new child starts with the API and model of."""
     from rich.console import Console
 
     from freehand import session, ui, usercommands
@@ -584,6 +587,12 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         task = sys.stdin.read()
     if not task.strip():
         print("No task: give it after -p, or use `-p -` and write it to standard input.", file=sys.stderr)
+        return 2
+    if fork and not (cont or resume is not None):
+        print("Nothing to fork: --fork goes with --resume or -c.", file=sys.stderr)
+        return 2
+    if parent and (cont or resume is not None):
+        print("--parent starts a new child session; it cannot be used with --resume or -c.", file=sys.stderr)
         return 2
     d: Path | None = None
     if resume:
@@ -595,17 +604,28 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         found = session.for_cwd(cwd, interactive_only=False)
         if found:
             d = found[0]["path"]
+        elif fork:
+            print("No earlier session in this directory to fork.", file=sys.stderr)
+            return 2
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
     if agent and d is not None:
         print("--agent starts a new child session; it cannot be used with --resume or -c.", file=sys.stderr)
         return 2
+    if fork and d is not None:                       # the session picked stays running and as it was
+        before = d.name
+        d = session.fork(d)
+        print(f"Forked {before} into {d.name}.", file=sys.stderr)
     chosen: dict[str, str] | None = None
     if agent:
         chosen = next((a for a in session.agents(cwd, session.trust(cwd) is True) if a["name"] == agent), None)
         if chosen is None:
             print(f"No agent named {agent!r} (see `freehand agent list`).", file=sys.stderr)
             return 2
+    parent_dir, parent_id = _parent_session(parent) if d is None else (None, "")
+    if parent and not parent_id:
+        print(f"No single session matches {parent!r} (see `freehand sessions --all`).", file=sys.stderr)
+        return 2
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
@@ -620,9 +640,9 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         if not trusted and (session.project_files(cwd) or session.skills(cwd) != session.skills(cwd, project=False)):
             # Nobody is asked here, so without this line the project's instructions would just quietly be missing.
             print(UNTRUSTED_HEADLESS, file=sys.stderr)
-        d = session.create(cwd, interactive=False, overrides=overrides)
-        if chosen:
-            _record_parent(d, chosen["name"])
+        d = session.create(cwd, interactive=False, overrides=_inherited_overrides(parent_dir, overrides))
+        if chosen or parent_id:
+            _record_parent(d, chosen["name"] if chosen else "", parent_id)
         runner = runtime.Agent(d)
         runner.load_config()
         problem = session.credentials_problem(runner.cfg)
@@ -648,16 +668,58 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-def _record_parent(d: Path, name: str) -> None:
-    """Mark a child session with the session that started it (the bash tool sets $FREEHAND_SESSION) and its agent."""
+def _parent_session(explicit: str | None) -> tuple[Path | None, str]:
+    """The session a new headless child belongs to: *explicit* (--parent ID) when given, else the session whose
+    bash started it ($FREEHAND_SESSION). Returns its directory when this home can read it, and its ID."""
+    from freehand import session
+    if explicit:
+        d = session.find(explicit)
+        return (d, d.name) if d is not None else (None, "")
+    raw = os.environ.get("FREEHAND_SESSION", "")
+    if not raw:
+        return None, ""
+    try:
+        d = safepath.check_within(session.sessions_dir(), Path(raw))
+    except safepath.OutsideRoot:                    # not this home's session: record the name, inherit nothing
+        return None, Path(raw).name
+    return (d if (d / "session.json").is_file() else None), d.name
+
+
+INHERITED_API = ("provider", "api_base", "auth", "api_key_env", "request_extra", "accounts")
+INHERITED_MODEL = ("model", "context_window", "max_output_tokens", "image_max_bytes", "model_options",
+                   "service_tier")
+
+
+def _inherited_overrides(parent: Path | None, overrides: dict[str, Any]) -> dict[str, Any]:
+    """The API and model of *parent*'s session unless the command line chooses others: a child started from inside a
+    session (or with --parent) talks to the same service with the same model as the session that started it."""
+    if parent is None:
+        return overrides
+    try:
+        cfg = json.loads((parent / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return overrides
+    if not isinstance(cfg, dict):
+        return overrides
+    switched = "provider" in overrides and overrides["provider"] != cfg.get("provider")
+    inherited: dict[str, Any] = {}
+    for keys in (() if switched else (INHERITED_API, INHERITED_MODEL)):
+        for key in keys:
+            if key not in overrides and cfg.get(key) is not None:
+                inherited[key] = cfg[key]
+    return {**inherited, **overrides}
+
+
+def _record_parent(d: Path, name: str, parent: str) -> None:
+    """Mark a child session with its agent (when named) and the session that started it."""
     from freehand import session
     f = d / "session.json"
     data = session.info(d)
     data = {k: v for k, v in data.items() if k in ("id", "cwd", "project", "created", "interactive")}
-    parent = Path(os.environ.get("FREEHAND_SESSION", "")).name
     if parent:
         data["parent_session"] = parent
-    data["agent"] = name
+    if name:
+        data["agent"] = name
     f.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
 
@@ -670,7 +732,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
             print("Usage: freehand agent run NAME TASK", file=sys.stderr)
             return 2
         overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort)) if v}
-        return run_print(" ".join(args.task) or "-", cwd, overrides, args.json, agent=args.name)
+        return run_print(" ".join(args.task) or "-", cwd, overrides, args.json, agent=args.name,
+                         parent=args.parent)
     trusted = session.trust(cwd) is True
     found = session.agents(cwd, project=trusted)
     for a in found:
@@ -683,7 +746,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
     return 0
 
 
-VALUE_OPTIONS = {"-p", "--agent", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--agent", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env",
+                 "--parent"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -1318,6 +1382,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--agent", help="with -p: run as the named agent (see `freehand agent list`)")
+    parser.add_argument("--parent", metavar="SESSION",
+                        help="with -p: the session a new child belongs to (default: the session whose bash "
+                             "started it); the child starts with that session's API and model")
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
                         help="reasoning effort for this session, among those the model takes (none: thinking off)")
@@ -1381,6 +1448,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", default=False)
     p.add_argument("--model", dest="session_model", default=None)
     p.add_argument("--effort", dest="session_effort", default=None)
+    p.add_argument("--parent", metavar="SESSION", default=None,
+                   help="the session this child belongs to (default: the session whose bash started it)")
     p.set_defaults(func=cmd_agent)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
@@ -1477,9 +1546,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.agent and args.task is None:
         print("--agent can only be used with -p/--print.", file=sys.stderr)
         return 2
+    if args.parent and args.task is None:
+        print("--parent can only be used with -p/--print.", file=sys.stderr)
+        return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume,
-                         agent=args.agent)
+                         agent=args.agent, fork=args.fork, parent=args.parent)
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":

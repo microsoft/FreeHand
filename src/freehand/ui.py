@@ -3331,8 +3331,17 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                               theme=session.load_settings().get("theme")))
     agent.observer = renderer
     if json_out is not None:
-        renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
-                       "version": __version__, "resumed": message is not None})
+        event: dict[str, Any] = {"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name,
+                                 "path": str(session_dir), "version": __version__, "resumed": message is not None}
+        try:
+            record = json.loads((session_dir / "session.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        for key in ("parent_session", "agent", "forked_from"):
+            value = record.get(key) if isinstance(record, dict) else None
+            if isinstance(value, str) and value:
+                event[key] = value
+        renderer.emit(event)
     tidied: list[bool] = []
 
     def stopped() -> None:
@@ -3364,6 +3373,12 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+    except SessionBusy as exc:
+        hint = f"{exc}; use --fork to work on a copy."
+        console.print(Text(hint))
+        if json_out is not None:
+            renderer.emit({"type": "result", "status": "error", "summary": hint, "session": str(session_dir)})
+        return 2, ""
     except KeyboardInterrupt:
         if not tidied:
             stopped()

@@ -712,6 +712,9 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     src = info(d)
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
                  project=project_path(src) is not None)
+    record = json.loads((new / "session.json").read_text(encoding="utf-8"))
+    record["forked_from"] = d.name
+    _atomic_write_json(new / "session.json", record)
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)

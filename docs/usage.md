@@ -12,6 +12,7 @@ freehand -c               # continue the last session here (--resume to pick one
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 freehand -p "..." --json  # headless with one JSON event per line on stdout
 freehand -c -p "and now the tests"   # headless: the next message of the last session here (--resume ID for another)
+freehand --resume ID --fork -p "..." # headless: the task in a copy of that session; the original stays as it was
 git diff | freehand -p -  # headless: the task is read from standard input
 freehand check            # a few small live requests that confirm the sign-in works end to end
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
@@ -157,8 +158,10 @@ freehand -p "review the last commit" --agent bug-hunter
 ```
 
 `agent run` and `--agent` start a headless child session, print its final answer on stdout, and record the parent
-session when the command came from one. They need a new session; use them without `-c`/`--resume`. Start several in
-the background when they are independent; use a worktree when they edit the same repository.
+session when the command came from one (the bash tool sets `$FREEHAND_SESSION`; `--parent ID` names it from outside).
+A child starts with its parent's provider, API and model unless the command line chooses others. They need a new
+session; use them without `-c`/`--resume`. Start several in the background when they are independent; use a worktree
+when they edit the same repository.
 
 ### Your own commands
 
@@ -298,6 +301,12 @@ not start (no credentials, no task) and 130 when interrupted.
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and
   `--resume ID -p TASK` of a given one. The session keeps its provider; `--model` and `--effort` apply to this run.
+- `--fork` with `-c` or `--resume` sends the task to a copy of that session (titled "… (branch)") instead; the
+  session it copies stays as it was and may be running in another Freehand process. Without `--fork`, resuming a
+  session that another process is running exits 2 and says so.
+- A new session started from inside a session (its bash sets `$FREEHAND_SESSION`) or with `--parent ID` starts with
+  that session's provider, API and model unless `--provider`, `--api-base`, `--api-key-env` or `--model` choose
+  others, and records it as its parent.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
@@ -308,7 +317,7 @@ With `--json`, stdout carries one JSON object per line instead:
 
 | `type` | Fields | When |
 |---|---|---|
-| `session` | `schema`, `id`, `path`, `version`, `resumed` | first |
+| `session` | `schema`, `id`, `path`, `version`, `resumed`; also `parent_session`, `agent` or `forked_from` | first |
 | `model_call` | `turn` | before each request to the model |
 | `text`, `reasoning` | `delta` | as the reply or a reasoning summary streams |
 | `tool_start` | `name`, `args` | before a tool runs |
