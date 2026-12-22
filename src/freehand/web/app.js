@@ -84,7 +84,8 @@ const activityGlyph = () => {
   return svg;
 };
 const desktop = window.freehandDesktop || null;
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const macKeys = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = macKeys ? "⌘" : "Ctrl+";
 const view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
@@ -99,6 +100,13 @@ const recall = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
+const composerShortcut = "freehand.requireModifiedEnter";
+const requireModifiedEnter = () => recall(composerShortcut, false) === true;
+const updateComposerShortcut = () => { drawSendButton(); hint(); };
+const setRequireModifiedEnter = (on) => { keep(composerShortcut, on); updateComposerShortcut(); };
+addEventListener("storage", (event) => {
+  if (event.key === composerShortcut) updateComposerShortcut();
+});
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
 view.next = recall("next", null);                     // the model and effort picked before there is a session
@@ -2775,9 +2783,9 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? "Steer (Enter)"
+    : busy ? (requireModifiedEnter() ? "Steer" : "Steer (Enter)")
       : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
-        : "Send (Enter)";
+        : requireModifiedEnter() ? `Send (${MOD}Enter)` : "Send (Enter)";
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
 }
 function drawStopping() {
@@ -3154,12 +3162,14 @@ function drawModel() {
 
 function hint() {
   const busy = view.state && view.state.busy;
-  const stopping = busy && view.state && view.state.stopping;
+  const stopping = busy && view.state.stopping;
+  const modified = requireModifiedEnter();
   const left = stopping ? "Stopping…"
-    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
-      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
+    : busy ? (modified ? `${MOD}Enter queues · Enter new line · Esc stops`
+      : view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
+        : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
-      : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
+      : modified ? `${MOD}Enter sends · Enter new line` : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
 }
 
@@ -4394,7 +4404,7 @@ function revealLastLine() {
   if (input.selectionStart === input.value.length) input.scrollTop = input.scrollHeight;
 }
 
-// Shift+Enter inside a list: the next line starts with the next marker ("1. " -> "2. ", "- " -> "- "), and on an
+// A new line inside a list: the next line starts with the next marker ("1. " -> "2. ", "- " -> "- "), and on an
 // item left empty it ends the list instead, as text editors do. Returns null outside a list.
 function continueList(text, at) {
   const start = text.lastIndexOf("\n", at - 1) + 1;
@@ -5083,8 +5093,11 @@ function help() {
   openDialog((box, done) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
-    const rows = [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
-      ["Shift+Enter", "a new line"],
+    const composerKeys = requireModifiedEnter()
+      ? [["Enter", "a new line"], [`${MOD}Enter`, "send; while working, queue until the current turn finishes"]]
+      : [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
+         ["Shift+Enter", "a new line"]];
+    const rows = [...composerKeys,
                   ["↑ ↓", "what you sent before"], ["Esc", "stop the model; close a menu or panel"],
                   [NEW_KEY, "new session"], [`${MOD}K`, "sessions, projects and actions"],
                   [`${MOD}B`, "show or hide the sidebar"],
@@ -6666,9 +6679,14 @@ input.addEventListener("input", (event) => {
   if (event.inputType === "insertLineBreak") revealLastLine();
   suggest();
 });
-input.addEventListener("keydown", (event) => {
+function composerKeydown(event) {
   if (composing(event)) return;
   const menu = view.popupItems.length > 0;
+  const enter = event.key === "Enter";
+  const modified = requireModifiedEnter();
+  const queue = enter && !event.shiftKey && (modified
+    ? !event.altKey && (macKeys ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+    : event.metaKey || event.ctrlKey);
   if (!menu && !fileSuggestPending && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
       && (event.key === "Tab" || event.key === "ArrowRight") && window.freehandSuggestions?.accept()) {
     event.preventDefault();
@@ -6681,7 +6699,7 @@ input.addEventListener("keydown", (event) => {
     const n = view.popupItems.length;
     view.popupAt = (view.popupAt + (event.key === "ArrowDown" ? 1 : n - 1)) % n;
     showPopup(view.popupItems, view.popupPick);
-  } else if (menu && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
+  } else if (menu && (event.key === "Tab" || (enter && !event.shiftKey && !(modified && queue)))) {
     event.preventDefault();
     view.popupPick(view.popupItems[view.popupAt]);
   } else if ((menu || fileSuggestPending) && event.key === "Escape") {
@@ -6691,10 +6709,10 @@ input.addEventListener("keydown", (event) => {
              && !event.metaKey && !event.ctrlKey && input.selectionStart === input.selectionEnd
              && backlogStep(event.key === "ArrowUp")) {
     event.preventDefault();
-  } else if (event.key === "Enter" && !event.shiftKey) {
+  } else if (queue || (enter && !event.shiftKey && !modified)) {
     event.preventDefault();
-    send(event.metaKey || event.ctrlKey ? "queue" : "steer");
-  } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
+    send(queue ? "queue" : "steer");
+  } else if (enter && (event.shiftKey || modified) && input.selectionStart === input.selectionEnd) {
     const next = continueList(input.value, input.selectionStart);
     if (!next) return;
     event.preventDefault();
@@ -6706,7 +6724,8 @@ input.addEventListener("keydown", (event) => {
     }
     revealLastLine();
   }
-});
+}
+input.addEventListener("keydown", composerKeydown);
 input.addEventListener("paste", (event) => {
   const files = [...(event.clipboardData?.files || [])];
   if (files.length) { event.preventDefault(); attach(files); }

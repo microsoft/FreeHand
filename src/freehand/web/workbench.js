@@ -2598,6 +2598,10 @@
     },
     async shortcuts(body) {
       body.replaceChildren();
+      const sendShortcut = pretty("Mod+Enter");
+      const requireSend = tr(`Require ${sendShortcut} to send`, `使用 ${sendShortcut} 发送`);
+      body.append(card(requireSend, tr("Enter inserts a new line instead of sending the draft.", "Enter 换行，不发送草稿。"),
+        toggle(requireModifiedEnter(), setRequireModifiedEnter, requireSend)));
       const bindings = recall("freehand.keybindings", {});
       for (const [id, fallback] of Object.entries(defaultKeys)) {
         const title = { new: tr("New conversation", "新建会话"), switcher: tr("Go anywhere", "快速跳转"),
@@ -2632,8 +2636,11 @@
         bind.title = tr("Choose, then press the new keys. Esc keeps this one.", "点击后按下新的组合键，Esc 保持不变。");
         body.append(card(title, "", bind));
       }
-      body.append(actions("", button(tr("Restore defaults", "恢复默认"), () => { keep("freehand.keybindings", {});
-        syncKeys(); open("shortcuts"); }, "quiet-btn")));
+      body.append(actions("", button(tr("Restore defaults", "恢复默认"), () => {
+        keep("freehand.keybindings", {});
+        setRequireModifiedEnter(false);
+        syncKeys(); open("shortcuts");
+      }, "quiet-btn")));
     },
     async health(body) {
       const data = await request("health");
