@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
+    from freehand import filelock
+except ImportError:  # pragma: no cover
+    filelock = None  # type: ignore[assignment]
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, procs, providers
@@ -223,13 +223,13 @@ def _settings_lock() -> Iterator[None]:
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        if filelock is not None:
+            filelock.lock(f)
         try:
             yield
         finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+            if filelock is not None:
+                filelock.unlock(f)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -756,19 +756,35 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 @contextlib.contextmanager
 def locked(d: Path) -> Iterator[None]:
     """Keep a session idle until its directory has moved or been removed."""
-    if fcntl is None:
+    if filelock is None:
         yield
         return
     # A session that never ran has no lock yet. Create it only inside the managed session folder.
     lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
     lock.parent.mkdir(exist_ok=True)
-    with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    flags = os.O_CREAT | os.O_RDWR
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow and lock.exists() and lock.is_symlink():
+        raise RuntimeError("session lock is a symlink")
+    try:
+        fd = os.open(lock, flags | nofollow, 0o600)
+    except OSError:
+        # Windows has no O_NOFOLLOW; the check above covers symlinks when the flag is missing.
+        fd = os.open(lock, flags, 0o600)
+    try:
+        f = os.fdopen(fd, "a+b")
+    except Exception:
+        os.close(fd)
+        raise
+    with f:
+        if not filelock.try_lock(f):
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                               "first") from None
-        yield
+                               "first")
+        try:
+            yield
+        finally:
+            filelock.unlock(f)
+    
 
 
 def trash(d: Path) -> Path:
@@ -786,7 +802,49 @@ def _move_to_trash(d: Path) -> Path:
         target = target.with_name(f"{d.name}-{int(time.time())}")
     # Write the timestamp before the session becomes visible to gc.
     (d / TRASHED_AT).touch()
-    shutil.move(str(d), str(target))
+    try:
+        shutil.move(str(d), str(target))
+    except (shutil.Error, PermissionError, OSError):
+        # Windows can keep an open locked file from moving. Move everything else; the lock file is
+        # re-creatable and the source dir becomes invisible once session.json is gone.
+        if os.name != "nt":
+            raise
+        target.mkdir(parents=True, exist_ok=True)
+        for entry in list(d.iterdir()):
+            dest = target / entry.name
+            try:
+                shutil.move(str(entry), str(dest))
+            except (shutil.Error, PermissionError, OSError):
+                if entry.name == ".state" and entry.is_dir():
+                    dest.mkdir(parents=True, exist_ok=True)
+                    for child in list(entry.iterdir()):
+                        try:
+                            shutil.move(str(child), str(dest / child.name))
+                        except (shutil.Error, PermissionError, OSError):
+                            if child.name != "session.lock":
+                                raise
+                elif entry.name == "session.json":
+                    # Must be gone from source for the session to disappear from listings.
+                    shutil.copy2(str(entry), str(dest))
+                    with contextlib.suppress(OSError):
+                        os.unlink(entry)
+                else:
+                    raise
+        # Leave behind only an empty shell (no session.json) so it is not listed; the lock handle
+        # may still be open on Windows and prevents removing session.lock.
+        for p in sorted(d.rglob("*"), reverse=True):
+            if p.is_dir():
+                with contextlib.suppress(OSError):
+                    p.rmdir()
+            elif p.name == "session.lock":
+                pass
+            else:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+        with contextlib.suppress(OSError):
+            (d / ".state").rmdir()
+        with contextlib.suppress(OSError):
+            d.rmdir()
     return target
 
 

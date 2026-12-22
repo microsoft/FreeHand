@@ -369,16 +369,17 @@ def validate_advanced(values: dict) -> None:
 
 def locked(path: Path) -> bool:
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
-            except BlockingIOError:
-                return True
-    except (ImportError, OSError):
-        pass
-    return False
+        from freehand import filelock
+    except ImportError:
+        return False
+    try:
+        with (path / ".state" / "session.lock").open("a+b") as stream:
+            if filelock.try_lock(stream):
+                filelock.unlock(stream)
+                return False
+            return True
+    except OSError:
+        return False
 
 
 class Workbench:

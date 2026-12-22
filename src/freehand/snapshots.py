@@ -132,14 +132,18 @@ class Snapshots:
                     self._held -= 1
                 return
             self.git_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.git_dir / "freehand.lock", "a+") as f:
+            with open(self.git_dir / "freehand.lock", "a+b") as f:
                 flocked = False
                 try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                    flocked = True
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
-                    pass
+                    from freehand import filelock
+                except ImportError:  # pragma: no cover
+                    filelock = None  # type: ignore[assignment]
+                if filelock is not None:
+                    try:
+                        filelock.lock(f)
+                        flocked = True
+                    except OSError:   # pragma: no cover
+                        flocked = False
                 self._held = 1
                 self._flocked = flocked
                 try:
@@ -149,6 +153,8 @@ class Snapshots:
                 finally:
                     self._held = 0
                     self._flocked = False
+                    if flocked and filelock is not None:
+                        filelock.unlock(f)
 
     def _git(self, *args: str, check: bool = True) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

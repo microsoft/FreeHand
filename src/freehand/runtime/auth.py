@@ -18,6 +18,15 @@ import json
 import os
 import secrets
 import threading
+
+try:
+    from freehand import filelock
+except ImportError:  # runtime-only install
+    try:
+        import filelock  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        filelock = None  # type: ignore[assignment]
+
 import time
 import urllib.error
 import urllib.parse
@@ -218,14 +227,14 @@ class Store:
     def _locked(self) -> Iterator[None]:
         """Serialize refreshes across processes: refresh tokens rotate, and a race invalidates one of them."""
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(self.root / "auth.lock", "a") as f:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
+        with open(self.root / "auth.lock", "a+b") as f:
+            if filelock:
+                filelock.lock(f)
             try:
                 yield
             finally:
-                if fcntl:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+                if filelock:
+                    filelock.unlock(f)
 
     def access_token(self, force_refresh: bool = False, timeout: float = 60) -> str:
         """A valid access token for the active account, refreshing it when it is near expiry (or when forced)."""

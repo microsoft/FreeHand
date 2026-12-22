@@ -230,12 +230,14 @@ class Broker:
         self.directory = directory
         state = directory / ".state"
         state.mkdir(exist_ok=True)
-        self.lease = (state / "acp.lock").open("a")
+        self.lease = (state / "acp.lock").open("a+b")
         try:
-            fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            from freehand import filelock
+        except ImportError:
+            filelock = None  # type: ignore[assignment]
+        if filelock is not None and not filelock.try_lock(self.lease):
             self.lease.close()
-            raise ValueError("This session is already connected to another ACP client.") from None
+            raise ValueError("This session is already connected to another ACP client.")
         self.closed = threading.Event()
         self.epoch = 0
         self.capacity = threading.BoundedSemaphore(32)

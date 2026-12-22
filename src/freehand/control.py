@@ -26,9 +26,9 @@ from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
 try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
+    from freehand import filelock
+except ImportError:  # pragma: no cover
+    filelock = None  # type: ignore[assignment]
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -477,24 +477,22 @@ class Controller:
             return 0
 
     def locked_elsewhere(self) -> bool:
-        """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
-        with a shared lock let go at once, and only when there is reason to (see watch), since the other process
-        could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Probed by
+        trying to take the lock briefly and letting it go at once, and only when there is reason to (see watch),
+        since the other process could not take the lock in the moment this one holds it."""
+        if filelock is None or self.busy:
             return False
         try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
+            f = open(self.agent.state_dir / "session.lock", "a+b")
         except OSError:
             return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError:
+            if filelock.try_lock(f):
+                filelock.unlock(f)
+                return False
             return True
-        else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return False
         finally:
-            os.close(fd)
+            f.close()
 
     def mine(self) -> None:
         """What this process wrote to the journal is not another's work."""

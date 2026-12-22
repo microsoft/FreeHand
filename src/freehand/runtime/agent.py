@@ -45,9 +45,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
+    from freehand import filelock
+except ImportError:  # runtime-only install (the container copies runtime/ alone)
+    try:
+        import filelock  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        filelock = None  # type: ignore[assignment]
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
@@ -1737,19 +1740,17 @@ class Agent:
     @contextlib.contextmanager
     def _session_lock(self) -> Iterator[None]:
         """Advisory lock per session directory so two processes (e.g. CLI and Web) cannot corrupt one session."""
-        if fcntl is None:
+        if filelock is None:
             yield
             return
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.state_dir / "session.lock", "a+") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
+        with open(self.state_dir / "session.lock", "a+b") as f:
+            if not filelock.try_lock(f):
+                raise SessionBusy(f"session {self.h.name} is already running in another Freehand process")
             try:
                 yield
             finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
+                filelock.unlock(f)
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:
