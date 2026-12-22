@@ -566,14 +566,28 @@ class LogControl(UIControl):
         elif kind == MouseEventType.SCROLL_DOWN:
             self.log.scroll(-3)
         elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
-            self.log.press(at.y, at.x)
+            self.log.press(at.y, self._cell(at))
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
-            self.log.drag(at.y, at.x)
+            self.log.drag(at.y, self._cell(at))
         elif kind == MouseEventType.MOUSE_UP:
+            cell = self._cell(at)
+            with self.log.lock:
+                moved = self.log.sel is not None and self.log.sel[1] != (self.log.top + at.y, cell)
+            if moved:                        # the release cell is part of the drag; a click on an edge scrolls not
+                self.log.drag(at.y, cell)
             self.log.release()
         else:
             return NotImplemented
         return None
+
+    def _cell(self, at: Any) -> int:
+        """The display cell *at.x* points at: prompt_toolkit reports the mouse's column as a character index into
+        the line, while the log selects by display cell, so a wide character (CJK, emoji) must be measured."""
+        with self.log.lock:
+            n = self.log.top + at.y
+            if not 0 <= n < len(self.log.lines):
+                return at.x
+            return get_cwidth(self.log.plain(n)[:at.x])
 
     def is_focusable(self) -> bool:
         return False
