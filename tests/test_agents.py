@@ -70,5 +70,5 @@ def test_agent_flag_only_starts_a_new_print_run(tmp_path, isolated_home, monkeyp
 def test_worker_metadata_reaches_the_sidebar(tmp_path, isolated_home):
     row = server.Hub(tmp_path).row({"id": "w1", "title": "Review", "updated": 1, "asked": 1,
                                    "project": str(tmp_path), "turns": 0,
-                                   "agent": "reviewer", "parent_session": "p1"})
-    assert (row["agent"], row["parent_session"]) == ("reviewer", "p1")
+                                   "agent": "reviewer", "parent_session": "p1", "forked_from": "p0"})
+    assert (row["agent"], row["parent_session"], row["forked_from"]) == ("reviewer", "p1", "p0")

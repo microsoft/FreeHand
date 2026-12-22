@@ -3115,9 +3115,16 @@ function sessionRow(s, meta) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   const name = el("span", "name", s.title || "(no title)");
-  if (s.agent) {                                    // a named worker's child session, visible where it runs
-    const badge = el("span", "agent", s.agent);
-    badge.title = s.parent_session ? `worker ${s.agent} · parent ${s.parent_session}` : `worker ${s.agent}`;
+  if (s.agent || s.parent_session || s.forked_from) { // worker/fork lineage, visible where it runs
+    const label = s.agent || (s.forked_from ? "fork" : "child");
+    const badge = el("span", "agent", label);
+    const parts = [];
+    if (s.agent) parts.push(`worker ${s.agent}`);
+    else if (s.forked_from) parts.push("forked session");
+    else parts.push("child session");
+    if (s.parent_session) parts.push(`parent ${s.parent_session}`);
+    if (s.forked_from) parts.push(`fork of ${s.forked_from}`);
+    badge.title = parts.join(" · ");
     name.append(badge);
   }
   if (s.pinned) {
