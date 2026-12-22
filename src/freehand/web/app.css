@@ -194,16 +194,14 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .proj-head .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-head .tools { display: none; margin: -3px -5px -3px auto; }
 .proj-head:hover .tools, .proj-head:focus-within .tools, .proj-head .tools:has(.open) { display: flex; }
-.proj .none, .proj .all, #conversation-list .none, #conversation-list .all, #project-list > .none {
+.proj .none, #conversation-list .none, #project-list > .none {
   display: block; font-size: 12px; color: var(--faint); padding: 3px 8px 4px 24px;
 }
-.proj .all:hover:not(:disabled), #conversation-list .all:hover:not(:disabled) { color: var(--ink); }
 #sessions .row { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 5px 8px 5px 24px;
                  border-radius: 8px; cursor: pointer; }
 /* a conversation's row keeps room on its left for its dot (working, finished), as a project's rows do: the dot
    sat on the first letters of the title */
 #session-search > .row:not(.project), #conversation-list .row { padding-left: 24px; }
-#conversation-list .none, #conversation-list .all { padding-left: 24px; }
 #project-list > .none { padding-left: 10px; }
 #sessions .row:hover { background: var(--hover); }
 #sessions .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -229,8 +227,26 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row.project { align-items: center; padding-left: 6px; }
 #sessions .row.project > .i { width: 13px; height: 13px; color: var(--faint); }
 #sessions .row.project .name { font-weight: 500; color: var(--ink); }
-#sessions .all.projects { display: block; font-size: 12px; color: var(--muted); padding: 4px 8px; }
-#sessions .all.projects:hover:not(:disabled) { color: var(--ink); }
+#sessions .all { display: flex; align-items: center; gap: 3px; padding: 5px 8px 5px 24px; border-radius: 7px;
+                 font-size: 12.5px; font-weight: 500; color: var(--muted); }
+#sessions .all .i { width: 13px; height: 13px; }
+#sessions #project-list > .all { margin-top: 4px; padding-left: 6px; }
+#sessions .all:hover, #history-back:hover { background: var(--hover); color: var(--ink); }
+.history-head { position: sticky; top: 0; z-index: 2; padding-bottom: 3px; background: var(--side); }
+#history-back { display: flex; align-items: center; gap: 7px; width: 100%; height: 32px; padding: 4px 8px 4px 3px;
+                color: var(--ink); font-size: 14px; font-weight: 600; border-radius: 7px; }
+#history-back .i { flex: none; width: 17px; height: 17px; color: var(--soft); }
+#history-back .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history-back .meta { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: var(--muted); }
+.history-head .find { display: flex; align-items: center; position: relative; margin: 7px 3px 0; }
+.history-head .find .i { position: absolute; left: 8px; width: 15px; height: 15px; color: var(--faint); }
+#history-find { height: 32px; padding-left: 29px; }
+#history-list .period { color: var(--muted); font-size: 11.5px; font-weight: 500; margin: 14px 8px 4px; }
+#sessions #history-list .row { padding-left: 8px; scroll-margin-top: 76px; }
+#sessions #history-list .row:is(.busy,.unread,.drafted) { padding-left: 24px; }
+#sessions .row.folder { align-items: center; gap: 9px; padding: 7px 8px; width: 100%; text-align: left; }
+#history-list .folder:has(.tools .open) .meta, #history-list .folder:is(:hover,:focus-within) .meta { display: none; }
+@media (hover: none) { #history-list .folder .tools { display: flex; } }
 .side-foot { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-size: 11px;
              padding-top: 12px; }
 .side-foot #settings { display: inline-flex; align-items: center; gap: 10px; padding: 7px 10px;

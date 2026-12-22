@@ -38,7 +38,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -212,10 +212,16 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         apps = {"code": "Visual Studio Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
         # GUI installations on macOS need not install the optional shell command.
         args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
+        if sys.platform == "win32":
+            try:
+                args = workbench.windows_editor_command(editor, path)
+            except workbench.WorkbenchError as exc:
+                raise ApiError(exc.status, str(exc)) from None
     elif sys.platform == "darwin":
         args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
     elif sys.platform == "win32":
-        args = ["explorer.exe", "/select,", str(path)]
+        # One argument, as Explorer reads it: after "/select, " with a space it opens the Documents folder instead.
+        args = f'explorer.exe /select,"{path}"'
     else:
         args = ["xdg-open", str(path.parent) if action == "reveal" else target]
     try:
@@ -225,7 +231,8 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
-        if result.returncode:
+        # Explorer hands the request to the running shell and exits with 1 whether or not the window opened.
+        if result.returncode and not (sys.platform == "win32" and action == "reveal"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
     except (OSError, subprocess.TimeoutExpired):
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
@@ -374,7 +381,7 @@ class Hub:
         its session.json, as its title is."""
         c = self.controller(sid)
         path = c.dir / "session.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text(path))
         if on:
             data[name] = True
         else:
@@ -436,6 +443,27 @@ class Hub:
             return []
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
+
+    def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
+        """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
+        kind = query.get("kind")
+        needle = query.get("q", "").strip().casefold()
+        if kind == "projects":
+            projects = self.projects(self.location(query), limit=10**6)
+            rows = [{k: p[k] for k in ("name", "path", "count", "missing", "archived")} for p in projects]
+        elif kind == "conversations" or (kind == "sessions" and query.get("path")):
+            project = query["path"] if kind == "sessions" else None
+            rows = [self.row(s) for s in self.listed_sessions() if s.get("interactive") and not s.get("archived")
+                    and session.project_path(s) == project]
+            rows.sort(key=lambda r: not r["pinned"])
+        else:
+            raise ApiError(400, "Choose a sidebar list.")
+        key = "name" if kind == "projects" else "title"
+        matches = [r for r in rows if needle in r[key].casefold()] if needle else rows
+        offset = int(query["offset"]) if query.get("offset", "").isdecimal() else 0
+        pages = int(query["pages"]) if query.get("pages", "").isdecimal() else 1
+        page = matches[offset:offset + max(pages, 1) * MAX_LISTED]
+        return {"rows": page, "total": len(rows), "matches": len(matches)}
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
         found = self.listed_sessions()
@@ -697,7 +725,7 @@ class Hub:
             names = []
             for root, dirs, found in os.walk(cwd):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
-                names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
+                names += [os.path.relpath(os.path.join(root, f), cwd).replace(os.sep, "/") for f in found]  # as git
                 if len(names) > FILES_MAX:
                     break
         q = q.lower()
@@ -933,6 +961,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
+        elif parts == ["api", "sidebar"]:
+            self.json(hub.sidebar(query))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()
@@ -1114,12 +1144,30 @@ class Handler(BaseHTTPRequestHandler):
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
 
+    def _discard_refused_body(self) -> None:
+        # Closing with pending input can reset the socket on Windows before the client receives the 403.
+        # Reply first, then discard a bounded amount without parsing it or waiting for a slow sender.
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), 64 * 1024)
+            deadline = time.monotonic() + 0.25
+            while left > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(left)
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            pass  # Invalid length, timeout or peer already gone. This connection will not be reused.
+
     def do_POST(self) -> None:
         self.hub.active = time.time()
         if not self.allowed(changing=True):
-            # the body is not read: the connection cannot carry another request, which would start inside it
             self.close_connection = True
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
+            self._discard_refused_body()
             return
         try:
             self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
