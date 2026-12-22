@@ -49,8 +49,39 @@ try:
 except ImportError:  # runtime-only install (the container copies runtime/ alone)
     try:
         import filelock  # type: ignore[no-redef]
-    except ImportError:  # pragma: no cover
-        filelock = None  # type: ignore[assignment]
+    except ImportError:
+        try:
+            import fcntl as _fcntl  # type: ignore[import-not-found]
+        except ImportError:
+            _fcntl = None  # type: ignore[assignment]
+
+        class _FcntlLock:
+            # Fallback for a runtime/ copy that has no filelock module (Linux containers).
+
+            @staticmethod
+            def try_lock(f):  # type: ignore[no-untyped-def]
+                if _fcntl is None:
+                    return True
+                try:
+                    _fcntl.flock(f, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                except OSError:
+                    return False
+                return True
+
+            @staticmethod
+            def lock(f):  # type: ignore[no-untyped-def]
+                if _fcntl is not None:
+                    _fcntl.flock(f, _fcntl.LOCK_EX)
+
+            @staticmethod
+            def unlock(f):  # type: ignore[no-untyped-def]
+                if _fcntl is not None:
+                    try:
+                        _fcntl.flock(f, _fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+
+        filelock = None if _fcntl is None else _FcntlLock()  # type: ignore[assignment]
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
