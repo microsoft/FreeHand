@@ -1,8 +1,6 @@
 """Headless workers: forking a session, inheriting the parent's API and model, and a busy session's error."""
 import json
 
-import pytest
-
 from fakes import FakeResponses, meta, say
 from freehand import cli, session, ui
 from freehand.runtime.agent import SessionBusy
@@ -86,6 +84,26 @@ def test_a_child_session_inherits_its_parents_api_and_model(tmp_path, monkeypatc
     assert "agent" not in session.info(kid)
 
 
+def test_a_child_session_inherits_reasoning_effort(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("parent done")], [say("child done")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first", "--model", "parent-model", "--effort", "high"]) == 0
+        capsys.readouterr()
+        parent = session.for_cwd(tmp_path, interactive_only=False)[0]["path"]
+        session.save_setting("api_base", "http://127.0.0.1:9/refused")
+        monkeypatch.setenv("FREEHAND_SESSION", str(parent))
+        assert cli.main(["-p", "child task", "--json"]) == 0
+        child = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    cfg = json.loads((session.find(child[0]["id"]) / "config.json").read_text(encoding="utf-8"))
+    assert srv.requests[1]["model"] == "parent-model"
+    assert cfg["reasoning_effort"] == "high"
+
+
+
 def test_parent_flag_names_the_session_and_inherits_from_it(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[say("parent done")], [say("child done")]])
     try:
@@ -158,7 +176,6 @@ def test_agent_run_inherits_from_its_parent_and_records_both(tmp_path, monkeypat
 
 
 def test_fork_works_while_the_parent_is_running_elsewhere(tmp_path, monkeypatch, capsys):
-    pytest.importorskip("fcntl")
     srv = FakeResponses([[say("first done")], [say("forked done")]])
     try:
         session.save_setting("api_base", srv.url)

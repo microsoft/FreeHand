@@ -686,8 +686,8 @@ def _parent_session(explicit: str | None) -> tuple[Path | None, str]:
 
 
 INHERITED_API = ("provider", "api_base", "auth", "api_key_env", "request_extra", "accounts")
-INHERITED_MODEL = ("model", "context_window", "max_output_tokens", "image_max_bytes", "model_options",
-                   "service_tier")
+INHERITED_MODEL = ("model", "reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
+                   "model_options", "service_tier")
 
 
 def _inherited_overrides(parent: Path | None, overrides: dict[str, Any]) -> dict[str, Any]:
@@ -874,8 +874,15 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         m = r.get("meta") or {}
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
         where = f"  {r.get('cwd')}" if args.all else ""
+        mark = ""
+        if r.get("agent"):
+            mark = f"  [agent:{r['agent']}]"
+        elif r.get("parent_session"):
+            mark = f"  [child:{str(r['parent_session'])[:12]}]"
+        if r.get("forked_from"):
+            mark += f"  [fork:{str(r['forked_from'])[:12]}]"
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
-              f"{(r.get('title') or '(untitled)')[:60]}{where}")
+              f"{(r.get('title') or '(untitled)')[:60]}{mark}{where}")
     if not rows:
         print("No sessions here yet." if not args.all else "No sessions yet.")
     return 0
