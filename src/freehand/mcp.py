@@ -340,7 +340,14 @@ class Client:
         return found
 
     def get_skill(self, uri: str) -> dict[str, Any]:
-        return self.request("skills/get", {"uri": uri})
+        """One skill's entry. The response carries it under ``result.skill``; returning the whole
+        response would hand callers an envelope where they expect an entry, and they would read a
+        missing ``uri`` off it and refuse a skill the server served correctly."""
+        result = self.request("skills/get", {"uri": uri})
+        entry = result.get("skill") if isinstance(result, dict) else None
+        if not isinstance(entry, dict) or not entry.get("uri"):
+            raise McpError("the server's skills/get response carried no skill entry")
+        return entry
 
 
 class ResourceTooLarge(McpError):

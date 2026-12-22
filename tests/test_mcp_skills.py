@@ -74,9 +74,13 @@ for line in sys.stdin:
     elif method == "skills/list":
         send({"jsonrpc": "2.0", "id": rid, "result": {"resultType": "complete", "skills": SKILLS}})
     elif method == "skills/get":
+        # The specification puts the entry under result.skill. A fixture that returns the entry bare
+        # passes against a client that forgets to look inside, which is how that mistake survived.
         hit = next((e for e in SKILLS if e["uri"] == params.get("uri")), None)
         if hit:
-            send({"jsonrpc": "2.0", "id": rid, "result": hit})
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {"resultType": "complete", "skill": hit, "ttlMs": 300000,
+                             "cacheScope": "public"}})
         else:
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown skill"}})
     elif method == "resources/read":
@@ -124,11 +128,13 @@ for line in sys.stdin:
                 {"uri": URI, "digest": dg(BODY), "size": len(BODY.encode())},
                 {"uri": "skill://review/references/GUIDE.md", "digest": dg(GUIDE), "size": len(GUIDE.encode())}]}]}})
     elif method == "skills/get":
-        send({"jsonrpc": "2.0", "id": rid, "result": {
-            "uri": URI, "name": "review", "description": "The other review skill.",
-            "frontmatter": {"name": "review"}, "resources": [
-                {"uri": URI, "digest": dg(BODY), "size": len(BODY.encode())},
-                {"uri": "skill://review/references/GUIDE.md", "digest": dg(GUIDE), "size": len(GUIDE.encode())}]}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"resultType": "complete", "ttlMs": 300000,
+              "cacheScope": "public", "skill": {
+                "uri": URI, "name": "review", "description": "The other review skill.",
+                "frontmatter": {"name": "review"}, "resources": [
+                    {"uri": URI, "digest": dg(BODY), "size": len(BODY.encode())},
+                    {"uri": "skill://review/references/GUIDE.md", "digest": dg(GUIDE),
+                     "size": len(GUIDE.encode())}]}}})
     elif method == "resources/read":
         uri = params.get("uri")
         body = BODY if uri == URI else (GUIDE if uri.endswith("GUIDE.md") else None)
