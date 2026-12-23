@@ -2032,6 +2032,9 @@ class Agent:
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
+            if calls:
+                # A process killed during a tool must still count this response against the session budget.
+                self.save_meta()
             if progress is not None:
                 progress.observe(reply)
             response_start = len(self.items)
