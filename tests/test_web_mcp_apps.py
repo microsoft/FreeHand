@@ -850,7 +850,8 @@ window.addEventListener("message", (event) => {
     const tool = ((r.hostContext || {}).toolInfo || {}).tool || {};
     post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text: JSON.stringify({
       openLinks: typeof caps.openLinks, downloadFile: typeof caps.downloadFile,
-      inputSchema: typeof tool.inputSchema, name: String(tool.name || "") }) } } });
+      inputSchema: typeof tool.inputSchema, schemaType: String((tool.inputSchema || {}).type || ""),
+      name: String(tool.name || "") }) } } });
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
   }
 });
@@ -872,7 +873,9 @@ def test_a_view_is_told_the_hosts_capabilities_in_shapes_its_schemas_accept(tmp_
         page.eval("document.querySelector('.widget-card').open = true")
         page.wait_for('document.querySelector("#input").value.startsWith("{")')
         told = json.loads(page.eval("document.querySelector('#input').value"))
-        assert told == {"openLinks": "object", "downloadFile": "object", "inputSchema": "object", "name": "charts"}
+        # The schema's own `type` is read, so an empty object is refused too: it must say what it is.
+        assert told == {"openLinks": "object", "downloadFile": "object", "inputSchema": "object",
+                        "schemaType": "object", "name": "charts"}
     finally:
         httpd.shutdown()
         httpd.server_close()
