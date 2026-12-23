@@ -147,7 +147,7 @@ def test_mcp_quotes_advanced_settings_and_skill_management(client):
               "request_extra": {"temperature": 0.1}, "bash_timeout_s": 30}
     assert post(client, "advanced", values=config)[0] == 200
     assert get(client, "advanced")[1]["values"]["request_extra"] == {"temperature": 0.1}
-    for value in ("http://remote.example/v1", "https://user:password@example.com", "file:///tmp/api"):
+    for value in ("https://user:password@example.com", "file:///tmp/api"):
         assert post(client, "advanced", values={"api_base": value})[0] == 400
     assert post(client, "advanced", values={"unknown": True})[0] == 400
     assert post(client, "skill", name="writer", text="# Writer\nUseful skill")[0] == 200

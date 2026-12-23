@@ -99,8 +99,16 @@ def test_delete_requires_nondefault_and_keeps_shared_keys_and_sessions(client):
     assert "fake-key" in auth.Store().api_keys().values()
 
 
+def test_custom_compatible_service_accepts_http_on_a_local_network(client):
+    config = {"provider": "openai-chat", "api_base": "http://192.168.1.50:8000/v1/", "auth": "none"}
+    cid = add(client, "Local network server", config)
+    saved = session.read_settings()["connections"][cid]["config"]
+    assert saved["api_base"] == "http://192.168.1.50:8000/v1"
+    assert saved["auth"] == "none"
+
+
 @pytest.mark.parametrize("config", [
-    {"provider": "typo"}, {"api_base": "http://remote.example/v1"},
+    {"provider": "typo"},
     {"auth": "chatgpt", "api_base": "https://proxy.example/v1"},
     {"provider": "openai-chat", "auth": "chatgpt"}, {"api_key_env": "BAD NAME"},
     {"context_window": True}, {"max_output_tokens": 0},

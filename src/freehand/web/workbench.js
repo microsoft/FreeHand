@@ -1754,7 +1754,7 @@
         named.setAttribute("aria-label", tr("Name", "名称"));
         if (preset.id === "custom") {
           rows.push(card(tr("Name", "名称"), tr("How it is listed here.", "在列表中显示的名称。"), named));
-          fieldsOf.api_base = textBox("", "url", "https://…/v1");
+          fieldsOf.api_base = textBox("", "url", "http(s)://…/v1");
           fieldsOf.api_base.setAttribute("aria-label", tr("Address", "地址"));
           rows.push(card(tr("Address", "地址"), tr("The service's API address, usually ending in /v1.",
             "服务的 API 地址，通常以 /v1 结尾。"), fieldsOf.api_base));
