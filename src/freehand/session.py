@@ -16,13 +16,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
-from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand import modelmetadata, safepath
+from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -47,11 +42,12 @@ USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning", "image_max_bytes",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "context_window", "max_output_tokens", "model_options", "service_tier",
+                 "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
-PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
+INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
@@ -59,6 +55,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "aimlapi": {"label": "AI/ML API", "provider": providers.CHAT, "api_key_env": "AIMLAPI_API_KEY",
+                "api_base": "https://api.aimlapi.com/v1", "model": "anthropic/claude-opus-5.5"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
@@ -220,20 +218,18 @@ def _settings_lock() -> Iterator[None]:
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        osutil.lock(f)
         try:
             yield
         finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+            osutil.unlock(f)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    osutil.replace(tmp, path)
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -274,17 +270,19 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
+    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
+    routed = config.get("provider") == providers.COPILOT and model == "auto"
     options = config.get("model_options") or {}
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+        changed: dict[str, Any] = {"context_window": window or (None if routed else context_window(model))}
     else:
         defaults = config.get("model_defaults") or {}
         changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
                                                 "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-        if not changed.get("context_window"):
+        if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
@@ -419,7 +417,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
 
 def models_cache() -> dict[str, Any]:
     try:
-        data = json.loads((auth.home() / "models.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((auth.home() / "models.json")))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
@@ -583,7 +581,7 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
+    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
@@ -609,13 +607,13 @@ def project_path(info: dict[str, Any]) -> str | None:
 
 def info(d: Path) -> dict[str, Any]:
     try:
-        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
         meta = {}
     if not isinstance(meta, dict):
@@ -624,7 +622,7 @@ def info(d: Path) -> dict[str, Any]:
     data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
-        records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+        records = json.loads(osutil.read_text((d / "messages.json")))
         data["asked"] = float(records[-1]["time"]) if records else 0.0
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
@@ -639,7 +637,7 @@ def info(d: Path) -> dict[str, Any]:
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
     """Read transcript.json whether wrapped in {"items": [...]} or edited as a bare list."""
     try:
-        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "transcript.json")))
     except (FileNotFoundError, ValueError, OSError):
         return []
     items = data.get("items") if isinstance(data, dict) else data
@@ -710,7 +708,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
-    for name in ("images", "snapshots.git"):
+    for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
@@ -718,7 +716,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
     meta = {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
         pass
     if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
@@ -727,7 +725,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
                                 "users": rewind_users}) + "\n")
     if messages is None:
         try:
-            messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+            messages = json.loads(osutil.read_text((d / "messages.json")))
         except (FileNotFoundError, ValueError):
             messages = []
     _atomic_write_json(new / "messages.json", messages)
@@ -745,19 +743,54 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
+@contextlib.contextmanager
+def _file_lock(d: Path, name: str, *, shared: bool = False) -> Iterator[None]:
+    if not osutil.can_lock():
+        yield
+        return
+    # Validate the session itself even when Windows keeps the locks outside the directory being moved.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / name)
+    if osutil.WINDOWS:
+        lock = session_lock_path(d)
+        if name == "checkpoint.lock":
+            lock = lock.with_suffix(".checkpoint.lock")
+        lock = safepath.check_within(auth.home(), lock)
+        if osutil.is_link(lock):
+            raise safepath.OutsideRoot(f"{lock} is a link")
+    lock.parent.mkdir(exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(lock, flags, 0o600), "r+") as f:
+        try:
+            osutil.lock(f, exclusive=not shared, blocking=False)
+        except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
+        yield
+
+
+def checkpointing(d: Path) -> contextlib.AbstractContextManager[None]:
+    # Several text turns can finish before their checkpoints. Don't block the next model call.
+    return _file_lock(d, "checkpoint.lock", shared=True)
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep the session idle, including checkpoint callbacks still writing after a text reply."""
+    with _file_lock(d, "session.lock"), _file_lock(d, "checkpoint.lock"):
+        yield
+
+
+def session_lock_path(d: Path) -> Path:
+    """The file a turn in session *d* holds locked while it runs (see osutil.session_lock_path)."""
+    return osutil.session_lock_path(d, auth.home())
+
+
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                               "first") from None
+    with locked(d):
         return _move_to_trash(d)
 
 
@@ -775,7 +808,7 @@ def _move_to_trash(d: Path) -> Path:
 
 def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(osutil.read_text(path))
     data["title"] = title
     _atomic_write_json(path, data)
 
@@ -797,21 +830,21 @@ def auto_title(d: Path) -> str | None:
 
     from freehand import export
     from freehand.runtime.agent import Agent
-    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if json.loads(osutil.read_text((d / "session.json"))).get("title"):
         return None
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
     if not asked:
         return None
-    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    cfg = json.loads(osutil.read_text((d / "config.json")))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
         cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
                     "progress_updates": False})
         (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8")
+        (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8", newline="\n")
         agent = Agent(h)
         agent.log_to_stderr = False
         try:
@@ -822,7 +855,7 @@ def auto_title(d: Path) -> str | None:
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
     title = clean_title(reply)
-    if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if not title or calls or json.loads(osutil.read_text((d / "session.json"))).get("title"):
         return None                                   # named by the person meanwhile: theirs stays
     set_title(d, title)
     return title
@@ -843,7 +876,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     meta = s.get("meta") or {}
     cfg: dict[str, Any] = {}
     try:
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
     except (FileNotFoundError, ValueError):
         pass
     out = [f"# {s.get('title') or d.name}", "",
@@ -937,8 +970,9 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 
 def git_root(cwd: Path) -> Path | None:
     try:
+        # Git writes paths as UTF-8 whatever the Windows code page is, so that is how they are read.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+                             encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
@@ -972,8 +1006,16 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
+    fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    if not isinstance(fallbacks, list):
+        fallbacks = INSTRUCTION_FALLBACKS
+    names = ["AGENTS.md"]
+    for n in fallbacks:
+        # plain, visible file names only: no separators, `.`/`..`, hidden names or absolute paths
+        if isinstance(n, str) and n and Path(n).name == n and not n.startswith(".") and "\\" not in n and n not in names:
+            names.append(n)
     for d in reversed(dirs):
-        for name in PROJECT_FILES:
+        for name in names:
             if (d / name).is_file():
                 found.append(d / name)
                 break

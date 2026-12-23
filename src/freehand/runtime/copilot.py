@@ -8,7 +8,6 @@ import os
 import queue
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import threading
@@ -16,9 +15,11 @@ import time
 from typing import Any, Callable, Iterator
 
 try:
-    from . import auth
+    from . import auth, osutil, pylaunch
 except ImportError:
     import auth
+    import osutil
+    import pylaunch
 
 IDLE_SECONDS = 60
 INSTALL = ('Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]". '
@@ -133,7 +134,7 @@ def available() -> bool:
 
 def cached_status() -> dict[str, Any]:
     try:
-        data = json.loads((auth.home() / "copilot-status.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((auth.home() / "copilot-status.json")))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -202,9 +203,10 @@ class Bridge:
         # -I: a found installation must import its own Freehand, not whatever the project folder or PYTHONPATH holds.
         found = getattr(sys, "frozen", False) and not env.get("FREEHAND_COPILOT_PYTHON")
         try:
-            proc = subprocess.Popen([python, *(["-I"] if found else []), "-u", "-m", "freehand.copilot_bridge"],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+            command = pylaunch.module_command("freehand.copilot_bridge", python=python)
+            command[1:1] = (["-I"] if found else []) + ["-u"]
+            proc = osutil.popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, encoding="utf-8", env=pylaunch.child_env(env))
         except OSError:
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
         self.process = proc
@@ -290,16 +292,16 @@ class Bridge:
             return
         try:
             if proc.poll() is None:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                osutil.kill_tree(proc)
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
         for pipe in (proc.stdin, proc.stdout):
             if pipe:
-                pipe.close()
+                try:
+                    pipe.close()
+                except (OSError, ValueError):   # a request the stopped adapter never read cannot be flushed
+                    pass
 
 
 def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = None,
