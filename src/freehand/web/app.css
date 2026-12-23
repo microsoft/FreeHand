@@ -1784,23 +1784,54 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .turn.live > summary > .shimmer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
-/* Pending input is not part of the transcript, so streaming and work folds cannot bury it. */
-#questions { max-height: 38vh; overflow-y: auto; margin-bottom: 10px; overscroll-behavior: contain; }
-.question-card { background: var(--raised); border: 1px solid var(--hair); border-radius: 16px;
-  padding: 14px 16px 12px; font-size: 14px; overflow-wrap: anywhere; }
-.question-card + .question-card { margin-top: 8px; }
-.question-label { font-size: 12px; font-weight: 550; color: var(--accent); }
-.question-card fieldset { padding: 0; margin: 10px 0; border: 0; min-width: 0; }
-.question-card legend { font-weight: 550; margin-bottom: 6px; padding: 0; max-width: 100%; }
-.question-card label { display: flex; align-items: baseline; gap: 9px; cursor: pointer; padding: 6px 8px;
-  border-radius: 8px; color: var(--soft); }
-.question-card label:hover { background: var(--hover); }
-.question-card label:has(:checked) { background: var(--fill); color: var(--ink); }
-.question-card input[type=radio] { accent-color: var(--accent); margin: 0; flex: none; }
-.custom-answer { display: block; width: 100%; background: var(--bg); color: var(--ink); padding: 8px 10px;
-  border-radius: 8px; border: 1px solid var(--hair); margin-top: 6px; font: inherit; }
-.question-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.question-actions .btn:disabled { opacity: .5; cursor: default; }
+/* Pending questions share the composer's outline, but never its form or draft. */
+#questions { max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; container-type: inline-size;
+  border: 1px solid var(--hair); border-bottom: none; border-radius: 16px 16px 0 0; background: var(--side); }
+#questions:not([hidden]) + #composer { border-top-left-radius: 0; border-top-right-radius: 0; }
+.question-card { padding: 10px 14px 12px; overflow-wrap: anywhere; }
+.question-card + .question-card { border-top: 1px solid var(--hair); }
+.question-head, .question-toggle, .question-actions, .answer-choice, .answer-other {
+  display: flex; align-items: center; gap: 6px; }
+.question-head { justify-content: space-between; gap: 14px; }
+.question-toggle { min-width: 0; min-height: 28px; font-weight: 550; text-align: left; }
+.question-toggle .i { color: var(--muted); }
+.question-toggle[aria-expanded=false] .i { transform: rotate(-90deg); }
+.question-toggle[aria-expanded=false] .raw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.question-label { color: var(--muted); font-size: 12px; font-weight: 400; }
+.question-actions { gap: 14px; font-size: 13px; }
+.answer-skip, .answer-other { color: var(--muted); }
+.answer-skip:hover, .answer-other:hover { color: var(--ink); }
+.question-actions .btn { gap: 5px; border-radius: 9px; padding: 4px 10px; }
+.question-actions .i { width: 13px; height: 13px; }
+.answer-choices { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; border: 0; padding: 0; margin: 9px 0 0; }
+.answer-choices + .answer-choices { margin-top: 14px; }
+.answer-choices legend:not(.sr) { font-weight: 550; padding: 0; max-width: 100%; margin-bottom: 8px; }
+.answer-choice, .answer-other { font-size: 13px; line-height: 1.4; padding: 6px 11px; cursor: pointer;
+  min-width: 0; max-width: 100%; border-radius: 12px; }
+.answer-choice { background: var(--raised); border: 1px solid var(--hair); color: var(--soft); }
+.answer-choice:hover { border-color: var(--faint); }
+.answer-choice:has(:checked) { color: var(--ink); border-color: var(--muted); background: var(--fill-strong); }
+.answer-choice:has(:focus-visible) { border-color: var(--ink); }
+.answer-choice .i { width: 14px; height: 14px; stroke-width: 2.2; }
+.answer-choice input:not(:checked) + .i { display: none; }
+.answer-other { padding-inline: 8px; gap: 4px; }
+.answer-other:hover { background: var(--hover); }
+.answer-choices:has(.custom-answer:not([hidden])) .answer-other { display: none; }
+.custom-answer { flex: 1 0 180px; min-width: 0; max-width: 100%; border-radius: 9px; padding: 5px 10px;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--hair); }
+@container (max-width: 540px) {
+  .question-card { display: flex; flex-direction: column; padding: 10px 12px; }
+  .question-head { display: contents; }
+  .question-actions { order: 1; justify-content: flex-end; margin-top: 10px; }
+  .question-toggle { align-items: baseline; flex-wrap: wrap; }
+  .question-toggle .raw { flex: 1; }
+  .question-toggle .question-label { width: 100%; padding-left: 22px; }
+  .answer-choices { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .answer-choice, .answer-other { min-height: 36px; }
+  .answer-choice:has(:checked) { justify-content: space-between; }
+  .answer-choice .i { order: 1; }
+  .custom-answer { width: 100%; font-size: 16px; }
+}
 
 #outbox { max-height: 30vh; overflow-y: auto; margin-bottom: 8px; padding: 0; }
 /* One fixed line box for the chevron, the text and the button: baseline alignment would follow the larger chevron. */

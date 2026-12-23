@@ -424,9 +424,9 @@
     "Brief updates before tools, at key findings and when work goes quiet. On by default.":
       "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
-    "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Question for you": "有问题想问你",
+    "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Other": "其他",
     "Questions for you": "待回答问题",
-    "Or type your own answer": "或输入其他回答", "Type your answer": "输入你的回答", "Submit answer": "提交回答",
+    "Type your answer": "输入你的回答", "Reply": "回复",
     "Next question": "下一问建议", "Enable next-question suggestions?": "开启下一问建议？",
     "Enable suggestions": "开启建议", "Next-question suggestions saved": "下一问建议设置已保存",
     "Apply next-question suggestions to": "下一问建议应用于", "Suggested next message": "下一条消息建议",

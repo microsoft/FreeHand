@@ -53,3 +53,33 @@ def test_sync_question_mirrors_another_tab_and_skips(tmp_path, isolated_home, ch
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_other_answer_survives_collapse_without_interrupting_the_turn(tmp_path, isolated_home, chrome_page):
+    question = call("request_user_input", 1, questions=[{"title": "Format?", "options": ["CSV", "JSON"]}], wait=True)
+    srv = FakeResponses([[question], [say("Noted.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("!$('questions').hidden")
+        assert page.eval("document.querySelector('.custom-answer').hidden")
+        page.eval("document.querySelector('.answer-choice').click()")
+        page.eval("document.querySelector('.answer-other').click()")
+        assert page.eval("document.activeElement.classList.contains('custom-answer')")
+        assert page.eval("document.querySelector('.question-actions .btn').disabled")
+        page.call("Input.insertText", {"text": "Markdown"})
+        e2e._press(page, "Escape", 27)
+        assert page.eval("document.querySelector('.question-body').hidden && view.state.busy && !view.state.stopping")
+        page.eval("document.querySelector('.question-toggle').click()")
+        assert page.eval("document.querySelector('.custom-answer').value") == "Markdown"
+        page.eval("document.querySelector('.custom-answer').focus()")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Noted.')")
+        assert "Markdown" in str(srv.requests[1]["input"])
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

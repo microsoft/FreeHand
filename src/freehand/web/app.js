@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  enter: "M20 5v9H4m6-6-6 6 6 6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -2765,6 +2766,93 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
+function answerChoices(q, index) {
+  const group = el("fieldset", "answer-choices"), custom = el("input", "custom-answer");
+  group.append(el("legend", index ? "raw" : "raw sr", q.title));
+  const choices = (q.options || []).map((text) => {
+    const label = el("label", "answer-choice raw"), radio = el("input", "sr");
+    radio.type = "radio";
+    radio.name = `question-${index}`;
+    radio.value = text;
+    radio.onchange = () => { custom.hidden = true; };
+    label.append(radio, icon("check"), el("span", "", text));
+    group.append(label);
+    return radio;
+  });
+  if (choices.length) {
+    const other = el("button", "answer-other");
+    other.type = "button";
+    other.append(icon("pencil"), el("span", "", "Other"));
+    other.onclick = () => {
+      for (const radio of choices) radio.checked = false;
+      custom.hidden = false;
+      custom.focus();
+      custom.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    group.append(other);
+    custom.hidden = true;
+  }
+  custom.placeholder = "Type your answer";
+  custom.setAttribute("aria-label", q.title);
+  group.append(custom);
+  return { group, read: () => choices.find((radio) => radio.checked)?.value || custom.value.trim() };
+}
+
+function questionForm(request) {
+  const form = el("form", "question-card"), head = el("div", "question-head"), body = el("div", "question-body");
+  form.dataset.id = request.id;
+  form.autocomplete = "off";
+  const toggle = el("button", "question-toggle"), bar = el("div", "question-actions");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "true");
+  toggle.append(icon("down"), el("span", "raw", request.questions[0].title));
+  if (request.wait) toggle.append(el("span", "question-label", "Waiting for your answer"));
+  const answers = request.questions.map(answerChoices);
+  body.append(...answers.map((a) => a.group));
+  const skip = el("button", "answer-skip", "Skip"), submit = el("button", "btn ink", "Reply");
+  skip.type = "button";
+  submit.type = "submit";
+  submit.append(icon("enter"));
+  submit.disabled = true;
+  bar.append(skip, submit);
+  head.append(toggle, bar);
+  form.append(head, body);
+  toggle.onclick = () => {
+    bar.hidden = body.hidden = !body.hidden;
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+  };
+  form.onkeydown = (event) => {
+    if (composing(event) || body.hidden) return;
+    if (event.key === "Enter" && event.target.matches("input")) {
+      event.preventDefault();
+      if (!submit.disabled) form.requestSubmit(submit);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      toggle.click();
+      toggle.focus();
+    }
+  };
+  form.oninput = () => { submit.disabled = skip.disabled || !answers.every((a) => a.read()); };
+  async function respond(values) {
+    if (skip.disabled) return;
+    const sid = view.session;
+    skip.disabled = submit.disabled = true;
+    try {
+      await api(at("answer"), { id: request.id, answers: values });
+    } catch (err) {
+      skip.disabled = false;
+      form.oninput();
+      if (view.session === sid) notice(err.message);
+    }
+  }
+  skip.onclick = () => respond(null);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (!submit.disabled && !body.hidden) respond(answers.map((a) => a.read()));
+  };
+  return form;
+}
+
 // Keep the same controls through SSE updates: a question must not steal focus or replace a draft.
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
@@ -2773,58 +2861,9 @@ function syncQuestions(state) {
     if (!requests.some((q) => q.id === form.dataset.id)) form.remove();
   }
   requests.forEach((request, index) => {
-    if ([...box.children].some((form) => form.dataset.id === request.id)) return;
-    const form = el("form", "question-card");
-    form.dataset.id = request.id;
-    form.autocomplete = "off";
-    const title = request.wait ? "Waiting for your answer" : "Question for you";
-    form.append(el("div", "question-label", title));
-    const answers = request.questions.map((q, i) => {
-      const group = el("fieldset"), custom = el("input", "custom-answer");
-      group.append(el("legend", "raw", q.title));
-      const options = (q.options || []).map((text) => {
-        const label = el("label", "raw"), radio = el("input");
-        radio.type = "radio";
-        radio.name = `question-${i}`;
-        radio.value = text;
-        radio.onchange = () => { custom.value = ""; };
-        label.append(radio, el("span", "", text));
-        group.append(label);
-        return radio;
-      });
-      custom.placeholder = options.length ? "Or type your own answer" : "Type your answer";
-      custom.setAttribute("aria-label", q.title);
-      custom.oninput = () => { for (const radio of options) radio.checked = false; };
-      group.append(custom);
-      form.append(group);
-      return () => options.find((radio) => radio.checked)?.value || custom.value.trim();
-    });
-    const bar = el("div", "question-actions"), skip = el("button", "chip", "Skip"),
-      submit = el("button", "btn ink", "Submit answer");
-    skip.type = "button";
-    submit.type = "submit";
-    submit.disabled = true;
-    form.oninput = () => { submit.disabled = !answers.every((read) => read()); };
-    async function respond(values) {
-      if (skip.disabled) return;
-      const sid = view.session;
-      skip.disabled = submit.disabled = true;
-      try {
-        await api(at("answer"), { id: request.id, answers: values });
-      } catch (err) {
-        skip.disabled = false;
-        form.oninput();
-        if (view.session === sid) notice(err.message);
-      }
+    if (box.children[index]?.dataset.id !== request.id) {
+      box.insertBefore(questionForm(request), box.children[index] || null);
     }
-    skip.onclick = () => respond(null);
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      if (!submit.disabled) respond(answers.map((read) => read()));
-    };
-    bar.append(skip, submit);
-    form.append(bar);
-    box.insertBefore(form, box.children[index] || null);
   });
 }
 
