@@ -24,6 +24,7 @@ from freehand.runtime import imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
+from freehand import live
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
@@ -310,9 +311,11 @@ class Controller:
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
+        self.live_listener: live.Listener | None = None
         self.lock = threading.RLock()
         self.busy = False
         self.stopping = False
+        self._finishing_turn = False
         self._interrupted_event: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
@@ -657,7 +660,8 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, live_steer: bool = True) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -676,7 +680,7 @@ class Controller:
                 if mode == "queue":
                     self.deferred.append((text, list(images or [])))
                 else:
-                    self.agent.queue_message(text, [p for p in parts if p])
+                    self.agent.queue_message(text, [p for p in parts if p], steer=live_steer)
                 self.emit({"type": "queue_changed", "state": self.state()})
                 return "queued"
             if self.locked_elsewhere():
@@ -697,6 +701,26 @@ class Controller:
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
+
+    def live_message(self, request: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            if self.closed or not self.listeners:
+                return {"status": "closed"}
+            blocked = (self.stopping or self._finishing_turn or self.elsewhere
+                       or getattr(self, "question", None) is not None)
+            state = live.status(self.agent, self.busy, blocked)
+            try:
+                return live.receive(self.dir, state, request, lambda text: self.send(text, live_steer=False))
+            except ControlError as exc:
+                return {"error": str(exc)}
+
+    def close_listener(self) -> None:
+        with self.lock:
+            if self.listeners and not self.closed:
+                return
+            listener, self.live_listener = self.live_listener, None
+        if listener:
+            listener.close()
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
         """Delivery and withdrawal must not consume an identical message queued in the other mode."""
@@ -774,6 +798,8 @@ class Controller:
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
                     else:
+                        # A peer must retry if it arrives between the last drain and idle.
+                        self._finishing_turn = True
                         break
         finally:
             if self.tail:
@@ -782,6 +808,7 @@ class Controller:
                 self.mine()
                 self.busy = False
                 self.stopping = False
+                self._finishing_turn = False
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
                     self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],

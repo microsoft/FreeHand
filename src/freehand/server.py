@@ -36,6 +36,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       workbench)
+from freehand import live
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -708,6 +709,7 @@ class Hub:
             self.workbench.terminals.pop(terminal.id, None)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
         c.closed = True
+        c.close_listener()
         c.suggestions.cancel()
         with self.lock:
             self.controllers.pop(sid, None)
@@ -1099,6 +1101,8 @@ class Handler(BaseHTTPRequestHandler):
         inbox: queue.Queue[dict[str, Any]] = queue.Queue()
         with c.lock:
             missed = c.replay_after(after) if after is not None else None
+            if not c.closed and c.live_listener is None and os.name == "posix":
+                c.live_listener = live.Listener(c.live_message)
             c.listeners.append(inbox.put)
             hello_seq = c.seq
         try:
@@ -1143,6 +1147,7 @@ class Handler(BaseHTTPRequestHandler):
             with c.lock:
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
+            c.close_listener()
 
     def _discard_refused_body(self) -> None:
         # Closing with pending input can reset the socket on Windows before the client receives the 403.
@@ -1349,6 +1354,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()
+            controller.close_listener()
         hub.workbench.close()
         hub.html_previews.close()
         close()

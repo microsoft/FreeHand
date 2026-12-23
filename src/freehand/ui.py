@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,7 @@ from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
+from freehand import live
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
 # the commands as /help groups them; the `/` menu lists them in this order
@@ -1305,6 +1307,7 @@ class Interactive:
         self.worker: threading.Thread | None = None
         self.busy = False
         self.stopping = False
+        self._finishing_turn = False
         self.quit_requested = False
         self.turns_started = 0
         self.turn_t0 = 0.0
@@ -1694,7 +1697,9 @@ class Interactive:
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
-            with self.pt_input.raw_mode():
+            with self.pt_input.raw_mode(), contextlib.ExitStack() as stack:
+                if os.name == "posix":
+                    stack.callback(live.Listener(self.live_message).close)
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
                     return self.loop(patch_stdout)
@@ -1720,6 +1725,53 @@ class Interactive:
         cost = cost_text(self.agent, long=False)
         return " · ".join(["Session saved", *used, *([cost] if cost else []),
                            f"freehand -c resumes it here (or --resume {self.dir.name})"])
+
+    def live_message(self, request: dict[str, Any]) -> dict[str, Any]:
+        # Serialize delivery with Enter, /resume and /quit on the input thread.
+        assert self.prompt is not None
+        app = self.prompt.app
+        loop = app.loop
+        waiting = {"status": "busy"}
+
+        def state() -> str:
+            blocked = (app.loop is not loop or not app.is_running or app.is_done or self.asking is not None
+                       or self.stopping or self._finishing_turn)
+            return live.status(self.agent, self.busy, blocked)
+
+        if request == {"op": "info"}:
+            return live.receive(self.dir, state(), request, self.start_turn)
+        if not app.is_running or loop is None or app.is_done or self.asking:
+            return waiting
+        reply: Future[dict[str, Any]] = Future()
+
+        def accept(text: str) -> None:
+            if self.busy:
+                self.queued.append(text)
+                self.agent.queue_message(text, steer=False)
+            else:
+                problem = session.credentials_problem(self.agent.cfg)
+                if problem:
+                    raise ValueError(problem)
+                self.renderer.user(text)
+                self.start_turn(text)
+            self.refresh()
+
+        def dispatch() -> None:
+            if not reply.set_running_or_notify_cancel():
+                return
+            try:
+                with self.queue_lock:
+                    reply.set_result(live.receive(self.dir, state(), request, accept))
+            except Exception as exc:
+                reply.set_exception(exc)
+
+        loop.call_soon_threadsafe(dispatch)
+        try:
+            return reply.result(timeout=2)
+        except FutureTimeout:
+            if reply.cancel():
+                return waiting
+            raise
 
     def follow_output(self) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
@@ -1948,6 +2000,9 @@ class Interactive:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
                         if leftovers:
                             self.queued.clear()
+                        else:
+                            # Close admission before releasing the lock for final cleanup.
+                            self._finishing_turn = True
                     message = "\n\n".join(leftovers) if leftovers else None
                     if message:
                         self.renderer.user(message)
@@ -1957,6 +2012,7 @@ class Interactive:
                     self.stopping = False
                     self.renderer.close_line()
                     self.busy = False
+                    self._finishing_turn = False
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
