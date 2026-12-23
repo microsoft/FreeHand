@@ -1006,7 +1006,11 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
-    fallbacks = load_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    try:
+        fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    except SettingsError:
+        # An unreadable setting may have disabled optional instructions. AGENTS.md still applies.
+        fallbacks = []
     if not isinstance(fallbacks, list):
         fallbacks = INSTRUCTION_FALLBACKS
     names = ["AGENTS.md"]
