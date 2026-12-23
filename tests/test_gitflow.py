@@ -178,6 +178,45 @@ def test_one_file_is_put_back_and_the_rest_stay(client):
     assert [f["path"] for f in client.request(f"/api/sessions/{sid}/changes")[1]["files"]] == ["keep.txt"]
 
 
+def test_reverting_a_file_keeps_later_edits_elsewhere_in_it(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    path = c.cwd / "a.txt"
+    path.write_text("one\ntwo\nthree\nfour\nfive\n")
+    commit = c.snaps.checkpoint("turn")
+    path.write_text("ONE\ntwo\nthree\nfour\nfive\n")
+    c.report_changes(commit)
+    path.write_text("ONE\ntwo\nthree\nfour\nfive\nmine\n")
+    status, done = client.request(f"/api/sessions/{sid}/revert-files", {"paths": ["a.txt"]})
+    assert status == 200, done
+    assert path.read_text() == "one\ntwo\nthree\nfour\nfive\nmine\n"
+
+
+@pytest.mark.parametrize("name", ["agent.txt", "mine.txt", "new.txt"])
+def test_reverting_a_file_asks_before_losing_the_persons_changes(client, name):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    for file in ("agent.txt", "mine.txt"):
+        (c.cwd / file).write_text("before\n")
+    commit = c.snaps.checkpoint("turn")
+    (c.cwd / "agent.txt").write_text("agent\n")
+    c.report_changes(commit)
+    path = c.cwd / name
+    path.write_text("mine\n")
+    url = f"/api/sessions/{sid}/revert-files"
+
+    status, done = client.request(url, {"paths": [name]})
+    assert status == 200 and done["conflicts"] == [name] and not done["files"]
+    assert path.read_text() == "mine\n" and not c.agent.notes
+
+    status, done = client.request(url, {"paths": [name], "force": True})
+    assert status == 200 and done["overwritten"] == [name]
+    assert not path.exists() if name == "new.txt" else path.read_text() == "before\n"
+
+    assert client.request(f"/api/sessions/{sid}/put-back", {})[0] == 200
+    assert path.read_text() == "mine\n"
+
+
 def test_an_unreadable_checkpoint_is_explained_not_dumped(client, monkeypatch):
     from freehand.snapshots import SnapshotError, Snapshots
     sid = create(client)

@@ -22,7 +22,7 @@ from typing import Any, Callable, NamedTuple
 from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime import imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
-from freehand.snapshots import SnapshotError, Snapshots
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
 OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
@@ -1068,9 +1068,9 @@ class Controller:
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
 
-    def revert_files(self, paths: list[str]) -> dict[str, Any]:
-        """Put some of the files back as they were before the person's last message (a part of undo()); the model
-        is told with the next message, in the words undo uses."""
+    def revert_files(self, paths: list[str], force: bool = False) -> dict[str, Any]:
+        """undo() for some of the files; the model is told with the next message, in the words undo uses. When that
+        would lose the person's own changes, nothing is done and "conflicts" names the files, unless *force*."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
@@ -1081,14 +1081,17 @@ class Controller:
             raise ControlError("There is no checkpoint to put these files back to.")
         last = entries[-1]
         try:
-            done = self.snaps.restore_paths(last["commit"], paths)
+            done = self.snaps.revert_paths(paths, force=force)
+        except SnapshotConflict as exc:
+            return {"label": last["label"], "files": [], "conflicts": exc.paths, "overwritten": []}
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
         if done:
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
-        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
+        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done], "conflicts": [],
+                "overwritten": self.snaps.overwritten[1] if self.snaps.overwritten else []}
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item. None when a context edit took it out."""

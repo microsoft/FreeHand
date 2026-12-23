@@ -1287,7 +1287,7 @@ class Handler(BaseHTTPRequestHandler):
                 paths = data.get("paths")
                 if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):
                     raise ApiError(400, "Choose the files to put back.")
-                return c.revert_files(paths)
+                return c.revert_files(paths, force=data.get("force") is True)
             if action == "put-back":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
                 return {**c.put_back(), "state": c.state()}

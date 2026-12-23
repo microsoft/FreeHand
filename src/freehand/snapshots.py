@@ -583,6 +583,22 @@ class Snapshots:
         self.overwritten = (now, conflicts) if conflicts else None
         return changes
 
+    def revert_paths(self, paths: list[str], force: bool = False) -> list[tuple[str, str]]:
+        """undo() for some of the files; the checkpoint stays. A file the turn is not known to have changed counts
+        as a conflict, since all of its changes may be someone else's."""
+        wanted = set(paths)
+        with self._locked():
+            last = self.entries()[-1]
+            commit = last["commit"]
+            now, steps = self.plan([last]) or (self._commit("now"), [])
+            steps = [s for s in steps if s[0] in wanted]
+            changed = {p for _, p in self._pairs(
+                self._git("diff", "--name-status", "--no-renames", "-z", commit, now))}
+            others = sorted((changed & wanted) - {s[0] for s in steps})
+            before = self._tree(commit, others)
+            steps += [(p, "conflict", before.get(p), commit) for p in others]
+            return self._apply(now, steps, force=force)
+
     def restore_paths(self, commit: str, paths: list[str]) -> list[tuple[str, str]]:
         """Put back only *paths*, of the files that changed since *commit*; the checkpoint stays."""
         wanted = set(paths)

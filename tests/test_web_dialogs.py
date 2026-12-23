@@ -79,6 +79,24 @@ def test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway(pag
     assert page.eval("answer") == {"what": "both", "force": True}
 
 
+def test_reverting_a_file_asks_again_before_overwriting_changes(page):
+    hold_requests(page, "path.endsWith('/revert-files') || path.endsWith('/put-back')")
+    page.eval("view.session = 'fixture'; void revertFiles(['a.txt'])")
+    click(page, '#dialog .btn.danger')
+    page.wait_for("held.length === 1")
+    page.eval("held[0].resolve({files: [], conflicts: ['a.txt'], overwritten: []})")
+    page.wait_for("dialog.open && dialog.textContent.includes('Overwrite your changes?')")
+    review_screenshots(page, "revert-file-conflict")
+    click(page, '#dialog .btn.danger')
+    page.wait_for("held.length === 2")
+    assert page.eval("held[1].body") == {"paths": ["a.txt"], "force": True}
+    page.eval("held[1].resolve({files: [{path: 'a.txt', status: 'M'}], conflicts: [], overwritten: ['a.txt']})")
+    page.wait_for("[...document.querySelectorAll('button')].some(b => b.textContent === 'Put them back')")
+    page.eval("[...document.querySelectorAll('button')].find(b => b.textContent === 'Put them back').click()")
+    page.wait_for("held.length === 3")
+    assert page.eval("held[2].path") == "/api/sessions/fixture/put-back"
+
+
 @pytest.mark.parametrize("method", ["cancel", "close", "outside", "escape"])
 def test_rewind_cancellation_never_confirms(page, method):
     hold_requests(page, "path.includes('/rewind-preview?')")

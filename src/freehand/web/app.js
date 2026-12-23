@@ -5405,11 +5405,21 @@ const showChanges = guard(async (commit, to, background = false, current = null)
 });
 async function revertFiles(paths) {
   const sure = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
-    `Back as ${paths.length === 1 ? "it was" : "they were"} ${since(diffData?.data?.label)}. The other files keep `
+    `Takes back what the agent changed ${since(diffData?.data?.label)}. The other files keep `
     + "their changes; the model is told with your next message.", "Revert", { danger: true });
   if (!sure) return;
-  const done = await api(at("revert-files"), { paths });
-  toast(done.files.length ? `Reverted ${plural(done.files.length, "file")}` : "Nothing to revert");
+  const id = view.session, url = at("revert-files");
+  let done = await api(url, { paths });
+  if (done.conflicts.length) {
+    const force = await confirmDialog("Overwrite your changes?",
+      `${done.conflicts.join(", ")} has changes that may be yours. Reverting replaces them; you can put them back `
+      + "afterwards.", "Revert anyway", { danger: true });
+    if (!force) return;
+    done = await api(url, { paths, force: true });
+  }
+  toast(done.files.length ? `Reverted ${plural(done.files.length, "file")}` : "Nothing to revert",
+    done.overwritten.length ? ["Put them back", putBack(id)] : null);
+  if (view.session !== id) return;
   showChanges(null, null, true);
 }
 

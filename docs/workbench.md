@@ -81,6 +81,8 @@ files untouched:
   whole file back as it was. Your version is kept: **Put them back** in the browser, or the next `/undo` in the
   terminal, restores it. Binary files, links, and a file the agent created and you then edited count as the same
   lines.
+- **Revert this file…** in the Changes panel follows the same rules for one file. It also asks first when only you
+  changed the file.
 - If another conversation overlapped in the same folder, one-click undo is refused because edits cannot be reliably
   attributed; use a worktree when working in parallel.
 - Older snapshots without an end boundary are also refused in the browser; the terminal restores them whole.
