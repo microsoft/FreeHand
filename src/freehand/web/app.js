@@ -3762,12 +3762,15 @@ function stopListening() {
 // keeps it there and brings back the other one's. The text outlives a reload (localStorage), the images do not.
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-for (const images of Object.values(draftImages)) {
+function hydrateDraftImages(images) {
   for (const image of images) {
+    if (!image?.data) continue;
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
     image.url = `data:${mime};base64,${image.data}`;
   }
+  return images;
 }
+for (const images of Object.values(draftImages)) hydrateDraftImages(images);
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -3775,13 +3778,13 @@ const draftsTouched = new Set();                      // only these are this tab
 // copy of them as this tab last loaded or saved them.
 const copyAttachments = (all) => Object.fromEntries(
   Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
+const sameAttachments = (a = [], b = []) => a.length === b.length
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 function saveAttachments(name, all) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
-  const same = (a = [], b = []) => a.length === b.length
-    && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-  const changed = Object.keys({ ...before, ...now }).filter((key) => !same(before[key], now[key]));
+  const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
@@ -3801,15 +3804,45 @@ function saveDrafts() {
     saveAttachments("freehand.draftFiles", draftFiles);
   } catch { /* full or private */ }
 }
-addEventListener("storage", (event) => {               // typed in another tab: known here, for a switch to it
-  if (event.key !== "freehand.drafts") return;
+addEventListener("storage", (event) => {           // typed or attached in another tab: known here for a switch
+  if (event.key === "freehand.drafts") {
+    try {
+      const stored = JSON.parse(event.newValue || "{}");
+      for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+      for (const [key, text] of Object.entries(stored)) {
+        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+      }
+      if (view.overview) drawSessions();               // a pen may have come or gone
+    } catch { /* not ours to read */ }
+    return;
+  }
+  if (event.key !== "freehand.draftImages" && event.key !== "freehand.draftFiles") return;
   try {
+    const isImage = event.key === "freehand.draftImages";
+    const all = isImage ? draftImages : draftFiles;
+    const saved = attachmentsSaved[event.key];
     const stored = JSON.parse(event.newValue || "{}");
-    for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
-    for (const [key, text] of Object.entries(stored)) {
-      if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+    const locked = (key) => !sameAttachments(all[key], saved[key])
+      || attachmentReads.some((r) => r.key === key && Boolean(r.image) === isImage);
+    for (const key of Object.keys(all)) {
+      if (!(key in stored) && key !== draftKey() && !locked(key)) {
+        delete all[key];
+        delete saved[key];
+      }
     }
-    if (view.overview) drawSessions();               // a pen may have come or gone
+    for (const [key, list] of Object.entries(stored)) {
+      if (key === draftKey() || locked(key) || !Array.isArray(list)) continue;
+      const next = list.map((item) => ({ ...item }));
+      if (isImage) hydrateDraftImages(next);
+      if (next.length) {
+        all[key] = next;
+        saved[key] = next.map((item) => ({ ...item }));
+      } else {
+        delete all[key];
+        delete saved[key];
+      }
+    }
+    if (view.overview) drawSessions();                 // a pen may have come or gone
   } catch { /* not ours to read */ }
 });
 // a reload or a closed window within the wait would lose the last words typed
@@ -4379,10 +4412,13 @@ function attach(files, asPaths = false) {
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
-      if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push(data);
-      draftFiles[key] = texts;
-      draftImages[key] = images;
+      const all = image ? draftImages : draftFiles;
+      const list = (all[key] ||= []);
+      list.push(text ? { name: file.name, size: file.size, text: data } : data);
+      if (draftKey() === key) {
+        if (image) view.images = list;
+        else view.files = list;
+      }
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
     }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
       .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
