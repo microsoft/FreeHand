@@ -1214,8 +1214,8 @@
       body.replaceChildren();
       for (const s of data.items) {
         const forget = button(tr("Delete…", "删除…"), async () => {
-          if (!await danger(tr("Delete for good?", "永久删除？"), tr(`“${s.title || s.id}” and its history cannot `
-            + "be brought back. The files it changed will remain unchanged.", `“${s.title || s.id}”及其记录将无法恢复。`
+          if (!await danger(tr("Delete for good?", "永久删除？"), tr(`“${s.title || s.id}” and its history will be `
+            + "permanently deleted. The files it changed will remain unchanged.", `“${s.title || s.id}”及其记录将无法恢复。`
             + "它改动过的文件保持不变。"), tr("Delete", "删除"))) return;
           await post("purge", { id: s.id, confirm: s.id }); await open("trash");
         }, "danger");
