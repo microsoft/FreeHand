@@ -1306,8 +1306,7 @@ function unmountWidget(entry) {
 function selectWidget(rail, entry) {
   for (const other of rail.widgets) {
     const on = other === entry;
-    other.card.hidden = !on;
-    other.card.open = on;                         // the selected one is open: a frame inside a closed card is hidden
+    other.card.hidden = !on;                      // the selected one is the one on screen
     other.chip.classList.toggle("on", on);
     other.chip.setAttribute("aria-selected", on ? "true" : "false");
     if (!on) unmountWidget(other);
@@ -1319,7 +1318,7 @@ function selectWidget(rail, entry) {
 function showWidget(entry) {
   if (entry.host.dataset.mounted) return;
   entry.host.dataset.mounted = "1";
-  entry.actions.hidden = false;
+  entry.host.hidden = false;                      // the widget is on screen from the start: only the words wait
   void mountWidget(entry.meta, entry.host, entry.arguments, entry.result);
 }
 
@@ -1332,12 +1331,21 @@ function addWidget(tool, data) {
   const turn = tool.box.closest(".turn") || tool.box.closest(".work")?.parentNode || log;
   const rail = widgetRail(turn);
   if (turn.open === false) turn.open = true;      // a widget nobody can see is not a widget on screen
-  const card = el("details", "widget-card");
-  const summary = el("summary");
-  summary.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
-  const actions = el("div", "widget-actions"), clip = el("button", "btn", "Show in preview");
+  // What drew the widget, and the way to its preview, behind one button. Two rows repeating the same words above
+  // every widget is noise: the widget is the thing worth the room, so the words wait to be asked for.
+  const card = el("div", "widget-card");
+  const info = el("button", "widget-info", "\u24D8");
+  info.type = "button";
+  info.setAttribute("aria-label", `What ${meta.tool} is`);
+  info.setAttribute("aria-expanded", "false");
+  const actions = el("div", "widget-actions widget-banner"), clip = el("button", "btn", "Show in preview");
+  actions.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
   const host = el("div", "widget-host");
   actions.hidden = host.hidden = true;
+  info.addEventListener("click", () => {
+    actions.hidden = !actions.hidden;
+    info.setAttribute("aria-expanded", String(!actions.hidden));
+  });
   clip.type = "button";
   clip.addEventListener("click", () => {
     const shown = fileTabs.find((tab) => tab.host === host);
@@ -1349,16 +1357,9 @@ function addWidget(tool, data) {
     clipWidget(meta, host, clip, card);
   });
   actions.append(clip);
-  card.addEventListener("toggle", () => {
-    if (!card.open) return;
-    actions.hidden = host.hidden = false;
-    if (host.dataset.mounted) return;
-    host.dataset.mounted = "1";
-    void mountWidget(meta, host, arguments_, result);
-  });
   const note = recovered ? null : el("p", "widget-note", "The command carried no JSON arguments the page can read,"
     + " so the view starts without them; put them in single quotes after the tool's name to give them to it.");
-  card.append(summary, ...(note ? [note] : []), actions, host);
+  card.append(info, ...(note ? [note] : []), actions, host);
   card.hidden = true;
   const slot = el("div", "widget-slot");
   slot.append(card);
@@ -1371,6 +1372,8 @@ function addWidget(tool, data) {
   const entry = { meta, arguments: arguments_, result, host, card, chip, actions };
   chip.addEventListener("click", () => selectWidget(rail, entry));
   rail.widgets.push(entry);
+  // A strip of one is a second row of the words the banner already holds, with nothing to choose between.
+  rail.querySelector(".widget-strip").hidden = rail.widgets.length < 2;
   // The tool call keeps its place in the story: a line to the turn's widget, which is where it lives now.
   const pointer = el("button", "widget-pointer", "View this turn's widget");
   pointer.type = "button";

@@ -446,10 +446,11 @@ def test_a_call_with_no_arguments_the_page_can_read_says_so(tmp_path, isolated_h
         page.wait_for("Boolean(document.querySelector('.widget-card'))")
         note = page.eval("(document.querySelector('.widget-note') || {}).textContent || ''")
         assert "single quotes" in note
-        # Under the card's own title, not above it: the note is part of the card, not a header of its own.
+        # Inside the card, under its one button and not above it: the note is part of the card, not a header of its
+        # own. The banner is shut at this point, which is the card's usual shape.
         order = page.eval("[...document.querySelector('.widget-card').children]"
                           ".map((e) => e.tagName + ':' + e.className).join('|')")
-        assert order == "SUMMARY:|P:widget-note|DIV:widget-actions|DIV:widget-host"
+        assert order == ("BUTTON:widget-info|P:widget-note|DIV:widget-actions widget-banner|DIV:widget-host")
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -876,6 +877,38 @@ def test_a_view_is_told_the_hosts_capabilities_in_shapes_its_schemas_accept(tmp_
         # The schema's own `type` is read, so an empty object is refused too: it must say what it is.
         assert told == {"openLinks": "object", "downloadFile": "object", "inputSchema": "object",
                         "schemaType": "object", "name": "charts"}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_widgets_card_is_quiet_until_it_is_asked_what_it_is(tmp_path, isolated_home, page):
+    """The widget is what the room is for: the card is an info button and the frame, and the words naming the tool
+    and offering the preview wait behind that button in one banner. A second widget brings the strip back, since
+    then there is something to choose between. Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
+        page.wait_for("Boolean(document.querySelector('.widget-frame'))")     # mounted without being opened
+        assert page.eval("document.querySelector('.widget-banner').hidden") is True
+        assert page.eval("document.querySelector('.widget-strip').hidden") is True
+        page.eval("document.querySelector('.widget-info').click()")
+        assert page.eval("document.querySelector('.widget-banner').hidden") is False
+        assert page.eval("document.querySelector('.widget-info').getAttribute('aria-expanded')") == "true"
+        banner = page.eval("document.querySelector('.widget-banner').textContent")
+        assert "charts" in banner and "widget" in banner and "Show in preview" in banner
+        # Light yellow, in either theme: an aside, not more of the card.
+        assert page.eval("getComputedStyle(document.querySelector('.widget-banner')).backgroundColor") \
+            == "rgb(251, 243, 207)"
+        page.eval("document.querySelector('.widget-info').click()")
+        assert page.eval("document.querySelector('.widget-banner').hidden") is True
+        assert page.eval("Boolean(document.querySelector('.widget-frame'))")   # the widget stayed put
+        # A second widget in the turn: now the strip has something to choose between, so it comes back.
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
+        page.wait_for("document.querySelectorAll('.widget-chip').length === 2")
+        assert page.eval("document.querySelector('.widget-strip').hidden") is False
     finally:
         httpd.shutdown()
         httpd.server_close()

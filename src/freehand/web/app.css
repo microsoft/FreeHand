@@ -2010,9 +2010,16 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 /* A widget's card in a turn, and the frame it mounts: the document is on another origin, so all this page draws is
    the card around it. */
 .widget-card { margin: 8px 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--raised); }
-.widget-card > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; padding: 7px 10px;
-                         list-style: none; }
-.widget-card > summary::-webkit-details-marker { display: none; }
+/* One button says what drew the widget; the banner behind it holds the words and the way to the preview. Filled
+   light yellow so an aside reads as one in either theme, not as more of the card. */
+.widget-info { margin: 8px 0 0 8px; padding: 1px 7px; border: 1px solid var(--hair); border-radius: 999px;
+               background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.widget-info:hover, .widget-info:focus-visible { background: var(--hover); color: var(--ink); }
+.widget-info[aria-expanded="true"] { border-color: var(--soft); color: var(--ink); }
+.widget-banner { display: flex; gap: 8px; align-items: baseline; margin: 6px 0 0; padding: 7px 10px;
+                 background: #fbf3cf; color: #4a4321; border-top: 1px solid var(--hair); }
+.widget-banner .widget-server { color: #6f6534; }
+.widget-banner[hidden] { display: none; }
 .widget-name { font-weight: 600; }
 .widget-server { color: var(--muted); font-size: 12px; }
 /* A turn's widgets: a strip along the top and the selected one below. The strip scrolls sideways with its bar
