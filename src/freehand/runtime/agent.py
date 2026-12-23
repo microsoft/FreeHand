@@ -746,7 +746,7 @@ class Agent:
         self._pending_summaries: list[str] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
-        self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
+        self._proc: Any = None                        # the running bash command, so cancel() can kill it
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
@@ -768,6 +768,7 @@ class Agent:
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
+        self.bash_runner: Callable[[str, str, dict[str, str], Any], Any] | None = None
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
         try:
@@ -812,13 +813,23 @@ class Agent:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _kill_proc(self, proc: Any) -> None:
+        kill_group = getattr(proc, "kill_group", None)
+        if kill_group is not None:
+            try:
+                kill_group()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        _osutil.kill_tree(proc)
+
     def cancel(self) -> None:
         """Stop the running turn: cut the model response, kill the running command; submit() raises Cancelled."""
         with self._cancel_lock:
             self._cancel.set()
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
-            _osutil.kill_tree(proc)
+            self._kill_proc(proc)
         if abort is not None:
             try:
                 abort()
@@ -1606,37 +1617,49 @@ class Agent:
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
         t1 = now()
-        shell = _osutil.find_bash()
-        if shell is None:
-            if _osutil.WINDOWS:
-                return f"bash: {_osutil.NO_BASH}; the command was not run"
-            shell = "bash"
+        shell: str | None = None
+        if self.bash_runner is None:
+            shell = _osutil.find_bash()
+            if shell is None:
+                if _osutil.WINDOWS:
+                    return f"bash: {_osutil.NO_BASH}; the command was not run"
+                shell = "bash"
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            env = _osutil.bash_env(env)
-            argv = _osutil.bash_argv(shell, cmd, env)
-            p = _osutil.popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, env=env)
+            if self.bash_runner is not None:
+                p = self.bash_runner(cmd, cwd, env, f)
+            else:
+                assert shell is not None
+                env = _osutil.bash_env(env)
+                argv = _osutil.bash_argv(shell, cmd, env)
+                p = _osutil.popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, env=env)
             with self._cancel_lock:
                 self._proc = p
                 cancelled = self._cancel.is_set()
             if cancelled:
-                _osutil.kill_tree(p)
+                self._kill_proc(p)
             killed = False
             try:
                 rc = self._wait_command(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
-                _osutil.kill_tree(p)
+                self._kill_proc(p)
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
                 killed = True
-                _osutil.kill_tree(p)
+                self._kill_proc(p)
                 rc = p.wait()
             finally:
                 with self._cancel_lock:
                     self._proc = None
+                close = getattr(p, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
         self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
         dur = now() - t1
         if self.post_bash_hook:

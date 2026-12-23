@@ -40,8 +40,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
+from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, sandbox,
+                      session, style, tui, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -1324,6 +1324,7 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.sandbox_session: sandbox.SandboxSession | None = None
         self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
                                                    idle=lambda: not self.busy)
         self.open(session_dir)
@@ -1333,7 +1334,16 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
+    def attach_sandbox(self) -> None:
+        if self.sandbox_session is not None:
+            self.sandbox_session.close()
+            self.sandbox_session = None
+        self.sandbox_session = sandbox.attach(self.agent, self.dir, self.cwd)
+
     def open(self, session_dir: Path) -> None:
+        if self.sandbox_session is not None:
+            self.sandbox_session.close()
+            self.sandbox_session = None
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1342,6 +1352,7 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        self.attach_sandbox()
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
@@ -1701,6 +1712,9 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            if self.sandbox_session is not None:
+                self.sandbox_session.close()
+                self.sandbox_session = None
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -3366,8 +3380,19 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         saved_cfg = json.loads(osutil.read_text((session_dir / "config.json")))
     except (OSError, ValueError):
         saved_cfg = {}
-    workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
+    if not isinstance(saved_cfg, dict):
+        saved_cfg = {}
+    workdir = Path(saved_cfg.get("workdir") or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
+    raw_sandbox = (overrides or {}).get("sandbox")
+    if raw_sandbox is None:
+        raw_sandbox = saved_cfg.get("sandbox")
+    has_env_policy = bool((overrides or {}).get("shell_environment_policy")
+                          or saved_cfg.get("shell_environment_policy"))
+    sandbox_session = sandbox.attach(
+        agent, session_dir, workdir, raw_config=raw_sandbox, workdir=workdir,
+        strip_env_secrets=not has_env_policy,
+    )
     renderer: Any = (JsonEvents(json_out) if json_out is not None else
                      Renderer(console, workdir=workdir,
                               theme=session.load_settings().get("theme")))
@@ -3410,6 +3435,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         if not tidied:
             stopped()
         return 130, ""
+    finally:
+        if sandbox_session is not None:
+            sandbox_session.close()
     renderer.settle()
     renderer.close_line()
     meta = agent.meta
