@@ -429,6 +429,30 @@ def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):
     assert [e["viewed"] for e in edits] == [[{"kb": 0, "w": 0, "h": 0}], None]
 
 
+@pytest.mark.parametrize("length, edit", [(400, "append"), (401, "append"), (10, "mixed"), (10, "rewrite")])
+def test_image_order_depends_on_the_edit_not_the_caption_limit(tmp_path, length, edit):
+    h = tmp_path / "session"
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    first = {"role": "user", "content": "check the screenshot"}
+    agent.items = [first]
+    agent.save_transcript()
+    tail = {"type": "reasoning", "id": "rs_1"}
+    agent.items.append(tail)
+    image = {"role": "user", "content": [{"type": "input_text", "text": "x" * length},
+                                        {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}
+    note = {"role": "user", "content": "separate message"}
+    edited = {"append": [first, image], "mixed": [first, note, image], "rewrite": [note, image]}[edit]
+    (h / "transcript.json").write_text(json.dumps({"items": edited}))
+    agent.load_transcript_if_edited(when="mid-turn")
+    if edit == "append":
+        assert agent.items == [first, tail, image]
+        event = json.loads((h / "log" / "journal.jsonl").read_text().splitlines()[-1])
+        assert (event["viewed"] is not None) == (length == 400)
+    else:
+        assert agent.items == edited + [tail]
+
+
 def test_a_tool_that_raises_answers_the_model_instead_of_crashing(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="true"), call("bash", 2, command="true", timeout_s="soon")],
                          [say("ok")]])
