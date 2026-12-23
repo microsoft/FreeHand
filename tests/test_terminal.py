@@ -614,6 +614,44 @@ def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
         assert len(keys) == {60: 10, 120: 7}[width] and "esc esc" in "\n".join(keys)   # compact: in columns
 
 
+def test_ps_while_running_is_read_only_and_shows_only_recent_first_lines(tmp_path):
+    out = io.StringIO()
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=out, width=70))
+    r = app.renderer
+    assert "/ps" in app.BUSY_OK
+    app.command("/ps")
+    assert "No Bash commands yet" in out.getvalue()
+    for i in range(11):
+        args = {"command": f"make target-{i}\necho next"}
+        r.tool_start("bash", args)
+        r.tool_end("bash", args, "large output\n[exit 2, 1.5s]" if i == 10 else "[exit 0, 0.1s]")
+    r.tool_start("bash", {"command": "pytest -q\necho done"})
+    before = out.tell()
+    app.command("/ps")
+    view = out.getvalue()[before:]
+    assert view.index("running") < view.index("pytest -q") < view.index("exit 2 · 1.5s") < view.index("target-9")
+    assert view.count("make target-") == 10 and "target-0" not in view
+    assert "echo" not in view and "large output" not in view
+    assert r.tool and r.group.calls[-1]["result"] is None
+    r.interrupted()
+    before = out.tell()
+    app.command("/ps")
+    assert "stopped" in out.getvalue()[before:] and "running" not in out.getvalue()[before:]
+
+
+def test_ps_replays_once_and_drops_another_sessions_commands(tmp_path, monkeypatch):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=60))
+    entry = {"kind": "bash", "args": {"command": "echo old"}, "result": {"exit_code": 0, "duration_s": 1}}
+    monkeypatch.setattr(ui.export, "timeline", lambda d: [entry])
+    app.replay(resumed=False)
+    app.replay(resumed=False)
+    assert list(app.renderer.recent_bash) == [("1.0s", "echo old")]
+    app.start_over()
+    assert not app.renderer.recent_bash
+
+
 def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path, isolated_home, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-environment")
