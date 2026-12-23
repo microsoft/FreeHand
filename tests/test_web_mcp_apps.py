@@ -586,7 +586,8 @@ window.addEventListener("message", (event) => {
   const m = event.data;
   if (!m || m.jsonrpc !== "2.0") return;
   if (m.id === 1 && m.result) {
-    caps = JSON.stringify(((m.result.hostCapabilities || {}).openLinks));
+    // Presence is what a button asks of it; the shape of these answers has a test of its own below.
+    caps = JSON.stringify(Boolean((m.result.hostCapabilities || {}).openLinks));
     post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
   } else if (m.method === "ui/notifications/tool-input") {
     // The address arrives as the call's argument, the way a real view is told which page it is showing.
@@ -837,3 +838,41 @@ def test_a_widget_is_told_when_the_size_it_asked_for_is_not_one_freehand_has(tmp
     told, _ = _widget_asks_for_a_mode(tmp_path, page, "theater")
     assert told == 'inline|true|theater is not a size Freehand can show'
     assert page.eval("Boolean(document.querySelector('.widget-card.widget-full'))") is False
+
+# A view that holds the protocol's own schemas, and says what it was told about the host rather than assuming it.
+SHAPES_WIDGET = """<!doctype html><title>shapes</title><script>
+const post = (m) => window.parent.postMessage(m, "*");
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && m.result) {
+    const r = m.result, caps = r.hostCapabilities || {};
+    const tool = ((r.hostContext || {}).toolInfo || {}).tool || {};
+    post({ jsonrpc: "2.0", id: 9, method: "ui/message", params: { role: "user", content: { text: JSON.stringify({
+      openLinks: typeof caps.openLinks, downloadFile: typeof caps.downloadFile,
+      inputSchema: typeof tool.inputSchema, name: String(tool.name || "") }) } } });
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+  }
+});
+post({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
+  appCapabilities: {}, appInfo: { name: "shapes-widget", version: "1" } } });
+</script>"""
+
+
+def test_a_view_is_told_the_hosts_capabilities_in_shapes_its_schemas_accept(tmp_path, isolated_home, page):
+    """A view holding the protocol's schemas refuses an answer it cannot validate, whole: connect() fails before it
+    can say it is ready, so the call's result never arrives and the card is left drawn and empty. Each capability
+    and the tool's schema are therefore objects, never a boolean and never absent. Needs a browser; no model is
+    called."""
+    httpd = _card_page(tmp_path, page, SHAPES_WIDGET)
+    try:
+        page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
+                  % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
+        page.wait_for("Boolean(document.querySelector('.widget-card'))")
+        page.eval("document.querySelector('.widget-card').open = true")
+        page.wait_for('document.querySelector("#input").value.startsWith("{")')
+        told = json.loads(page.eval("document.querySelector('#input').value"))
+        assert told == {"openLinks": "object", "downloadFile": "object", "inputSchema": "object", "name": "charts"}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

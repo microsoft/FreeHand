@@ -1208,9 +1208,14 @@ class WidgetBridge {
       this.reply(message.id, {
         // What a view is told here is what decides whether its own controls work at all: a view holding to the
         // protocol shows nothing it has not been told the host can do.
-        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: true, downloadFile: {} },
+        // A capability here is read as presence, so each one is an empty object: the protocol declares them as
+        // objects, and a view that validates the answer refuses the whole of it over a boolean — which leaves the
+        // card drawn and empty, because connect() failed before the view could say it was ready and the call's
+        // result was never sent. An empty inputSchema says the page holds none of the tool's own; the protocol
+        // asks for an object here, and omitting it fails the same validation.
+        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: {}, downloadFile: {} },
         hostInfo: { name: "freehand", version: view.state?.version || "" },
-        hostContext: { toolInfo: { tool: { name: this.meta.tool } },
+        hostContext: { toolInfo: { tool: { name: this.meta.tool, inputSchema: {} } },
                        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
                        // Which sizes exist is as much the answer as which one it is in: a view that is not told
                        // keeps its own expand control shut, and never sends the ask at all.
