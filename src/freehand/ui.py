@@ -2768,6 +2768,15 @@ class Interactive:
 
     def login_chatgpt(self) -> None:
         store = auth.Store()
+        known, new_account = store.active(), False
+        if known and known.get("client_id") and not known.get("refresh_token"):
+            # Signed out, still registered: that registration takes only the account it was made for.
+            pick = self.select("Which ChatGPT account?", [
+                (f"Sign in again as {known.get('email') or known.get('subject')}", "the account used here before"),
+                ("Use a different account", "registers it with Freehand")], filterable=False)
+            if pick is None:
+                return
+            new_account = pick == 1
         hint = cli.remote_sign_in()
 
         def notify(text: str) -> None:
@@ -2783,7 +2792,7 @@ class Interactive:
 
         try:
             done, got = self.wait("Waiting for the sign-in in your browser",
-                                  lambda: auth.login(store, notify=notify,
+                                  lambda: auth.login(store, new_account=new_account, notify=notify,
                                                      open_browser=(lambda url: None) if hint else None))
         except auth.AuthError as exc:
             self.say(f"Sign-in failed: {exc}", "err")
