@@ -78,13 +78,14 @@ def agent(tmp_path, srv, provider=providers.RESPONSES, **cfg):
 
 @pytest.mark.parametrize("provider,model", [
     (providers.RESPONSES, "fake"), (providers.RESPONSES, "gpt-6.1-sol"),
+    (providers.RESPONSES, "gw-gpt-6.1-sol"), (providers.RESPONSES, "gw-custom"),
     (providers.CHAT, "gpt-6.3-astra"), (providers.ANTHROPIC, "fake"),
 ])
 @pytest.mark.parametrize("enabled", [False, True])
 def test_opt_in_prompt_and_reminder_reach_all_providers_without_extra_calls(tmp_path, provider, model, enabled):
     srv = fake(provider, [None] * 6 + ["Done."])
     try:
-        a = agent(tmp_path, srv, provider, model=model, progress_updates=enabled)
+        a = agent(tmp_path, srv, provider, model=model, accounts={"gw-": "team-a"}, progress_updates=enabled)
         original = expected_prompt(a.h, a.provider.image_part)
         assert a.prompt == original + (progress.PROMPT if enabled else "")
         assert a.submit("check it") == ("replied", "Done.")
@@ -100,11 +101,17 @@ def test_opt_in_prompt_and_reminder_reach_all_providers_without_extra_calls(tmp_
         srv.close()
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-sol", "gpt-6.3-astra", "openai/gpt-6.10-astra"])
-def test_responses_reminders_apply_only_to_the_request_after_silence(tmp_path, model):
+@pytest.mark.parametrize("model,expected_model", [
+    ("gpt-6.2-sol", "gpt-6.2-sol"),
+    ("gpt-6.3-astra", "gpt-6.3-astra"),
+    ("openai/gpt-6.10-astra", "openai/gpt-6.10-astra"),
+    ("gw-gpt-6.2-astra", "gw/gpt-6.2-astra@team-a"),
+    ("gw-gpt-6.3-astra", "gw/gpt-6.3-astra@team-a"),
+])
+def test_responses_reminders_apply_only_to_the_request_after_silence(tmp_path, model, expected_model):
     srv = fake(providers.RESPONSES, [None] * 12 + ["Done."])
     try:
-        a = agent(tmp_path, srv, model=model, progress_updates=True)
+        a = agent(tmp_path, srv, model=model, accounts={"gw-": "team-a"}, progress_updates=True)
         a.tool_bash = lambda args, n: "ok"
         original = a.prompt
         assert a.submit("first") == ("replied", "Done.")
@@ -113,6 +120,7 @@ def test_responses_reminders_apply_only_to_the_request_after_silence(tmp_path, m
         assert len(srv.requests) == 14
         previous = []
         for i, request in enumerate(srv.requests, 1):
+            assert request["model"] == expected_model
             assert request["instructions"].startswith(original)
             assert request["instructions"].count(progress.REMINDER) == int(i in (6, 11))
             assert request["input"][:len(previous)] == previous

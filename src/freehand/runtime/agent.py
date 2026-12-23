@@ -1914,8 +1914,10 @@ class Agent:
             reminder = None
             if progress is not None and (note := progress.note()):
                 self.journal("progress_reminder", count=progress.sent)
+                # Resolve account prefixes even for models missing from the built-in pricing table.
+                model = _providers.deployment(self.cfg["model"], self.cfg.get("accounts"))
                 if (self.provider.name == _providers.RESPONSES
-                        and self.provider.turn_scoped_instructions(base_model(self.cfg["model"]))):
+                        and self.provider.turn_scoped_instructions(base_model(model))):
                     reminder = note
                 else:
                     self.append_note(note)
