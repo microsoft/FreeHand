@@ -22,7 +22,16 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         page.call("Page.reload")
         page.wait_for("typeof view !== 'undefined' && " + ready)
         e2e._type(page, "Keep this draft")
-        page.eval("document.querySelector('.question-card label').click()")
+        page.wait_for("document.querySelector('.question-card').getAnimations().length === 0")
+        point = page.eval("""(() => {
+            const rect = document.querySelector('.answer-choice').getBoundingClientRect();
+            return {x: rect.x + 50, y: rect.y + rect.height / 2};
+        })()""")
+        for kind in ("mousePressed", "mouseReleased"):
+            page.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **point})
+        assert page.eval("!document.querySelectorAll('.question-body')[1].hidden")
+        assert page.eval("document.querySelector('.question-label').innerText") == "1 of 2 answered"
+        assert page.eval("document.querySelector('.answer-preview').innerText") == "CSV"
         page.eval("document.querySelectorAll('.custom-answer')[1].focus()")
         page.call("Input.insertText", {"text": "report.csv"})
         page.eval("document.querySelector('.question-actions .btn').click()")
@@ -64,12 +73,12 @@ def test_other_answer_survives_collapse_without_interrupting_the_turn(tmp_path, 
         e2e._type(page, "Add export")
         e2e._press(page, "Enter", 13)
         page.wait_for("!$('questions').hidden")
-        assert page.eval("document.querySelector('.custom-answer').hidden")
-        page.eval("document.querySelector('.answer-choice').click()")
-        page.eval("document.querySelector('.answer-other').click()")
-        assert page.eval("document.activeElement.classList.contains('custom-answer')")
         assert page.eval("document.querySelector('.question-actions .btn').disabled")
+        page.eval("document.querySelector('.answer-choice').click()")
+        page.eval("document.querySelector('.custom-answer').focus()")
+        assert page.eval("document.activeElement.classList.contains('custom-answer')")
         page.call("Input.insertText", {"text": "Markdown"})
+        assert not page.eval("document.querySelector('.answer-choice input').checked")
         e2e._press(page, "Escape", 27)
         assert page.eval("document.querySelector('.question-body').hidden && view.state.busy && !view.state.stopping")
         page.eval("document.querySelector('.question-toggle').click()")
@@ -78,6 +87,30 @@ def test_other_answer_survives_collapse_without_interrupting_the_turn(tmp_path, 
         e2e._press(page, "Enter", 13)
         page.wait_for("$('questions').hidden && document.body.innerText.includes('Noted.')")
         assert "Markdown" in str(srv.requests[1]["input"])
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_phone_starts_with_one_line_and_keeps_long_options_readable(tmp_path, isolated_home, chrome_page):
+    page = chrome_page
+    page.call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 2,
+                                                     "mobile": False})
+    questions = [{"title": "Report format?", "options": ["CSV", "An option " * 20, "Markdown", "JSON"]}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions)], [say("Ready.")], [say("Done.")]])
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("!$('questions').hidden && !view.state.busy")
+        assert page.eval("document.querySelector('.question-body').hidden")
+        page.eval("document.querySelector('.question-toggle').click()")
+        assert page.eval("$('questions').scrollWidth === $('questions').clientWidth")
+        assert page.eval("document.querySelector('.question-label').innerText") == "Answer to continue from here."
+        page.eval("document.querySelector('.question-actions .quiet').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Done.')")
         assert not page.exceptions
     finally:
         httpd.shutdown()

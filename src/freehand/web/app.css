@@ -1784,53 +1784,74 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .turn.live > summary > .shimmer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
-/* Pending questions share the composer's outline, but never its form or draft. */
-#questions { max-height: 38vh; overflow-y: auto; overscroll-behavior: contain; container-type: inline-size;
-  border: 1px solid var(--hair); border-bottom: none; border-radius: 16px 16px 0 0; background: var(--side); }
-#questions:not([hidden]) + #composer { border-top-left-radius: 0; border-top-right-radius: 0; }
-.question-card { padding: 10px 14px 12px; overflow-wrap: anywhere; }
-.question-card + .question-card { border-top: 1px solid var(--hair); }
-.question-head, .question-toggle, .question-actions, .answer-choice, .answer-other {
-  display: flex; align-items: center; gap: 6px; }
-.question-head { justify-content: space-between; gap: 14px; }
-.question-toggle { min-width: 0; min-height: 28px; font-weight: 550; text-align: left; }
-.question-toggle .i { color: var(--muted); }
-.question-toggle[aria-expanded=false] .i { transform: rotate(-90deg); }
-.question-toggle[aria-expanded=false] .raw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.question-label { color: var(--muted); font-size: 12px; font-weight: 400; }
-.question-actions { gap: 14px; font-size: 13px; }
-.answer-skip, .answer-other { color: var(--muted); }
-.answer-skip:hover, .answer-other:hover { color: var(--ink); }
-.question-actions .btn { gap: 5px; border-radius: 9px; padding: 4px 10px; }
-.question-actions .i { width: 13px; height: 13px; }
-.answer-choices { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; border: 0; padding: 0; margin: 9px 0 0; }
-.answer-choices + .answer-choices { margin-top: 14px; }
-.answer-choices legend:not(.sr) { font-weight: 550; padding: 0; max-width: 100%; margin-bottom: 8px; }
-.answer-choice, .answer-other { font-size: 13px; line-height: 1.4; padding: 6px 11px; cursor: pointer;
-  min-width: 0; max-width: 100%; border-radius: 12px; }
-.answer-choice { background: var(--raised); border: 1px solid var(--hair); color: var(--soft); }
-.answer-choice:hover { border-color: var(--faint); }
-.answer-choice:has(:checked) { color: var(--ink); border-color: var(--muted); background: var(--fill-strong); }
-.answer-choice:has(:focus-visible) { border-color: var(--ink); }
-.answer-choice .i { width: 14px; height: 14px; stroke-width: 2.2; }
-.answer-choice input:not(:checked) + .i { display: none; }
-.answer-other { padding-inline: 8px; gap: 4px; }
-.answer-other:hover { background: var(--hover); }
-.answer-choices:has(.custom-answer:not([hidden])) .answer-other { display: none; }
-.custom-answer { flex: 1 0 180px; min-width: 0; max-width: 100%; border-radius: 9px; padding: 5px 10px;
-  background: var(--raised); color: var(--ink); border: 1px solid var(--hair); }
-@container (max-width: 540px) {
-  .question-card { display: flex; flex-direction: column; padding: 10px 12px; }
-  .question-head { display: contents; }
-  .question-actions { order: 1; justify-content: flex-end; margin-top: 10px; }
-  .question-toggle { align-items: baseline; flex-wrap: wrap; }
-  .question-toggle .raw { flex: 1; }
-  .question-toggle .question-label { width: 100%; padding-left: 22px; }
-  .answer-choices { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .answer-choice, .answer-other { min-height: 36px; }
-  .answer-choice:has(:checked) { justify-content: space-between; }
-  .answer-choice .i { order: 1; }
-  .custom-answer { width: 100%; font-size: 16px; }
+/* Pending questions sit with the outbox. The composer remains available for ordinary messages. */
+#questions { margin-bottom: 8px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
+  container-type: inline-size; }
+.question-card { --sheet: color-mix(in srgb, var(--raised) 65%, var(--bg)); background: var(--sheet);
+  padding: 10px 8px 0; border: 1px solid var(--hair); border-radius: 12px; }
+.question-card + .question-card { margin-top: 6px; }
+.question-card.collapsed { padding-block: 0; border-color: transparent; background: none; }
+.question-row + .question-row { border-top: 1px solid var(--hair); margin-top: 6px; padding-top: 6px; }
+.collapsed .question-row { border: 0; margin: 0; padding: 0; }
+.question-toggle, .answer-choice { display: flex; min-height: 32px; padding: 0 8px; gap: 8px; align-items: center;
+  border-radius: 8px; width: 100%; text-align: left; line-height: 20px; cursor: pointer; }
+.question-toggle { min-height: 28px; color: var(--muted); font-size: 13px; }
+.question-toggle > .i { color: var(--muted); margin-left: auto; }
+.question-toggle[aria-expanded=false] > .i { transform: rotate(-90deg); }
+.question-card:not(.collapsed) .question-toggle[aria-expanded=false] > .i { display: none; }
+.question-toggle[aria-expanded=true] { color: var(--ink); font-size: 14px; font-weight: 600; }
+.answer-mark, .answer-number { display: grid; place-items: center; flex: 0 0 14px; }
+.answer-mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--faint); }
+.collapsed .answer-mark::before, [aria-expanded=true] .answer-mark::before {
+  background: var(--spectrum); box-shadow: none; }
+.answer-mark .i, .answered [aria-expanded=false] .answer-mark::before { display: none; }
+.answered [aria-expanded=false] .answer-mark .i { display: block; width: 13px; }
+.question-title, .answer-preview, .answer-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[aria-expanded=true] .question-title { white-space: normal; overflow-wrap: anywhere; }
+.answer-short { flex: none; }
+.question-title:has(+ .answer-short:not([hidden])) { display: none; }
+.answer-preview { color: var(--soft); }
+.answer-preview::before { content: "·  "; color: var(--faint); }
+.answer-preview:empty, [aria-expanded=true] .answer-preview, [aria-expanded=false] .answer-index { display: none; }
+.answer-index { color: var(--muted); font-size: 12px; font-weight: 400; flex: none; margin-left: auto; }
+.answer-index + .i { margin-left: 0; }
+.question-body { display: grid; grid-template-columns: minmax(0, 1fr); border: 0; padding: 0; margin: 4px 0 0;
+  min-width: 0; }
+.answer-choice { color: var(--soft); min-width: 0; }
+.answer-choice:hover, .question-toggle:hover { background: var(--hover); }
+.answer-number { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.answer-choice .i { margin-left: auto; width: 14px; visibility: hidden; }
+.answer-choice:is(:has(:checked), .chosen) { color: var(--ink); background: var(--fill-strong); font-weight: 500; }
+.answer-choice:is(:has(:checked), .chosen) .i { visibility: visible; }
+.answer-choice:is(:has(:checked), .chosen) .answer-number { color: var(--muted); }
+.answer-choice:has(:focus-visible) .answer-number { color: var(--ink); text-decoration: underline; }
+.answer-choice:has(:focus-visible):not(:has(:checked)) { background: var(--hover); }
+.answer-choice.custom { grid-column: 1 / -1; cursor: text; }
+.custom-answer { min-width: 0; flex: 1; padding: 0; border: none; background: none; outline: none; }
+.custom-answer::placeholder { color: var(--faint); }
+.question-actions { display: flex; align-items: center; gap: 6px; padding: 6px 4px 8px 8px;
+  position: sticky; bottom: 0; background: var(--sheet); border-radius: 0 0 12px 12px; }
+.question-actions .btn { padding: 5px 12px; }
+.question-actions .btn:disabled { opacity: .32; pointer-events: none; }
+.question-card .question-label { color: var(--muted); font-size: 12.5px; margin-right: auto; }
+@container (min-width: 600px) {
+  .question-body:is(.four, .many) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: column; }
+  .question-body.four { grid-template-rows: repeat(2, auto); }
+  .question-body.many { grid-template-rows: repeat(3, auto); }
+  .question-body:is(.four, .many) .custom { grid-row: -1; }
+}
+@container (max-width: 599px) {
+  .answer-choice, .question-toggle { min-height: 44px; }
+  .answer-text { white-space: normal; overflow-wrap: anywhere; }
+  .custom-answer { font-size: 16px; }
+  .question-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .question-card .question-label { flex-basis: 100%; }
+  .question-actions .quiet, .question-actions .btn { flex: none; min-height: 36px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .question-card { animation: question-in 160ms ease-out; }
+  @keyframes question-in { from { opacity: 0; transform: translateY(4px); } }
 }
 
 #outbox { max-height: 30vh; overflow-y: auto; margin-bottom: 8px; padding: 0; }

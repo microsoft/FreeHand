@@ -10,7 +10,6 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
-  enter: "M20 5v9H4m6-6-6 6 6 6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -2766,73 +2765,109 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function answerChoices(q, index) {
-  const group = el("fieldset", "answer-choices"), custom = el("input", "custom-answer");
-  group.append(el("legend", index ? "raw" : "raw sr", q.title));
-  const choices = (q.options || []).map((text) => {
+function questionRow(q, index, count) {
+  const row = el("div", "question-row"), toggle = el("button", "question-toggle");
+  const preview = el("span", "answer-preview raw"), mark = el("span", "answer-mark");
+  toggle.type = "button";
+  mark.append(icon("check"));
+  const title = el("span", "question-title raw", q.title);
+  const short = el("span", "answer-short", `${index + 1} of ${count}`);
+  toggle.append(mark, title, short, preview);
+  if (count > 1) toggle.append(el("span", "answer-index", `${index + 1} of ${count}`));
+  toggle.append(icon("down"));
+  const body = el("fieldset", "question-body"), options = q.options || [];
+  const custom = el("input", "custom-answer");
+  body.append(el("legend", "sr raw", q.title));
+  if (options.length >= 4) body.classList.add(options.length === 4 ? "four" : "many");
+  const radios = options.map((text, i) => {
     const label = el("label", "answer-choice raw"), radio = el("input", "sr");
     radio.type = "radio";
     radio.name = `question-${index}`;
     radio.value = text;
-    radio.onchange = () => { custom.hidden = true; };
-    label.append(radio, icon("check"), el("span", "", text));
-    group.append(label);
+    radio.onchange = () => { custom.value = ""; };
+    label.title = text;
+    label.append(radio, el("span", "answer-number", i + 1), el("span", "answer-text", text), icon("check"));
+    body.append(label);
     return radio;
   });
-  if (choices.length) {
-    const other = el("button", "answer-other");
-    other.type = "button";
-    other.append(icon("pencil"), el("span", "", "Other"));
-    other.onclick = () => {
-      for (const radio of choices) radio.checked = false;
-      custom.hidden = false;
-      custom.focus();
-      custom.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    group.append(other);
-    custom.hidden = true;
+  const other = el("label", "answer-choice custom");
+  custom.placeholder = options.length ? "Something else…" : "Type your answer…";
+  custom.setAttribute("aria-label", custom.placeholder);
+  other.append(el("span", "answer-number", options.length ? options.length + 1 : ""), custom, icon("check"));
+  body.append(other);
+  row.append(toggle, body);
+  custom.oninput = () => { for (const radio of radios) radio.checked = false; };
+  const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
+  function update(open) {
+    const value = read();
+    body.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.title = open ? "Hide question" : q.title;
+    toggle.setAttribute("aria-label", value && !open ? `${q.title} · ${value}` : q.title);
+    short.hidden = open || !value || count === 1;
+    row.classList.toggle("answered", Boolean(value));
+    other.classList.toggle("chosen", Boolean(value) && !radios.some((radio) => radio.checked));
+    if (preview.textContent !== value) preview.textContent = value;
   }
-  custom.placeholder = "Type your answer";
-  custom.setAttribute("aria-label", q.title);
-  group.append(custom);
-  return { group, read: () => choices.find((radio) => radio.checked)?.value || custom.value.trim() };
+  return { row, toggle, update, read };
 }
 
-function questionForm(request) {
-  const form = el("form", "question-card"), head = el("div", "question-head"), body = el("div", "question-body");
+function questionForm(request, expanded) {
+  const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.dataset.id = request.id;
   form.autocomplete = "off";
-  const toggle = el("button", "question-toggle"), bar = el("div", "question-actions");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", "true");
-  toggle.append(icon("down"), el("span", "raw", request.questions[0].title));
-  if (request.wait) toggle.append(el("span", "question-label", "Waiting for your answer"));
-  const answers = request.questions.map(answerChoices);
-  body.append(...answers.map((a) => a.group));
-  const skip = el("button", "answer-skip", "Skip"), submit = el("button", "btn ink", "Reply");
+  const count = request.questions.length;
+  const rows = request.questions.map((q, i) => questionRow(q, i, count));
+  const note = el("span", "question-label"), skip = el("button", "quiet", "Skip");
+  const submit = el("button", "btn ink", count > 1 ? "Send answers" : "Send answer");
   skip.type = "button";
   submit.type = "submit";
-  submit.append(icon("enter"));
-  submit.disabled = true;
-  bar.append(skip, submit);
-  head.append(toggle, bar);
-  form.append(head, body);
-  toggle.onclick = () => {
-    bar.hidden = body.hidden = !body.hidden;
-    toggle.setAttribute("aria-expanded", String(!body.hidden));
-  };
+  bar.append(note, skip, submit);
+  form.append(...rows.map((r) => r.row), bar);
+  let active = 0, open = expanded;
+  function update() {
+    form.classList.toggle("collapsed", !open);
+    bar.hidden = !open;
+    const answered = rows.filter((r) => r.read()).length;
+    rows.forEach((r, i) => {
+      r.row.hidden = !open && i !== active;
+      r.update(open && i === active);
+    });
+    submit.disabled = skip.disabled || answered !== count;
+    if (count > 1 && answered) note.textContent = `${answered} of ${count} answered`;
+    else if (request.wait) note.textContent = "Waiting for your answer.";
+    else note.textContent = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
+  }
+  rows.forEach((r, i) => {
+    r.toggle.onclick = () => {
+      open = !open || active !== i;
+      active = i;
+      update();
+    };
+  });
   form.onkeydown = (event) => {
-    if (composing(event) || body.hidden) return;
+    if (composing(event) || !open) return;
     if (event.key === "Enter" && event.target.matches("input")) {
       event.preventDefault();
       if (!submit.disabled) form.requestSubmit(submit);
+      else if (rows[active].read()) {
+        const next = rows.find((r) => !r.read());
+        if (next) { next.toggle.click(); next.row.querySelector("input").focus(); }
+      }
     } else if (event.key === "Escape") {
       event.preventDefault();
-      toggle.click();
-      toggle.focus();
+      rows[active].toggle.click();
+      rows[active].toggle.focus();
     }
   };
-  form.oninput = () => { submit.disabled = skip.disabled || !answers.every((a) => a.read()); };
+  form.refreshQuestion = update;
+  form.oninput = update;
+  // A click can move straight to the next question. Arrow-key selection must stay within the radio group.
+  form.addEventListener("click", (event) => {
+    if (event.target.type !== "radio" || !event.detail) return;
+    const next = rows.find((r) => !r.read());
+    if (next) next.toggle.click();
+  });
   async function respond(values) {
     if (skip.disabled) return;
     const sid = view.session;
@@ -2841,15 +2876,16 @@ function questionForm(request) {
       await api(at("answer"), { id: request.id, answers: values });
     } catch (err) {
       skip.disabled = false;
-      form.oninput();
+      update();
       if (view.session === sid) notice(err.message);
     }
   }
   skip.onclick = () => respond(null);
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!submit.disabled && !body.hidden) respond(answers.map((a) => a.read()));
+    if (!submit.disabled && open) respond(rows.map((r) => r.read()));
   };
+  update();
   return form;
 }
 
@@ -2861,9 +2897,9 @@ function syncQuestions(state) {
     if (!requests.some((q) => q.id === form.dataset.id)) form.remove();
   }
   requests.forEach((request, index) => {
-    if (box.children[index]?.dataset.id !== request.id) {
-      box.insertBefore(questionForm(request), box.children[index] || null);
-    }
+    const current = box.children[index];
+    if (current?.dataset.id === request.id) current.refreshQuestion();
+    else box.insertBefore(questionForm(request, !index && !matchMedia("(max-width: 600px)").matches), current || null);
   });
 }
 

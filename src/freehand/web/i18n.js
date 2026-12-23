@@ -361,6 +361,7 @@
     "Delete this session?": "删除这个会话？", "A title for this session.": "为这个会话起个标题。",
   });
   patterns.push(
+    [/^(\d+) of (\d+) answered$/, "已回答 $1 / $2"], [/^(\d+) of (\d+)$/, "$1 / $2"],
     [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
       + "Use a container for code you do not trust\\.$"),
      "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
@@ -424,9 +425,12 @@
     "Brief updates before tools, at key findings and when work goes quiet. On by default.":
       "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
-    "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Other": "其他",
+    "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Something else…": "其他回答…",
     "Questions for you": "待回答问题",
-    "Type your answer": "输入你的回答", "Reply": "回复",
+    "Type your answer…": "输入你的回答…", "Send answer": "发送回答", "Send answers": "发送回答",
+    "Hide question": "收起问题", "Waiting for your answer.": "正在等待你的回答。",
+    "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
+    "Answer to continue from here.": "回答后将继续此任务。",
     "Next question": "下一问建议", "Enable next-question suggestions?": "开启下一问建议？",
     "Enable suggestions": "开启建议", "Next-question suggestions saved": "下一问建议设置已保存",
     "Apply next-question suggestions to": "下一问建议应用于", "Suggested next message": "下一条消息建议",
