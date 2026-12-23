@@ -3569,7 +3569,7 @@ const deleteSession = guard(async (id, title) => {
   const trash = view.overview.trash_path || "Trash";
   const sure = await confirmDialog("Delete this session?", `“${title || id}”\n`
     + `It will be moved to ${trash}, not erased. You can restore it from Settings → Trash. `
-    + "The files it changed stay as they are.", "Delete", { danger: true });
+    + "The files it changed will remain unchanged.", "Delete", { danger: true });
   if (!sure) return;
   view.deleting = id;                                 // its "deleted" event is this tab's own doing
   await api(`/api/sessions/${id}/delete`, {});
