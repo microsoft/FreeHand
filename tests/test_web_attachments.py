@@ -309,3 +309,90 @@ def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page.call("Page.reload")
     page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {json.dumps(one)}")
     assert page.eval("[input.value, view.files.length, view.images.map(i => i.name)]") == ["Alpha", 0, ["shot.png"]]
+
+
+def test_switching_to_a_draft_attached_in_another_tab_restores_attachments(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{two}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(two))}")
+
+    page.eval("setInput('PENDING-22'); grow(); attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File(['pixels'], 'square.png', {type: 'image/png'})])")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval("saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    page.wait_for(f"['drafts', 'draftFiles', 'draftImages'].every(k => "
+                  f"other.localStorage.getItem('freehand.' + k)?.includes({json.dumps(one)}))")
+
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    assert page.eval("""[
+      other.document.getElementById('input').value,
+      [...other.document.querySelectorAll('#thumbs > .file')]
+        .map(file => file.querySelector('.attachment-type').nextElementSibling.textContent),
+      [...other.document.querySelectorAll('#thumbs .image-preview img')].map(image => image.alt)
+    ]""") == ["PENDING-22", ["sample.txt"], ["square.png"]]
+    assert page.eval("other.document.querySelector('#thumbs .image-preview img').src"
+                     ".startsWith('data:image/png;base64,')")
+
+    # Removing an attachment in the first tab also removes it when the second tab switches back without reloading.
+    page.eval(f"other.openSession({json.dumps(two)}).then(() => true)")
+    page.eval("document.querySelector('#thumbs .file button').click(); saveDrafts()")
+    page.wait_for("freehandStorage.flush()")
+    page.wait_for(f"!other.localStorage.getItem('freehand.draftFiles')?.includes({json.dumps(one)})")
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    assert page.eval("""[
+      other.document.getElementById('input').value,
+      other.document.querySelectorAll('#thumbs > .file').length,
+      [...other.document.querySelectorAll('#thumbs .image-preview img')].map(image => image.alt)
+    ]""") == ["PENDING-22", 0, ["square.png"]]
+    page.eval("other.close()")
+
+
+def test_slow_text_read_does_not_overwrite_new_image_from_another_tab(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{two}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(two))}")
+
+    page.eval("""(() => {
+      const file = new File(['notes'], 'sample.txt', {type: 'text/plain'});
+      file.text = () => new Promise(resolve => { window.finishTextRead = resolve; });
+      attach([file]);
+    })()""")
+    page.wait_for("typeof finishTextRead === 'function' && Boolean(document.querySelector('#thumbs .reading'))")
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.eval("""window.imageDraftUpdateSeen = false;
+      addEventListener('storage', event => {
+        if (event.key === 'freehand.draftImages' && event.newValue?.includes('square.png')) {
+          window.imageDraftUpdateSeen = true;
+        }
+      });""")
+    page.eval(f"other.openSession({json.dumps(one)}).then(() => true)")
+    page.eval("other.attach([new File(['pixels'], 'square.png', {type: 'image/png'})])")
+    page.wait_for("Boolean(other.document.querySelector('#thumbs .image-preview img[alt=\"square.png\"]'))")
+    page.eval("other.saveDrafts()")
+    page.wait_for("other.freehandStorage.flush()")
+    page.wait_for("imageDraftUpdateSeen")
+
+    page.eval("finishTextRead('notes')")
+    page.wait_for("freehandStorage.flush()")
+    page.wait_for(f"""JSON.parse(localStorage.getItem('freehand.draftFiles') || '{{}}')
+      [{json.dumps(one)}]?.some(file => file.name === 'sample.txt')
+      && JSON.parse(localStorage.getItem('freehand.draftImages') || '{{}}')
+      [{json.dumps(one)}]?.some(image => image.name === 'square.png')""")
+    state = workbench_state.read()
+    assert [item["name"] for item in json.loads(state["freehand.draftFiles"])[one]] == ["sample.txt"]
+    assert [item["name"] for item in json.loads(state["freehand.draftImages"])[one]] == ["square.png"]
+
+    page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+    assert page.eval("""[
+      [...document.querySelectorAll('#thumbs > .file')]
+        .map(file => file.querySelector('.attachment-type').nextElementSibling.textContent),
+      [...document.querySelectorAll('#thumbs .image-preview img')].map(image => image.alt)
+    ]""") == [["sample.txt"], ["square.png"]]
+    page.eval("other.close()")
