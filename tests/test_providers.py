@@ -837,3 +837,101 @@ def test_a_tool_result_that_is_already_a_string_goes_out_unchanged():
     agent = SimpleNamespace(cfg={"api_base": "https://gateway.example/v1", "model": "m", "send_reasoning": "auto"},
                             prompt="sys", items=items, tools=[])
     assert [m for m in chat.body(agent)["messages"] if m["role"] == "tool"] == items
+
+
+def test_vertex_provider_stream_tools_and_transcript_ops():
+    vertex = providers.get(providers.GOOGLE_VERTEX)
+    events = []
+    agent = SimpleNamespace(
+        cfg={"api_base": "https://vertex.example/v1beta1/projects/p/locations/l",
+             "model": "gemini-4-neon", "reasoning_effort": "low"},
+        prompt="sys prompt",
+        items=[
+            vertex.user([{"type": "input_text", "text": "hi"}]),
+            {"role": "model", "parts": [
+                {"text": "thinking", "thought": True, "thoughtSignature": "sig1"},
+                {"functionCall": {"id": "c1", "name": "bash", "args": {"command": "ls"}}, "thoughtSignature": "sig2"},
+            ]},
+            vertex.tool_result("c1", "file.txt"),
+        ],
+        tools=[{"name": "bash", "description": "run", "parameters": {"type": "object", "properties": {}}}],
+        _on_stream=lambda kind, data: events.append((kind, data)),
+    )
+    body = vertex.body(agent)
+    assert body["systemInstruction"] == {"parts": [{"text": "sys prompt"}]}
+    assert body["generationConfig"]["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "LOW"}
+    assert body["contents"][2]["parts"][0]["functionResponse"]["name"] == "bash"
+
+    chunks = [
+        b'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"plan","thought":true,'
+        b'"thoughtSignature":"ts1"}]}}],"modelVersion":"gemini-4-neon"}\n',
+        b'\n',
+        b'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP"}],'
+        b'"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":4,'
+        b'"candidatesTokenCount":3,"thoughtsTokenCount":2}}\n',
+        b'\n',
+    ]
+    resp = vertex.read_stream(chunks, agent)
+    assert resp["status"] == "completed"
+    assert resp["model"] == "gemini-4-neon"
+    assert resp["usage"]["input_tokens"] == 10
+    assert resp["usage"]["input_tokens_details"]["cached_tokens"] == 4
+    assert resp["usage"]["output_tokens"] == 5
+    assert resp["usage"]["output_tokens_details"]["reasoning_tokens"] == 2
+    items, calls, text = vertex.digest(resp)
+    assert text == "done"
+    assert calls == []
+    assert items[0]["parts"][0]["thoughtSignature"] == "ts1"
+    assert any(k == "response.output_text.delta" and d["delta"] == "done" for k, d in events)
+
+    # open_calls & pair_calls
+    pending = [{"role": "model", "parts": [{"functionCall": {"id": "c2", "name": "bash", "args": {}}}]}]
+    assert vertex.open_calls(pending) == ["c2"]
+    assert vertex.pair_calls(pending, "interrupted") == 1
+    assert vertex.open_calls(pending) == []
+
+    # round-trip conversion with Responses
+    as_resp = providers.convert(agent.items, providers.GOOGLE_VERTEX, providers.RESPONSES)
+    back = providers.convert(as_resp, providers.RESPONSES, providers.GOOGLE_VERTEX)
+    assert back is not None
+    assert back[1]["parts"][0]["functionCall"]["name"] == "bash"
+    assert back[2]["parts"][0]["functionResponse"]["name"] == "bash"
+
+    # trailing model turn gets a synthetic user turn so Vertex does not return HTTP 400
+    cont_agent = SimpleNamespace(
+        cfg={"api_base": "https://vertex.example/v1beta1/projects/p/locations/l", "model": "gemini-4-neon"},
+        prompt="",
+        items=[vertex.user([{"type": "input_text", "text": "hi"}]), {"role": "model", "parts": [{"text": "partial"}]}],
+        tools=[],
+    )
+    assert vertex.body(cont_agent)["contents"][-1] == {"role": "user", "parts": [{"text": "Continue."}]}
+
+    # functionResponse turns must not merge with following text user/note turns
+    note_agent = SimpleNamespace(
+        cfg={"api_base": "https://vertex.example/v1beta1/projects/p/locations/l", "model": "gemini-4-neon"},
+        prompt="",
+        items=agent.items + [vertex.note("[harness] turn 1")],
+        tools=[],
+    )
+    note_contents = vertex.body(note_agent)["contents"]
+    assert [c["role"] for c in note_contents] == ["user", "model", "user", "user"]
+    assert "functionResponse" in note_contents[2]["parts"][0]
+    assert note_contents[3]["parts"] == [{"text": "[harness] turn 1"}]
+
+
+def test_gateway_route_uses_vertex_api_base_for_gemini():
+    from freehand import session
+    gw = {
+        "api_base": "https://gateway.example/openai/v1",
+        "anthropic_api_base": "https://gateway.example/anthropic",
+        "vertex_api_base": "https://gateway.example/vertex/v1beta1/projects/p/locations/l",
+        "api_key_env": "GW_KEY",
+    }
+    r_gem = session.gateway_route("gemini-4-neon", gw)
+    assert r_gem["provider"] == providers.GOOGLE_VERTEX
+    assert r_gem["api_base"] == "https://gateway.example/vertex/v1beta1/projects/p/locations/l"
+    r_claude = session.gateway_route("claude-opus-5-5", gw)
+    assert r_claude["provider"] == providers.ANTHROPIC
+    r_gpt = session.gateway_route("gpt-5.4", gw)
+    assert r_gpt["provider"] == providers.RESPONSES
+
