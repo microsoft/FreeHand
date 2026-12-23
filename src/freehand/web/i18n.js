@@ -361,7 +361,6 @@
     "Delete this session?": "删除这个会话？", "A title for this session.": "为这个会话起个标题。",
   });
   patterns.push(
-    [/^(\d+) of (\d+) answered$/, "已回答 $1 / $2"], [/^(\d+) of (\d+)$/, "$1 / $2"],
     [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
       + "Use a container for code you do not trust\\.$"),
      "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
@@ -428,6 +427,7 @@
     "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Something else…": "其他回答…",
     "Questions for you": "待回答问题",
     "Type your answer…": "输入你的回答…", "Send answer": "发送回答", "Send answers": "发送回答",
+    "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题", "Skip all": "全部跳过",
     "Hide question": "收起问题", "Waiting for your answer.": "正在等待你的回答。",
     "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
     "Answer to continue from here.": "回答后将继续此任务。",

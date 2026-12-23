@@ -2765,16 +2765,7 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function questionRow(q, index, count) {
-  const row = el("div", "question-row"), toggle = el("button", "question-toggle");
-  const preview = el("span", "answer-preview raw"), mark = el("span", "answer-mark");
-  toggle.type = "button";
-  mark.append(icon("check"));
-  const title = el("span", "question-title raw", q.title);
-  const short = el("span", "answer-short", `${index + 1} of ${count}`);
-  toggle.append(mark, title, short, preview);
-  if (count > 1) toggle.append(el("span", "answer-index", `${index + 1} of ${count}`));
-  toggle.append(icon("down"));
+function questionPage(q, index) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
@@ -2795,79 +2786,88 @@ function questionRow(q, index, count) {
   custom.setAttribute("aria-label", custom.placeholder);
   other.append(el("span", "answer-number", options.length ? options.length + 1 : ""), custom, icon("check"));
   body.append(other);
-  row.append(toggle, body);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
-  function update(open) {
-    const value = read();
-    body.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.title = open ? "Hide question" : q.title;
-    toggle.setAttribute("aria-label", value && !open ? `${q.title} · ${value}` : q.title);
-    short.hidden = open || !value || count === 1;
-    row.classList.toggle("answered", Boolean(value));
-    other.classList.toggle("chosen", Boolean(value) && !radios.some((radio) => radio.checked));
-    if (preview.textContent !== value) preview.textContent = value;
-  }
-  return { row, toggle, update, read };
+  return { body, read, title: q.title };
 }
 
 function questionForm(request, expanded) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.dataset.id = request.id;
   form.autocomplete = "off";
-  const count = request.questions.length;
-  const rows = request.questions.map((q, i) => questionRow(q, i, count));
-  const note = el("span", "question-label"), skip = el("button", "quiet", "Skip");
-  const submit = el("button", "btn ink", count > 1 ? "Send answers" : "Send answer");
+  const pages = request.questions.map(questionPage), count = pages.length;
+  const header = el("div", "question-head"), toggle = el("button", "question-toggle");
+  const title = el("span", "question-title raw"), preview = el("span", "answer-preview raw");
+  toggle.type = "button";
+  toggle.append(el("span", "answer-mark"), title, preview, icon("down"));
+  header.append(toggle);
+  const pager = el("div", "question-pager"), position = el("span");
+  const prev = el("button", "icon"), next = el("button", "icon");
+  if (count > 1) {
+    for (const [button, step, label] of [[prev, -1, "Previous question"], [next, 1, "Go to next question"]]) {
+      button.type = "button";
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.append(icon(step < 0 ? "back" : "chev"));
+      button.onclick = () => move(step);
+    }
+    pager.append(prev, position, next);
+    header.append(pager);
+  }
+  const note = el("span", "question-label"), skip = el("button", "quiet", count > 1 ? "Skip all" : "Skip");
+  const submit = el("button", "btn ink"), advance = el("span", "", "Next");
+  const sendLabel = el("span", "", count > 1 ? "Send answers" : "Send answer");
+  advance.append(icon("chev"));
+  submit.append(advance, sendLabel);
   skip.type = "button";
   submit.type = "submit";
   bar.append(note, skip, submit);
-  form.append(...rows.map((r) => r.row), bar);
+  form.append(header, ...pages.map((p) => p.body), bar);
   let active = 0, open = expanded;
   function update() {
+    const current = pages[active], last = active === count - 1;
     form.classList.toggle("collapsed", !open);
-    bar.hidden = !open;
-    const answered = rows.filter((r) => r.read()).length;
-    rows.forEach((r, i) => {
-      r.row.hidden = !open && i !== active;
-      r.update(open && i === active);
-    });
-    submit.disabled = skip.disabled || answered !== count;
-    if (count > 1 && answered) note.textContent = `${answered} of ${count} answered`;
+    bar.hidden = pager.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.title = open ? "Hide question" : current.title;
+    if (title.textContent !== current.title) title.textContent = current.title;
+    const value = open ? "" : current.read();
+    if (preview.textContent !== value) preview.textContent = value;
+    pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
+    if (count > 1) {
+      position.textContent = `${active + 1} / ${count}`;
+      prev.disabled = skip.disabled || active === 0;
+      next.disabled = skip.disabled || last;
+    }
+    advance.hidden = last;
+    sendLabel.hidden = !last;
+    submit.disabled = skip.disabled || !(last ? pages.every((p) => p.read()) : current.read());
+    if (count > 1) note.textContent = "";
     else if (request.wait) note.textContent = "Waiting for your answer.";
     else note.textContent = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
   }
-  rows.forEach((r, i) => {
-    r.toggle.onclick = () => {
-      open = !open || active !== i;
-      active = i;
-      update();
-    };
-  });
+  function move(step) {
+    if (skip.disabled || !pages[active + step]) return;
+    active += step;
+    update();
+    // Never focus an answer field on arrival or open the phone keyboard just to turn a page.
+    toggle.focus({ preventScroll: true });
+    header.scrollIntoView({ block: "nearest" });
+  }
+  toggle.onclick = () => { open = !open; update(); };
   form.onkeydown = (event) => {
     if (composing(event) || !open) return;
     if (event.key === "Enter" && event.target.matches("input")) {
       event.preventDefault();
       if (!submit.disabled) form.requestSubmit(submit);
-      else if (rows[active].read()) {
-        const next = rows.find((r) => !r.read());
-        if (next) { next.toggle.click(); next.row.querySelector("input").focus(); }
-      }
     } else if (event.key === "Escape") {
       event.preventDefault();
-      rows[active].toggle.click();
-      rows[active].toggle.focus();
+      toggle.click();
+      toggle.focus();
     }
   };
   form.refreshQuestion = update;
   form.oninput = update;
-  // A click can move straight to the next question. Arrow-key selection must stay within the radio group.
-  form.addEventListener("click", (event) => {
-    if (event.target.type !== "radio" || !event.detail) return;
-    const next = rows.find((r) => !r.read());
-    if (next) next.toggle.click();
-  });
   async function respond(values) {
     if (skip.disabled) return;
     const sid = view.session;
@@ -2883,7 +2883,9 @@ function questionForm(request, expanded) {
   skip.onclick = () => respond(null);
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!submit.disabled && open) respond(rows.map((r) => r.read()));
+    if (submit.disabled || !open) return;
+    if (active < count - 1) move(1);
+    else respond(pages.map((p) => p.read()));
   };
   update();
   return form;

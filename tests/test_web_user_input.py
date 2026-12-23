@@ -29,11 +29,23 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         })()""")
         for kind in ("mousePressed", "mouseReleased"):
             page.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **point})
-        assert page.eval("!document.querySelectorAll('.question-body')[1].hidden")
-        assert page.eval("document.querySelector('.question-label').innerText") == "1 of 2 answered"
-        assert page.eval("document.querySelector('.answer-preview').innerText") == "CSV"
+        assert page.eval("document.querySelector('.question-title').innerText") == "Format?"
+        assert page.eval("document.querySelector('.question-pager span').innerText") == "1 / 2"
+        assert page.eval("document.querySelector('.question-actions .btn').innerText") == "Next"
+        assert page.eval("document.querySelector('.question-pager button').disabled")
+        assert not page.eval("$('questions').innerText.includes('File name?')")
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        assert page.eval("document.querySelector('.question-title').innerText") == "File name?"
+        assert page.eval("document.querySelector('.question-actions .btn').innerText") == "Send answers"
+        assert page.eval("document.querySelector('.question-actions .btn').disabled")
+        assert not page.eval("$('questions').innerText.includes('CSV')")
         page.eval("document.querySelectorAll('.custom-answer')[1].focus()")
         page.call("Input.insertText", {"text": "report.csv"})
+        page.eval("document.querySelector('.question-pager button').click()")
+        assert page.eval("document.querySelector('.answer-choice input').checked")
+        page.eval("document.querySelector('.question-pager button:last-child').click()")
+        assert page.eval("document.querySelectorAll('.custom-answer')[1].value") == "report.csv"
+        assert len(srv.requests) == 2
         page.eval("document.querySelector('.question-actions .btn').click()")
         page.wait_for("$('questions').hidden && document.body.innerText.includes('Saved.')")
         assert page.eval("$('input').value") == "Keep this draft"
