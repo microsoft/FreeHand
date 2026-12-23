@@ -299,8 +299,8 @@ def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> No
         return
     if "model" in overrides:
         config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    # Only inherited settings should be fitted to the model, not an explicit --effort.
     config.update(overrides)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
 
 
 def save_setting(key: str, value: Any) -> None:

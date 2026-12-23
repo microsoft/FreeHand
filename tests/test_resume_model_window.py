@@ -39,6 +39,13 @@ def test_apply_run_overrides_effort_alone_keeps_the_window(two_windows, isolated
     assert config["context_window"] == 500_000 and config["reasoning_effort"] == "high"
 
 
+def test_effort_only_resume_preserves_an_explicit_level(monkeypatch, isolated_home):
+    monkeypatch.setattr(session, "model_efforts", lambda config: ["low", "medium", "high"])
+    config = {"model": BIG, "reasoning_effort": "medium", "context_window": 500_000}
+    session.apply_run_overrides(config, {"reasoning_effort": "max"})
+    assert config == {"model": BIG, "reasoning_effort": "max", "context_window": 500_000}
+
+
 def test_print_resume_with_model_sends_the_new_models_window(tmp_path, monkeypatch, capsys, two_windows):
     # The harness status note, which carries "context N / WINDOW tokens", follows the bash call of the resumed turn.
     srv = FakeResponses([[call("bash", 1, command="true")], [say("first done")],
