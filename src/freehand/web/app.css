@@ -404,8 +404,10 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
 .say table { border-collapse: collapse; font-size: 13.5px; overflow-wrap: normal; }
-.say th, .say td { border-bottom: 1px solid var(--hair); padding: 6px 16px 6px 0; text-align: left;
-                   vertical-align: top; }
+/* Split the gap so dragging just past a word's start doesn't select wrapped text in the previous cell. */
+.say th, .say td { border-bottom: 1px solid var(--hair); padding: 6px 8px; text-align: left; vertical-align: top; }
+.say th:first-child, .say td:first-child { padding-left: 0; }
+.say th:last-child, .say td:last-child { padding-right: 16px; }
 .say th { font-weight: 600; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .say hr { border: 0; border-top: 1px solid var(--hair); margin: 18px 0; }
 .say.finish { border-left: 2px solid var(--ok); padding-left: 14px; }
