@@ -1,0 +1,55 @@
+"""The desktop and Web share the question card and its session-scoped SSE updates."""
+from fakes import FakeResponses, call, say
+from freehand import session
+import test_web_e2e as e2e
+
+chrome_page = e2e.chrome_page
+
+
+def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, isolated_home, chrome_page):
+    questions = [{"title": "Format?", "options": ["CSV", "JSON"]}, {"title": "File name?"}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions)], [say("Ready.")], [say("Saved.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        ready = "view.state && !view.state.busy && !$('questions').hidden"
+        page.wait_for(ready)
+        hub = httpd.RequestHandlerClass.hub
+        sid = page.eval("view.session")
+        assert hub.row(session.info(hub.controller(sid).dir))["question_count"] == 2
+        page.call("Page.reload")
+        page.wait_for("typeof view !== 'undefined' && " + ready)
+        e2e._type(page, "Keep this draft")
+        page.eval("document.querySelector('.question-card label').click()")
+        page.eval("document.querySelectorAll('.custom-answer')[1].focus()")
+        page.call("Input.insertText", {"text": "report.csv"})
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Saved.')")
+        assert page.eval("$('input').value") == "Keep this draft"
+        assert "report.csv" in str(srv.requests[2]["input"])
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_sync_question_mirrors_another_tab_and_skips(tmp_path, isolated_home, chrome_page):
+    question = call("request_user_input", 1, questions=[{"title": "Which name?"}], wait=True)
+    srv = FakeResponses([[question], [say("Skipped it.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("document.querySelector('.question-label')?.innerText.includes('Waiting')")
+        ctl = httpd.RequestHandlerClass.hub.controller(page.eval("view.session"))
+        ctl.answer(ctl.state()["questions"][0]["id"], None)
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Skipped it.')")
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

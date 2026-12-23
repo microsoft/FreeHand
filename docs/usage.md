@@ -66,6 +66,7 @@ input and a footer with the model, context use and cost.
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
+| F2 | answer a pending question without losing your draft; ↑/↓ select or type, Enter confirms, F3 skips, Esc returns |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -381,6 +382,18 @@ a thought, a tool call) and continues in a new response that has your message, s
 first finishing what it was doing. A response that ends in a command is not continued by the service; your message
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
+
+### Questions from the model
+
+In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
+By default the tool returns immediately so independent work can continue. Answer above the message input, or
+press F2 in the terminal. Choose an option or type your own answer. The reply goes to the model like a steering
+message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
+or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
+
+Pending questions survive switching conversations or reloading the browser while the same service is running.
+Stopping the turn dismisses them. Questions are not permission checks: commands still run without approval.
+Headless runs and ACP clients do not receive this tool.
 
 ### Local images in an edited transcript
 

@@ -889,6 +889,7 @@ function toolDescription(args) {
 }
 
 function liveDescription() {
+  if (view.state?.questions?.some((q) => q.wait)) return "Waiting for your answer";
   return toolDescription(view.tool?.args) || view.workDescription;
 }
 
@@ -908,7 +909,9 @@ function addTool(name, args) {
   const cmd = el("span", description ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
-  else cmd.textContent = `${name} ${JSON.stringify(args)}`;
+  else if (name === "request_user_input") {
+    cmd.textContent = Array.isArray(args?.questions) ? args.questions.map((q) => q?.title).join(" · ") : "Question";
+  } else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
   box.append(summary);
@@ -1804,6 +1807,7 @@ function showEvent(ev) {
       notice("Queued messages were not sent; they are back in the input.");
       break;
     }
+    case "questions_changed":
     case "queue_changed":
       if (!view.replaying) setState(ev.state);
       break;
@@ -2761,10 +2765,74 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
+// Keep the same controls through SSE updates: a question must not steal focus or replace a draft.
+function syncQuestions(state) {
+  const box = $("questions"), requests = state?.questions || [];
+  box.hidden = !requests.length;
+  for (const form of [...box.children]) {
+    if (!requests.some((q) => q.id === form.dataset.id)) form.remove();
+  }
+  requests.forEach((request, index) => {
+    if ([...box.children].some((form) => form.dataset.id === request.id)) return;
+    const form = el("form", "question-card");
+    form.dataset.id = request.id;
+    form.autocomplete = "off";
+    const title = request.wait ? "Waiting for your answer" : "Question for you";
+    form.append(el("div", "question-label", title));
+    const answers = request.questions.map((q, i) => {
+      const group = el("fieldset"), custom = el("input", "custom-answer");
+      group.append(el("legend", "raw", q.title));
+      const options = (q.options || []).map((text) => {
+        const label = el("label", "raw"), radio = el("input");
+        radio.type = "radio";
+        radio.name = `question-${i}`;
+        radio.value = text;
+        radio.onchange = () => { custom.value = ""; };
+        label.append(radio, el("span", "", text));
+        group.append(label);
+        return radio;
+      });
+      custom.placeholder = options.length ? "Or type your own answer" : "Type your answer";
+      custom.setAttribute("aria-label", q.title);
+      custom.oninput = () => { for (const radio of options) radio.checked = false; };
+      group.append(custom);
+      form.append(group);
+      return () => options.find((radio) => radio.checked)?.value || custom.value.trim();
+    });
+    const bar = el("div", "question-actions"), skip = el("button", "chip", "Skip"),
+      submit = el("button", "btn ink", "Submit answer");
+    skip.type = "button";
+    submit.type = "submit";
+    submit.disabled = true;
+    form.oninput = () => { submit.disabled = !answers.every((read) => read()); };
+    async function respond(values) {
+      if (skip.disabled) return;
+      const sid = view.session;
+      skip.disabled = submit.disabled = true;
+      try {
+        await api(at("answer"), { id: request.id, answers: values });
+      } catch (err) {
+        skip.disabled = false;
+        form.oninput();
+        if (view.session === sid) notice(err.message);
+      }
+    }
+    skip.onclick = () => respond(null);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!submit.disabled) respond(answers.map((read) => read()));
+    };
+    bar.append(skip, submit);
+    form.append(bar);
+    box.insertBefore(form, box.children[index] || null);
+  });
+}
+
 function setState(state) {
   view.state = state;
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
+  syncQuestions(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
@@ -3130,7 +3198,13 @@ function sessionRow(s, meta) {
     name.prepend(pin);
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
-  row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
+  const info = el("span", "meta", s.archived ? `archived · ${meta}` : meta);
+  if (s.question_count && s.id !== view.session) {
+    info.textContent = `${s.question_count} ?`;
+    info.title = "Questions for you";
+    info.classList.add("question-label");
+  }
+  row.append(name, info, more);
   const open = async () => {
     $("app").classList.remove("nav");
     drawSideButtons();

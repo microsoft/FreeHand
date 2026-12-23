@@ -1785,6 +1785,23 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 
 
 /* Pending input is not part of the transcript, so streaming and work folds cannot bury it. */
+#questions { max-height: 38vh; overflow-y: auto; margin-bottom: 10px; overscroll-behavior: contain; }
+.question-card { background: var(--raised); border: 1px solid var(--hair); border-radius: 16px;
+  padding: 14px 16px 12px; font-size: 14px; overflow-wrap: anywhere; }
+.question-card + .question-card { margin-top: 8px; }
+.question-label { font-size: 12px; font-weight: 550; color: var(--accent); }
+.question-card fieldset { padding: 0; margin: 10px 0; border: 0; min-width: 0; }
+.question-card legend { font-weight: 550; margin-bottom: 6px; padding: 0; max-width: 100%; }
+.question-card label { display: flex; align-items: baseline; gap: 9px; cursor: pointer; padding: 6px 8px;
+  border-radius: 8px; color: var(--soft); }
+.question-card label:hover { background: var(--hover); }
+.question-card label:has(:checked) { background: var(--fill); color: var(--ink); }
+.question-card input[type=radio] { accent-color: var(--accent); margin: 0; flex: none; }
+.custom-answer { display: block; width: 100%; background: var(--bg); color: var(--ink); padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--hair); margin-top: 6px; font: inherit; }
+.question-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.question-actions .btn:disabled { opacity: .5; cursor: default; }
+
 #outbox { max-height: 30vh; overflow-y: auto; margin-bottom: 8px; padding: 0; }
 /* One fixed line box for the chevron, the text and the button: baseline alignment would follow the larger chevron. */
 #outbox .queued { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; color: var(--muted);
