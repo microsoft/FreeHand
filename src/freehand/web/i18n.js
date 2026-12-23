@@ -364,9 +364,9 @@
     [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
       + "Use a container for code you do not trust\\.$"),
      "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
-    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in Freehand's home, not erased\\. "
-      + "The files it changed stay as they are\\.$"),
-     "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
+    [new RegExp("^“(.+)”\\nIt will be moved to (.+), not erased\\. "
+      + "You can restore it from Settings → Trash\\. The files it changed stay as they are\\.$"),
+     "“$1”\n会话将移到 $2，不会被永久删除。你可以从“设置 → 废纸篓”恢复它。它改动过的文件保持原样。"],
   );
   // what the foot of the page says after an action (said with a capital)
   Object.assign(zh, {

@@ -484,7 +484,7 @@ class Hub:
         fresh = session.new_config(cwd or self.cwd, interactive=True)
         return {"version": __version__, "message_modes": ["steer", "queue"],
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
-                "home": str(Path.home()), "sessions": rows,
+                "home": str(Path.home()), "sessions": rows, "trash_path": ui.short_path(auth.home() / "trash"),
                 "image_input_max": attachments.INPUT_MAX, "image_max_bytes": attachments.budget(fresh),
                 "model": fresh.get("model"), "reasoning_effort": fresh.get("reasoning_effort"),
                 "models_scope": ui.models_scope(fresh), "service": ui.service_text(fresh),
