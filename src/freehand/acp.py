@@ -21,6 +21,8 @@ from freehand import __version__, acp_mcp, control, mcp, session, ui
 from freehand.runtime.agent import image_part
 
 MAX_BYTES = 16 * 1024 * 1024
+# ACP clients have no retry countdown UI; fail promptly on multi-minute cooldowns so the client sees the limit.
+ACP_MAX_RETRY_AFTER_S = 60.0
 
 
 class RpcError(Exception):
@@ -92,6 +94,8 @@ class Conversation:
         self.cancel_done = threading.Event()
         self.cancel_done.set()
         self.status = "error"
+        self.summary = ""
+        self.internal_error = False
         self.not_sent = False               # the turn ended before the prompt was recorded
         self.tool: str | None = None
         self.output = ""
@@ -140,10 +144,12 @@ class Conversation:
                 self.tool = None
             elif kind == "turn_end":
                 self.status = event["status"]
+                self.summary = str(event.get("summary") or "")
+                self.internal_error = bool(event.get("internal_error"))
                 # only a session another process took first ends in an error with the message handed back
                 self.not_sent = self.status == "error" and bool(event.get("not_sent"))
-                if self.status not in ("replied", "interrupted", "error"):
-                    self.text("agent_message_chunk", event.get("summary", ""))
+                if self.status not in ("replied", "interrupted", "error", "stopped_usage_limit"):
+                    self.text("agent_message_chunk", self.summary)
 
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
         text, images = content(blocks)
@@ -152,7 +158,8 @@ class Conversation:
                 raise RpcError(-32000, "A prompt is already running in this session.")
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
-            self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
+            self.active, self.cancelled, self.status = True, False, "error"
+            self.summary, self.internal_error, self.not_sent = "", False, False
         try:
             self.ctl.send(text, images)
         except Exception:
@@ -182,9 +189,14 @@ class Conversation:
                         reply = {"result": {"stopReason": "cancelled"}}
                     elif self.status in reasons:
                         reply = {"result": {"stopReason": reasons[self.status]}}
+                    elif self.status == "stopped_usage_limit":
+                        reply = {"error": {"code": -32000,
+                                           "message": self.summary or "Usage limit or credit quota reached.",
+                                           "data": {"reason": "usage_limit"}}}
                     else:
-                        reply = {"error": {"code": -32603,
-                                           "message": "The Freehand turn failed or reached a usage limit."}}
+                        message = (self.summary if self.summary and not self.internal_error
+                                   else "The Freehand turn failed.")
+                        reply = {"error": {"code": -32603, "message": message}}
                     self.active = False
                     finish(rid, reply)
                     return
@@ -408,6 +420,7 @@ class Server:
             if ctl.locked_elsewhere():
                 ctl.closed = True
                 raise RpcError(-32000, "Session is running in another Freehand process.")
+            ctl.agent.max_retry_after_s = ACP_MAX_RETRY_AFTER_S
             known = acp_mcp.servers(session.load_settings(), directory)
             names = [name for name, spec in known.items() if not spec.get("_acp_removed")]
             ctl.mcp_names = names
