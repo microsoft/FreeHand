@@ -1794,17 +1794,12 @@ function showEvent(ev) {
       break;
     case "returned": {
       if (view.replaying) break;
-      restoreUserMessage(ev.texts.join("\n\n"));
-      view.images.push(...(ev.images || []).map((image) => ({
-        ...image, url: image.url || `data:image/png;base64,${image.data}`,
-      })));
-      drawThumbs();
+      restoreFollowups([ev]);
       for (const text of ev.texts) {
         const i = view.waiting.findIndex((n) => n.dataset.text === text);
         if (i !== -1) view.waiting.splice(i, 1)[0].remove();
       }
       syncOutbox();
-      notice("Queued messages were not sent; they are back in the input.");
       break;
     }
     case "questions_changed":
@@ -4029,10 +4024,35 @@ function clearSession(loading = false) {
   if (!document.querySelector(".pop")) $("input").focus();
 }
 
+// A quick reopen can see the same return as the live stream while the draft is still saving.
+const restoredReturns = new Set();
+function restoreFollowups(events) {
+  const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
+  if (!unseen.length) return;
+  const { importedReturn } = window.freehandStorage;
+  const texts = unseen.filter((ev) => !importedReturn(ev.return_id, "freehand.drafts")).flatMap((ev) => ev.texts);
+  if (texts.length) restoreUserMessage(texts.join("\n\n"));
+  for (const ev of unseen) {
+    if (importedReturn(ev.return_id, "freehand.draftImages")) continue;
+    for (const image of ev.images || []) {
+      view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+    }
+  }
+  drawThumbs();
+  const ids = unseen.map((ev) => ev.return_id).filter(Boolean);  // older services only send the live event
+  if (ids.length) {
+    for (const id of ids) restoredReturns.add(id);
+    saveDrafts();
+    window.freehandStorage.ackReturns(view.session, ids);
+  }
+  notice("Queued messages were not sent; they are back in the input.");
+}
+
 function drawOpening(data) {
   setState(null);
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
+  if (data.returned?.length) restoreFollowups(data.returned);
   if (data.said) {                                    // the reply being written: what there is of it is simply there
     show({ type: "text", delta: data.said });
     view.text.shown = view.text.raw.length;

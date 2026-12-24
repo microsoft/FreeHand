@@ -393,6 +393,77 @@ def test_switching_conversations_and_reloading_restores_authoritative_queue(page
     assert page.eval("document.querySelector('#outbox .queue-body').textContent") == text
 
 
+def reload_session(page, sid):
+    start = page.eval("performance.timeOrigin")
+    page.call("Page.reload")
+    page.wait_for(f"performance.timeOrigin !== {start} && typeof view !== 'undefined' && "
+                  f"view.session === '{sid}' && view.stream?.readyState === 1")
+
+
+@pytest.mark.parametrize("reload_away", [False, True], ids=["switch", "reload-other-chat"])
+def test_failed_followup_returns_to_its_own_draft_after_switch(page, queued_session, monkeypatch, reload_away):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
+    queue_text(page, "first")
+    queue_text(page, "second")
+    page.eval("setInput('newer draft'); grow()")
+    other = page.eval("api('/api/sessions', {}).then(made => made.id)")
+    page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("setInput('unrelated'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    controller.work("initial request", [])
+    if reload_away:
+        reload_session(page, other)
+    assert page.eval("input.value") == "unrelated"
+    assert page.eval("view.images.length") == 0
+    page.eval(f"openSession('{sid}').then(() => true)")
+    expected = "first\n\nsecond\n\nnewer draft"
+    assert page.eval("input.value") == expected
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["shot.png", png]]
+    assert page.eval("!view.waiting.length && $('outbox').hidden")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval("input.value") == expected
+    assert page.eval("view.images.map(i => i.name)") == ["shot.png"]
+
+
+def test_reopening_before_a_returned_draft_syncs_does_not_duplicate_it(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    queue_text(page, "later")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? Promise.reject(new TypeError('Offline')) : realFetch(path, opts)")
+    controller.work("initial request", [])
+    page.wait_for("input.value === 'later' && freehandStorage.error")
+    page.eval("clearSession()")
+    page.eval(f"openSession('{sid}').then(() => true)")
+    assert page.eval("input.value") == "later"
+    page.eval("fetch = realFetch; setInput('edited'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval("input.value") == "edited"
+
+
+def test_reload_after_failed_draft_save_preserves_identical_text_once_each(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    queue_text(page, "same")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? Promise.reject(new TypeError('Offline')) : realFetch(path, opts)")
+    page.eval("setInput('same'); grow()")
+    controller.work("initial request", [])
+    expected = "same\n\nsame"
+    page.wait_for(f"input.value === {json.dumps(expected)} && freehandStorage.error")
+    reload_session(page, sid)
+    assert page.eval("input.value") == expected
+
+
 def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page, queued_session, tmp_path):
     controller = queued_session
     png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
