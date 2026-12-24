@@ -564,3 +564,26 @@ def test_zero_budget_prevents_even_the_first_summary(tmp_path):
         assert not server.requests
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("resp, said", [
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": [say("half")]},
+     "the summary was cut off at its limit of"),
+    ({"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": [say("half")]},
+     "the summary was cut off at its limit of"),
+    ({"status": "incomplete", "stop_reason": "model_context_window_exceeded", "output": []},
+     "the request for the summary did not fit the model's window"),
+    ({"status": "failed", "output": []}, "the summary did not finish (failed)"),
+    ({"status": "completed", "refusal": {"type": "refusal"}, "output": [say("no")]},
+     "the model refused to write the summary"),
+    ({"status": "completed", "output": [call("bash", 9, command="false")]},
+     "the model called a tool instead of writing the summary"),
+    ({"status": "completed", "output": [say("  ")]}, "the summary came back empty"),
+])
+def test_a_skipped_summary_says_which_check_it_failed(tmp_path, resp, said):
+    a, _ = agent(tmp_path)
+    a.call_model = lambda: {**resp, "usage": {"input_tokens": 100, "output_tokens": 20}}
+    events = []
+    a.compaction_event = lambda kind, **fields: events.append((kind, fields.get("error", "")))
+    assert not a.compact_context()
+    assert events[-1][0] == "compaction_failed" and events[-1][1].startswith(said)

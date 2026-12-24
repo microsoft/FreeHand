@@ -720,6 +720,26 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
     return _auth.Store().has_login()
 
 
+def _summary_problem(resp: dict[str, Any], calls: list[Any], reply: str, cap: int) -> str:
+    """Why a context summary cannot be used, in words the person can act on; "" when it can."""
+    if (resp.get("refusal") or resp.get("stop_reason") == "refusal"
+            or any(p.get("type") == "refusal" for item in resp.get("output") or [] if isinstance(item, dict)
+                   for p in item.get("content") or [] if isinstance(p, dict))):
+        return "the model refused to write the summary"
+    if resp.get("status") != "completed":
+        reason = (resp.get("incomplete_details") or {}).get("reason") or resp.get("stop_reason") or ""
+        if reason in ("max_output_tokens", "length", "max_tokens"):
+            return f"the summary was cut off at its limit of {cap:,} output tokens"
+        if reason == "model_context_window_exceeded":
+            return "the request for the summary did not fit the model's window"
+        return f"the summary did not finish ({reason or resp.get('status') or 'no status'})"
+    if calls:
+        return "the model called a tool instead of writing the summary"
+    if not reply.strip():
+        return "the summary came back empty"
+    return ""
+
+
 class Agent:
     # Session metadata can retain an older version after an upgrade.
     user_agent = f"freehand/{VERSION}"
@@ -1548,12 +1568,9 @@ class Agent:
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est
                 _, calls, reply = self.provider.digest(resp, False)
-                if (resp.get("status") != "completed" or calls or not reply.strip()
-                        or resp.get("refusal") or resp.get("stop_reason") == "refusal"
-                        or any(p.get("type") == "refusal" for item in resp.get("output") or []
-                               if isinstance(item, dict) for p in item.get("content") or []
-                               if isinstance(p, dict))):
-                    raise ValueError("the summary was empty, incomplete, refused, or contained tool calls")
+                problem = _summary_problem(resp, calls, reply, cap)
+                if problem:
+                    raise ValueError(problem)
                 parts.append(("## Current Task (Early Messages)\n" if split else "") + reply.strip())
             summary = "\n\n".join(parts)
         except Cancelled:
