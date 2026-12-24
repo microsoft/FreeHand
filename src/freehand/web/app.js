@@ -2189,6 +2189,37 @@ function drawHistory(history, busy = false, older = null, previews = []) {
   findAgain();
 }
 
+// Measure the rendered code, not source lines: wrapping, streaming and the chat height can all change.
+const resizedCode = new Set();
+const codeSizes = new ResizeObserver(entries => {
+  if (!resizedCode.size) requestAnimationFrame(updateCodeFooters);
+  for (const { target } of entries) resizedCode.add(target);
+});
+codeSizes.observe(log);
+
+function updateCodeFooters() {
+  const threshold = Math.min(560, Math.max(240, log.clientHeight * .65));
+  const targets = resizedCode.has(log) ? log.querySelectorAll(".code > pre") : resizedCode;
+  const changes = [];
+  for (const pre of targets) {
+    if (!log.contains(pre)) continue;
+    const block = pre.parentElement, button = block.querySelector(":scope > [data-copy]");
+    if ((pre.clientHeight >= threshold) !== !!button) changes.push({ block, button });
+  }
+  resizedCode.clear();
+  for (const { block, button } of changes) {
+    if (button) { button.remove(); continue; }
+    const lower = el("button", "act");
+    lower.type = "button";
+    lower.title = "Copy code";
+    lower.setAttribute("aria-label", lower.title);
+    lower.setAttribute("data-copy", "");
+    lower.append(icon("copy"));
+    block.append(lower);
+  }
+  if (changes.length && nearBottom()) toBottom();
+}
+
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
 function renderMarkdown(node, text) {
   const selected = getSelection();
@@ -2207,7 +2238,10 @@ function renderMarkdown(node, text) {
   const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
   content.querySelectorAll(".code").forEach((block, i) => {
     const previous = old[i];
-    if (!previous) return;
+    if (!previous) {
+      codeSizes.observe(block.querySelector("pre"));
+      return;
+    }
     const code = previous.querySelector("code"), next = block.querySelector("code");
     if (code.innerHTML !== next.innerHTML) code.innerHTML = next.innerHTML;
     previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;

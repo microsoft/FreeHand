@@ -1016,6 +1016,11 @@ a, .file-open { color: var(--link); }
 .code-bar { padding: 4px 8px 0 14px; min-height: 32px; }
 .code-tools { display: inline-flex; align-items: center; gap: 2px; }
 .code-bar button { opacity: .7; }
+/* Keep the lower button outside the scrolling pre and reserve its space before hover. */
+.code > [data-copy] { display: flex; margin: 0 8px 4px auto; }
+@media (hover: hover) and (pointer: fine) {
+  .code:not(:hover) > [data-copy]:not(:focus-visible):not(.copied) { opacity: 0; }
+}
 .code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .step .cmd > .i { vertical-align: -.2em; margin-right: 7px; color: var(--muted); }
 #latest { box-shadow: var(--shadow); padding: 6px 12px; }
