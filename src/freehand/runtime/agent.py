@@ -1881,6 +1881,11 @@ class Agent:
         self.save_transcript()
         self.save_meta()
 
+    def _context_full(self) -> tuple[str, str]:
+        window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
+        return "context_full", (f"the context no longer fits the model's window{window} tokens "
+                                f"(last request: {self.meta['last_context_tokens']:,} tokens before this turn)")
+
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
@@ -1942,9 +1947,7 @@ class Agent:
                     if rollback is None and self.compact_context(force=True):
                         rollback = before
                         continue
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                    return self._context_full()
                 if rollback is not None and exc.rejects_transcript_edit():
                     # Retrying the restored, over-threshold history would pay for the same summary again.
                     self.items, self.edited_pending = rollback
@@ -1999,9 +2002,7 @@ class Agent:
                         r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
                         r"exceeded the model's context size",
                         exc.body, re.I):
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                    return self._context_full()
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
@@ -2009,7 +2010,6 @@ class Agent:
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
-            rollback = None
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
@@ -2024,15 +2024,26 @@ class Agent:
             prune = None
             if isinstance(transformations, list) and transformations:
                 prune = getattr(self.provider, "prune_transformations", None)
-            if not calls and not reply.strip() and resp.get("status") != "incomplete":
-                # A completed API request can still contain no answer. Retry without adding empty assistant turns
-                # or extra harness notes to the context; the trace and usage keep every attempt.
-                empty_replies += 1
+            overflow = _providers.context_window_exceeded(resp)
+            empty = not calls and not reply.strip() and resp.get("status") != "incomplete"
+            if overflow or empty:
+                # Retry from the user's input, including live steering. Partial assistant output and tool calls
+                # belong only in the trace: replaying them could duplicate text or leave an unmatched call.
                 self.items.extend(item for item in new_items if item.get("role") == "user")
                 if prune is not None:  # No new reasoning was kept, but the retry must honor input removals.
                     prune(self.items, transformations)
                 self.save_transcript()
                 self.save_meta()
+                if overflow:
+                    # The API accepted any pending edit before it ran out of context.
+                    before = self.items, self.edited_pending
+                    if rollback is None and self.compact_context(force=True):
+                        rollback = before
+                        continue
+                    return self._context_full()
+            rollback = None
+            if empty:
+                empty_replies += 1
                 if empty_replies >= 3:
                     return "error", ("the model returned no assistant text or tool calls in 3 consecutive responses; "
                                      "no final answer was received")

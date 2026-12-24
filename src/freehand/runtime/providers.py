@@ -51,6 +51,13 @@ COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
+def context_window_exceeded(resp: dict[str, Any]) -> bool:
+    """Responses-compatible gateways can pass through a context stop in incomplete_details alone."""
+    reasons = ("model_context_window_exceeded", "context_window_exceeded", "context_length_exceeded")
+    details = resp.get("incomplete_details")
+    return resp.get("stop_reason") in reasons or (isinstance(details, dict) and details.get("reason") in reasons)
+
+
 class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
@@ -1346,7 +1353,7 @@ class Anthropic:
                   if keep_reasoning or b.get("type") not in ("thinking", "redacted_thinking")]
         text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         calls = []
-        cut = resp.get("stop_reason") in ("max_tokens", "refusal")
+        cut = resp.get("stop_reason") in ("max_tokens", "refusal") or context_window_exceeded(resp)
         for b in blocks:
             if b.get("type") == "tool_use":
                 calls.append({"call_id": b.get("id"), "name": b.get("name"), "arguments": json.dumps(b.get("input")),

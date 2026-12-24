@@ -72,6 +72,24 @@ def test_an_overflow_ends_the_turn_as_context_full(tmp_path):
     assert status == "context_full" and "272,000" in summary
 
 
+@pytest.mark.parametrize("fields", [
+    {"stop_reason": "model_context_window_exceeded"},
+    {"incomplete_details": {"reason": "model_context_window_exceeded"}},
+    {"incomplete_details": {"reason": "context_window_exceeded"}},
+    {"incomplete_details": {"reason": "context_length_exceeded"}},
+])
+def test_context_overflow_accepts_either_reason_field_and_keeps_steered_input(tmp_path, fields):
+    h = make_session(tmp_path, "http://127.0.0.1:1", max_turns=2)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    steered = agent.provider.user([{"type": "input_text", "text": "follow-up"}])
+    agent.call_model = lambda: {"status": "incomplete", **fields, "_steered": ["follow-up"],
+                                "output": [say("partial"), steered]}
+    assert agent.submit("hello")[0] == "context_full"
+    assert agent.meta["model_calls"] == 1
+    assert transcript(h) == [agent.provider.user([{"type": "input_text", "text": "hello"}]), steered]
+
+
 FM_OVERFLOW = {"error": {"message": "The session's transcript exceeded the model's context size.",
                          "type": "server_error", "code": "500"}}
 

@@ -126,6 +126,48 @@ def test_a_tool_call_cut_off_by_max_tokens_is_not_run(tmp_path, monkeypatch):
     assert "cut off" in result["content"] and "not run" in result["content"]
 
 
+def test_anthropic_max_tokens_continues_after_partial_text(tmp_path, monkeypatch):
+    srv = FakeAnthropic([([text("partial")], "max_tokens"), [text("finished")]])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("hello") == ("replied", "finished")
+    finally:
+        srv.close()
+    assert len(srv.requests) == 2
+    messages = srv.requests[1]["messages"]
+    assert messages[1]["content"][0]["text"] == "partial"
+    assert "the model response was cut off" in str(messages)
+
+
+@pytest.mark.parametrize("blocks", [[], [text("partial")], [tool_use("bash", 1, command="touch incomplete")]])
+def test_anthropic_context_overflow_stops_without_keeping_or_running_partial_output(tmp_path, monkeypatch, blocks):
+    srv = FakeAnthropic([(blocks, "model_context_window_exceeded")])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, context_window=200000, max_turns=None)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        status, summary = agent.submit("hello")
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+    assert status == "context_full"
+    assert summary == ("the context no longer fits the model's window of 200,000 tokens "
+                       "(last request: 1,000 tokens before this turn)")
+    assert transcript(h) == [{"role": "user", "content": [text("hello")]}]
+    assert not (tmp_path / "work" / "incomplete").exists()
+    m = meta(h)
+    assert m["status"] == status and m["finish_summary"] == summary
+    assert m["model_calls"] == 1 and m["output_tokens"] == 40 and m["tool_calls"] == 0
+
+
+def test_anthropic_digest_marks_context_truncated_tool_calls_invalid():
+    resp = {"stop_reason": "model_context_window_exceeded", "output": [tool_use("bash", 1, command="true")]}
+    _, calls, _ = providers.Anthropic().digest(resp)
+    assert calls[0]["invalid"]
+
+
 def test_a_refusal_ends_the_interactive_turn_with_an_explanation(tmp_path, monkeypatch):
     srv = FakeAnthropic([([], "refusal")])
     try:

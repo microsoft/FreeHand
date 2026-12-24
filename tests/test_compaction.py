@@ -5,6 +5,7 @@ import ast
 import copy
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -152,6 +153,25 @@ def test_rejected_compaction_does_not_promote_a_pending_manual_edit(tmp_path):
     assert a.run_turn()[0] == "error"
     assert a.edited_pending and transcript(a.h)[:len(edited)] == edited
     assert json.loads((a.state_dir / "transcript.last_good.json").read_text())["items"] == accepted
+
+
+def test_rejected_compaction_keeps_an_edit_accepted_before_context_overflow(tmp_path):
+    rejected = ("error", 400, {"error": {"type": "invalid_request_error", "message": "messages.1: invalid type"}})
+    server = FakeAnthropic([([], "model_context_window_exceeded"), [anthropic_text("checkpoint")], rejected])
+    try:
+        a, mod = agent(tmp_path, server.url, providers.ANTHROPIC, compaction={"enabled": False})
+        edited = a.items + [{"role": "user", "content": [anthropic_text("manual edit")]}]
+        (a.h / "transcript.json").write_text(json.dumps({"items": edited}))
+        status, reason = a.run_turn(interactive=True)
+    finally:
+        server.close()
+    assert status == "error" and "rejected the compacted conversation" in reason
+    assert [bool(r.get("tools")) for r in server.requests] == [True, False, True]
+    accepted = json.loads((a.state_dir / "transcript.last_good.json").read_text())["items"]
+    assert accepted[:len(edited)] == edited and transcript(a.h) == accepted
+    assert not a.edited_pending
+    resumed = mod.Agent(a.h)
+    assert resumed.start() and resumed.items == accepted and not resumed.edited_pending
 
 
 def test_accepted_continuation_allows_compaction_again_after_progress(tmp_path):
@@ -355,6 +375,39 @@ def test_overflow_recovery_is_bounded_even_when_new_context_is_still_too_large(t
     assert a.run_turn(interactive=True)[0] == "context_full"
     assert seen == [False, True, False]
     assert c.text(a.items[0]["content"]).startswith(c.PREFIX)
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "still_full", "failed_summary"])
+def test_anthropic_context_overflow_compacts_the_original_request_at_most_once(tmp_path, outcome):
+    overflow = "model_context_window_exceeded"
+    summary = ([], overflow) if outcome == "failed_summary" else [anthropic_text("checkpoint")]
+    retry = ([], overflow) if outcome == "still_full" else [anthropic_text("finished")]
+    partial = [anthropic_text("unfinished answer"), tool_use("bash", 1, command="true")]
+    first = ([], overflow) if outcome == "recovered" else (partial, overflow)
+    server = FakeAnthropic([first, summary, retry])
+    try:
+        a, _ = agent(tmp_path, server.url, providers.ANTHROPIC, compaction={"enabled": False})
+        original = copy.deepcopy(a.items)
+        a.compact_context = Mock(wraps=a.compact_context)
+        status, reply = a.run_turn(interactive=True)
+    finally:
+        server.close()
+    assert [attempt.kwargs for attempt in a.compact_context.call_args_list] == [{}, {"force": True}]
+    expected = [True, False] if outcome == "failed_summary" else [True, False, True]
+    assert [bool(r.get("tools")) for r in server.requests] == expected
+    assert a.meta["model_calls"] == len(server.requests) and a.meta["tool_calls"] == 0
+    assert transcript(a.h) == a.items and not a.provider.open_calls(a.items)
+    assert "unfinished answer" not in str(a.items) and "cut off" not in str(a.items)
+    if outcome == "recovered":
+        assert (status, reply) == ("replied", "finished")
+    else:
+        assert status == "context_full"
+    if outcome == "failed_summary":
+        assert a.items == original
+    else:
+        archive, = a.out_dir.glob("compaction-*.json")
+        assert json.loads(archive.read_text())["items"] == original
+        assert server.requests[2]["messages"] == a.items[:2]
 
 
 def test_no_summary_for_rate_limit_or_unsplittable_history(tmp_path):
