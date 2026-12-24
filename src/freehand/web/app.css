@@ -815,7 +815,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .rewind-dialog .row { margin-top: 28px; gap: 12px; }
 .rewind-dialog .btn { padding: 8px 16px; border-radius: 999px; }
 .rewind-dialog .rewind-confirm { background: #3478ed; color: #fff; border-color: transparent; }
-.rewind-dialog .rewind-confirm.danger { background: var(--red); color: #fff; }
+.rewind-dialog .rewind-confirm.danger { background: var(--red); color: var(--bg); }
 .rewind-confirm kbd { color: inherit; opacity: .65; margin-left: 10px; font-size: 16px; }
 .card { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .card .what { flex: 1; min-width: 0; }
@@ -1769,7 +1769,8 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn { height: 32px; padding: 0 1
 dialog:not(.settings):not(.rewind-dialog) .row .btn:hover { background: var(--fill-strong); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.ink { background: var(--ink); color: var(--bg); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.ink:hover { opacity: .86; }
-dialog:not(.settings):not(.rewind-dialog) .row .btn.danger { background: var(--red); color: #fff; }
+/* the page's own ground on red, as .btn.ink has it on ink: white is lost on the dark theme's lighter red */
+dialog:not(.settings):not(.rewind-dialog) .row .btn.danger { background: var(--red); color: var(--bg); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: color-mix(in srgb, var(--red) 86%,
   black); }
 

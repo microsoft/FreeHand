@@ -318,6 +318,28 @@ def test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes
     assert page.eval("log.querySelector('.turn > summary').textContent").startswith("Worked")
 
 
+def test_the_button_that_deletes_can_be_read_on_either_theme(page):
+    contrast = """(() => {
+      const lum = c => {
+        const v = c.match(/[\\d.]+/g).slice(0, 3).map(x => x / 255)
+          .map(x => x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+        return .2126 * v[0] + .7152 * v[1] + .0722 * v[2];
+      };
+      const style = getComputedStyle(document.querySelector('#dialog .btn.danger'));
+      const [a, b] = [lum(style.color), lum(style.backgroundColor)].sort((x, y) => y - x);
+      return (a + .05) / (b + .05);
+    })()"""
+    page.eval("void confirmDialog('Delete this conversation?', 'It moves to the trash.', 'Delete', {danger: true})")
+    page.wait_for("Boolean(document.querySelector('#dialog .btn.danger'))")
+    try:
+        for theme in ("dark", "light"):
+            page.eval(f"applyTheme('{theme}')")
+            page.wait_for(f"document.documentElement.dataset.theme === '{theme}'")
+            assert page.eval(contrast) >= 4.5, theme
+    finally:
+        page.eval("dialog.close(); applyTheme('system')")
+
+
 def test_the_window_edges_are_not_drag_regions_under_an_open_dialog_or_menu(page):
     # macOS works the drag regions out from the page under a dialog, and they win over it: Settings' close button,
     # over the header in a window 800 points tall, moved the window instead of closing Settings
