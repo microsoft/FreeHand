@@ -82,6 +82,32 @@ def test_what_the_person_sent_is_a_bubble_on_the_right_as_wide_as_its_words(page
     })()""")
 
 
+def test_sent_time_uses_the_messages_own_timestamp_on_hover_and_focus(page):
+    events = turn([], changed=False)
+    events.append({"type": "user", "n": 1, "text": "older format without a timestamp"})
+    page.eval(f"drawHistory({json.dumps(events)})")
+    page.wait_for("log.querySelectorAll('.you').length === 2")
+    assert page.eval("log.querySelectorAll('.you .acts time').length") == 1
+    ui.click(page, "#log .you .text")
+    assert page.eval("""(() => {
+      const actions = log.querySelector('.you .acts'), time = actions.querySelector('time');
+      const sent = new Date(1732500000000);
+      return getComputedStyle(actions).opacity === '1' && time.dateTime === sent.toISOString()
+        && time.title === sent.toLocaleString() && time.textContent === sent.toTimeString().slice(0, 5)
+        && time.getBoundingClientRect().right <= actions.querySelector('button').getBoundingClientRect().left;
+    })()""")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    if page.eval("matchMedia('(hover: hover) and (pointer: fine)').matches"):
+        page.wait_for("getComputedStyle(log.querySelector('.you .acts')).opacity === '0'")
+    page.eval("log.querySelector('.you .acts button').focus()")
+    page.wait_for("getComputedStyle(log.querySelector('.you .acts')).opacity === '1'")
+
+
+def test_live_message_shows_the_send_time_before_a_reply_arrives(page):
+    page.eval("log.replaceChildren(); showEvent({type:'user', text:'check this', n:0})")
+    assert page.eval("log.querySelector('.you time')?.dateTime === new Date(view.clock).toISOString()")
+
+
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
     assert page.eval("$('send').classList.contains('empty')")
     page.eval("$('input').focus()")
