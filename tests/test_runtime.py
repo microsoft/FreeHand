@@ -453,7 +453,8 @@ def test_image_order_depends_on_the_edit_not_the_caption_limit(tmp_path, length,
         assert agent.items == edited + [tail]
 
 
-def test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript(tmp_path):
+@pytest.mark.parametrize("empty", [False, True], ids=["tool-call", "empty-retry"])
+def test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript(tmp_path, empty):
     """Reasoning items removed by the API via input_transformations are dropped from transcript.json and later calls."""
     seen: list[dict] = []
     rewrite_cmd = "\n".join([
@@ -482,7 +483,7 @@ def test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript
                 ]
                 xform = None
             elif k == 1:
-                out = [
+                out = [] if empty else [
                     {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc_1"},
                     call("bash", 2, command="true"),
                 ]
@@ -518,9 +519,10 @@ def test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript
 
     assert len(seen) == 4
     r = [[it["encrypted_content"] for it in req["input"] if it.get("type") == "reasoning"] for req in seen]
-    assert r == [[], ["enc_0"], ["enc_1"], ["enc_1", "enc_2"]]
+    retained = [] if empty else ["enc_1"]
+    assert r == [[], ["enc_0"], retained, [*retained, "enc_2"]]
     saved_r_ids = [it.get("id") for it in transcript(h) if it.get("type") == "reasoning"]
-    assert saved_r_ids == ["rs_1", "rs_2", "rs_3"]
+    assert saved_r_ids == (["rs_2", "rs_3"] if empty else ["rs_1", "rs_2", "rs_3"])
     events = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert any(e.get("kind") == "input_transformations" and e["entries"][0]["id"] == "rs_0" for e in events)
 
