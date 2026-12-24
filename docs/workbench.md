@@ -85,6 +85,11 @@ files untouched:
   attributed; use a worktree when working in parallel.
 - Older snapshots without an end boundary are also refused in the browser; the terminal restores them whole.
 
+**Revert this file…** in Changes is different: it restores the **entire file** to its state before your last
+message. This discards later edits, including your own. For a new file, the confirmation warns that it will be
+deleted. Use **Put them back** in the notification to recover the version just replaced. A file that changed again
+is not overwritten, and a folder is never replaced with a file by this action.
+
 Conversation-only rewind leaves files untouched. Directory snapshots cannot identify arbitrary external editors or
 provide filesystem-level transactions.
 
