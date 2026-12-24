@@ -1151,7 +1151,7 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     for root in skill_dirs(cwd, project):
         for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
             try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
+                meta = front_matter(f.read_text(encoding="utf-8-sig", errors="replace")[:8000])
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
