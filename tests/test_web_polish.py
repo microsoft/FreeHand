@@ -161,6 +161,28 @@ def test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation
     page.eval("$('toasts').replaceChildren(); dialog.close()")
 
 
+def test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_a_button(page):
+    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); show({type:'turn_end', status:'error',"
+              " summary:'The model service refused the request. See https://status.example.com/now for more.'})")
+    page.wait_for("Boolean(log.querySelector('.receipt.err .again'))")
+    look = page.eval("""(() => {
+      const box = log.querySelector('.receipt.err'), css = (n) => getComputedStyle(n);
+      const said = box.querySelector('.said'), again = box.querySelector('.again'), mark = box.querySelector('.mark');
+      const red = css(mark).color;
+      return {order: [...box.children].map(n => n.className), svg: Boolean(mark.querySelector('svg.i')),
+              plain: css(said).color !== red, link: said.querySelector('a')?.href, tag: again.tagName,
+              edge: css(again).borderTopWidth, line: css(again).textDecorationLine,
+              beside: again.getBoundingClientRect().left >= said.getBoundingClientRect().right};
+    })()""")
+    assert look == {"order": ["mark", "said", "again"], "svg": True, "plain": True, "tag": "BUTTON", "edge": "1px",
+                    "link": "https://status.example.com/now", "line": "none", "beside": True}, look
+    # a turn the person stopped was never an error: it stays a quiet line without a mark
+    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); show({type:'turn_end',"
+              " status:'interrupted', summary:'Stopped by you.'})")
+    assert page.eval("[...log.querySelectorAll('.receipt')].map(r => [r.className.trim(), r.children.length])") \
+        == [["receipt", 0]]
+
+
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
     assert page.eval("$('send').classList.contains('empty')")
     page.eval("$('input').focus()")
