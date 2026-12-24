@@ -48,6 +48,7 @@ const ICONS = {
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -235,6 +236,21 @@ function placeToasts() {
   }
   // Keeping the host inside the active dialog also keeps Undo buttons out of the modal's inert subtree.
   if (popover && host.childElementCount && !host.matches(":popover-open")) host.showPopover();
+  clearOfComposer(parent === document.body);
+}
+
+// Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
+// that is at the foot: what the person is typing, and the keys under it, stay in sight. Over a dialog, the foot.
+function clearOfComposer(page) {
+  const host = toastHost, dock = $("dock").getBoundingClientRect();
+  host.style.removeProperty("--toast-x");
+  host.style.removeProperty("--toast-bottom");
+  if (!page || !host.childElementCount || !dock.width) return;
+  host.style.setProperty("--toast-x", `${Math.round(dock.left + dock.width / 2)}px`);
+  const foot = host.getBoundingClientRect();
+  if (dock.bottom <= foot.top - 8) return;            // the welcome page: the composer is mid-window, the foot free
+  const latest = $("latest"), top = latest.hidden ? dock.top : latest.getBoundingClientRect().top;
+  host.style.setProperty("--toast-bottom", `${Math.round(innerHeight - top + 10)}px`);
 }
 
 // *mark* "done": a finished session's notice, led by the same check as its notification
@@ -272,6 +288,10 @@ function toast(text, action = null, mark = null) {
     });
     toastObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ["open"] });
+    // while a notice is up the composer grows as the person types, the window is resized, "Back to latest" comes
+    new ResizeObserver(() => placeToasts()).observe($("dock"));
+    new MutationObserver(() => placeToasts()).observe($("latest"), { attributes: true, attributeFilter: ["hidden"] });
+    addEventListener("resize", () => placeToasts());
   }
   host.append(node);
   placeToasts();
@@ -296,15 +316,18 @@ function notice(text, { copyDiag = false } = {}) {
   const box = $("notice");
   box.replaceChildren();
   if (!text) { box.hidden = true; return; }
-  box.append(el("span", "", text));
-  const close = el("button", "icon close", "✕");
+  const mark = el("span", "mark");                     // drawn before the words; they stay the box's first child
+  mark.setAttribute("aria-hidden", "true");
+  mark.append(icon("alert"));
+  box.append(el("span", "", text), mark);
+  const close = el("button", "icon close");
   close.type = "button";
   close.setAttribute("aria-label", "Dismiss");
+  close.append(icon("close"));
   close.addEventListener("click", () => { notice(""); input.focus(); });
   if (copyDiag && view.diag.length) {
     const btn = el("button", "btn", "Copy diagnostics");
     btn.type = "button";
-    btn.style.marginLeft = "10px";
     btn.addEventListener("click", () => {
       const payload = { version: view.overview?.version, platform: desktop?.platform || "web",
                         session: view.session, errors: view.diag };

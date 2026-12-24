@@ -572,9 +572,19 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #dock > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 #dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px; max-width: none;
                 background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
-#notice { margin-bottom: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--hair));
-          color: var(--amber); background: var(--raised); border-radius: 10px; white-space: pre-wrap;
-          font-size: 13px; }
+/* something went wrong: as wide as its words and tinted, so it is not one more outlined box the width of the input */
+#notice { display: flex; align-items: flex-start; gap: 8px; width: fit-content; margin-bottom: 8px;
+          padding: 5px 6px 5px 11px; border-radius: 12px; color: var(--ink); font-size: 13px; line-height: 20px;
+          background: color-mix(in srgb, var(--amber) 13%, var(--bg)); }
+#notice > span:first-child { flex: 0 1 auto; min-width: 0; padding: 2px 0; white-space: pre-wrap;
+                             overflow-wrap: anywhere; }
+#notice .mark { order: -1; flex: none; display: grid; place-items: center; height: 24px; color: var(--amber); }
+#notice .btn { flex: none; padding: 2px 9px; background: none; border-color: color-mix(in srgb, var(--ink) 16%,
+               transparent); }
+#notice .btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+#notice .close { width: 24px; height: 24px; border-radius: 8px; }
+#notice .close:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+#notice .close svg.i { width: 14px; height: 14px; }
 #composer { position: relative; background: var(--raised); border-radius: 16px; padding: 14px 10px 8px 16px;
   box-shadow: 0 3px 14px rgba(0, 0, 0, .035); border: 1px solid var(--hair); container-type: inline-size;
   transition: border-color .15s; }
@@ -833,7 +843,8 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .card .ask, dialog .row .ask { font-size: 12.5px; color: var(--soft); margin-right: auto; }
 .lede.warn { color: var(--amber); margin-top: 8px; }
 
-#toasts { position: fixed; inset: auto; left: 50%; bottom: max(24px, env(safe-area-inset-bottom));
+#toasts { position: fixed; inset: auto; left: var(--toast-x, 50%);
+          bottom: var(--toast-bottom, max(24px, env(safe-area-inset-bottom)));
           transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center;
           width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0;
           background: transparent; color: var(--ink); overflow: visible; z-index: 50; pointer-events: none; }

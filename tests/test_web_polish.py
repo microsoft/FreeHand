@@ -6,6 +6,7 @@ import json
 
 import browser_ui as ui
 import test_web_timeline as timeline
+from freehand import session
 
 page = timeline.page
 
@@ -80,6 +81,84 @@ def test_what_the_person_sent_is_a_bubble_on_the_right_as_wide_as_its_words(page
       return acts.top >= row.querySelector('.text').getBoundingClientRect().bottom
         && acts.right <= row.getBoundingClientRect().right;
     })()""")
+
+
+def conversation(page, answers=1):
+    at = 1732500000
+    events = [{"type": "user", "n": 0, "at": at, "text": "What changed in the importer?"},
+              {"type": "assistant", "at": at + 1, "text": "\n\n".join(["It reads the file row by row."] * answers)},
+              {"type": "turn_end", "at": at + 2}]
+    page.eval(f"drawHistory({json.dumps(events)})")
+    page.wait_for("Boolean(document.querySelector('#log > .say'))")
+
+
+def test_a_notice_is_as_wide_as_its_words_and_not_one_more_outlined_box_over_the_input(page):
+    conversation(page)
+    page.set_viewport(1440, 900)
+    page.eval("notice('The folder /Users/demo/reports does not exist.')")
+    assert page.eval("""(() => {
+      const box = n => n.getBoundingClientRect();
+      const note = $('notice'), n = box(note), field = box($('composer')), style = getComputedStyle(note);
+      const words = box(note.firstChild), mark = box(note.querySelector('.mark')), close = note.querySelector('.close');
+      return n.width < field.width / 2 && n.height < 40                            // one line, short of the input
+        && Math.abs((n.left + n.right) / 2 - (field.left + field.right) / 2) < 1   // over its middle
+        && style.borderTopWidth === '0px'
+        && style.backgroundColor !== getComputedStyle($('composer')).backgroundColor
+        && mark.right <= words.left && words.right <= box(close).left              // mark, words, then the ✕
+        && Boolean(close.querySelector('svg')) && !close.textContent               // drawn, as every other ✕ is
+        && note.textContent === 'The folder /Users/demo/reports does not exist.';
+    })()""")
+    page.set_viewport(390, 844)                           # on a phone the same words wrap inside the input's width
+    assert page.eval("""(() => {
+      const n = $('notice').getBoundingClientRect(), field = $('composer').getBoundingClientRect();
+      return n.left >= field.left && n.right <= field.right && document.documentElement.scrollWidth <= innerWidth;
+    })()""")
+    page.set_viewport(1440, 900)
+    page.eval("view.diag.push({at: '', where: 'ui', detail: 'x'});"
+              " notice('It did not answer in time. '.repeat(12), {copyDiag: true})")
+    assert page.eval("""(() => {
+      const box = n => n.getBoundingClientRect(), note = $('notice'), n = box(note), field = box($('composer'));
+      const words = box(note.firstChild), button = box(note.querySelector('.btn'));
+      return n.left >= field.left && n.right <= field.right && n.height > 40        // many words wrap inside it
+        && words.right <= button.left && button.right <= box(note.querySelector('.close')).left
+        && n.bottom <= field.top;
+    })()""")
+    ui.click(page, "#notice .close")
+    assert page.eval("$('notice').hidden && document.activeElement === input")
+
+
+def test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation(page, tmp_path):
+    page.set_viewport(1440, 900)
+    clear = """(() => {
+      const box = n => n.getBoundingClientRect(), t = box($('toasts')), dock = box($('dock'));
+      const field = box($('composer')), latest = $('latest').hidden ? null : box($('latest'));
+      return [t.bottom <= field.top || t.top >= dock.bottom,                         // not on the input or its keys
+              Math.abs((t.left + t.right) / 2 - (field.left + field.right) / 2) <= 1, // over the conversation's middle
+              !latest || t.bottom <= latest.top, t.top > 0];
+    })()"""
+    page.eval("toast('Image copied')")                    # the welcome page: the input is mid-window, the foot is free
+    assert page.eval(clear) == [True, True, True, True]
+    assert page.eval("innerHeight - $('toasts').getBoundingClientRect().bottom") <= 30
+    page.eval("$('toasts').replaceChildren()")
+    session.set_trust(tmp_path, True)                     # "Back to latest" belongs to an open session
+    page.eval("api('/api/sessions', {}).then((made) => openSession(made.id)).then(() => true)")
+    page.wait_for("Boolean(view.session && view.state)")
+    conversation(page, answers=60)
+    page.eval("toast('“Tidy the importer” is done', ['Open', () => {}], 'done')")
+    assert page.eval(clear) == [True, True, True, True]
+    assert page.eval("$('dock').getBoundingClientRect().top - $('toasts').getBoundingClientRect().bottom") <= 16
+    page.eval("setInput('one\\ntwo\\nthree\\nfour\\nfive\\nsix'); grow()")     # the input grows under it
+    page.wait_for(f"{clear}[0]")
+    page.eval("log.scrollTop = 0")                        # "Back to latest" comes while the notice is up
+    page.wait_for(f"!$('latest').hidden && {clear}[2]")
+    assert page.eval(clear) == [True, True, True, True]
+    page.eval("void openSettings('defaults')")
+    page.wait_for("dialog.open && $('toasts').parentElement === dialog")
+    assert page.eval("""(() => {                          // over a dialog there is no input to keep clear of
+      const t = $('toasts').getBoundingClientRect();
+      return Math.abs((t.left + t.right) / 2 - innerWidth / 2) <= 1 && innerHeight - t.bottom <= 30;
+    })()""")
+    page.eval("$('toasts').replaceChildren(); dialog.close()")
 
 
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
