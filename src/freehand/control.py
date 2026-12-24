@@ -789,6 +789,14 @@ class Controller:
                 if not self.turn(message, images):
                     break
                 with self.lock:
+                    # Apply the choice before taking a follow-up so a failed switch can return it unsent.
+                    changed = bool(self.pending)
+                    if changed:
+                        problem = self.apply_pending()
+                        if problem:
+                            finished = True
+                            self._finish_work(problem)
+                            return
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
@@ -800,6 +808,8 @@ class Controller:
                         parts = [p for p in parts if p]
                     if message:
                         entry = self.forget_waiting(message, mode)
+                        if changed:
+                            self.emit({"type": "queue_changed", "state": self.state()})
                         self.emit({"type": "user", "text": message, "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
@@ -813,7 +823,7 @@ class Controller:
                 with self.lock:
                     self._finish_work()
 
-    def _finish_work(self) -> None:
+    def _finish_work(self, problem: str | None = None) -> None:
         if self.tail:
             self.tail.set()
         if self.stopping:
@@ -825,7 +835,7 @@ class Controller:
         self.queued.clear()
         self.waiting.clear()
         self.deferred.clear()
-        problem = self.apply_pending()
+        problem = problem or self.apply_pending()
         state = self.state()
         # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
         stopped, self._interrupted_event = self._interrupted_event, None
@@ -863,7 +873,7 @@ class Controller:
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value)
+                self.configure(key, value, between_turns=True)
             except ControlError as exc:
                 return str(exc)
         return None
@@ -1353,7 +1363,7 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
-    def configure(self, key: str, value: Any) -> None:
+    def configure(self, key: str, value: Any, *, between_turns: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway."""
         if key == "reasoning_effort":
@@ -1374,7 +1384,7 @@ class Controller:
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
-            if self.busy:
+            if self.busy and not between_turns:
                 self.pending[key] = value
                 return
         self.suggestions.cancel()
