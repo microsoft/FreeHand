@@ -503,6 +503,9 @@ def test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight(page)
     # a quiet tile for the brand's mark (its initial until the mark is known), not a letter on a coloured tint
     assert page.eval("[...document.querySelectorAll('#dialog .svc-mark')]"
                      ".every(m => !m.style.getPropertyValue('--tint'))")
+    # every service offered has a mark to show under the name the icon catalog gives it: none is left a letter
+    from freehand import modelicons
+    assert modelicons.icon_for(page.eval("serviceBrand('copilot')")) == "githubcopilot"
     # make default waits for the row to be pointed at or reached by keyboard
     hidden = page.eval("[...document.querySelectorAll('#dialog .model-conn .reveal')]"
                        ".map(b => [b.textContent, getComputedStyle(b).opacity])")
