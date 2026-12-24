@@ -50,6 +50,38 @@ def test_what_a_turn_changed_sits_with_its_answer_above_its_copy_and_time(page):
     assert page.eval("document.querySelector('#log .note.changed')") is None
 
 
+def test_what_the_person_sent_is_a_bubble_on_the_right_as_wide_as_its_words(page):
+    at = 1732500000
+    events = [{"type": "user", "n": 0, "at": at, "text": "那就这样回复他吧"},
+              {"type": "assistant", "at": at + 1, "text": "Replied."}, {"type": "turn_end", "at": at + 2},
+              {"type": "user", "n": 1, "at": at + 3, "text": "the rates are still wrong after the last change " * 12},
+              {"type": "assistant", "at": at + 4, "text": "Looking."}, {"type": "turn_end", "at": at + 5}]
+    for width in (1440, 390):
+        page.set_viewport(width, 900)
+        page.eval(f"drawHistory({json.dumps(events)})")
+        page.wait_for("document.querySelectorAll('#log > .you > .text').length === 2")
+        assert page.eval("""(() => {
+          const box = n => n.getBoundingClientRect();
+          const [short, long] = [...document.querySelectorAll('#log > .you')].map(n => [box(n), box(n.firstChild)]);
+          const say = box(document.querySelector('#log > .say')), field = box(document.querySelector('#composer'));
+          const style = getComputedStyle(document.querySelector('#log > .you > .text'));
+          return short[1].width < short[0].width / 2 && short[1].height < 48        // a few words stay a few words
+            && Math.abs(short[1].right - short[0].right) < 1 && Math.abs(long[1].right - long[0].right) < 1
+            && Math.abs(short[0].left - say.left) < 1 && Math.abs(short[0].right - say.right) < 1
+            && long[1].left - long[0].left >= 16 && long[1].height > 60            // a long one wraps short of the row
+            && short[1].width < field.width / 2                                    // and is not a second composer
+            && style.borderTopColor === 'rgba(0, 0, 0, 0)' && document.documentElement.scrollWidth <= innerWidth;
+        })()""")
+    page.set_viewport(1440, 900)
+    ui.click(page, "#log > .you > .text")                 # the pointer over the words shows what can be done with them
+    assert page.eval("getComputedStyle(document.querySelector('#log > .you .acts')).opacity") == "1"
+    assert page.eval("""(() => {
+      const row = document.querySelector('#log > .you'), acts = row.querySelector('.acts').getBoundingClientRect();
+      return acts.top >= row.querySelector('.text').getBoundingClientRect().bottom
+        && acts.right <= row.getBoundingClientRect().right;
+    })()""")
+
+
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
     assert page.eval("$('send').classList.contains('empty')")
     page.eval("$('input').focus()")
