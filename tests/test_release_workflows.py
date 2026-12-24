@@ -167,6 +167,8 @@ def test_packaging_uses_validated_sources_and_smoke_tests_the_native_bundle_inst
         "node scripts/bundle-cli.js")
     bundle = (ROOT / "desktop" / "scripts" / "bundle-cli.js").read_text()
     assert '["--version"], { FREEHAND_HOME: home }' in bundle and "mkdtempSync" in bundle
+    assert '"--extra", "entra"' in bundle and '"--collect-all", "azure.identity"' in bundle
+    assert '["login", "entra", "--resource", "x", "--deployment", "y"]' in bundle
 
 
 def test_desktop_publishing_joins_all_platforms_and_never_lets_builders_upload():

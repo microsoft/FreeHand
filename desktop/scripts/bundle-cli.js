@@ -9,17 +9,20 @@ const root = path.join(__dirname, "..", "..");
 const run = (command, args, env = {}) => execFileSync(command, args,
   { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
 
-run("uv", ["run", "--with", "pyinstaller", "pyinstaller", "--noconfirm", "--clean", "--onedir", "--name", "freehand",
+run("uv", ["run", "--extra", "entra", "--with", "pyinstaller", "pyinstaller", "--noconfirm", "--clean", "--onedir",
+  "--name", "freehand",
   "--distpath", "desktop/runtime", "--workpath", "desktop/.pyinstaller", "--specpath", "desktop/.pyinstaller",
   "--collect-all", "freehand", "--collect-all", "anthropic", "--collect-all", "prompt_toolkit",
-  "--collect-all", "rich", "--hidden-import", "freehand.terminal_child", "--hidden-import", "freehand.__main__",
-  "desktop/bundle_entry.py"]);
+  "--collect-all", "rich", "--collect-all", "azure.identity", "--hidden-import", "freehand.terminal_child",
+  "--hidden-import", "freehand.__main__", "desktop/bundle_entry.py"]);
 
 // The bundle must start on its own, and with a home of its own: never the builder's settings.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-bundle-"));
 try {
   const name = process.platform === "win32" ? "freehand.exe" : "freehand";
   run(path.join(root, "desktop", "runtime", "freehand", name), ["--version"], { FREEHAND_HOME: home });
+  run(path.join(root, "desktop", "runtime", "freehand", name),
+    ["login", "entra", "--resource", "x", "--deployment", "y"], { FREEHAND_HOME: home });
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
 }
