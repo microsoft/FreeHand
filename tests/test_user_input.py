@@ -11,6 +11,12 @@ from repl_driver import Driver, wait_until
 QUESTIONS = [{"title": "Export format?", "options": ["CSV", "JSON"]}, {"title": "File name?"}]
 
 
+@pytest.fixture(autouse=True)
+def skip_file_checkpoints(monkeypatch):
+    # The five-second waits test question delivery, not how fast Git can snapshot the workspace.
+    monkeypatch.setattr(control.Snapshots, "checkpoint", lambda self, label: None)
+
+
 def ask(**kwargs):
     return call("request_user_input", 1, questions=QUESTIONS, **kwargs)
 

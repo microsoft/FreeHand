@@ -306,6 +306,24 @@ def test_health_invalid_config_backup_and_no_model_calls(client):
     assert get(client, "not-a-route")[0] == 409
 
 
+def test_returned_followups_survive_missed_events_until_their_draft_is_saved(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    path = f"/api/sessions/{sid}?history=recent"
+    c.emit({"type": "returned", "texts": ["first"]})
+    first, = client.request(path)[1]["returned"]
+    receipt = {first["return_id"]: sid}
+    # The snapshot is not a destructive read, even after the SSE replay window expires.
+    for _ in range(c.buffer.maxlen):
+        c.emit({"type": "text", "delta": "x"})
+    assert post(client, "state", changes={"invalid": "value"}, returns=receipt)[0] == 400
+    assert client.request(path)[1]["returned"] == [first]
+    c.emit({"type": "returned", "texts": ["second"]})
+    assert post(client, "state", changes={"freehand.drafts": {sid: "first"}}, returns=receipt)[0] == 200
+    remaining, = client.request(path)[1]["returned"]
+    assert remaining["texts"] == ["second"]
+
+
 def test_state_bad_values_are_transactional():
     workbench_state.patch({"freehand.drafts": {"A": "kept"}})
     with pytest.raises(ValueError):
