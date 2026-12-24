@@ -5376,6 +5376,10 @@ function pickModelAndEffort() {
       const button = el("button", effort === effortNow() ? "on" : "", effortName(effort, offered));
       button.type = "button";
       button.setAttribute("aria-pressed", String(effort === effortNow()));
+      // Keep the search ring visible until apply() returns focus after the click.
+      button.addEventListener("mousedown", (event) => {
+        if (event.button === 0 && document.activeElement === search) event.preventDefault();
+      });
       button.addEventListener("click", () => apply(() => setEffort(effort)));
       row.append(button);
     }

@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from browser_ui import click
 from freehand import ui
 import test_connections as connections
 import test_model_discovery as discovery
@@ -44,6 +45,20 @@ def choose(page, model):
     page.eval(f"[...document.querySelectorAll('.model-list button')]"
               f".find(b => b.title === {json.dumps(model)}).click()")
     page.wait_for(f"modelNow() === {json.dumps(model)} && Boolean(document.querySelector('.pop.models'))")
+
+
+def test_changing_effort_keeps_model_search_focused(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    picker(page)
+    assert page.eval("document.activeElement.matches('.pop.models input')")
+    # Checking focus after the click alone misses the blur while the mouse is down.
+    page.eval("window.searchBlurs = 0; document.activeElement.addEventListener('blur', () => searchBlurs++)")
+    before = page.eval("effortNow()")
+    click(page, '.efforts button[aria-pressed="false"]')
+    page.wait_for(f"effortNow() !== {json.dumps(before)}")
+    assert page.eval("searchBlurs") == 0
+    assert page.eval("document.activeElement.matches('.pop.models input')")
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
