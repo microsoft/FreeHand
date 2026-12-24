@@ -1495,7 +1495,9 @@ dialog.settings .usage-total .change { display: block; margin-top: 10px; font-si
   font-variant-numeric: tabular-nums; }
 dialog.settings .usage-head .seg { padding: 2px; }
 dialog.settings .usage-head .seg button { height: 26px; padding: 0 12px; font-size: 12.5px; }
-dialog.settings .usage-empty { padding: 56px 24px; text-align: center; font-size: 13px; color: var(--faint); }
+/* the card frames it already: the panel's dashed box here ran edge to edge and met the total above it */
+dialog.settings .usage-empty { padding: 56px 24px; border: 0; text-align: center; font-size: 13px;
+  color: var(--faint); }
 
 /* the chart runs to the card's edges; the line and its fade are the only colour on the page */
 dialog.settings .usage-chart { position: relative; margin-top: 30px; }

@@ -5857,7 +5857,7 @@ async function rewindPreview(id, n) {
 function confirmRewind(id, n) {
   return openDialog((box, done) => {
     const form = el("form"), header = el("div", "rewind-header");
-    const title = el("h2", "", "Confirm Undo");
+    const title = el("h2", "", "Confirm undo");
     title.id = "rewind-title";
     box.setAttribute("aria-labelledby", title.id);
     const close = el("button", "icon rewind-close");

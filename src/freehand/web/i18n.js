@@ -16,7 +16,7 @@
     ["This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough."]:
       "当前本地服务不支持排队到下一轮，消息尚未发送。请等待正在运行的任务结束后重启本地服务；仅刷新窗口不够。",
-    "Confirm Undo": "确认回退", "Confirm": "确认", "Revert file changes": "同时回退文件改动",
+    "Confirm undo": "确认回退", "Confirm": "确认", "Revert file changes": "同时回退文件改动",
     "The conversation will go back to before this message.": "对话将回退到这条消息发送之前。",
     "No file changes to revert.": "没有需要回退的文件改动。",
     "No saved file checkpoint for this message.": "这条消息没有保存文件检查点，仅回退对话。",

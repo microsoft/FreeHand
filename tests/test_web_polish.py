@@ -749,6 +749,28 @@ def test_a_menu_opened_while_the_new_session_page_is_drawn_again_stays_open(page
     assert page.eval("document.activeElement.id") == "input"
 
 
+def test_small_things_of_dialogs_and_settings_read_as_the_rest_does(page):
+    # a dialog's title is a sentence, as every other one is
+    page.eval("void confirmRewind(view.session, 0)")
+    page.wait_for("Boolean(document.querySelector('#rewind-title'))")
+    assert page.eval("document.querySelector('#rewind-title').textContent") == "Confirm undo"
+    page.eval("dialog.close()")
+    ui.click(page, "#settings")
+    page.wait_for("dialog.open")
+    try:
+        # a page's first section is not named after the page
+        page.eval("document.querySelector('#dialog nav button[data-tab=\"appearance\"]').click()")
+        page.wait_for("[...document.querySelectorAll('#dialog .card')].some(r => r.textContent.startsWith('Theme'))")
+        heads = page.eval("[...document.querySelectorAll('#dialog :is(h1, h2, h3)')].map(h => h.textContent)")
+        assert heads.count("Appearance") == 1 and "Theme and spacing" in heads, heads
+        # with nothing spent, the card says so in words alone: no dashed box inside it up against the total
+        page.eval("document.querySelector('#dialog nav button[data-tab=\"usage\"]').click()")
+        page.wait_for("Boolean(document.querySelector('#dialog .usage-empty'))")
+        assert page.eval("getComputedStyle(document.querySelector('#dialog .usage-empty')).borderTopStyle") == "none"
+    finally:
+        page.eval("dialog.close()")
+
+
 def test_the_find_bar_has_one_close_and_its_buttons_are_drawn_like_the_rest(page):
     page.eval(f"drawHistory({json.dumps(turn(['ls'], changed=False))})")
     page.wait_for("Boolean(document.querySelector('#log .turn > summary'))")
