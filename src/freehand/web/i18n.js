@@ -128,7 +128,19 @@
     "One loop, one bash tool, and a transcript the model edits itself.": "一个循环，一个 bash 工具，一份模型自己编辑的记录。",
     "Work in": "工作于",
     "Keys and commands": "快捷键与命令",
-    "Revert this file…": "还原此文件…",
+    "Revert this file…": "还原此文件…", "Revert entire file": "还原整个文件", "Put them back": "找回改动",
+    "The model will be notified with your next message.": "你发送下一条消息时，模型会得知这次操作。",
+    "The checkpoint changed. Review the latest changes and try again.": "检查点已更新，请查看最新改动后重试。",
+    "The files could not be restored: The selected files changed. Review the latest changes and try again.":
+      "无法还原：所选文件已更改，请查看最新改动后重试。",
+    "This file recovery is no longer available.": "这次文件恢复已失效。",
+    "Delete file": "删除文件", "Restore file": "恢复文件", "Undo restore": "撤销恢复",
+    "This file was added after your last message. Deleting it removes all manual edits too.":
+      "此文件是在你发送上一条消息后新增的。删除文件也会丢弃你手动做的所有修改。",
+    "This restores the file as it was before your last message.": "文件将恢复到你发送上一条消息之前的状态。",
+    ["This replaces the entire file with the version from before your last message. "
+      + "Any later manual edits will be lost."]:
+      "整个文件将还原到你发送上一条消息之前的状态，之后的手动修改也会丢失。",
     "The diff is long; only its beginning is shown.": "差异较长，仅显示开头部分。",
     "Copy the file's path": "复制文件路径",
     "Use": "使用",
@@ -401,6 +413,11 @@
   });
   patterns.push(
     [/^(\d+) files? restored$/, "已恢复 $1 个文件"], [/^Reverted (\d+) files?$/, "已还原 $1 个文件"],
+    [/^Delete “(.+)”\?$/, "删除“$1”？"], [/^Restore “(.+)”\?$/, "恢复“$1”？"], [/^Revert “(.+)”\?$/, "还原“$1”？"],
+    [/^Reverted “(.+)”$/, "已还原“$1”"], [/^Deleted “(.+)”$/, "已删除“$1”"], [/^Restored “(.+)”$/, "已恢复“$1”"],
+    [/^(\d+) files? put back$/, "已找回 $1 个文件的改动"],
+    [/^The files could not be restored: Cannot restore (.+): a folder is in the way\. No files were changed\.$/,
+      "无法还原“$1”：此路径已有文件夹。未改动任何文件。"],
     [/^Model: (.+), for this new session$/, "模型：$1，用于这个新会话"],
     [/^Model: (.+), from your next message$/, "模型：$1，从下一条消息起生效"],
     [/^“(.+)” is done$/, "“$1”已完成"],
@@ -555,6 +572,8 @@
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {
+      // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
+      if (root.id === "drawer" && root.hidden) continue;
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;

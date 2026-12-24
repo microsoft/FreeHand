@@ -327,12 +327,16 @@ class Controller:
         self.shell_cancel: threading.Event | None = None
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
+        # Several file-revert notices can be visible at once. Never use the forced rewind's recovery slot.
+        self._file_reverts: dict[str, tuple[str, list[str]]] = {}
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
         self.retry: dict[str, Any] | None = None
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
         self.seq = 0
         self.buffer: deque[dict[str, Any]] = deque(maxlen=500)   # recent events for SSE Last-Event-ID replay
+        # A tab can leave before a follow-up is returned. Keep it until the draft save succeeds.
+        self.pending_returns: dict[str, dict[str, Any]] = {}
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
@@ -383,6 +387,9 @@ class Controller:
                 self._said = ""
             self.seq += 1
             event = {**event, "seq": self.seq}
+            if kind == "returned":
+                event["return_id"] = uuid.uuid4().hex
+                self.pending_returns[event["return_id"]] = event
             self.buffer.append(event)
             listeners = list(self.listeners)
         for listener in listeners:
@@ -418,10 +425,11 @@ class Controller:
                 return None
             with self.lock:
                 said, start, seq = self._said, self._reply_start, self.seq
+                returned = list(self.pending_returns.values())
             if said and self._reply_written(start, size):
                 said = ""
             if size == self._journal_size():
-                return {**page, "said": said, "seq": seq}
+                return {**page, "said": said, "seq": seq, "returned": returned}
         return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
@@ -813,12 +821,7 @@ class Controller:
         self.mine()
         self.busy = False
         self.stopping = False
-        if self.deferred:
-            # A failed turn must not silently discard the follow-ups it never started.
-            self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
-                       "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
-                                   "url": (image_part(data) or {}).get("image_url")}
-                                  for _, images in self.deferred for name, data in images]})
+        self.return_waiting()
         self.queued.clear()
         self.waiting.clear()
         self.deferred.clear()
@@ -829,6 +832,29 @@ class Controller:
         if stopped is not None:
             self.emit({**stopped, "state": state})
         self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+
+    def return_waiting(self) -> None:
+        # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
+        # Withdrawal takes the newest match, so walk backwards and restore the original order in the draft.
+        unsent = deque()
+        for entry in reversed(self.waiting):
+            if entry["mode"] == "queue":
+                if not self.deferred:  # Stop already returned the follow-ups.
+                    continue
+                text, files = self.deferred.pop()
+                images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                           "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+            else:
+                text = entry["text"]
+                parts = self.agent.withdraw_pending(text)
+                if parts is None:
+                    continue
+                images = [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
+                          for im, part in zip(entry["images"], parts)]
+            unsent.appendleft((text, images))
+        if unsent:
+            self.emit({"type": "returned", "texts": [text for text, _ in unsent],
+                       "images": [im for _, images in unsent for im in images]})
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
@@ -1100,9 +1126,8 @@ class Controller:
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
 
-    def revert_files(self, paths: list[str]) -> dict[str, Any]:
-        """Put some of the files back as they were before the person's last message (a part of undo()); the model
-        is told with the next message, in the words undo uses."""
+    def revert_files(self, paths: list[str], commit: str | None = None, to: str | None = None) -> dict[str, Any]:
+        """Unlike undo, restore the entire selected files, including any edits made after the turn."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
@@ -1112,15 +1137,21 @@ class Controller:
         if not entries:
             raise ControlError("There is no checkpoint to put these files back to.")
         last = entries[-1]
+        if commit is not None and last["commit"] != commit:
+            raise ControlError("The checkpoint changed. Review the latest changes and try again.")
         try:
-            done = self.snaps.restore_paths(last["commit"], paths)
+            before, done = self.snaps.restore_selected(last["commit"], paths, expected=to)
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
         if done:
+            self._file_reverts[before] = (last["commit"], [p for _, p in done])
+            if len(self._file_reverts) > 16:
+                del self._file_reverts[next(iter(self._file_reverts))]
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
-        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
+        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done],
+                "recovery": before if done else None}
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
@@ -1208,19 +1239,29 @@ class Controller:
         return {"text": text if talk else "", "files": len(changes) if code else 0, "conversation": talk,
                 "overwritten": overwritten}
 
-    def put_back(self) -> dict[str, Any]:
-        """Put back the person's own changes that a forced rewind overwrote; the model is told with the next message."""
+    def put_back(self, recovery: str | None = None) -> dict[str, Any]:
+        """Put back changes replaced by a single-file revert or forced rewind."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
-        if not self.snaps.overwritten:
+        expected = None
+        if recovery is not None:
+            if recovery not in self._file_reverts:
+                raise ControlError("This file recovery is no longer available.")
+            before = recovery
+            expected, paths = self._file_reverts[recovery]
+        elif self.snaps.overwritten:
+            before, paths = self.snaps.overwritten
+        else:
             raise ControlError("There are no overwritten changes to put back.")
-        before, paths = self.snaps.overwritten
         try:
-            done = self.snaps.restore_paths(before, paths)
+            _, done = self.snaps.restore_selected(before, paths, expected=expected)
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
-        self.snaps.overwritten = None
+        if recovery is not None:
+            self._file_reverts.pop(recovery, None)
+        else:
+            self.snaps.overwritten = None
         if done:
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user put back their own changes to these files: {files}.")

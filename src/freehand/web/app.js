@@ -1794,17 +1794,12 @@ function showEvent(ev) {
       break;
     case "returned": {
       if (view.replaying) break;
-      restoreUserMessage(ev.texts.join("\n\n"));
-      view.images.push(...(ev.images || []).map((image) => ({
-        ...image, url: image.url || `data:image/png;base64,${image.data}`,
-      })));
-      drawThumbs();
+      restoreFollowups([ev]);
       for (const text of ev.texts) {
         const i = view.waiting.findIndex((n) => n.dataset.text === text);
         if (i !== -1) view.waiting.splice(i, 1)[0].remove();
       }
       syncOutbox();
-      notice("Queued messages were not sent; they are back in the input.");
       break;
     }
     case "questions_changed":
@@ -3915,17 +3910,19 @@ function stopListening() {
 }
 
 // What is typed (and the images attached) belongs to the session it was typed in, a new session included: switching
-// keeps it there and brings back the other one's. The text outlives a reload (localStorage), the images do not.
+// keeps it there and brings back the other one's.
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-for (const images of Object.values(draftImages)) {
+function restoreImageURLs(images) {
   for (const image of images) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
     image.url = `data:${mime};base64,${image.data}`;
   }
 }
+for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || `new:${view.cwd || ""}`;
 let draftTimer = 0;
+let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 // The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
 // copy of them as this tab last loaded or saved them.
@@ -3933,11 +3930,11 @@ const copyAttachments = (all) => Object.fromEntries(
   Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
+const sameAttachments = (a = [], b = []) => a.length === b.length
+  && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
 function saveAttachments(name, all) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
-  const same = (a = [], b = []) => a.length === b.length
-    && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-  const changed = Object.keys({ ...before, ...now }).filter((key) => !same(before[key], now[key]));
+  const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
@@ -3957,13 +3954,38 @@ function saveDrafts() {
     saveAttachments("freehand.draftFiles", draftFiles);
   } catch { /* full or private */ }
 }
-addEventListener("storage", (event) => {               // typed in another tab: known here, for a switch to it
-  if (event.key !== "freehand.drafts") return;
+function syncAttachments(name, before, stored) {
+  const all = name === "freehand.draftImages" ? draftImages : draftFiles;
+  const saved = attachmentsSaved[name];
+  // Only apply changes from this event. Large images can be saved on the server but absent from localStorage.
+  for (const key of Object.keys({ ...before, ...stored })) {
+    if (key === draftKey() || sameAttachments(before[key], stored[key])) continue;
+    // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
+    if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) continue;
+    const list = stored[key];
+    if (list?.length) {
+      if (all === draftImages) restoreImageURLs(list);
+      all[key] = list;
+      saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
+    } else {
+      delete all[key];
+      delete saved[key];
+    }
+  }
+}
+addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
+  if (event.key !== "freehand.drafts" && !Object.hasOwn(attachmentsSaved, event.key)) return;
   try {
     const stored = JSON.parse(event.newValue || "{}");
-    for (const key of Object.keys(drafts)) if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
-    for (const [key, text] of Object.entries(stored)) {
-      if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+    if (event.key !== "freehand.drafts") {
+      syncAttachments(event.key, JSON.parse(event.oldValue || "{}"), stored);
+    } else {
+      for (const key of Object.keys(drafts)) {
+        if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+      }
+      for (const [key, text] of Object.entries(stored)) {
+        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+      }
     }
     if (view.overview) drawSessions();               // a pen may have come or gone
   } catch { /* not ours to read */ }
@@ -3971,6 +3993,10 @@ addEventListener("storage", (event) => {               // typed in another tab: 
 // a reload or a closed window within the wait would lose the last words typed
 addEventListener("pagehide", saveDrafts);
 function keepDraft() {
+  // Opening a session on page load leaves an empty composer behind, not a cleared new conversation draft.
+  // Keep edits made while the session is still loading.
+  if (!draftReady && !input.value && !view.images.length && !view.files.length) return;
+  draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = hasDraft(key);
   if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
@@ -3985,6 +4011,7 @@ function keepDraft() {
   if (view.session && view.overview && had !== hasDraft(key)) drawSessions();
 }
 function bringDraft() {
+  draftReady = true;
   hidePopup();
   const key = draftKey();
   backlog.at = -1;
@@ -4029,10 +4056,40 @@ function clearSession(loading = false) {
   if (!document.querySelector(".pop")) $("input").focus();
 }
 
-function drawOpening(data) {
+// A quick reopen can see the same return as the live stream while the draft is still saving.
+const restoredReturns = new Set();
+function restoreFollowups(events, opened = false) {
+  const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
+  if (!unseen.length) return;
+  // A live return can coincide with identical text in the active composer. Only a newly opened
+  // background draft could have picked up another tab's save through a storage event.
+  const source = opened && !draftsTouched.has(view.session) ? view.session : null;
+  const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
+  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
+  if (texts.length) restoreUserMessage(texts.join("\n\n"));
+  for (const ev of unseen) {
+    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
+    for (const image of ev.images) {
+      view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+    }
+  }
+  drawThumbs();
+  const ids = unseen.map((ev) => ev.return_id).filter(Boolean);  // older services only send the live event
+  if (ids.length) {
+    for (const id of ids) restoredReturns.add(id);
+    saveDrafts();
+    window.freehandStorage.ackReturns(view.session, ids, {
+      "freehand.drafts": input.value, "freehand.draftImages": view.images,
+    });
+  }
+  notice("Queued messages were not sent; they are back in the input.");
+}
+
+function drawOpening(data, opened = false) {
   setState(null);
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
+  if (data.returned?.length) restoreFollowups(data.returned, opened);
   if (data.said) {                                    // the reply being written: what there is of it is simply there
     show({ type: "text", delta: data.said });
     view.text.shown = view.text.raw.length;
@@ -4058,7 +4115,8 @@ async function openSession(id, carry = false, onOpen) {
   if (!data.asset_ticket) throw new Error("This page is from a server that does not issue session tickets; reload it.");
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
-  if (view.session !== id) {
+  const switching = view.session !== id;
+  if (switching) {
     closeDrawer();
     if (carry) {
       const from = draftKey();
@@ -4078,7 +4136,7 @@ async function openSession(id, carry = false, onOpen) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
-  drawOpening(data);
+  drawOpening(data, switching && !carry);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   if (typeof document === "undefined" || document.activeElement === focusStart
@@ -5570,14 +5628,26 @@ const showChanges = guard(async (commit, to, background = false, current = null)
   diffData = { data, commit, to, key };
   drawChanges(same);
 });
-async function revertFiles(paths) {
-  const sure = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
-    `Back as ${paths.length === 1 ? "it was" : "they were"} ${since(diffData?.data?.label)}. The other files keep `
-    + "their changes; the model is told with your next message.", "Revert", { danger: true });
-  if (!sure) return;
-  const done = await api(at("revert-files"), { paths });
-  toast(done.files.length ? `Reverted ${plural(done.files.length, "file")}` : "Nothing to revert");
-  showChanges(null, null, true);
+async function revertFile(path, data) {
+  const id = view.session, load = sessionLoad;
+  const status = data.files.find(f => f.path === path)?.status;
+  if (!status) { refreshChanged(); return; }
+  const [title, text, action] = status === "A" ? [
+    `Delete “${path}”?`, "This file was added after your last message. Deleting it removes all manual edits too.",
+    "Delete file",
+  ] : status === "D" ? [
+    `Restore “${path}”?`, "This restores the file as it was before your last message.", "Restore file",
+  ] : [
+    `Revert “${path}”?`, "This replaces the entire file with the version from before your last message. "
+      + "Any later manual edits will be lost.", "Revert entire file",
+  ];
+  const extra = el("p", "lede", "The model will be notified with your next message.");
+  if (!await confirmDialog(title, text, action, { danger: true, extra }) || load !== sessionLoad) return;
+  const done = await api(`/api/sessions/${id}/revert-files`, { paths: [path], commit: data.commit, to: data.to });
+  const result = status === "A" ? `Deleted “${path}”` : status === "D" ? `Restored “${path}”` : `Reverted “${path}”`;
+  toast(done.files.length ? result : "Nothing to revert",
+    done.recovery ? [status === "D" ? "Undo restore" : "Put them back", putBack(id, done.recovery)] : null);
+  if (load === sessionLoad) refreshChanged();
 }
 
 function drawChanges(preserve = true) {
@@ -5615,7 +5685,7 @@ function drawChanges(preserve = true) {
       // one file back as it was before your message; the others stay (undo puts back all of them)
       if (!commit && !(view.state && atWork(view.state))) {
         const back = el("button", "quiet danger", "Revert this file…");
-        back.addEventListener("click", () => guard(revertFiles)([n.dataset.path]));
+        back.addEventListener("click", () => guard(revertFile)(n.dataset.path, data));
         tools.append(back);
       }
       n.append(tools);
@@ -5910,11 +5980,10 @@ const rewind = guard(async (n, text) => {
   loadOverview().catch(() => {});
 }, true);
 
-// What a forced rewind replaced, back as the person had it.
-function putBack(id) {
+function putBack(id, recovery) {
   return async () => {
     try {
-      const done = await api(`/api/sessions/${id}/put-back`, {});
+      const done = await api(`/api/sessions/${id}/put-back`, { recovery });
       if (view.session === id) setState(done.state);
       toast(`${plural(done.files.length, "file")} put back`);
       refreshChanged();

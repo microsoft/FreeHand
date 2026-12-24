@@ -878,16 +878,19 @@ class Agent:
             self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
-        """Take back the latest matching message, unless the live transport may already have it."""
+        return self.withdraw_pending(text) is not None
+
+    def withdraw_pending(self, text: str) -> list[dict[str, Any]] | None:
+        """Take back the latest matching message. An empty list means text only, None means not withdrawn."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
                 queued, images = self._inbox[i]
                 if queued == text:
-                    if self._steer is not None and not images:
-                        return False
+                    if self._steer is not None and not images:  # the live transport may already have it
+                        return None
                     del self._inbox[i]
-                    return True
-            return False
+                    return images
+            return None
 
     def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
         """Take queued messages with their image parts, in delivery order."""
@@ -2015,11 +2018,19 @@ class Agent:
                 self.save_meta()
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
+            transformations = resp.get("input_transformations")
+            if transformations:                           # reasoning/thinking blocks the API dropped (e.g. after edits)
+                self.journal("input_transformations", entries=transformations)
+            prune = None
+            if isinstance(transformations, list) and transformations:
+                prune = getattr(self.provider, "prune_transformations", None)
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
                 self.items.extend(item for item in new_items if item.get("role") == "user")
+                if prune is not None:  # No new reasoning was kept, but the retry must honor input removals.
+                    prune(self.items, transformations)
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -2040,8 +2051,6 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
-            if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
-                self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2076,6 +2085,12 @@ class Agent:
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
+            if prune is not None:
+                new_ids = {
+                    it["id"] for it in new_items
+                    if isinstance(it, dict) and it.get("type") == "reasoning" and isinstance(it.get("id"), str)
+                }
+                prune(self.items, transformations, new_ids)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())
