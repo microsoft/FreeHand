@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth, osutil, pylaunch
+from freehand.runtime import auth, osutil, pylaunch, tls
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -52,7 +52,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=tls.default_context()))
 
 
 class McpError(Exception):
@@ -178,7 +179,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with _opener().open(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":

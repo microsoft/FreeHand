@@ -30,9 +30,11 @@ from typing import Any, Callable, Iterator
 
 try:
     from . import osutil as _osutil
+    from . import tls
     from .tcp import connect_tcp
 except ImportError:  # standalone runtime
     import osutil as _osutil  # type: ignore[no-redef]  # noqa: E402
+    import tls  # type: ignore[no-redef]  # noqa: E402
     from tcp import connect_tcp
 
 try:
@@ -146,7 +148,7 @@ def api_opener(*, track: Callable[[Any], Any] | None = None,
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler())
+    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler(context=tls.default_context()))
 
 
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:

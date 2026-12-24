@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import socket
-import ssl
 import struct
 import threading
 import urllib.parse
@@ -16,8 +15,10 @@ import urllib.request
 from typing import Any, Callable
 
 try:
+    from . import tls
     from .tcp import connect_tcp
 except ImportError:  # standalone runtime
+    import tls  # type: ignore[no-redef]  # noqa: E402
     from tcp import connect_tcp
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -60,7 +61,7 @@ def _connect(host: str, port: int, scheme: str, timeout: float,
     if on_socket is not None:
         on_socket(raw)
     if p.scheme == "https":
-        raw = ssl.create_default_context().wrap_socket(raw, server_hostname=phost)
+        raw = tls.default_context().wrap_socket(raw, server_hostname=phost)
         if on_socket is not None:
             on_socket(raw)
     authority = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
@@ -99,7 +100,7 @@ class WebSocket:
         host, port = u.hostname or "", u.port or (443 if secure else 80)
         ht = min(timeout, handshake_timeout)
         raw = _connect(host, port, u.scheme, ht, on_socket=on_socket, check_cancel=check_cancel)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if secure else raw
+        self.sock = tls.default_context().wrap_socket(raw, server_hostname=host) if secure else raw
         if secure and on_socket is not None:
             on_socket(self.sock)
         self.sock.settimeout(ht)
