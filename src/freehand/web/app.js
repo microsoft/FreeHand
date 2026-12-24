@@ -1754,6 +1754,8 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
   "retry_end", "transport_fallback"]);
 
 function show(ev) {
+  // A live stream can change the log independently of the last journal snapshot.
+  if (!view.replaying && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) view.replayed = null;
   if (ev.type === "user") {
     // History and a live echo can name the same message; identical text in another turn is still a new one.
     const key = !ev.queued && Number.isSafeInteger(ev.n) ? `turn:${ev.n}`
@@ -1990,10 +1992,8 @@ function showEvent(ev) {
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
-      const top = log.scrollTop, stick = nearBottom();
-      drawHistory(ev.history, atWork(ev.state));
+      followHistory(ev.history, atWork(ev.state));
       setState(ev.state);
-      if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
       refreshChanged();
@@ -2133,9 +2133,12 @@ function withLinks(node, text) {
 }
 
 function replay(history, busy, root) {
-  Object.assign(view, { replayRoot: root, replaying: true, retry: null, callNodes: new Set(), text: null,
-    tool: null, group: null, editing: null, workDescription: "", paced: new Set(), userMessages: new Set(),
-    sent: [], asked: null, clock: 0 });
+  if (root !== log) {
+    Object.assign(view, { retry: null, callNodes: new Set(), text: null, tool: null, group: null, editing: null,
+      workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], asked: null, clock: 0 });
+  }
+  view.replayRoot = root;
+  view.replaying = true;
   const last = history.at(-1);
   const running = busy && last?.type === "tool" && !last.done;   // opened mid-turn: this command is still going
   try {
@@ -2166,6 +2169,7 @@ function earlierButton(cursor, previews) {
       const page = await api(`/api/sessions/${view.session}?history=recent&before=${encodeURIComponent(cursor)}`);
       if (!current()) return false;
       const fragment = olderFragment(page.history);
+      if (view.replayed) view.replayed = page.history.concat(view.replayed);
       if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
       const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
       button.replaceWith(fragment);
@@ -2215,7 +2219,54 @@ async function loadThrough(n, wanted = () => true) {
   return false;
 }
 
-function drawHistory(history, busy = false, older = null, previews = []) {
+// The watcher sends the whole journal, even when only the last command has finished. Keep the loaded page,
+// including its open disclosures, images and selection, as long as the events behind it still match.
+function appendHistory(history, busy) {
+  const previous = view.replayed;
+  if (!previous?.length) return false;
+  if (log.querySelector(".earlier")) {
+    const start = history.findIndex((ev) => ev.type === "user" && ev.n === previous[0].n);
+    if (start < 0) return false;
+    history = history.slice(start);
+  }
+  if (history.length < previous.length) return false;
+  const count = previous.length - (view.tool ? 1 : 0);
+  for (let i = 0; i < count; i++) {
+    if (JSON.stringify(previous[i]) !== JSON.stringify(history[i])) return false;
+  }
+  if (view.tool) {
+    const result = history[count];
+    if (result.type !== "tool" || result.name !== previous[count].name ||
+        JSON.stringify(result.args) !== JSON.stringify(view.tool.args)) return false;
+    if (!result.done && busy && history.length === previous.length) return true;
+    const open = view.tool.box.open;
+    endTool(view.tool, result);
+    view.tool.box.open ||= open;
+    view.tool = null;
+    view.workDescription = toolDescription(result.args) || view.workDescription;
+    if (result.at) view.clock = result.at * 1000;
+  }
+  replay(history.slice(previous.length), busy, log);
+  view.replayed = history;
+  if (busy) { ensureLive(); foldLive(); }
+  return true;
+}
+
+function followHistory(history, busy) {
+  const top = log.scrollTop, stick = nearBottom();
+  const position = readingPosition();
+  if (appendHistory(history, busy)) {
+    restoreReading(position);
+    syncLatest();
+    if (!$("findbar").hidden) findMatches(false);
+  } else {
+    drawHistory(history, busy, null, [], false);
+    if (!stick) { view.stuck = false; log.scrollTop = lastScrollTop = top; syncLatest(); }
+  }
+}
+
+function drawHistory(history, busy = false, older = null, previews = [], arriving = true) {
+  view.replayed = history;
   backlog.at = -1;
   clearTimeout(view.retryTimer);
   view.waiting = [];
@@ -2229,9 +2280,9 @@ function drawHistory(history, busy = false, older = null, previews = []) {
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
   toBottom();
-  log.classList.add("arriving");
+  log.classList.toggle("arriving", arriving);
   clearTimeout(view.arriving);
-  view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
+  if (arriving) view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
   findAgain();
 }
 
@@ -4106,7 +4157,7 @@ function clearSession(loading = false) {
   keep("freehand.lastSession", "");
   stopListening();
   clearTimeout(view.retryTimer);
-  Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
+  Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null, replayed: null,
     text: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "" });
   bringDraft();
@@ -7184,7 +7235,7 @@ function findTextRanges(query, scope) {
   }
   return ranges;
 }
-async function findMatches() {
+async function findMatches(reveal = true) {
   const q = $("findtext").value;
   $("findwork").hidden = true;
   finder.ranges = [];
@@ -7204,9 +7255,9 @@ async function findMatches() {
     if (!finder.includeWork && !finder.ranges.length) $("findwork").hidden = !findTextRanges(q, "work").length;
   }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
-  showMatch();
+  showMatch(reveal);
 }
-function showMatch() {
+function showMatch(reveal = true) {
   const marks = window.CSS && CSS.highlights;
   const here = finder.ranges[finder.at];
   if (marks) {
@@ -7215,7 +7266,7 @@ function showMatch() {
   }
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
     : "No matches";
-  if (!here) return;
+  if (!here || !reveal) return;
   for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
   }
