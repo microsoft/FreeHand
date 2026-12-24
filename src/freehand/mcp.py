@@ -52,10 +52,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=tls.default_context()))
-
-
 class McpError(Exception):
     """What went wrong with a server, in words for whoever ran the command."""
 
@@ -163,6 +159,8 @@ class Http:
 
     def __init__(self, spec: dict[str, Any]) -> None:
         self.url = str(spec["url"])
+        https = urllib.request.HTTPSHandler(context=tls.https_context())
+        self.opener = urllib.request.build_opener(_NoRedirect, https)
         value = str if spec.get("_literal") else expand
         self.headers = {str(k): value(v) for k, v in (spec.get("headers") or {}).items()}
         self.session: str | None = None
@@ -179,7 +177,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with _opener().open(req, timeout=self.timeout) as resp:
+            with self.opener.open(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":

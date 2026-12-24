@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import shutil
+import ssl
 import subprocess
 import sys
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -12,8 +15,8 @@ import pytest
 
 from fake_providers import FakeChat, _Server
 from fakes import FakeResponses, make_session, meta, say, send_json
-from freehand import __version__, cli
-from freehand.runtime import agent as runtime, auth, providers
+from freehand import __version__, cli, mcp
+from freehand.runtime import agent as runtime, auth, providers, tls
 
 
 @pytest.mark.parametrize("provider", ["openai-chat", "openai-responses"])
@@ -133,6 +136,46 @@ def test_mistral_hosted_deepseek_passes_strict_schema_and_tool_round_trip(tmp_pa
     call = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0]
     assert tool["tool_call_id"] == call["id"] and "freehand-check" in tool["content"]
 
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="openssl is needed to issue a temporary localhost certificate")
+def test_https_fallback_verifies_the_server_and_negotiates_http11(tmp_path, monkeypatch):
+    cert, key = tmp_path / "server.pem", tmp_path / "server.key"
+    config = tmp_path / "openssl.cnf"
+    config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\n"
+                      "subjectAltName=IP:127.0.0.1\n")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", str(config),
+                    "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    context.set_alpn_protocols(["http/1.1"])
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            send_json(self, 200, {"protocol": self.connection.selected_alpn_protocol()})
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        url = f"https://127.0.0.1:{server.server_port}/"
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            with pytest.raises(urllib.error.URLError) as error:
+                auth.post_form(url, {})
+            assert isinstance(error.value.reason, ssl.SSLCertVerificationError)
+            with monkeypatch.context() as configured:
+                configured.setenv("SSL_CERT_FILE", str(cert))
+                assert auth.post_form(url, {}) == {"protocol": "http/1.1"}
+            monkeypatch.setattr(tls, "system_ca_file", lambda: str(cert))
+            assert auth.post_form(url, {}) == {"protocol": "http/1.1"}
+            client = mcp.Http({"url": url})
+            client.send({"id": 1})
+            assert client.receive(1) == {"protocol": "http/1.1"}
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @pytest.fixture

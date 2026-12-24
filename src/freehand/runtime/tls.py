@@ -1,10 +1,4 @@
-"""A system CA file for standard-library TLS clients when Python's own default paths do not exist.
-
-The runtime is standard library only, so it cannot depend on certifi or truststore. Some Python installations ship no
-CA file at their compiled-in path (python.org's macOS framework before `Install Certificates.command`, bare uv tool
-environments, minimal containers). Fall back to the operating system's bundle, the way desktop/bundle_entry.py does
-for the bundled desktop CLI.
-"""
+"""System CA bundles for Python installations whose compiled-in OpenSSL paths are missing."""
 from __future__ import annotations
 
 import os
@@ -16,13 +10,8 @@ LINUX_CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-b
                   "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem")
 
 
-def system_ca_file() -> str | None:
-    """The OS CA file when Python's built-in paths do not work, else None. Explicit SSL_CERT_FILE/SSL_CERT_DIR stays
-    the ssl module's decision."""
+def system_ca_file(*, bundled: bool = False) -> str | None:
     if "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ:
-        return None
-    defaults = ssl.get_default_verify_paths()
-    if defaults.cafile or defaults.capath:
         return None
     if sys.platform == "darwin":
         candidates = ("/etc/ssl/cert.pem",)
@@ -30,10 +19,27 @@ def system_ca_file() -> str | None:
         candidates = LINUX_CA_FILES
     else:
         return None
+    # The macOS desktop bundle may point at the build machine's Homebrew installation.
+    if not (bundled and sys.platform == "darwin"):
+        defaults = ssl.get_default_verify_paths()
+        if defaults.cafile or defaults.capath:
+            return None
     return next((path for path in candidates if os.path.isfile(path)), None)
 
 
 def default_context() -> ssl.SSLContext:
-    """ssl.create_default_context() with the system CA fallback when the interpreter has no trust store of its own."""
+    return ssl.create_default_context(cafile=system_ca_file())
+
+
+def https_context() -> ssl.SSLContext | None:
+    """Leave urllib in charge of HTTPS unless we need a different CA file."""
     ca_file = system_ca_file()
-    return ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+    if not ca_file:
+        return None
+    context = ssl.create_default_context(cafile=ca_file)
+    # http.client only configures these when it creates the context itself.
+    if ssl.HAS_ALPN:
+        context.set_alpn_protocols(["http/1.1"])
+    if context.post_handshake_auth is not None:
+        context.post_handshake_auth = True
+    return context

@@ -148,7 +148,7 @@ def api_opener(*, track: Callable[[Any], Any] | None = None,
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler(context=tls.default_context()))
+    return urllib.request.build_opener(_NoRedirect, _HTTPHandler(), _HTTPSHandler(context=tls.https_context()))
 
 
 def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str, Any]:

@@ -16,7 +16,7 @@ from typing import Any
 
 from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
-from freehand.runtime import auth, osutil, providers
+from freehand.runtime import auth, osutil, providers, tls
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -65,7 +65,7 @@ def reasoning_round_trip(token: str, model: str, api_base: str) -> tuple[bool, s
         req = urllib.request.Request(f"{api_base.rstrip('/')}/responses", data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
                                               "User-Agent": runtime.Agent.user_agent})
-        with auth.api_opener().open(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=300, context=tls.https_context()) as resp:
             return runtime.read_stream(resp)
 
     def user(text: str) -> dict[str, Any]:

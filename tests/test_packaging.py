@@ -12,7 +12,7 @@ import pytest
 
 import freehand
 from freehand import acp_mcp, cli, mcp, session
-from freehand.runtime import agent
+from freehand.runtime import agent, tls
 from test_mcp import STDIO_SERVER
 
 
@@ -30,6 +30,7 @@ DEBIAN_CA = "/etc/ssl/certs/ca-certificates.crt"
 
 
 @pytest.mark.parametrize("platform,present,defaults_exist,overrides,expected_file", [
+    ("darwin", {"/etc/ssl/cert.pem"}, False, {}, "/etc/ssl/cert.pem"),
     ("darwin", {"/etc/ssl/cert.pem"}, True, {}, "/etc/ssl/cert.pem"),
     ("darwin", {"/etc/ssl/cert.pem"}, True, {"SSL_CERT_FILE": "/custom/roots.pem"}, "/custom/roots.pem"),
     ("darwin", {"/etc/ssl/cert.pem"}, True, {"SSL_CERT_DIR": "/custom/roots"}, None),
@@ -37,18 +38,18 @@ DEBIAN_CA = "/etc/ssl/certs/ca-certificates.crt"
     # #277: the AppImage's OpenSSL looks under /usr/lib/ssl, which Arch-based systems such as Omarchy lack.
     ("linux", {"/etc/ssl/cert.pem"}, False, {}, "/etc/ssl/cert.pem"),
     ("linux", {DEBIAN_CA, "/etc/ssl/cert.pem"}, False, {}, DEBIAN_CA),
+    ("linux", {"/etc/pki/tls/certs/ca-bundle.crt"}, False, {}, "/etc/pki/tls/certs/ca-bundle.crt"),
     ("linux", {"/etc/ssl/cert.pem"}, True, {}, None),
     ("linux", {"/etc/ssl/cert.pem"}, False, {"SSL_CERT_FILE": "/custom/roots.pem"}, "/custom/roots.pem"),
     ("linux", {"/etc/ssl/cert.pem"}, False, {"SSL_CERT_DIR": "/custom/roots"}, None),
     ("linux", set(), False, {}, None),
     ("win32", {"/etc/ssl/cert.pem"}, False, {}, None),
 ])
-def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, overrides, expected_file):
+def test_runtime_and_desktop_ca_bundle(monkeypatch, platform, present, defaults_exist, overrides, expected_file):
     import ssl
     entry = Path(__file__).resolve().parents[1] / "desktop" / "bundle_entry.py"
     isfile = os.path.isfile
-    known = {"/etc/ssl/cert.pem", DEBIAN_CA}
-    monkeypatch.setattr(os.path, "isfile", lambda p: p in present if p in known else isfile(p))
+    monkeypatch.setattr(os.path, "isfile", lambda p: p in present if p in tls.LINUX_CA_FILES else isfile(p))
     found = "/usr/lib/ssl/cert.pem" if defaults_exist else None
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: ssl.DefaultVerifyPaths(
         found, found and "/usr/lib/ssl/certs", "SSL_CERT_FILE", "/usr/lib/ssl/cert.pem", "SSL_CERT_DIR",
@@ -56,6 +57,9 @@ def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, o
     monkeypatch.setattr(os, "environ", dict(overrides))
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sys, "argv", ["freehand", "models"])
+
+    # Only the bundled macOS CLI prefers the OS file to an existing Python default.
+    assert tls.system_ca_file() == (None if defaults_exist or overrides else expected_file)
 
     def check_cli_environment():
         assert os.environ.get("SSL_CERT_FILE") == expected_file
@@ -66,57 +70,6 @@ def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, o
     with pytest.raises(SystemExit) as exit_info:
         runpy.run_path(str(entry), run_name="__main__")
     assert exit_info.value.code == 0
-
-
-@pytest.mark.parametrize("platform,present,defaults_exist,overrides,expected_file", [
-    ("darwin", {"/etc/ssl/cert.pem"}, False, {}, "/etc/ssl/cert.pem"),
-    ("darwin", {"/etc/ssl/cert.pem"}, False, {"SSL_CERT_FILE": "/custom/roots.pem"}, None),
-    ("darwin", {"/etc/ssl/cert.pem"}, False, {"SSL_CERT_DIR": "/custom/roots"}, None),
-    ("darwin", {"/etc/ssl/cert.pem"}, True, {}, None),
-    ("darwin", set(), False, {}, None),
-    ("linux", {DEBIAN_CA, "/etc/ssl/cert.pem"}, False, {}, DEBIAN_CA),
-    ("linux", {"/etc/ssl/cert.pem"}, True, {}, None),
-    ("linux", set(), False, {}, None),
-    ("win32", {"/etc/ssl/cert.pem"}, False, {}, None),
-])
-def test_runtime_system_ca_file(monkeypatch, platform, present, defaults_exist, overrides, expected_file):
-    import ssl
-    from freehand.runtime import tls
-    isfile = os.path.isfile
-    known = {"/etc/ssl/cert.pem", DEBIAN_CA}
-    monkeypatch.setattr(os.path, "isfile", lambda p: p in present if p in known else isfile(p))
-    found = "/usr/lib/ssl/cert.pem" if defaults_exist else None
-    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: ssl.DefaultVerifyPaths(
-        found, found and "/usr/lib/ssl/certs", "SSL_CERT_FILE", "/usr/lib/ssl/cert.pem", "SSL_CERT_DIR",
-        "/usr/lib/ssl/certs"))
-    monkeypatch.setattr(os, "environ", dict(overrides))
-    monkeypatch.setattr(sys, "platform", platform)
-    assert tls.system_ca_file() == expected_file
-
-
-def test_runtime_default_context_loads_the_system_ca_file(monkeypatch):
-    import ssl
-    from freehand.runtime import tls
-    calls = []
-    sentinel = object()
-    monkeypatch.setattr(ssl, "create_default_context", lambda **kwargs: calls.append(kwargs) or sentinel)
-    monkeypatch.setattr(tls, "system_ca_file", lambda: "/system/roots.pem")
-    assert tls.default_context() is sentinel
-    assert calls == [{"cafile": "/system/roots.pem"}]
-    monkeypatch.setattr(tls, "system_ca_file", lambda: None)
-    assert tls.default_context() is sentinel
-    assert calls[-1] == {}
-
-
-def test_stdlib_https_handlers_use_runtime_default_tls_context(monkeypatch):
-    import urllib.request
-    from freehand import mcp
-    from freehand.runtime import auth, tls
-    context = object()
-    monkeypatch.setattr(tls, "default_context", lambda: context)
-    for opener in (auth.api_opener(), mcp._opener()):
-        handler = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler))
-        assert handler._context is context
 
 
 @pytest.fixture
