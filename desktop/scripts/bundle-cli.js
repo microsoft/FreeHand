@@ -1,38 +1,25 @@
-#!/usr/bin/env node
-// Build the self-contained CLI for the desktop package on this OS. Never copy a developer's home, settings or
-// credentials into the bundle. It mirrors bundle-cli.sh so `npm run dist` also works on Windows, where npm runs
-// scripts with cmd.exe and `sh` is not guaranteed.
-const { spawnSync } = require("node:child_process");
+// Build on each target OS/architecture. Never copy a developer's home, settings or credentials into the bundle.
+// A Node script rather than a shell one: Windows has no sh outside Git Bash.
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const root = path.resolve(__dirname, "..", "..");
-const dist = path.join(root, "desktop", "runtime");
-const work = path.join(root, "desktop", ".pyinstaller");
-const entry = path.join(root, "desktop", "bundle_entry.py");
-const executable = path.join(dist, "freehand", process.platform === "win32" ? "freehand.exe" : "freehand");
+const root = path.join(__dirname, "..", "..");
+const run = (command, args, env = {}) => execFileSync(command, args,
+  { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
 
-const args = ["run", "--with", "pyinstaller", "pyinstaller", "--noconfirm", "--clean", "--onedir", "--name", "freehand",
-  "--distpath", dist, "--workpath", work, "--specpath", work,
-  "--collect-all", "freehand", "--collect-all", "anthropic", "--collect-all", "prompt_toolkit", "--collect-all", "rich",
-  "--hidden-import", "freehand.terminal_child", "--hidden-import", "freehand.__main__", entry];
+run("uv", ["run", "--with", "pyinstaller", "pyinstaller", "--noconfirm", "--clean", "--onedir", "--name", "freehand",
+  "--distpath", "desktop/runtime", "--workpath", "desktop/.pyinstaller", "--specpath", "desktop/.pyinstaller",
+  "--collect-all", "freehand", "--collect-all", "anthropic", "--collect-all", "prompt_toolkit",
+  "--collect-all", "rich", "--hidden-import", "freehand.terminal_child", "--hidden-import", "freehand.__main__",
+  "desktop/bundle_entry.py"]);
 
-const build = spawnSync("uv", args, { cwd: root, stdio: "inherit", env: process.env });
-if (build.error) {
-  console.error(`Could not run uv: ${build.error.message}`);
-  process.exit(1);
+// The bundle must start on its own, and with a home of its own: never the builder's settings.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-bundle-"));
+try {
+  const name = process.platform === "win32" ? "freehand.exe" : "freehand";
+  run(path.join(root, "desktop", "runtime", "freehand", name), ["--version"], { FREEHAND_HOME: home });
+} finally {
+  fs.rmSync(home, { recursive: true, force: true });
 }
-if (build.status !== 0) process.exit(build.status ?? 1);
-
-// Start the frozen CLI once with a throw-away home: it proves the bundle imports and knows its version.
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-desktop-bundle-"));
-const check = spawnSync(executable, ["--version"], {
-  cwd: root, stdio: "inherit", env: { ...process.env, FREEHAND_HOME: home },
-});
-fs.rmSync(home, { recursive: true, force: true });
-if (check.error) {
-  console.error(`The bundled CLI did not run: ${check.error.message}`);
-  process.exit(1);
-}
-process.exit(check.status ?? 1);

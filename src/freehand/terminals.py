@@ -17,26 +17,39 @@ from typing import Any
 from freehand.runtime import pylaunch
 
 
-def _is_windows() -> bool:
-    """True on Windows. A function, so a test can stand in for the other platform."""
-    return os.name == "nt"
+def windows_shell() -> list[str]:
+    """The shell of a terminal the person opens on Windows: $SHELL when it names a program (Git Bash sets it for what
+    is started from it), else PowerShell as the system's own terminal starts it, else cmd."""
+    import shutil
+    named = os.environ.get("SHELL")
+    if named and Path(named).is_file():
+        return [named, "--login", "-i"] if Path(named).stem.lower() in ("bash", "zsh", "sh") else [named]
+    for name in ("pwsh", "powershell"):
+        found = shutil.which(name)
+        if found:
+            return [found, "-NoLogo"]
+    return [os.environ.get("COMSPEC") or "cmd.exe"]
 
 
 class Terminal:
     def __init__(self, cwd: Path, owner: str) -> None:
+        if os.name not in ("posix", "nt"):
+            raise ValueError("Integrated terminals require macOS, Linux or Windows.")
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
         self.output, self.offset = "", 0
         self.started = time.time()
-        self.fd = -1
-        if _is_windows():
-            from freehand.conpty import PseudoConsole
-            self.process = PseudoConsole(cwd)
-        else:
-            self._start_posix(cwd)
-        threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
-
-    def _start_posix(self, cwd: Path) -> None:
+        self.console = os.name == "nt"     # a Windows pseudo console in place of a PTY's file descriptor
+        if self.console:
+            from freehand import winpty
+            try:
+                # Git Bash's login profile otherwise changes directory to the user's home.
+                env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "CHERE_INVOKING": "1"}
+                self.process: Any = winpty.ConPty(windows_shell(), str(cwd), env, 30, 100)
+            except OSError as exc:
+                raise ValueError(str(exc)) from None
+            threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
+            return
         import fcntl
         import termios
         self.fd, slave = os.openpty()
@@ -54,50 +67,35 @@ class Terminal:
             raise
         finally:
             os.close(slave)
+        threading.Thread(target=self._read, daemon=True, name="freehand-terminal").start()
 
     def _read(self) -> None:
-        if _is_windows():
-            self._read_conpty()
-            return
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         try:
             while True:
-                select.select([self.fd], [], [])
-                try:
-                    data = os.read(self.fd, 16384)
-                except BlockingIOError:
-                    continue
+                if self.console:
+                    data = self.process.read(16384)
+                else:
+                    select.select([self.fd], [], [])
+                    try:
+                        data = os.read(self.fd, 16384)
+                    except BlockingIOError:
+                        continue
                 if not data:
                     break
-                self._append(data, decoder)
+                with self.lock:
+                    self.output += decoder.decode(data)
+                    cut = max(0, len(self.output) - 1_000_000)
+                    self.output = self.output[cut:]
+                    self.offset += cut
         except OSError:
             pass
         finally:
             self.process.wait()
-            os.close(self.fd)
-
-    def _read_conpty(self) -> None:
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        try:
-            while True:
-                data = self.process.read()
-                if not data:
-                    break
-                self._append(data, decoder)
-        except OSError:
-            pass
-        finally:
-            try:
-                self.process.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-
-    def _append(self, data: bytes, decoder: Any) -> None:
-        with self.lock:
-            self.output += decoder.decode(data)
-            cut = max(0, len(self.output) - 1_000_000)
-            self.output = self.output[cut:]
-            self.offset += cut
+            if self.console:
+                self.process.dispose()
+            else:
+                os.close(self.fd)
 
     def read(self, after: int = 0) -> dict[str, Any]:
         with self.lock:
@@ -111,44 +109,42 @@ class Terminal:
         data = text.encode()
         if len(data) > 65536:
             raise ValueError("Terminal input is limited to 64 KB.")
-        if _is_windows():
-            try:
-                while data:
-                    sent = self.process.write(data)
-                    if sent <= 0:
-                        raise ValueError("Terminal input is blocked; only part of the paste may have been accepted.")
-                    data = data[sent:]
-            except OSError:
-                raise ValueError("This terminal has closed.") from None
-            return
         deadline = time.monotonic() + 2
         while data:
             if time.monotonic() >= deadline:
                 raise ValueError("Terminal input is blocked; only part of the paste may have been accepted.")
             try:
-                data = data[os.write(self.fd, data):]
+                if self.console:
+                    count = self.process.write(data)
+                    if not count:
+                        time.sleep(0.01)
+                else:
+                    count = os.write(self.fd, data)
+                data = data[count:]
             except BlockingIOError:
                 select.select([], [self.fd], [], 0.1)
             except OSError:
                 raise ValueError("This terminal has closed.") from None
 
     def resize(self, rows: int, cols: int) -> None:
-        if self.process.poll() is not None:
-            return
-        if _is_windows():
+        if self.console:
             self.process.resize(rows, cols)
             return
         import fcntl
         import termios
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
-                    struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
-        os.killpg(self.process.pid, signal.SIGWINCH)
+        if self.process.poll() is None:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", max(2, min(rows, 200)), max(10, min(cols, 500)), 0, 0))
+            os.killpg(self.process.pid, signal.SIGWINCH)
 
     def close(self) -> None:
         if self.process.poll() is not None:
             return
-        if _is_windows():
-            self.process.close()
+        if self.console:
+            try:
+                self.process.close()
+            except subprocess.TimeoutExpired:
+                pass
             return
         try:
             os.killpg(self.process.pid, signal.SIGHUP)

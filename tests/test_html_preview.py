@@ -126,8 +126,10 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
         assert client.request(at, {'path': path, 'action': 'editor', 'editor': editor})[0] == 200
         assert seen[-1] == [editor, str(folder / data['name'])]
     monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(server.workbench, 'windows_editor_command',
+                        lambda editor, p: ['cmd.exe', '/d', '/c', editor, str(p)])
     assert client.request(at, {'path': path, 'action': 'editor', 'editor': 'code'})[0] == 200
-    assert seen[-1][1:4] == ['/d', '/c', 'code'] and seen[-1][-1] == str(folder / data['name'])
+    assert seen[-1] == ['cmd.exe', '/d', '/c', 'code', str(folder / data['name'])]
     monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='linux'))
     assert client.request(at, {'path': path, 'action': 'editor', 'editor': 'sh'})[0] == 415
     for name in ('file.py', 'run.sh', 'archive.zip', 'binary.bin', 'macro.docm', 'report.pdf'):

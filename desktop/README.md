@@ -27,13 +27,13 @@ These actions use the shared local server API, so they also work in `freehand we
 
 ## Supported platforms
 
-Desktop builds target **macOS (Apple Silicon and Intel)**, **Linux x64** and **Windows x64**. The release workflow
-builds on native macOS runners, Ubuntu 24.04 and windows-latest; Linux packaging produces AppImage, deb and x86_64 RPM
-files, and Windows packaging produces an NSIS installer (`.exe`) with its `latest.yml` update manifest.
+Desktop release builds target **macOS (Apple Silicon and Intel)** and **Linux x64** (AppImage, deb and rpm).
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. Windows desktop builds require Git for Windows so the
-integrated terminal and the bash tool have a shell; the NSIS installer is unsigned unless a signing certificate is
-configured, so SmartScreen may warn about locally built installers. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
+**Windows x64 Preview** is available from source. The desktop release matrix does not build it yet. From a local
+checkout on Windows run `npm ci` and `npm run dist` in `desktop/` to build an unsigned NSIS installer for local use.
+Sessions on Windows need [Git for Windows](https://git-scm.com/download/win); see [docs/windows.md](../docs/windows.md).
+The CLI and web interface support macOS, Linux (including under WSL2) and Windows; WSL2 desktop GUI builds are not a
+release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
 install them manually. See the update and release requirements below.
 
 ## Install the RPM on Fedora
@@ -69,7 +69,8 @@ and still running an older build. Reopen or reload the window after UI edits. Au
 go to the shared service, so running turns and terminals keep working. Packaged apps use their bundled UI snapshot;
 Python/backend edits take effect when the service can restart after its running work finishes.
 
-`FREEHAND_DESKTOP_SHOT=/path/to/window.png npm run smoke` also saves a picture of the window.
+`npm run smoke` uses an empty temporary Freehand home and stops its own background service. Set
+`FREEHAND_DESKTOP_SHOT` to a file path to save a picture of the window before quitting.
 
 ## Build the app
 
@@ -92,7 +93,7 @@ packaging tools are needed. The NSIS installer grants `ALL APPLICATION PACKAGES`
 folder, so installing to a custom location such as `E:\apps\Freehand` works with Electron's sandbox.
 
 ```bash
-npm run dist       # dmg and zip on macOS, AppImage/deb/rpm on Linux, NSIS .exe on Windows, in desktop/dist/
+npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
 
 `build/icon.png` is the logo's square icon, edge to edge, for Linux; `build/icon.ico` is generated from it for Windows. `build/icon-mac.png` is the same
@@ -133,15 +134,16 @@ npm run app                 # bundle CLI, then unpacked Electron app
 npm run dist                # bundle CLI, then installers
 ```
 
-`bundle:cli` uses PyInstaller and collects only package code/resources, never a user's home or credentials.
+`bundle:cli` (`scripts/bundle-cli.js`, the same on every platform) uses PyInstaller and collects only package
+code/resources, never a user's home or credentials.
 `npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
 release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
 
 ### Release and update channels
 
-The manual **Desktop release** workflow builds native macOS arm64/x64, Linux and Windows artifacts. Signed macOS builds fail
-closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`, `APPLE_API_KEY_ID`, and
-`APPLE_API_ISSUER` secrets. The key is materialized in a restricted temporary file, not printed. The workflow verifies
+The manual **Desktop release** workflow builds native macOS arm64/x64 and Linux artifacts only.
+Signed macOS builds fail closed without `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_API_KEY_CONTENT`,
+`APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` secrets. The key goes into a private file, not logs. The workflow verifies
 code signing and notarization before accepting signed artifacts. `allow_unsigned=true` is an explicit exception for
 **preview** builds only; stable builds cannot use it.
 

@@ -1,14 +1,11 @@
 """An unsuccessful PTY setup must not consume a pair of file descriptors."""
 from __future__ import annotations
 
-import os
-
 import pytest
 
 from freehand import terminals
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX PTY file descriptors")
-fcntl = pytest.importorskip("fcntl")
+fcntl = pytest.importorskip("fcntl")           # the PTY of POSIX; Windows has a pseudo console, see test_osutil
 
 
 @pytest.mark.parametrize("step", ["blocking", "size"])

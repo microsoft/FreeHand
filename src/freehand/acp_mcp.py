@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import queue
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -21,13 +19,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-try:
-    import fcntl
-except ImportError:                  # ACP's file leases are POSIX-only; Windows never reaches them
-    fcntl = None  # type: ignore[assignment]
-
 from freehand import mcp, session
-from freehand.runtime import procs, pylaunch
+from freehand.runtime import osutil, pylaunch
 
 MAX_BYTES = 16 * 1024 * 1024
 MARKER = ".state/acp-mcp.json"
@@ -89,7 +82,7 @@ def validate(raw: Any, cwd: Path) -> dict[str, dict[str, Any]]:
 
 def metadata(directory: Path) -> dict[str, Any]:
     try:
-        data = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((directory / "session.json")))
         if not isinstance(data, dict):
             raise ValueError
         return data
@@ -102,7 +95,7 @@ def binding(directory: Path, *, reconnect: bool = False) -> dict[str, Any] | Non
         info = metadata(directory)
         historic = info.get("acp_mcp_names", [])
         try:
-            data = json.loads((directory / MARKER).read_text(encoding="utf-8"))
+            data = json.loads(osutil.read_text((directory / MARKER)))
         except FileNotFoundError:
             if "acp_mcp_names" not in info:
                 return None
@@ -171,8 +164,7 @@ class Slot:
             proc, self.proc = self.proc, None
             if proc:
                 # Killing the whole group also closes any browser/MCP descendants started by the server.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                osutil.kill_tree(proc)
                 proc.wait()
                 proc.stdin.close()
                 proc.stdout.close()
@@ -191,10 +183,9 @@ class Slot:
                     # a frozen desktop CLI has no -m: its entry point (desktop/bundle_entry.py) runs the worker
                     command = ([sys.executable, "__acp_mcp__"] if getattr(sys, "frozen", False)
                                else pylaunch.module_command("freehand.acp_mcp"))
-                    self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
-                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True,
-                                                 **procs.no_window())
+                    self.proc = osutil.popen(command, env=pylaunch.child_env(),
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL)
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 
@@ -230,12 +221,10 @@ class Broker:
         self.directory = directory
         state = directory / ".state"
         state.mkdir(exist_ok=True)
-        self.lease = (state / "acp.lock").open("a+b")
+        self.lease = (state / "acp.lock").open("a")
         try:
-            from freehand import filelock
-        except ImportError:
-            filelock = None  # type: ignore[assignment]
-        if filelock is not None and not filelock.try_lock(self.lease):
+            osutil.lock(self.lease, blocking=False)
+        except OSError:
             self.lease.close()
             raise ValueError("This session is already connected to another ACP client.")
         self.closed = threading.Event()

@@ -10,12 +10,14 @@ import os
 from typing import Any
 
 CORE_ENV = {"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER", "TZ",
-            "FREEHAND_HOME", "FREEHAND_SESSION",
-            # Windows: what Git Bash and the programs it starts expect to find in the environment
-            "APPDATA", "COMMONPROGRAMFILES", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT",
-            "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "SYSTEMDRIVE", "SYSTEMROOT",
-            "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"}
+            "FREEHAND_HOME", "FREEHAND_SESSION"}
+# What programs on Windows need to start at all (find their libraries, the profile, a temporary folder). Names there
+# are not case sensitive: PATH is usually spelled Path.
+WINDOWS_CORE_ENV = {"APPDATA", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT", "PROGRAMDATA",
+                    "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERNAME",
+                    "USERPROFILE", "WINDIR"}
 DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
+WINDOWS = os.name == "nt"
 
 
 def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) -> dict[str, str]:
@@ -30,11 +32,8 @@ def filter_env(env: dict[str, str], env_policy: dict[str, Any] | None = None) ->
     if inherit == "none":
         out: dict[str, str] = {}
     elif inherit == "core":
-        if os.name == "nt":                              # Windows spells Path and SystemRoot in mixed case
-            wanted = {name.upper() for name in CORE_ENV}
-            out = {k: v for k, v in env.items() if k.upper() in wanted}
-        else:
-            out = {k: v for k, v in env.items() if k in CORE_ENV}
+        core = CORE_ENV | WINDOWS_CORE_ENV if WINDOWS else CORE_ENV
+        out = {k: v for k, v in env.items() if (k.upper() if WINDOWS else k) in core}
     else:
         out = dict(env)
     ignore_defaults = env_policy.get("ignore_default_excludes", True)

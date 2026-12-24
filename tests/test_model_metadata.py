@@ -74,7 +74,7 @@ def test_bundle_is_shipped_as_package_data_and_contains_only_valid_metadata():
     assert len(models) > 3900
     assert all(value == modelmetadata.clean(value) for value in models.values())
     assert '"model-metadata.json"' in (root / "pyproject.toml").read_text()
-    assert "model-metadata.json" in (root / "THIRD_PARTY_NOTICES.md").read_text()
+    assert "model-metadata.json" in (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
     assert modelmetadata.lookup("not-a-real-model-123") == {}
     assert all(len(line) <= 120 for line in (root / "src/freehand/model-metadata.json").read_text().splitlines())
 

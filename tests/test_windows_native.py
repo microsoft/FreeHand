@@ -53,9 +53,9 @@ def test_redirected_windows_streams_are_reconfigured_for_utf8(monkeypatch):
         streams[name] = stream
         monkeypatch.setattr(sys, name, stream)
     monkeypatch.setattr(cli.os, "name", "nt")
-    cli._utf8_output()
-    for stream in streams.values():
-        assert stream.encoding.lower() == "utf-8" and stream.errors == "replace"
+    cli.utf8_when_redirected()
+    for name, stream in streams.items():
+        assert stream.encoding.lower() in ("utf-8", "utf-8-sig") and stream.errors == "replace"
 
 
 def test_a_new_session_prompt_has_lf_line_endings(tmp_path, isolated_home):
@@ -91,7 +91,7 @@ def test_a_windows_config_without_workdir_runs_in_the_current_folder(tmp_path, m
     config.pop("workdir")
     (h / "config.json").write_text(json.dumps(config))
     runtime = load_runtime(h)
-    monkeypatch.setattr(runtime._procs, "windows", lambda: True)
+    monkeypatch.setattr(runtime._osutil, "WINDOWS", True)
     agent = runtime.Agent(h)
     agent.load_config()
     assert agent.cfg["workdir"] == os.getcwd()

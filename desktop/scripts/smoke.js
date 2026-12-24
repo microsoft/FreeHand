@@ -1,9 +1,7 @@
-#!/usr/bin/env node
-// `npm run smoke` in a form cmd.exe also understands.
+// npm runs scripts through cmd.exe on Windows, where VAR=value command is not valid syntax.
 const { spawnSync } = require("node:child_process");
-const path = require("node:path");
-const electron = require("electron");
-const result = spawnSync(electron, [path.resolve(__dirname, "..")], {
-  stdio: "inherit", env: { ...process.env, FREEHAND_DESKTOP_SMOKE: "1" },
+const result = spawnSync(require("electron"), ["."], {
+  env: { ...process.env, FREEHAND_DESKTOP_SMOKE: "1" }, stdio: "inherit", timeout: 90000,
 });
-process.exit(result.status ?? 1);
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;
