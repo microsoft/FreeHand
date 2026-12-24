@@ -10,6 +10,8 @@
     "Current connection": "当前连接", "Gateway": "网关",
     "Through your gateway": "通过你的网关", "Authentication": "认证方式",
     "Endpoint key": "接口密钥", "Available models": "可用模型",
+    "Up next": "下一条", "Show less": "收起", "Take back": "撤回", "Collapse": "收起",
+    "Back into the input, before the model reads it": "在模型读取前撤回到输入框",
     "Collapse queued message": "收起排队消息",
     "Waiting messages": "待发送消息", "Queued for after this turn": "排队中，当前轮结束后发送",
     "Waiting to be sent": "等待发送",
@@ -261,6 +263,7 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [/^(\d+) more$/, "还有 $1 条"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "
@@ -565,6 +568,7 @@
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
   const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
+    + ".queue-preview,.queue-body,"
     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"

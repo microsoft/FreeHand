@@ -363,6 +363,56 @@ def queue_text(page, text):
     page.wait_for("view.waiting.length > 0")
 
 
+def test_outbox_previews_the_next_delivery_and_preserves_expanded_rows(page, queued_session):
+    controller = queued_session
+    for text, mode in [("later", "queue"), ("next", "steer"), ("last", "queue")]:
+        controller.send(text, mode=mode)
+    page.wait_for("view.waiting.length === 3")
+    visible = "[...$('outbox').children].filter(n => n.checkVisibility()).map(n => n.dataset.text)"
+    toggle = "document.querySelector('#outbox .queue-more')"
+    assert page.eval(visible) == ["next"]
+    assert page.eval(f"{toggle}.innerText") == "2 more"
+    assert page.eval(f"{toggle}.getAttribute('aria-expanded')") == "false"
+    page.set_viewport(320, 680)
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    page.eval(f"{toggle}.focus()")
+    ui.key(page, "Enter")
+    assert page.eval(visible) == ["next", "later", "last"]
+    assert page.eval(f"{toggle}.getAttribute('aria-expanded')") == "true"
+    ui.click(page, "#outbox .queued:nth-child(2) summary")
+    page.eval("setState({...view.state})")
+    assert page.eval("document.activeElement === $('outbox').children[1].querySelector('summary')")
+    assert page.eval("$('outbox').children[1].querySelector('details').open")
+    ui.click(page, "#outbox .queue-more")
+    assert page.eval(visible) == ["next"]
+    controller.agent.take_pending()
+    controller.observe("delivered", {"text": "next"})
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(visible) == ["later"]
+    assert page.eval(f"{toggle}.innerText") == "1 more"
+    ui.click(page, "#outbox .queue-more")
+    ui.click(page, "#outbox .queued:last-child .link")
+    page.wait_for("view.waiting.length === 1 && input.value === 'last'")
+    assert page.eval(visible) == ["later"]
+    assert not page.eval(f"Boolean({toggle})")
+    controller.send("another", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(visible) == ["later"]
+
+
+def test_outbox_translates_controls_but_not_queued_text(page, queued_session):
+    queued_session.send("Show less", mode="queue")
+    queued_session.send("Up next", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("document.querySelector('#outbox .queue-more').innerText") == "还有 1 条"
+    assert page.eval("document.querySelector('#outbox .queue-preview').innerText") == "Show less"
+    ui.click(page, "#outbox .queue-more")
+    page.wait_for("document.querySelector('#outbox .queue-more').innerText === '收起'")
+    ui.click(page, "#outbox .queued:last-child summary")
+    assert page.eval("document.querySelector('#outbox .queued:last-child .queue-body').innerText") == "Up next"
+
+
 def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, queued_session):
     text = "A further question:\n\nSecond paragraph, including <script>literal text</script>.\nLast line."
     queue_text(page, text)
@@ -378,9 +428,10 @@ def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, 
     assert page.eval("!originalWaiting.querySelector('details').open")
     assert page.eval("getComputedStyle($('outbox')).borderTopWidth") == "0px"
     assert page.eval("getComputedStyle($('outbox')).backgroundColor") == "rgba(0, 0, 0, 0)"
-    assert page.eval("!originalWaiting.querySelector('.queue-label')")
+    assert page.eval("originalWaiting.querySelector('.queue-lead').innerText") == "Up next"
+    assert page.eval("originalWaiting.querySelector('.link').getAttribute('aria-label')") == "Take back"
     assert page.eval("originalWaiting.querySelector('.queue-preview').checkVisibility()")
-    # The larger chevron once set the row's baseline, pushing "take back" below the preview text.
+    # Keep the preview and take-back arrow centered on the same line.
     middles = page.eval("[originalWaiting.querySelector('.queue-preview'), originalWaiting.querySelector('.link'),"
                         " originalWaiting.querySelector('summary')]"
                         ".map(n => { const r = n.getBoundingClientRect(); return r.top + r.height / 2; })")

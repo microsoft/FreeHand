@@ -28,6 +28,8 @@ const ICONS = {
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  takeBack: "M9 5l-6 6 6 6M4 11h10a7 7 0 0 1 7 7v1",
+  clock: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0zM12 6.5V12l3.75 2.25",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
@@ -4657,12 +4659,32 @@ async function attachStored(names) {
   }
 }
 
-function syncOutbox() {
+const queueMore = el("button", "queue-more"), queueCount = el("span");
+queueMore.type = "button";
+queueMore.append(queueCount, icon("down"));
+queueMore.addEventListener("click", () => {
+  syncOutbox(queueMore.getAttribute("aria-expanded") !== "true");
+  $("outbox").scrollTop = 0;
+});
+
+function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true") {
   const box = $("outbox");
+  // Steers are read before deferred turns. Keep view.waiting in server order for matching receipts.
+  const priority = node => node.dataset.mode === "queue" ? 1 : 0;
+  const rows = [...view.waiting].sort((a, b) => priority(a) - priority(b));
   // Keep focused controls and expanded details attached across routine state refreshes.
-  for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
-  view.waiting.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
-  box.hidden = !view.waiting.length;
+  for (const node of [...box.children]) if (!rows.includes(node)) node.remove();
+  rows.forEach((node, i) => {
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
+    node.hidden = i > 0 && !expanded;
+  });
+  box.hidden = !rows.length;
+  queueMore.setAttribute("aria-expanded", String(expanded && rows.length > 1));
+  if (rows.length < 2) { queueMore.remove(); return; }
+  if (queueMore.parentNode !== rows[0]) rows[0].append(queueMore);
+  const label = expanded ? "Show less" : `${rows.length - 1} more`;
+  // The text node may already be translated when the same state arrives again.
+  if (queueCount.dataset.label !== label) queueCount.textContent = queueCount.dataset.label = label;
 }
 
 function removeWaiting(ev) {
@@ -4691,10 +4713,13 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
+  const lead = el("span", "queue-lead", "Up next");
+  lead.prepend(icon("clock"));
+  lead.title = how;
   const message = splitMessageFiles(entry.text);
   const preview = message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
-  summary.append(el("span", "queue-preview", preview));
+  summary.append(el("span", "queue-preview", preview), el("span", "queue-collapse", "Collapse"));
   summary.setAttribute("aria-label", how + ": " + preview);
   details.addEventListener("toggle", () => {
     summary.setAttribute("aria-label", details.open ? "Collapse queued message" : how + ": " + preview);
@@ -4714,7 +4739,9 @@ function waitingNode(entry) {
     body.append(pics);
   }
   details.append(body);
-  const back = el("button", "link", "take back");
+  const back = el("button", "icon link");
+  back.append(icon("takeBack"));
+  back.setAttribute("aria-label", "Take back");
   back.type = "button";
   back.title = "Back into the input, before the model reads it";
   back.addEventListener("click", guard(async () => {
@@ -4753,7 +4780,7 @@ function waitingNode(entry) {
       }
     } finally { back.disabled = false; }
   }));
-  node.append(details, back);
+  node.append(lead, details, back);
   return node;
 }
 
