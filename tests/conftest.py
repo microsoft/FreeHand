@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import os
+from pathlib import Path
 import warnings
 
 import pytest
@@ -133,7 +134,7 @@ def isolated_home(tmp_path, monkeypatch):
 def default_profile(tmp_path_factory, monkeypatch, isolated_home):
     """Exercise shared personal skills without ever touching the developer's home directory."""
     profile = tmp_path_factory.mktemp("profile")
-    monkeypatch.setenv("HOME", str(profile))
-    monkeypatch.setenv("USERPROFILE", str(profile))
-    monkeypatch.delenv("FREEHAND_HOME")
+    # Chrome on macOS can hang on its first navigation if it inherits a synthetic HOME.
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: profile))
+    monkeypatch.setenv("FREEHAND_HOME", str(profile / ".freehand"))
     return profile / ".freehand"
