@@ -259,6 +259,45 @@ def test_browser_office_document_stays_visible_as_failed_and_blocks_send(attachm
     assert model.requests[0]["input"][0]["content"][0]["text"].endswith('Read the document')
 
 
+@pytest.mark.parametrize("restore_last", [False, True], ids=["session-url", "last-session"])
+def test_reloading_a_session_preserves_the_new_conversation_draft(attachments, restore_last):
+    page, _ = attachments
+    sid = json.dumps(page.eval("api('/api/sessions', {}).then(made => made.id)"))
+    page.eval(f"openSession({sid}).then(() => true)")
+    click(page, "#new")
+    key = page.eval("draftKey()")
+    page.eval("setInput('New draft'); grow(); document.createElement('canvas').toBlob(blob => "
+              "attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File([blob], 'shot.png', {type: 'image/png'})]))")
+    page.wait_for("view.files.length === 1 && view.images.length === 1")
+    page.eval(f"openSession({sid}).then(() => true)")
+    page.eval("setInput('Existing draft'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+
+    def saved():
+        state = workbench_state.read()
+        return [json.loads(state.get("freehand." + name, "{}")).get(key)
+                for name in ("drafts", "draftFiles", "draftImages")]
+
+    before = saved()
+    assert all(before)
+    if restore_last:
+        page.eval("history.replaceState(null, '', location.pathname)")
+    page.eval("window.beforeReload = true")
+    page.call("Page.reload")
+    page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {sid} "
+                  "&& view.stream?.readyState === 1")
+    assert page.eval("input.value === 'Existing draft' && $('thumbs').hidden")
+    # Check the server before switching back: opening the draft could save it again.
+    page.eval("saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    assert saved() == before
+    click(page, "#new")
+    assert page.eval("input.value") == "New draft"
+    assert page.eval("view.files.map(f => [f.name, f.text])") == [["sample.txt", "notes"]]
+    page.wait_for("document.querySelector('#thumbs img')?.naturalWidth > 0")
+
+
 def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page, _ = attachments
     one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
@@ -309,3 +348,37 @@ def test_a_draft_saved_in_another_tab_leaves_this_ones_attachments(attachments):
     page.call("Page.reload")
     page.wait_for(f"!window.beforeReload && typeof view !== 'undefined' && view.session === {json.dumps(one)}")
     assert page.eval("[input.value, view.files.length, view.images.map(i => i.name)]") == ["Alpha", 0, ["shot.png"]]
+
+
+def test_switching_chats_picks_up_draft_attachment_changes_from_another_tab(attachments):
+    page, _ = attachments
+    one, two = (page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2))
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{one}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) "
+                  f"&& other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(one))}")
+    page.eval("other.setInput('Alpha'); other.grow(); document.createElement('canvas').toBlob(blob => "
+              "other.attach([new File(['notes'], 'sample.txt', {type: 'text/plain'}), "
+              "new File([blob], 'shot.png', {type: 'image/png'})]))")
+    page.wait_for("other.document.querySelector('#thumbs img') && !!other.document.querySelector('#thumbs .file')")
+
+    def switch_after_save(present):
+        page.eval("other.saveDrafts()")
+        page.wait_for("other.freehandStorage.flush()")
+        page.wait_for("['draftFiles', 'draftImages'].every(k => "
+                      f"localStorage.getItem('freehand.' + k)?.includes({json.dumps(one)}) === {json.dumps(present)})")
+        page.eval(f"openSession({json.dumps(one)}).then(() => true)")
+        assert page.eval("input.value") == "Alpha"
+
+    switch_after_save(True)
+    assert page.eval("view.files.map(f => [f.name, f.text])") == [["sample.txt", "notes"]]
+    assert page.eval("document.querySelector('#thumbs img')?.alt") == "shot.png"
+    page.wait_for("document.querySelector('#thumbs img').naturalWidth > 0")
+
+    # Removing attachments without changing the text won't fire another text draft event.
+    page.eval(f"openSession({json.dumps(two)}).then(() => true)")
+    page.eval("other.document.querySelector('#thumbs .file button').click(); "
+              "other.document.querySelector('#thumbs .image-remove').click()")
+    switch_after_save(False)
+    assert page.eval("$('thumbs').hidden")
+    page.eval("other.close()")

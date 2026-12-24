@@ -620,7 +620,16 @@ class Workbench:
             require(data.get("confirm") is True, "Confirm the installation first.")
             return limits.install(str(data.get("service") or ""))
         if action == "state":
-            return workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            result = workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            # A failed save must leave the follow-up available on the next open.
+            receipts = data.get("returns")
+            if isinstance(receipts, dict):
+                for return_id, sid in receipts.items():
+                    controller = self.hub.controllers.get(sid) if isinstance(sid, str) else None
+                    if controller is not None:
+                        with controller.lock:
+                            controller.pending_returns.pop(return_id, None)
+            return result
         if action == "restore":
             name = data.get("id")
             require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", name), "Invalid trash entry.")

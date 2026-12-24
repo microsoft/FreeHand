@@ -453,6 +453,80 @@ def test_image_order_depends_on_the_edit_not_the_caption_limit(tmp_path, length,
         assert agent.items == edited + [tail]
 
 
+@pytest.mark.parametrize("empty", [False, True], ids=["tool-call", "empty-retry"])
+def test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript(tmp_path, empty):
+    """Reasoning items removed by the API via input_transformations are dropped from transcript.json and later calls."""
+    seen: list[dict] = []
+    rewrite_cmd = "\n".join([
+        "python3 - <<'PY'",
+        "import json, os",
+        "from pathlib import Path",
+        "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
+        "t = json.loads(p.read_text())",
+        "t['items'][0]['content'] = [{'type': 'input_text', 'text': 'shortened task'}]",
+        "p.write_text(json.dumps(t))",
+        "PY",
+    ])
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            k = len(seen)
+            seen.append(body)
+            if k == 0:
+                out = [
+                    {"type": "reasoning", "id": "rs_0", "summary": [], "encrypted_content": "enc_0"},
+                    call("bash", 1, command=rewrite_cmd),
+                ]
+                xform = None
+            elif k == 1:
+                out = [] if empty else [
+                    {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc_1"},
+                    call("bash", 2, command="true"),
+                ]
+                xform = [{"type": "reasoning", "id": "rs_0", "action": "removed", "reason": "prefix_mismatch"}]
+            elif k == 2:
+                out = [
+                    {"type": "reasoning", "id": "rs_2", "summary": [], "encrypted_content": "enc_2"},
+                    call("bash", 3, command="true"),
+                ]
+                xform = None
+            else:
+                out = [
+                    {"type": "reasoning", "id": "rs_3", "summary": [], "encrypted_content": "enc_3"},
+                    say("finished"),
+                ]
+                xform = None
+            resp = {
+                "id": f"resp_{k}", "status": "completed", "model": "gpt-6.3-astra", "output": out,
+                "usage": {"input_tokens": 1000 + k, "input_tokens_details": {"cached_tokens": 0},
+                          "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 10}},
+            }
+            if xform:
+                resp["input_transformations"] = xform
+            reply(self, 200, resp)
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, stream=False)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(seen) == 4
+    r = [[it["encrypted_content"] for it in req["input"] if it.get("type") == "reasoning"] for req in seen]
+    retained = [] if empty else ["enc_1"]
+    assert r == [[], ["enc_0"], retained, [*retained, "enc_2"]]
+    saved_r_ids = [it.get("id") for it in transcript(h) if it.get("type") == "reasoning"]
+    assert saved_r_ids == (["rs_2", "rs_3"] if empty else ["rs_1", "rs_2", "rs_3"])
+    events = [json.loads(ln) for ln in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert any(e.get("kind") == "input_transformations" and e["entries"][0]["id"] == "rs_0" for e in events)
+
+
 def test_a_tool_that_raises_answers_the_model_instead_of_crashing(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="true"), call("bash", 2, command="true", timeout_s="soon")],
                          [say("ok")]])
