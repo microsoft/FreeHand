@@ -11,6 +11,7 @@ so not restored). Sessions from before this keep their own <session>/snapshots.g
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import difflib
 import hashlib
@@ -45,6 +46,15 @@ class SnapshotError(Exception):
 
 class SnapshotTimeout(SnapshotError):
     pass
+
+
+def _remaining(deadline: float | None) -> float:
+    if deadline is None:
+        return TIMEOUT_S
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise SnapshotTimeout(f"snapshot took longer than {TIMEOUT_S}s")
+    return left
 
 
 class SnapshotConflict(SnapshotError):
@@ -95,6 +105,21 @@ def _at_root(folder: PurePath) -> bool:
     return folder.is_absolute() and folder.parent == folder
 
 
+def _scan_untracked(workdir: Path, paths: str, deadline: float | None) -> tuple[list[str], list[str]]:
+    big, nested = [], []
+    for path in paths.split("\0"):
+        _remaining(deadline)
+        if path.endswith("/"):
+            nested.append(path)
+            continue
+        try:
+            if path and (workdir / path).stat().st_size > MAX_FILE_BYTES:
+                big.append(path)
+        except OSError:
+            continue
+    return big, nested
+
+
 class Snapshots:
     def __init__(self, session_dir: Path, workdir: Path) -> None:
         own = session_dir / "snapshots.git"          # a session from before the shared store keeps its own
@@ -106,6 +131,7 @@ class Snapshots:
         self._consecutive_timeouts = 0
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
+        self._deadline: float | None = None           # shared by the checkpoint operations under the lock
         self._held = 0                               # how deep this process is inside the file lock
         self._flocked = False
         self._ignore_case: bool | None = None
@@ -121,10 +147,12 @@ class Snapshots:
             pass
 
     @contextlib.contextmanager
-    def _locked(self) -> Any:
+    def _locked(self, deadline: float | None = None) -> Any:
         """One git at a time in the repository: across threads (the lock) and across processes (a file lock, as the
         terminal and the browser may work in the same folder at once)."""
-        with self.lock:
+        if not self.lock.acquire(timeout=_remaining(deadline) if deadline is not None else -1):
+            raise SnapshotTimeout("timed out waiting for the snapshot lock")
+        try:
             if self._held:
                 self._held += 1
                 try:
@@ -137,10 +165,16 @@ class Snapshots:
                 flocked = False
                 try:
                     if osutil.can_lock():
-                        osutil.lock(f)
+                        while True:
+                            try:
+                                osutil.lock(f, blocking=deadline is None)
+                                break
+                            except BlockingIOError:
+                                time.sleep(min(0.05, _remaining(deadline)))
                         flocked = True
                 except OSError:   # pragma: no cover  (no file lock: the thread lock still holds)
                     pass
+                self._deadline = deadline
                 self._held = 1
                 self._flocked = flocked
                 try:
@@ -150,6 +184,9 @@ class Snapshots:
                 finally:
                     self._held = 0
                     self._flocked = False
+                    self._deadline = None
+        finally:
+            self.lock.release()
 
     def _command(self, *args: str) -> list[str]:
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
@@ -182,8 +219,8 @@ class Snapshots:
             try:
                 out = subprocess.run(
                     self._command(*args),
-                    cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-                    env=env)
+                    cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace",
+                    timeout=_remaining(self._deadline), env=env)
             except FileNotFoundError:
                 self._permanent_disabled = True
                 raise SnapshotError("git is not installed") from None
@@ -246,7 +283,7 @@ class Snapshots:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
-                                 text=True, encoding="utf-8", timeout=TIMEOUT_S, env=env)
+                                 text=True, encoding="utf-8", timeout=_remaining(self._deadline), env=env)
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
@@ -261,23 +298,35 @@ class Snapshots:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             return subprocess.run([*GIT, "rev-parse", "--verify", "-q", "HEAD"], cwd=self.workdir / path,
-                                  capture_output=True, timeout=TIMEOUT_S, env=env).returncode == 0
+                                  capture_output=True, timeout=_remaining(self._deadline), env=env).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
     def _leave_out_large(self) -> list[str]:
         """Files not in the snapshots yet that are larger than MAX_FILE_BYTES: excluded for good (see above).
         Returns the nested git repositories not in the snapshots yet (listed as "name/")."""
-        big, nested = [], []
-        for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
-            if path.endswith("/"):
-                nested.append(path)
-                continue
+        paths = self._git("ls-files", "--others", "--exclude-standard", "-z")
+        if not paths:
+            return []
+        deadline, workdir = self._deadline, self.workdir
+        if deadline is None:
+            big, nested = _scan_untracked(workdir, paths, deadline)
+        else:
+            # A single stat can block in the kernel. Only the read-only scan may outlive the checkpoint;
+            # it holds no lock and cannot write exclusions or publish a checkpoint after Bash starts.
+            result: concurrent.futures.Future[tuple[list[str], list[str]]] = concurrent.futures.Future()
+
+            def run() -> None:
+                try:
+                    result.set_result(_scan_untracked(workdir, paths, deadline))
+                except Exception as exc:
+                    result.set_exception(exc)
+
+            threading.Thread(target=run, name="freehand-snapshot-stat", daemon=True).start()
             try:
-                if path and (self.workdir / path).stat().st_size > MAX_FILE_BYTES:
-                    big.append(path)
-            except OSError:
-                continue
+                big, nested = result.result(timeout=_remaining(deadline))
+            except concurrent.futures.TimeoutError:
+                raise SnapshotTimeout(f"snapshot file scan took longer than {TIMEOUT_S}s") from None
         if big:
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("".join("/" + _literal(p) + "\n" for p in big))
@@ -319,7 +368,13 @@ class Snapshots:
         if self._permanent_disabled:
             return None
         try:
-            commit = self._commit(f"before: {label[:200]}")
+            with self._locked(time.monotonic() + TIMEOUT_S):
+                commit = self._commit(f"before: {label[:200]}")
+                entries = self.entries()
+                _remaining(self._deadline)
+                entries.append({"commit": commit, "label": label[:200], "time": time.time(),
+                                "owner": self.index.parent.name})
+                self._save(entries)
         except SnapshotTimeout as exc:
             self._consecutive_timeouts += 1
             if self._consecutive_timeouts >= 2:
@@ -335,11 +390,6 @@ class Snapshots:
             return None
         self._consecutive_timeouts = 0
         self.disabled = None
-        with self._locked():                          # read, append and write as one step across processes
-            entries = self.entries()
-            entries.append({"commit": commit, "label": label[:200], "time": time.time(),
-                            "owner": self.index.parent.name})
-            self._save(entries)
         return commit
 
     def drop(self, commit: str) -> bool:

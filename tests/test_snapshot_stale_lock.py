@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -147,3 +148,90 @@ def test_transient_error_clears_disabled_once_resolved(tmp_path, monkeypatch):
     home_snaps = Snapshots(tmp_path / "home-sess", Path.home())
     assert home_snaps.disabled and home_snaps.checkpoint("nope") is None
     assert home_snaps.disabled is not None
+
+
+def test_a_blocked_stat_cannot_hold_bash_or_publish_a_late_checkpoint(tmp_path, monkeypatch):
+    from fakes import FakeResponses, call, say
+    from freehand import control, session
+
+    work = tmp_path / "project"
+    work.mkdir()
+    slow = work / "slow.txt"
+    entered, release = threading.Event(), threading.Event()
+    stat = Path.stat
+    readers = []
+
+    def blocked(path, *args, **kwargs):
+        if path == slow:
+            readers.append(threading.current_thread())
+            entered.set()
+            release.wait(15)
+        return stat(path, *args, **kwargs)
+
+    srv = FakeResponses([[call("bash", 1, command="echo changed > made.txt")], [say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        c = control.Controller(session.create(work, interactive=True), work)
+        assert c.snaps.checkpoint("initial")
+        before = c.snaps.entries()
+        slow.write_text("original")
+        with monkeypatch.context() as patch:
+            patch.setattr(snapshots, "TIMEOUT_S", 2)
+            patch.setattr(Path, "stat", blocked)
+            c.send("make a file")
+            assert entered.wait(5)
+            c.worker.join(6)
+            assert not c.busy and (work / "made.txt").exists()
+            assert c.state()["undo_off"] and c.messages()[-1]["commit"] is None
+            assert c.snaps.entries() == before
+    finally:
+        release.set()
+        srv.close()
+    for reader in readers:
+        reader.join(5)
+        assert not reader.is_alive()
+    assert c.snaps.checkpoint("recovered")
+    assert [e["label"] for e in c.snaps.entries()] == ["initial", "recovered"]
+    assert c.snaps.disabled is None
+
+
+def test_checkpoint_times_out_waiting_for_another_session_without_clearing_its_lock(tmp_path, monkeypatch):
+    from freehand.runtime import osutil
+
+    if not osutil.can_lock():
+        pytest.skip("needs file locks")
+    _, snaps = _setup(tmp_path)
+    assert snaps.checkpoint("initial")
+    with open(snaps.git_dir / "freehand.lock", "a+") as held:
+        osutil.lock(held)
+        index_lock = snaps.git_dir / "index.lock"
+        index_lock.touch()
+        monkeypatch.setattr(snapshots, "TIMEOUT_S", 0.2)
+        worker = threading.Thread(target=snaps.checkpoint, args=("blocked",), daemon=True)
+        worker.start()
+        worker.join(2)
+        assert not worker.is_alive() and snaps.disabled
+        assert index_lock.exists()
+    assert len(snaps.entries()) == 1
+
+
+def test_git_commands_share_one_checkpoint_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _, snaps = _setup(tmp_path)
+    assert snaps.checkpoint("initial")
+    clock = SimpleNamespace(now=0, time=snapshots.time.time)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(snapshots, "time", clock)
+    run = subprocess.run
+    budgets = []
+
+    def timed_run(cmd, **kwargs):
+        budgets.append(kwargs["timeout"])
+        clock.now += 8
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", timed_run)
+    assert snaps.checkpoint("over budget") is None
+    assert budgets == [30, 22, 14, 6]
+    assert [entry["label"] for entry in snaps.entries()] == ["initial"]
