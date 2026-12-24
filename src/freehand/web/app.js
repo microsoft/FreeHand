@@ -4026,15 +4026,18 @@ function clearSession(loading = false) {
 
 // A quick reopen can see the same return as the live stream while the draft is still saving.
 const restoredReturns = new Set();
-function restoreFollowups(events) {
+function restoreFollowups(events, opened = false) {
   const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
   if (!unseen.length) return;
-  const { importedReturn } = window.freehandStorage;
-  const texts = unseen.filter((ev) => !importedReturn(ev.return_id, "freehand.drafts")).flatMap((ev) => ev.texts);
+  // A live return can coincide with identical text in the active composer. Only a newly opened
+  // background draft could have picked up another tab's save through a storage event.
+  const source = opened && !draftsTouched.has(view.session) ? view.session : null;
+  const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
+  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
   if (texts.length) restoreUserMessage(texts.join("\n\n"));
   for (const ev of unseen) {
-    if (importedReturn(ev.return_id, "freehand.draftImages")) continue;
-    for (const image of ev.images || []) {
+    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
+    for (const image of ev.images) {
       view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
     }
   }
@@ -4043,16 +4046,18 @@ function restoreFollowups(events) {
   if (ids.length) {
     for (const id of ids) restoredReturns.add(id);
     saveDrafts();
-    window.freehandStorage.ackReturns(view.session, ids);
+    window.freehandStorage.ackReturns(view.session, ids, {
+      "freehand.drafts": input.value, "freehand.draftImages": view.images,
+    });
   }
   notice("Queued messages were not sent; they are back in the input.");
 }
 
-function drawOpening(data) {
+function drawOpening(data, opened = false) {
   setState(null);
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
-  if (data.returned?.length) restoreFollowups(data.returned);
+  if (data.returned?.length) restoreFollowups(data.returned, opened);
   if (data.said) {                                    // the reply being written: what there is of it is simply there
     show({ type: "text", delta: data.said });
     view.text.shown = view.text.raw.length;
@@ -4078,7 +4083,8 @@ async function openSession(id, carry = false, onOpen) {
   if (!data.asset_ticket) throw new Error("This page is from a server that does not issue session tickets; reload it.");
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
-  if (view.session !== id) {
+  const switching = view.session !== id;
+  if (switching) {
     closeDrawer();
     if (carry) {
       const from = draftKey();
@@ -4098,7 +4104,7 @@ async function openSession(id, carry = false, onOpen) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
-  drawOpening(data);
+  drawOpening(data, switching && !carry);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   if (typeof document === "undefined" || document.activeElement === focusStart

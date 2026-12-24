@@ -9,7 +9,7 @@
   let pending = {}, timer = 0, flight = null, sending = null, lastError = "", seq = 0;
   const client = crypto.randomUUID();
   const returns = new Map();  // return ID -> session, retained across failed draft saves
-  const imported = new Set();
+  const imported = new Set(), received = new Set();
   const report = () => window.dispatchEvent(new CustomEvent("freehand-storage", { detail: lastError }));
   const enqueue = (key, value, old) => {
     if (!known(key) || old === value) return;
@@ -115,6 +115,8 @@
   };
   addEventListener("storage", (event) => {
     if (known(event.key || "")) {
+      imported.delete(event.key);
+      if (dictionary.has(event.key)) received.add(event.key);
       if (event.newValue === null) delete values[event.key]; else values[event.key] = event.newValue;
     }
   });
@@ -124,12 +126,24 @@
   setInterval(() => { if (lastError) flush(); }, 5000);
   // On reload after a failed save, text and images can come from different stores. Only skip the parts
   // actually imported from this browser's copy. Equal text in an unrelated draft is not a receipt.
-  function importedReturn(id, key) {
-    if (!id || !imported.has(key)) return false;
-    try { return JSON.parse(localStorage.getItem(`draftReturn:${id}`) || "[]").includes(key); }
-    catch { return false; }
+  function importedReturn(id, key, sid, current) {
+    if (!id) return false;
+    try {
+      if (!JSON.parse(localStorage.getItem(`draftReturn:${id}`) || "[]").includes(key)) return false;
+      if (imported.has(key)) return true;
+      if (!sid || !received.has(key)) return false;
+      const value = JSON.parse(values[key] || "{}")[sid];
+      return value !== undefined && JSON.stringify(value) === JSON.stringify(current);
+    } catch { return false; }
   }
-  function ackReturns(sid, ids) {
+  function ackReturns(sid, ids, draft) {
+    // A storage event can make the restored draft look unchanged while the other tab's save is
+    // still in flight. Persist our copy with the receipt even if the other tab never finishes.
+    for (const [key, value] of Object.entries(draft)) {
+      if (value.length && received.has(key) && !Object.hasOwn(pending[key] || {}, sid)) {
+        enqueue(key, JSON.stringify({ [sid]: value }), null);
+      }
+    }
     for (const id of ids) returns.set(id, sid);
     try {
       const keys = ["freehand.drafts", "freehand.draftImages"].filter((key) =>

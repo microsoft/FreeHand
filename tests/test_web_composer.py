@@ -7,7 +7,7 @@ import pytest
 
 import browser_ui as ui
 import test_web_timeline as timeline
-from freehand import session
+from freehand import session, workbench_state
 
 page = timeline.page
 
@@ -446,6 +446,42 @@ def test_reopening_before_a_returned_draft_syncs_does_not_duplicate_it(page, que
     assert page.eval("freehandStorage.flush()")
     reload_session(page, sid)
     assert page.eval("input.value") == "edited"
+
+
+def test_other_tab_restores_return_once_before_first_save_completes(page, queued_session, monkeypatch):
+    controller = queued_session
+    monkeypatch.setattr(controller, "turn", lambda text, images: False)
+    sid = controller.dir.name
+    other = page.eval("api('/api/sessions', {}).then(made => made.id)")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{other}'); void 0", "userGesture": True})
+    page.wait_for("other.document.readyState === 'complete' && Boolean(other.freehandStorage) && "
+                  f"other.localStorage.getItem('freehand.lastSession') === {json.dumps(json.dumps(other))}")
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'shot.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
+    queue_text(page, "follow up")
+    page.eval("setInput('follow up'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("window.realFetch = fetch; fetch = (path, opts) => path === '/api/workbench/state' "
+              "? new Promise(resolve => { window.resumeSave = () => resolve(realFetch(path, opts)); }) "
+              ": realFetch(path, opts)")
+    controller.work("initial request", [])
+    expected = json.dumps("follow up\n\nfollow up")
+    page.wait_for(f"input.value === {expected} && !!window.resumeSave")
+    page.wait_for(f"JSON.parse(other.localStorage.getItem('freehand.drafts') || '{{}}')['{sid}'] === {expected}")
+    page.eval(f"other.openSession('{sid}').then(() => true)")
+    assert page.eval("other.freehandStorage.flush()")
+    assert page.eval(f"other.document.querySelector('#input').value === {expected}")
+    assert page.eval("other.document.querySelectorAll('#thumbs img').length") == 1
+    # The first tab may close without ever completing its save. The second receipt must stand alone.
+    saved = workbench_state.read()
+    assert json.loads(saved["freehand.drafts"])[sid] == json.loads(expected)
+    assert [im["name"] for im in json.loads(saved["freehand.draftImages"])[sid]] == ["shot.png"]
+    assert not controller.pending_returns
+    page.eval("other.close(); fetch = realFetch; resumeSave(); true")
+    assert page.eval("freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval(f"input.value === {expected}")
+    assert page.eval("view.images.map(i => i.name)") == ["shot.png"]
 
 
 def test_reload_after_failed_draft_save_preserves_identical_text_once_each(page, queued_session, monkeypatch):
