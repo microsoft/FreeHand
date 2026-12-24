@@ -3100,7 +3100,18 @@ function drawModel() {
   const source = modelOrigin(model, pickerName(), hasMultipleSources(view.models));
   if (source) chip.append(el("span", "source raw", source));
   const offered = effortsFor(model);
-  if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
+  if (effort && offered.length) {
+    const label = el("span", "effort", effortName(effort, offered));
+    if (view.state && next.reasoning_effort && (model !== from.model || effort !== from.reasoning_effort)) {
+      // A different model can have a different effort scale.
+      if (model === from.model && from.reasoning_effort) {
+        label.prepend(effortName(from.reasoning_effort, offered), " → ");
+      }
+      label.classList.add("pending");
+      label.append(" (next turn)");
+    }
+    chip.append(label);
+  }
   chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said

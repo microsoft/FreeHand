@@ -624,6 +624,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
                    mask: var(--logo) center / contain no-repeat; }
 @media (max-width: 480px) {
   #composer .bar #model { gap: 4px; padding-inline: 3px; }
+  #composer .bar #model:has(.effort.pending) { display: grid; grid-template-columns: auto auto 14px; row-gap: 0; }
+  #composer .bar #model .effort.pending { grid-area: 2 / 1 / 3 / -1; white-space: normal; }
+  #composer .bar #model .source + .effort.pending::before { content: none; }
 }
 #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
 #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
