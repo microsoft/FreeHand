@@ -232,6 +232,12 @@ class Responses:
     api_key_env = "OPENAI_API_KEY"
     image_part = "an input_image part"
 
+    @staticmethod
+    def turn_scoped_instructions(model: str) -> bool:
+        """Starting with GPT-6.2, changing instructions leaves the reasoning prefix intact."""
+        version = re.match(r"gpt-(\d+)(?:\.(\d+))?(?:-|$)", model, re.I)
+        return version is not None and (int(version[1]), int(version[2] or 0)) >= (6, 2)
+
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         return {"type": "message", "role": "user", "content": parts}
 
@@ -357,6 +363,8 @@ class Responses:
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
+        if reminder := getattr(agent, "progress_reminder", None):
+            body["instructions"] += "\n\n" + reminder
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]
         if cfg.get("reasoning_summary"):

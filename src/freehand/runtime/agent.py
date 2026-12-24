@@ -733,6 +733,7 @@ class Agent:
             d.mkdir(parents=True, exist_ok=True)
         self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
         self.prompt: str = ""
+        self.progress_reminder: str | None = None
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
@@ -1924,16 +1925,26 @@ class Agent:
                     rollback = before
             if reason := self._budget_stop():
                 return "stopped_max_cost", reason
-            if progress is not None:
-                note = progress.note()
-                if note:
+            reminder = None
+            if progress is not None and (note := progress.note()):
+                self.journal("progress_reminder", count=progress.sent)
+                # Resolve account prefixes even for models missing from the built-in pricing table.
+                model = _providers.deployment(self.cfg["model"], self.cfg.get("accounts"))
+                if (self.provider.name == _providers.RESPONSES
+                        and self.provider.turn_scoped_instructions(base_model(model))):
+                    reminder = note
+                else:
                     self.append_note(note)
-                    self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
-                resp = self.call_model()
+                # Keep the reminder across transport retries, then clear it before any recovery or compaction.
+                self.progress_reminder = reminder
+                try:
+                    resp = self.call_model()
+                finally:
+                    self.progress_reminder = None
             except ModelError as exc:
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):

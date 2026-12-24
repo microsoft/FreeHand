@@ -9,7 +9,7 @@ from email.utils import formatdate
 
 import pytest
 
-from fakes import load_runtime, make_session
+from fakes import call, load_runtime, make_session
 
 
 @pytest.fixture()
@@ -60,6 +60,23 @@ def test_interrupted_stream_has_five_reconnections_and_preserves_input(runner, e
     assert len(sends) == 6 and all(items == sends[0] for items in sends)
     assert waits == pytest.approx([.2, .4, .8, 1.6, 3.2])
     assert all(e["layer"] == "stream" and e["max_retries"] == 5 for k, e in events if k == "retry")
+
+
+def test_progress_reminder_survives_stream_retry_but_expires_on_failure(runner):
+    mod, agent, _, _, _, script = runner
+    agent.cfg.update(model="gpt-6.3-astra", progress_updates=True, stream_max_retries=1)
+    agent.tool_bash = lambda args, n: "ok"
+    attempts = []
+
+    def cut(agent):
+        attempts.append(agent.provider.body(agent, plan=False))
+        return mod.StreamInterrupted("cut")
+
+    script([{"output": [call("bash", i, command="true")]} for i in range(5)] + [cut, cut])
+    assert agent.submit("check")[0] == "error"
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert attempts[0]["instructions"].count(mod._progress.REMINDER) == 1
+    assert mod._progress.REMINDER not in json.dumps(agent.provider.body(agent, plan=False))
 
 
 def test_unrelated_stream_validation_keeps_its_retry_budget(runner):
