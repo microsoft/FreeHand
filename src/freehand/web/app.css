@@ -308,6 +308,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
             font-size: 13px; padding: 4px 6px; }
 #findcount { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 44px;
              text-align: right; }
+/* one ✕ in the bar, and it closes: a second beside it that clears reads as the same button twice */
+#findtext::-webkit-search-cancel-button { display: none; }
 ::highlight(find) { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
 ::highlight(find-here) { background: var(--amber); color: #000; }
 
