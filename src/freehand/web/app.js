@@ -3095,7 +3095,7 @@ function drawModel() {
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
   const next = (view.state ? view.state.pending : view.next) || {};
-  const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
+  const model = next.model || from.model || "", effort = effortNow();
   chip.replaceChildren(modelName(model, modelLabel(model)));
   const source = modelOrigin(model, pickerName(), hasMultipleSources(view.models));
   if (source) chip.append(el("span", "source raw", source));
@@ -5177,8 +5177,12 @@ async function setEffort(effort) {
   if (!view.session) chooseNext("reasoning_effort", effort);
   else setState((await api(at("config"), { key: "reasoning_effort", value: effort })).state);
 }
-const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
-  : nextModel().reasoning_effort);
+function effortNow() {
+  if (!view.state) return nextModel().reasoning_effort;
+  // The model may have changed since the effort was picked. Match the level applied when the turn ends.
+  const pending = view.state.pending?.reasoning_effort;
+  return pending ? fitEffort(pending, view.state.efforts) : view.state.reasoning_effort;
+}
 // The efforts a model takes at this service. The server lists them for the open session's model, the default one
 // and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
 function effortsFor(model) {
