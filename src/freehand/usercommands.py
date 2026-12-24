@@ -146,7 +146,7 @@ def expand_inline(cwd: Path, text: str, project: bool = True, taken: Any = ()) -
 
 
 def _without_front_matter(text: str) -> str:
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     if lines and lines[0].strip() == "---":
         for i, line in enumerate(lines[1:], 1):
             if line.strip() == "---":

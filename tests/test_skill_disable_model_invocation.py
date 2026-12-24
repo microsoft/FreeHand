@@ -34,3 +34,22 @@ def test_disable_model_invocation_accepts_yes_and_case(tmp_path, isolated_home):
     _skill(isolated_home / "skills", "s2", "description: two\ndisable-model-invocation: TRUE")
     block = session.context_block(tmp_path)
     assert "s1" not in block and "s2" not in block
+def test_utf8_bom_skill_preserves_front_matter_and_disable_model_invocation(tmp_path, isolated_home):
+    d = isolated_home / "skills" / "bom-manual"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        "---\nname: bom-manual\ndescription: manual bom only\ndisable-model-invocation: true\n---\n# body\n",
+        encoding="utf-8-sig",
+    )
+    d2 = isolated_home / "skills" / "bom-normal"
+    d2.mkdir(parents=True)
+    (d2 / "SKILL.md").write_text(
+        "---\nname: bom-normal\ndescription: visible bom skill\n---\n# body\n",
+        encoding="utf-8-sig",
+    )
+
+    block = session.context_block(tmp_path)
+    assert "bom-normal: visible bom skill" in block
+    assert "bom-manual" not in block
+    assert "manual bom only" not in block
+    assert "bom-manual" in [c["name"] for c in usercommands.available(tmp_path)]
