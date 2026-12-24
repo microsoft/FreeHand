@@ -626,6 +626,12 @@
     async git(body, sid) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
+      if (data.repo === false) {                      // nothing went wrong and nothing would change on a second try
+        body.replaceChildren(panelEmpty("gitbranch", tr("Not a Git repository", "不是 Git 仓库"), tr(
+          "This conversation's folder is not inside a Git repository, so there are no changes or history to show.",
+          "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
+        return;
+      }
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {

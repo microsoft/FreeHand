@@ -433,3 +433,14 @@ def test_drive_paths_are_navigable_and_match_git_in_changed_files(client, chrome
     page.eval("document.querySelectorAll('.files-bar .crumb')[1].click()")
     wait_until(lambda: visited[-1] == root + r'\src', what='native parent path')
     assert not page.exceptions and not client.hub.controller(sid).agent.meta['model_calls']
+
+
+def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer-body .panel-empty'))")
+    said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
+    assert said.startswith("Not a Git repository") and "fatal" not in said
+    assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    assert not chrome_page.exceptions

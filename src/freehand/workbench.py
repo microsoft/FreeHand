@@ -552,7 +552,14 @@ class Workbench:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
         if action == "git":
-            return git_status(cwd)
+            try:
+                return git_status(cwd)
+            except WorkbenchError:
+                # A folder outside any repository is an ordinary place to talk: the page says so, where Git's own
+                # "fatal: not a git repository" read as something broken that trying again might mend.
+                if not shutil.which(session.GIT[0]) or session.git_root(cwd) is not None:
+                    raise
+                return {"repo": False}
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
