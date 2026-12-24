@@ -871,3 +871,34 @@ def test_responses_replays_assistant_message_phase_without_id(tmp_path):
     assert len(replayed) == 1
     assert replayed[0]["phase"] == "commentary"
     assert "id" not in replayed[0]
+
+
+def test_responses_prune_transformations_drops_only_removed_reasoning():
+    items = [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]},
+        {"type": "reasoning", "id": "rs_org", "summary": [], "encrypted_content": "e1"},
+        {"type": "reasoning", "id": "rs_pfx", "summary": [], "encrypted_content": "e2"},
+        {"type": "reasoning", "id": "rs_keep", "summary": [], "encrypted_content": "e3"},
+        {"type": "reasoning", "id": "rs_new", "summary": [], "encrypted_content": "e4"},
+        {"type": "reasoning", "summary": [], "encrypted_content": "e_noid"},
+        {"type": "message", "role": "assistant", "id": "rs_org", "content": [{"type": "output_text", "text": "ok"}]},
+    ]
+    entries = [
+        {"type": "reasoning", "id": "rs_org", "action": "removed", "reason": "organization_mismatch"},
+        {"type": "reasoning", "id": "rs_pfx", "action": "removed", "reason": "prefix_mismatch"},
+        {"type": "reasoning", "id": "rs_keep", "action": "kept"},
+        {"type": "reasoning", "id": "rs_new", "action": "removed", "reason": "prefix_mismatch"},
+        {"type": "message", "id": "rs_org", "action": "removed"},
+        {"type": "reasoning", "id": "", "action": "removed"},
+        "malformed",
+    ]
+    dropped = providers.Responses.prune_transformations(items, entries, keep_ids={"rs_new"})
+    assert dropped == 2
+    remaining = [(it.get("type"), it.get("id")) for it in items]
+    assert remaining == [
+        ("message", None),
+        ("reasoning", "rs_keep"),
+        ("reasoning", "rs_new"),
+        ("reasoning", None),
+        ("message", "rs_org"),
+    ]
