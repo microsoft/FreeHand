@@ -240,6 +240,8 @@ def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(d
     })""")
     assert ["Shared personal skills (read-only)", "shared-notes", 0] in groups
     assert ["From this project", "project-notes", 0] in groups
+    # The workbench fetches managed skills separately after Settings renders the other groups.
+    chrome_page.wait_for("document.querySelector('.pane .settings-more')?.innerText.includes('managed-notes')")
     assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
 
 
