@@ -1,6 +1,8 @@
 # Configuration
 
-Freehand keeps everything under `~/.freehand/` (or `$FREEHAND_HOME`).
+Freehand stores its files under `~/.freehand/` (or `$FREEHAND_HOME`). The default profile also reads shared
+personal skills from `~/.agents/skills/`. Set `FREEHAND_HOME` to a different directory for an isolated profile
+that uses only its own personal skills. Trusted project skills are still available.
 
 | Path | Contents |
 |---|---|

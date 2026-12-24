@@ -127,3 +127,13 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
     return home
+
+
+@pytest.fixture()
+def default_profile(tmp_path_factory, monkeypatch, isolated_home):
+    """Exercise shared personal skills without ever touching the developer's home directory."""
+    profile = tmp_path_factory.mktemp("profile")
+    monkeypatch.setenv("HOME", str(profile))
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.delenv("FREEHAND_HOME")
+    return profile / ".freehand"
