@@ -4966,6 +4966,20 @@ function runCommand(text) {
   return "unknown";
 }
 
+// A scrolling list cut mid-row at its edge looks broken; a fade there says the list goes on that way.
+function fadeEdges(node) {
+  const mark = () => {
+    node.classList.toggle("more-up", node.scrollTop > 1);
+    node.classList.toggle("more-down", node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+  };
+  if (!node._fadeEdges) {
+    node._fadeEdges = true;
+    node.addEventListener("scroll", mark, { passive: true });
+    new ResizeObserver(mark).observe(node);           // a list is measured only once it is on the page
+  }
+  mark();
+}
+
 let fileQuery = 0, fileSuggestPending = false;
 function showPopup(items, pick) {
   if (items.length) window.freehandSuggestions?.cancel();
@@ -4986,6 +5000,7 @@ function showPopup(items, pick) {
     popup.append(button);
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  fadeEdges(popup);
 }
 
 function hidePopup() {
@@ -5077,6 +5092,7 @@ function help() {
       list.append(row);
     }
     box.append(list);
+    fadeEdges(list);
     const row = el("div", "row");
     const ok = el("button", "btn ink", "Close");
     ok.addEventListener("click", () => done(null));

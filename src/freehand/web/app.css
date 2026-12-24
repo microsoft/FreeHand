@@ -788,6 +788,14 @@ dialog .choices { padding: 1px; margin-left: -1px; margin-right: -1px; }
   font: 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
 .trust-folder .i { color: var(--muted); }
 .list { gap: 0; }
+/* a list that goes on past its edge fades out there, where its last row used to be cut in half */
+.menu.more-down::after, .list.more-down::after, .menu.more-up::before, .list.more-up::before {
+  content: ""; display: block; flex: none; position: sticky; z-index: 1; height: 28px; pointer-events: none; }
+.menu.more-down::after, .list.more-down::after { bottom: 0; margin-top: -28px;
+                                                 background: linear-gradient(transparent, var(--raised)); }
+.menu.more-up::before, .list.more-up::before { top: 0; margin-bottom: -28px;
+                                               background: linear-gradient(var(--raised), transparent); }
+.menu, .list { scroll-padding-block: 22px; }     /* the row the keys move to stays clear of the fade */
 dialog .choices button, .setup .choices button { text-align: left; padding: 8px 12px; border: 1px solid var(--hair);
                                                  border-radius: 10px; font-weight: 500; }
 dialog .choices button:hover, .setup .choices button:hover { background: var(--hover); }

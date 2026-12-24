@@ -764,3 +764,34 @@ def test_the_find_bar_has_one_close_and_its_buttons_are_drawn_like_the_rest(page
     assert page.eval("$('findtext').value") == "convert"
     ui.click(page, "#findclose")
     assert page.eval("$('findbar').hidden")
+
+
+def test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row(page):
+    def edges(node):
+        return page.eval(f"(() => {{ const n = {node}; return [n.classList.contains('more-up'),"
+                         " n.classList.contains('more-down'), n.scrollHeight > n.clientHeight]; })()")
+
+    def fade(node, edge):
+        return page.eval(f"(() => {{ const s = getComputedStyle({node}, '::{edge}');"
+                         " return [s.position, s.pointerEvents, s.backgroundImage.startsWith('linear-gradient')]; })()")
+
+    page.set_viewport(1200, 640)
+    page.eval("void help()")
+    lst = "document.querySelector('#dialog .list')"
+    page.wait_for(f"Boolean({lst}) && {lst}.classList.contains('more-down')")
+    try:
+        assert edges(lst) == [False, True, True] and fade(lst, "after") == ["sticky", "none", True]
+        page.eval(f"{lst}.scrollTop = {lst}.scrollHeight")
+        page.wait_for(f"!{lst}.classList.contains('more-down')")
+        assert edges(lst) == [True, False, True] and fade(lst, "before") == ["sticky", "none", True]
+    finally:
+        page.eval("dialog.close()")
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "/"})
+    page.wait_for("!$('popup').hidden && $('popup').classList.contains('more-down')")
+    assert edges("$('popup')") == [False, True, True]
+    page.call("Input.insertText", {"text": "rew"})          # a list that fits has no more to promise
+    page.wait_for("!$('popup').hidden && $('popup').children.length < 3")
+    page.wait_for("!$('popup').classList.contains('more-down')")
+    assert edges("$('popup')") == [False, False, False]
+    page.eval("setInput('')")
