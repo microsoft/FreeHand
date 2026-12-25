@@ -276,6 +276,84 @@ def test_parallel_shard_runner_passes_all_shards_and_reports_failures(tmp_path):
     assert 'Shard 3/3 (exit 0)' in fail.stdout
 
 
+UNSTABLE = (
+    'import pathlib, pytest\n'
+    '@pytest.mark.parametrize("n", range({count}))\n'
+    'def test_unstable(n, request):\n'
+    '    seen = pathlib.Path(f"seen-{{n}}-{{request.config.getoption(\'--shard\', \'\').replace(\'/\', \'of\')}}")\n'
+    '    first = not seen.exists()\n'
+    '    seen.touch()\n'
+    '    assert {passes} and not first\n'
+    'def test_steady(): pass\n'
+)
+
+
+def retry(folder, *arguments, shards=0):
+    env = {**os.environ, 'GITHUB_STEP_SUMMARY': str(folder / 'summary.md')}
+    env.pop('PYTEST_ADDOPTS', None)
+    script = [sys.executable, str(ROOT / '.github/scripts/ci.py')]
+    together = [*script, 'parallel', '--shards', str(shards), '--'] if shards else []
+    return subprocess.run(
+        [*together, *script, 'retry', '--', sys.executable, '-m', 'pytest', '-q', *arguments],
+        cwd=folder, env=env, capture_output=True, text=True, timeout=120)
+
+
+def test_a_few_failed_tests_run_once_more_and_a_pass_is_reported_not_hidden(tmp_path):
+    (tmp_path / 'test_sample.py').write_text(UNSTABLE.format(count=ci.RETRY_LIMIT, passes=True))
+    done = retry(tmp_path, '--junitxml=results/core.xml')
+    assert done.returncode == 0, done.stdout + done.stderr
+    first, second = (tmp_path / 'results/core.xml').read_text(), (tmp_path / 'results/core.rerun.xml').read_text()
+    assert '<failure' in first and 'test_steady' in first      # the traceback of the first attempt is kept
+    assert '<failure' not in second and 'test_steady' not in second and 'test_unstable[0]' in second
+    names = [f'test_sample.py::test_unstable[{n}]' for n in range(ci.RETRY_LIMIT)]
+    for name in names:
+        assert f'::warning title=Unstable test::{name} failed, then passed when run once more' in done.stdout
+    assert (tmp_path / 'summary.md').read_text().count('Unstable test') == len(names)
+
+
+def test_a_test_that_fails_twice_fails_the_job(tmp_path):
+    (tmp_path / 'test_sample.py').write_text(UNSTABLE.format(count=1, passes=False))
+    done = retry(tmp_path)
+    assert done.returncode == 1 and 'Failed again' in done.stdout
+    assert '::warning' not in done.stdout and not (tmp_path / 'summary.md').exists()
+
+
+def test_many_failures_are_a_real_break_and_are_not_run_again(tmp_path):
+    (tmp_path / 'test_sample.py').write_text(UNSTABLE.format(count=ci.RETRY_LIMIT + 1, passes=True))
+    done = retry(tmp_path, '--junitxml=results/core.xml')
+    assert done.returncode == 1 and f'more than {ci.RETRY_LIMIT} are not run again' in done.stdout
+    assert not (tmp_path / 'results/core.rerun.xml').exists() and '::warning' not in done.stdout
+
+
+def test_only_failed_tests_are_run_again_not_usage_errors_or_passing_runs(tmp_path):
+    (tmp_path / 'test_sample.py').write_text('def test_steady(): pass\n')
+    assert retry(tmp_path, '--no-such-option').returncode == 4
+    passed = retry(tmp_path)
+    assert passed.returncode == 0 and 'once more' not in passed.stdout
+    assert ci.failed_tests(tmp_path / 'missing') == []
+
+
+def test_shards_running_together_each_repeat_their_own_failed_test(tmp_path):
+    (tmp_path / 'conftest.py').write_text('def pytest_addoption(parser): parser.addoption("--shard")\n')
+    (tmp_path / 'test_sample.py').write_text(UNSTABLE.format(count=1, passes=True))
+    done = retry(tmp_path, '--junitxml=results/core-{shard}.xml', shards=3)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count('::warning title=Unstable test::test_sample.py::test_unstable[0]') == 3
+    assert sorted(p.name for p in (tmp_path / 'results').iterdir()) == sorted(
+        f'core-{n}{suffix}.xml' for n in (1, 2, 3) for suffix in ('', '.rerun'))
+
+
+def test_core_and_browser_suites_repeat_failed_tests_but_the_browser_health_check_does_not():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    core = workflow.split('\n  core:', 1)[1].split('\n  browser:', 1)[0]
+    browser = workflow.split('\n  browser:', 1)[1].split('\n  runtime-python39:', 1)[0]
+    assert ('ci.py parallel --shards 3 --\n          uv run --no-sync python .github/scripts/ci.py retry --\n'
+            '          uv run --no-sync pytest -q --suite=core') in core
+    assert browser.count('ci.py retry --\n          uv run --no-sync pytest -q --suite=browser --require-browser') == 2
+    health = next(line for line in browser.splitlines() if 'browser_connects' in line)
+    assert 'retry' not in health and core.count('retry') == 1 and browser.count('retry') == 2
+
+
 def test_core_job_uses_in_runner_parallel_shards():
     workflow = (ROOT / '.github/workflows/ci.yml').read_text()
     section = workflow.split('\n  core:', 1)[1].split('\n  browser:', 1)[0]

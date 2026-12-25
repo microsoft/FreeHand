@@ -18,8 +18,8 @@ quick checks ──┴─► core + browser + runtime/install/dependencies ─�
 | Runtime / install / dependencies | Python 3.9 imports, Linux/Windows CLI installs, desktop dependency audit |
 | CI result | Always runs; verifies that every applicable job succeeded and writes a readable summary |
 
-Core and browser are disjoint test sets. The default `pytest -q` still runs their union. CI does not retry failed
-tests automatically, turn errors into warnings, or accept a missing browser. JUnit results and the 20 slowest test
+Core and browser are disjoint test sets. The default `pytest -q` still runs their union. CI does not turn errors
+into warnings or accept a missing browser. JUnit results and the 20 slowest test
 phases are recorded; a test stalled for two minutes dumps thread stacks. Browser failures retain screenshots and bounded
 diagnostic state when the renderer responds. A DevTools timeout reports the method and browser process status
 instead of waiting for another command on the same connection. Artifact names include the platform and shard
@@ -34,6 +34,24 @@ final check, including docs-only PRs.
 Superseded PR runs and ordinary `main` runs are cancelled. Release callers have separate concurrency groups and are
 not cancelled by ordinary CI runs. Desktop packaging relies on the shared source checks instead of running the full
 suite again on all three packaging runners; native dependency and built-binary smoke checks remain in place.
+
+## One repeat for a few failed tests
+
+Many tests here use real processes, sockets and timers, and a loaded runner sometimes makes one of them miss its
+deadline. With fourteen test jobs in a run, one such test used to turn the whole run red: from 23 to 25 December
+2026 only 17 of 40 PR runs passed on the first attempt, and the failures were spread over 53 different tests.
+
+When a core or browser test command ends with **one to three** failed tests, `ci.py retry` runs only those tests once
+more in the same job. If they all pass, the job passes and each is reported as an **Unstable test** warning on the
+run's page and in the job summary. The first attempt's traceback stays in the JUnit file; the second attempt is
+written next to it as `*.rerun.xml`.
+
+This is not a way to ignore a failure:
+
+- A test that fails twice fails the job. So do more than three failures in one command, without a second attempt.
+- A crash, a stalled run, a usage error and the browser startup check are never repeated.
+- A warning is a defect to fix, in the test or in the product: a race that a second attempt hides is still a race.
+  Look at the warnings of recent runs before a release and fix the tests that keep appearing.
 
 ## Required-check migration
 
@@ -74,7 +92,8 @@ browser and its temporary profile. `--version` alone is not enough: Chrome can p
 Start with the **CI result** job summary, then open the failed job's test output and artifacts. Do not infer the cause
 from a red badge alone:
 
-- A test assertion needs investigation; a passing rerun is evidence of instability, not proof of a fix.
+- A test assertion needs investigation; a passing rerun is evidence of instability, not proof of a fix. The same
+  holds for an **Unstable test** warning on a green run.
 - Browser startup or communication errors need the failure diagnostics and runner timings. Do not solve them by
   disabling assertions or endlessly increasing waits.
 - A failed npm audit is a dependency issue. Do not omit build dependencies or run `npm audit fix --force` blindly.
