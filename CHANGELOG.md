@@ -7,6 +7,8 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- The terminal `/model` picker shows standard input, cache read, cache write and output prices per million tokens
+  when known.
 - Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
   search intermediate updates, commands and output too.
 - Prices, context windows and output limits of models newer than your release arrive on their own: the model

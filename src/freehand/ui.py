@@ -44,7 +44,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
+from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -2538,7 +2538,12 @@ class Interactive:
                 if models or others:
                     profiles = session.load_settings().get("connections") or {}
                     own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
-                    rows = [(m, "current" if m == current else "") for m in models] + [(m, "") for _, _, m in others]
+                    names = [*models, *(m for _, _, m in others)]
+                    prices = standard_prices(names)
+                    rows = [(m, price_hint(prices.get(m))) for m in names]
+                    if current in models:
+                        i = models.index(current)
+                        rows[i] = (current, (rows[i][1] + "  current").strip())
                     # One list a connection, as the browser's picker has them: ←/→ move between them and a
                     # search covers them all, so no model is a long way down a merged list.
                     cids = list(dict.fromkeys(cid for cid, _, _ in others))
@@ -2549,8 +2554,11 @@ class Interactive:
                              if self.agent.items else "Starts this session on {} · the default for new ones too")
                     found = ("A model of another connection continues this conversation there" if self.agent.items
                              else "A model of another connection starts this session there")
+                    subtitles = [here, *(there.format(name) for name in tabs[1:]), found]
+                    if prices:
+                        subtitles = [s + "\nStandard USD / 1M tokens · read/write = cache" for s in subtitles]
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle=[here, *(there.format(name) for name in tabs[1:]), found],
+                                       subtitle=subtitles,
                                        typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
                                        tab_of=[0] * len(models) + [1 + cids.index(cid) for cid, _, _ in others],
                                        across="All connections", keys="←→ connection" if others else "",
@@ -3359,6 +3367,41 @@ def effort_label(effort: Any, offered: list[str]) -> str:
 def efforts_text(offered: list[str]) -> str:
     names = [effort_label(e, offered) for e in offered]
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
+def standard_prices(models: list[str]) -> dict[str, list[str]]:
+    """Reference prices, not a connection's negotiated rate. Read the synced catalog once per picker."""
+    try:
+        catalog = session.models_cache().get("models")
+    except OSError:
+        catalog = None
+    fields = ("input", "cached_input", "cache_write", "output")
+
+    def amount(value: Any) -> str:
+        if type(value) not in (float, int) or not 0 <= value < 1e300:
+            return "—"
+        return f"${value * 1e6:.6g}"
+
+    result = {}
+    for model in models:
+        base = base_model(model)
+        rate = PRICING.get(base)
+        if not rate and isinstance(catalog, dict):
+            for key in (model, base, base.lower()):
+                entry = catalog.get(key)
+                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
+                    rate = entry["pricing"]
+                    break
+        if rate:
+            result[model] = [amount(rate.get(key)) for key in fields]
+    return result
+
+
+def price_hint(prices: list[str] | None) -> str:
+    if not prices:
+        return ""
+    inp, read, write, out = prices
+    return f"in {inp}  read {read}  write {write}  out {out}"
 
 
 def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
