@@ -229,6 +229,9 @@
     "Session menu": "会话菜单",
     "Rename (Enter or F2)": "重命名（Enter 或 F2）",
     "Find in this conversation": "在此会话中查找",
+    "Search scope: Conversation": "搜索范围：对话",
+    "Search scope: Include agent work": "搜索范围：包含执行过程",
+    "Include agent work": "包含执行过程", "Search agent work →": "搜索执行过程 →",
     "Appearance & keys": "外观与快捷键",
     "Connections": "连接与参数",
     "Usage": "用量",
@@ -263,6 +266,7 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [/^(\d+) of (\d+)$/, "$1 / $2"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "

@@ -7,6 +7,8 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
+  search intermediate updates, commands and output too.
 - Prices, context windows and output limits of models newer than your release arrive on their own: the model
   catalog is read in the background once a day when Freehand starts, as `freehand models --sync` does on request.
   Set `model_catalog_url` to `null` to turn both off.
