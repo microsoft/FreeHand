@@ -331,6 +331,28 @@ def test_print_mode_resume_gets_a_full_max_turns_budget(tmp_path, monkeypatch, c
                for i in srv.requests[previous_calls]["input"])
 
 
+def test_print_mode_resume_exits_nonzero_at_the_turn_limit(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[say("first done")], [call("bash", 1, command="true")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "first task", "--json"]) == 0
+        first = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        d = session.find(first[0]["id"])
+        assert d is not None
+        config_path = d / "config.json"
+        config = json.loads(config_path.read_text())
+        config["max_turns"] = 1
+        config_path.write_text(json.dumps(config))
+
+        rc = cli.main(["--resume", d.name, "-p", "second task", "--json"])
+        result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    finally:
+        srv.close()
+    assert rc == 1 and result["status"] == "stopped_max_turns"
+    assert len(srv.requests) == 2
+
+
 def test_print_mode_reads_the_task_from_standard_input(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[say("read it")]])
     try:

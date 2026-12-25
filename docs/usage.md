@@ -288,8 +288,8 @@ after ten minutes with nothing running and no window open.
 ## Headless runs
 
 `freehand -p TASK` works on one task and prints the model's summary on stdout; what it does on the way goes to
-stderr. The exit status is 0 when the run ended normally, 1 on an error or a reached usage limit, 2 when it could
-not start (no credentials, no task) and 130 when interrupted.
+stderr. The exit status is 0 when the run ended normally, 1 on an error or when it stops at a provider usage,
+turn, cost, or context limit, 2 when it could not start (no credentials, no task) and 130 when interrupted.
 
 - `-p -` reads the task from standard input. Standard input is read only when asked for like this.
 - `-c -p TASK` sends TASK as the next message of the most recent session in this directory, and

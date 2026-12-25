@@ -91,7 +91,7 @@ def test_missing_counters_with_budget_keeps_history_without_spending(tmp_path):
         runtime = load_runtime(h)
         original = [say("previous answer")]
         (h / "transcript.json").write_text(json.dumps({"items": original}))
-        assert runtime.Agent(h).run() == 0
+        assert runtime.Agent(h).run() == 1
         assert meta(h)["status"] == "stopped_max_cost"
         assert transcript(h) == original and not server.requests
     finally:

@@ -43,7 +43,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
+from freehand.runtime.agent import Agent, Cancelled, SessionBusy, headless_exit_code, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
@@ -3483,7 +3483,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
-            rc = 1 if status in ("error", "stopped_usage_limit") else 0
+            rc = headless_exit_code(status)
     except KeyboardInterrupt:
         if not tidied:
             stopped()

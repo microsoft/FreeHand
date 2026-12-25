@@ -25,11 +25,11 @@ def journal(h, kind):
     return [e for e in map(json.loads, lines) if e.get("kind") == kind]
 
 
-def run(tmp_path, monkeypatch, script, **cfg):
+def run(tmp_path, monkeypatch, script, *, expected_exit=0, **cfg):
     srv = FakeAnthropic(script)
     try:
         h = claude(tmp_path, srv.url, monkeypatch, **cfg)
-        assert load_runtime(h).Agent(h).run() == 0
+        assert load_runtime(h).Agent(h).run() == expected_exit
     finally:
         srv.close()
     return srv, h
@@ -175,15 +175,21 @@ def test_default_interval_counts_generation_time(tmp_path, monkeypatch, age, exp
         srv.close()
 
 
-@pytest.mark.parametrize("cfg", [{"model": "unknown-model", "pricing_per_token": None},
-                                 {"max_cost_usd": 0.004}, {"max_cost_usd": 0.005}, {"cache_keepalive_max": 0}])
-def test_no_refresh_when_price_unknown_or_limit_reached(tmp_path, monkeypatch, cfg):
-    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 0.7")], [text("done")]], **cfg)
+@pytest.mark.parametrize("cfg, expected_exit", [
+    ({"model": "unknown-model", "pricing_per_token": None}, 0),
+    ({"max_cost_usd": 0.004}, 1),
+    ({"max_cost_usd": 0.005}, 0),
+    ({"cache_keepalive_max": 0}, 0),
+])
+def test_no_refresh_when_price_unknown_or_limit_reached(tmp_path, monkeypatch, cfg, expected_exit):
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 0.7")], [text("done")]],
+                 expected_exit=expected_exit, **cfg)
     assert not srv.keepalives
 
 
 def test_stop_refreshing_as_soon_as_cost_limit_reached(tmp_path, monkeypatch):
-    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.2")]], max_cost_usd=0.00552)
+    srv, h = run(tmp_path, monkeypatch, [[tool_use("bash", 1, command="sleep 1.2")]],
+                 expected_exit=1, max_cost_usd=0.00552)
     assert len(srv.keepalives) == 1
     assert meta(h)["status"] == "stopped_max_cost"
 

@@ -85,7 +85,7 @@ def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
         h = make_session(tmp_path, srv.url, max_turns=2)
         mod = load_runtime(h)
         for total in (2, 4):
-            assert mod.Agent(h).run() == 0
+            assert mod.Agent(h).run() == 1
             m = meta(h)
             assert m["status"] == "stopped_max_turns"
             assert m["finish_summary"] == "max_turns=2 reached"
@@ -327,7 +327,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     try:
         h = make_session(tmp_path, url, max_turns=1 if resume else 4)
         if resume:
-            assert run_runner(h).returncode == 0
+            assert run_runner(h).returncode == 1
             assert meta(h)["transcript_edit_pending"] is True
             good = json.loads((h / ".state" / "transcript.last_good.json").read_text())["items"]
             assert good == requests[0]["input"]

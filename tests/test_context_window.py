@@ -1,10 +1,12 @@
 """Context window: from the model list (cached) or the built-in table, in the status line and bar; overflow."""
 from __future__ import annotations
 
+import io
 import json
 from http.server import BaseHTTPRequestHandler
 
 import pytest
+from rich.console import Console
 
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
@@ -50,7 +52,8 @@ def test_new_sessions_take_the_window_from_the_cache_then_the_table(tmp_path, mo
     assert session.context_window("unknown-model") is None
 
 
-def test_an_overflow_ends_the_turn_as_context_full(tmp_path):
+@pytest.mark.parametrize("resumed", [False, True])
+def test_an_overflow_exits_nonzero_as_context_full(tmp_path, resumed):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -63,13 +66,14 @@ def test_an_overflow_ends_the_turn_as_context_full(tmp_path):
     server, url = serve(Handler)
     try:
         h = make_session(tmp_path, url, context_window=272000)
-        agent = load_runtime(h).Agent(h)
-        agent.start()
-        status, summary = agent.submit("hello")
+        events = io.StringIO()
+        rc, _ = ui.run_headless(h, console=Console(file=io.StringIO()), json_out=events,
+                                message="hello" if resumed else None)
     finally:
         server.shutdown()
         server.server_close()
-    assert status == "context_full" and "272,000" in summary
+    result = json.loads(events.getvalue().splitlines()[-1])
+    assert rc == 1 and result["status"] == "context_full" and "272,000" in result["summary"]
 
 
 FM_OVERFLOW = {"error": {"message": "The session's transcript exceeded the model's context size.",

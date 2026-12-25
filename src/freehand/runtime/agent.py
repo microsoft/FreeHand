@@ -86,6 +86,12 @@ NON_RETRYABLE_CODES = {
 }
 USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
+
+def headless_exit_code(status: str) -> int:
+    """Report failures and exhausted limits to callers of the headless runner."""
+    return 1 if status in ("error", "stopped_usage_limit", "stopped_max_turns", "stopped_max_cost", "context_full") else 0
+
+
 def _per_million(inp: float, cached: float, write: float, out: float) -> dict[str, float]:
     return {"input": inp / 1e6, "cached_input": cached / 1e6, "cache_write": write / 1e6, "output": out / 1e6}
 
@@ -1849,7 +1855,7 @@ class Agent:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
             status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
-            return 1 if status in ("error", "stopped_usage_limit") else 0
+            return headless_exit_code(status)
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).
