@@ -195,20 +195,11 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
     asked = first
-    if records is None:
-        records = list(export.journal(d))
-    # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
-    # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d)[image_offset:])
-    pictures: dict[Any, list[str]] = {}
-    for ev in records:
-        if ev.get("kind") == "user" and int(ev.get("images") or 0):
-            pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d, records, first):
+    for e in export.timeline(d, records, first, image_offset=image_offset):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
-                     "at": e.get("ts"), "pictures": pictures.get(e.get("ts"), [])}
+                     "at": e.get("ts"), "pictures": [p.name for p in e["pictures"]]}
             if not e.get("queued"):
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
@@ -1308,9 +1299,7 @@ class Controller:
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)
-        journal = self.dir / "log" / "journal.jsonl"
-        if journal.exists():
-            shutil.copy2(journal, d / "log" / "journal.jsonl")
+        session.copy_journal(self.dir, d)
         if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
