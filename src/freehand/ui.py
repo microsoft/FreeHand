@@ -2527,7 +2527,7 @@ class Interactive:
         elif cmd == "/model":
             if not arg:
                 models = self.models()
-                others = self.other_connection_models() if not self.agent.items else []
+                others = self.other_connection_models()
                 current = str(self.agent.cfg["model"])
                 if models or others:
                     profiles = session.load_settings().get("connections") or {}
@@ -2535,13 +2535,19 @@ class Interactive:
                     rows = [(m, " · ".join(filter(None, (name, "current" if m == current else ""))))
                             for m in models]
                     rows += [(m, name) for _, name, m in others]
+                    # A conversation that moves to another connection leaves the default for new sessions alone.
+                    scope = ("Used for this session and new ones · on another connection, for this session only"
+                             if others and self.agent.items else
+                             "Used for this session and new ones · type a name the list does not have to use it")
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle="Used for this session and new ones · type a name the list "
-                                                "does not have to use it",
+                                       subtitle=scope,
                                        typed=("Use “{}”", "a name the service did not list"))
                     if isinstance(pick, int) and pick >= len(models):
-                        cid, _, model = others[pick - len(models)]
-                        self.switch_connection(cid, model)
+                        cid, name, model = others[pick - len(models)]
+                        if self.agent.items:             # a conversation moves; an unused session starts over there
+                            self.move_connection(cid, name, model)
+                        else:
+                            self.switch_connection(cid, model)
                         return None
                     # a typed name was asked for as it is: not asked about again
                     arg = pick if isinstance(pick, str) else models[pick] if pick is not None else ""
@@ -3226,6 +3232,29 @@ class Interactive:
 
         done, rows = self.wait("Listing other connections' models", fetch_all)
         return rows if done else []
+
+    def move_connection(self, cid: str, name: str, model: str) -> None:
+        """Continue this conversation on a model of another saved connection; new sessions keep their default."""
+        if self.busy:
+            return
+        had, effort = self.agent.provider.name, self.agent.cfg.get("reasoning_effort")
+        try:
+            changes, removed = connections.session_route(cid, model, self.cwd, effort)
+            with self.agent._session_lock():
+                converted = connections.move_session(self.agent, changes, removed)
+                connections.write_session_route(self.dir / "config.json", changes, removed)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.model_cache.clear()
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        if converted:
+            now = changes["provider"]
+            self.say(f"Switched from the {providers.FORMAT_NAMES.get(had, had)} to the "
+                     f"{providers.FORMAT_NAMES.get(now, now)} API; the transcript was converted and earlier "
+                     "reasoning left out.", "dim")
+        self.say(f"Model: {model} · {name}")
+        self.status_cmd.trigger()
 
     def switch_connection(self, cid: str, model: str) -> None:
         # A connection owns its transcript format and credentials; only an unused session can give way to it.

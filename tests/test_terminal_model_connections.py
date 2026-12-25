@@ -1,4 +1,4 @@
-"""The terminal picker offers other connections only before a conversation starts."""
+"""The terminal picker offers other connections: an unused session starts over there, a conversation moves."""
 from __future__ import annotations
 
 import json
@@ -96,17 +96,17 @@ def test_cancel_and_typing_a_model_keep_the_current_connection(tmp_path, monkeyp
         drv.quit()
 
 
-def test_existing_conversation_never_offers_or_switches_other_connections(tmp_path, monkeypatch):
+def test_existing_conversation_is_never_replaced_by_a_fresh_session(tmp_path, monkeypatch):
     cid = saved_connections()
     before = session.create(tmp_path, interactive=True)
     drv = Driver(before, tmp_path)
     try:
         drv.app.agent.items = [{"role": "user", "content": "keep this conversation"}]
-        monkeypatch.setattr(drv.app, "other_connection_models", lambda: pytest.fail("session already used"))
+        monkeypatch.setattr(drv.app, "other_connection_models", lambda: [(cid, "Work service", "work-only")])
         rows = []
         monkeypatch.setattr(drv.app, "select", lambda title, offered, **kw: rows.extend(offered))
         drv.app.command("/model")
-        assert [m for m, _ in rows] == ["shared", "source-only"]
+        assert [m for m, _ in rows] == ["shared", "source-only", "work-only"]    # moving there is offered
         settings = session.settings_path().read_bytes()
         drv.app.switch_connection(cid, "work-only")
         assert drv.app.dir == before and before.exists()

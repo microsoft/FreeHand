@@ -79,6 +79,13 @@ connections. Picking a model from another connection makes that connection the d
 here, and uses the model for the new conversation. A connection without a default model gets the picked model
 saved as its default in the same step.
 
+In a conversation, the same picker and the terminal's `/model` offer the other saved connections' models as well.
+Picking one moves that conversation alone: its next request goes to that connection's endpoint with that
+connection's credential, and the default for new conversations stays as it was. The transcript is converted when
+the two connections speak different API formats, and reasoning that the new service cannot read is left out. A pick
+made while the model works takes effect when the turn is over. A connection without a usable credential is refused
+and the conversation stays where it is.
+
 **Model list** under an open connection keeps the connection's own model list: tick the models to offer (what the
 last connection check found, plus names typed into **Add model ID**) and **Save list**. The list is stored beside
 the profile's `name` and `config` in `config.json` (a `models` key), and the composer's model picker — in a
@@ -112,8 +119,9 @@ can update it with `uv run python scripts/model-metadata.py`, or generate it off
 `uv run python scripts/model-metadata.py --source /path/to/api.json`. The same input produces the same file.
 Custom request headers, capability declarations, pricing editors and named parameter variants are not implemented.
 
-Connection changes affect **new conversations only**; an existing conversation retains its connection snapshot,
-including gateway routes and model overrides. Picking a model in an older, different connection does not replace
+Connection changes in Settings affect **new conversations only**; an existing conversation retains its connection
+snapshot, including gateway routes and model overrides, until a model of another connection is picked in
+it. Picking a model in an older, different connection does not replace
 the current new-conversation default. Explicit model/effort selections in a session on the unchanged active
 connection retain the existing CLI behavior of also updating new-session defaults.
 
