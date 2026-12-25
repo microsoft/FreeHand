@@ -807,6 +807,7 @@ class InputArea:
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
         self.found = (0, 0)                    # (which match, how many)
         self.left = ""                         # what was in the input when Ctrl-R left it
+        self.user_eof = False                  # True only when the person quit via Ctrl-D / double Ctrl-C
         self.last_ctrl_d = 0.0
         self.menu: list[tuple[str, str, str]] = []      # (text to insert, label, description)
         self.menu_at = 0
@@ -848,6 +849,7 @@ class InputArea:
 
     # ---- state ------------------------------------------------------------------------------------------------- #
     def read(self, prefill: str = "") -> str:
+        self.user_eof = False
         self.buffer.reset(Document(prefill, len(prefill)))
         self.menu_closed, self.help = False, False
         self._text_changed()
@@ -1289,6 +1291,7 @@ class InputArea:
             elif self.buffer.text:
                 self.clear_input()
             elif time.time() - self.last_ctrl_c < 1.5:
+                self.user_eof = True
                 self.app.exit(exception=EOFError())
             else:
                 self.last_ctrl_c = time.time()
@@ -1303,6 +1306,7 @@ class InputArea:
                 self.last_ctrl_d = time.time()
                 self.flash("The model is working: Esc stops the turn; Ctrl-D again stops it and quits", 3.0)
             else:
+                self.user_eof = True
                 self.app.exit(exception=EOFError())
 
         @kb.add("?", filter=empty & typing & ~Condition(lambda: self.vim and not vi_insert()))

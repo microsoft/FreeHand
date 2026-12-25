@@ -94,6 +94,7 @@ class Pty:
 
 def environment(home: Path, freehand_home: Path, **extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
+    env.pop("OSC7577_TOKEN", None)
     env.update(HOME=str(home), FREEHAND_HOME=str(freehand_home), TERM="xterm-256color", LANG="en_US.UTF-8",
                PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"), **extra)
     env.pop("NO_COLOR", None)
