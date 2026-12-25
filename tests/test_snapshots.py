@@ -11,7 +11,7 @@ import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, ignores_case
+from freehand.snapshots import SnapshotBlocked, SnapshotConflict, SnapshotError, Snapshots, ignores_case
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -828,12 +828,38 @@ def test_undo_does_not_delete_what_now_sits_where_a_deleted_file_was(tmp_path, p
         (work / ".gitignore").write_text(ignore)
     (work / path).parent.mkdir(exist_ok=True)
     (work / path).write_text("mine\n")
-    with pytest.raises(SnapshotConflict) as stopped:
-        snaps.restore_to(c1, require_end=True)
-    assert stopped.value.paths == ["foo"]
-    assert (work / path).read_text() == "mine\n"
-    snaps.restore_to(c1, require_end=True, force=True)
+    for force in (False, True):                 # an overwrite could not give these back, so it is not one to force
+        with pytest.raises(SnapshotBlocked) as stopped:
+            snaps.restore_to(c1, require_end=True, force=force)
+        assert stopped.value.paths == ["foo"] and "Move it somewhere else" in str(stopped.value)
+        assert (work / path).read_text() == "mine\n" and snaps.overwritten is None
+    (work / "foo").rename(work / "aside")       # out of the way, as the message asks: the file comes back
+    snaps.restore_to(c1, require_end=True)
     assert (work / "foo").read_text() == "original\n"
+    assert (work / "aside" / Path(path).relative_to("foo")).read_text() == "mine\n"
+
+
+def test_undo_in_the_repl_does_not_offer_to_overwrite_a_folder_where_a_deleted_file_was(tmp_path):
+    work = tmp_path / "project"
+    work.mkdir()
+    (work / "foo").write_text("original\n")
+    srv = FakeResponses([[call("bash", 1, command="rm foo")], [say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(work, interactive=True), work)
+        drv.turn("remove the file")
+        (work / "foo").mkdir()
+        (work / "foo" / "notes.txt").write_text("mine\n")
+        drv.send("/undo\r")
+        wait_until(lambda: "Restore the files" in drv.out, what="the undo question")
+        time.sleep(0.3)
+        drv.send("\x1b[B\r")
+        wait_until(lambda: "foo is in the way of a file the agent removed" in drv.out, what="what is in the way")
+        assert "Move it somewhere else, then try again." in drv.out and "Overwrite those changes" not in drv.out
+        drv.quit()
+    finally:
+        srv.close()
+    assert (work / "foo" / "notes.txt").read_text() == "mine\n"
 
 
 def test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict(tmp_path):
