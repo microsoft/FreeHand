@@ -1348,7 +1348,14 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
-    def open(self, session_dir: Path) -> None:
+    def end_session(self) -> None:
+        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
+
+    def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
+        if hasattr(self, "dir"):
+            self.end_session()
+        if cwd is not None:
+            self.cwd = cwd
         self.dir = session_dir
         self.agent = Agent(session_dir)
         if session_dir not in self.question_boxes:
@@ -1736,6 +1743,7 @@ class Interactive:
                     sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
+            self.end_session()
 
     def goodbye(self) -> str:
         """The line left in the terminal: what the session used, and how to come back to it."""
@@ -3125,12 +3133,11 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
-            self.open(chosen["path"])
-            self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
+            self.open(chosen["path"], cwd=where if moved else self.cwd)
+            self.forget_inputs()
             if moved:                                        # its folder: commands and @ files are there
-                self.cwd = where
                 if self.prompt is not None:
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):

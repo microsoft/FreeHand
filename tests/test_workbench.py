@@ -495,3 +495,10 @@ def test_windows_folder_and_editor_share_the_system_launcher(client, monkeypatch
     assert calls == [str(cwd), f'"C:\\Tools\\code.cmd" --goto "{file}:4"']
     (cwd / '100%.py').touch()
     assert post(client, 'editor', sid, path='100%.py')[0] == 415
+
+
+def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure(client):
+    sid = create(client)
+    assert get(client, "git", sid) == (200, {"repo": False})
+    git(client.hub.cwd, "init", "-b", "main")
+    assert get(client, "git", sid)[1]["branch"] == "main"

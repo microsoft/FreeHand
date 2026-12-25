@@ -248,22 +248,28 @@ def store_image(d: Path, data: bytes) -> Path:
 
 # ---- HTML -------------------------------------------------------------------------------------------------------- #
 CSS = """
-:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --accent:#0e8a7e; --ok:#1a7f37;
-  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eef6f5; }
+:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --ok:#1a7f37;
+  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eff1f3; --link:#0969da; }
 @media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --dim:#8b949e; --card:#161b22; --line:#30363d;
-  --accent:#4fd1c5; --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#122624; } }
+  --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#1f242c;
+  --link:#58a6ff; } }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",
   Helvetica,Arial,sans-serif; }
 main { max-width:880px; margin:0 auto; padding:40px 20px 80px; }
+a { color:var(--link); text-underline-offset:2px; }
 header h1 { font-size:24px; line-height:1.3; margin:0 0 8px; }
 .meta { color:var(--dim); font-size:13px; }
 .stats { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 32px; }
 .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:13px; }
 .stat b { display:block; font-size:16px; }
 .entry { margin:18px 0; }
-.you { background:var(--you); border-left:3px solid var(--accent); border-radius:6px; padding:10px 14px;
-  white-space:pre-wrap; overflow-wrap:anywhere; }
+.mine { display:flex; flex-direction:column; align-items:flex-end; }
+.you { max-width:80%; background:var(--you); border-radius:18px; padding:9px 15px; white-space:pre-wrap;
+  overflow-wrap:anywhere; }
+.you:empty { display:none; }
+.mine img.att { max-width:80%; }
+@media (max-width:600px) { .you, .mine img.att { max-width:92%; } }
 .label { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
 .reply > :first-child { margin-top:0; } .reply > :last-child { margin-bottom:0; }
 .reply pre, pre.out { background:var(--code); border-radius:6px; padding:10px 12px; overflow-x:auto; font-size:13px;
@@ -357,9 +363,9 @@ def export_html(d: Path) -> str:
         k = e["kind"]
         if k == "user":
             pics = "".join(_img(p) for p in e["pictures"])
-            label = "You" + (" · sent while the model worked" if e.get("queued") else "")
-            out.append(f'<div class="entry"><div class="label">{label}</div><div class="you">{html.escape(e["text"])}'
-                       f'</div>{pics}</div>')
+            # as in the app: what the person sent is a bubble on the right, which says whose it is without a label
+            label = '<div class="label">Sent while the model worked</div>' if e.get("queued") else ""
+            out.append(f'<div class="entry mine">{label}<div class="you">{html.escape(e["text"])}</div>{pics}</div>')
         elif k == "shared":
             out.append(f'<div class="entry"><div class="label">You · shared output</div><pre class="out">'
                        f'{html.escape(e["text"])}</pre></div>')
