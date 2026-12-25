@@ -1771,6 +1771,7 @@ function showEvent(ev) {
   switch (ev.type) {
     case "deleted":                                   // in another tab or window
       if (view.deleting === view.session) break;
+      window.freehandSuggestions?.forget?.(view.session);
       toast("this session was deleted (moved to Freehand's trash folder)");
       clearSession();
       loadOverview().catch(() => {});
@@ -3760,6 +3761,7 @@ const deleteSession = guard(async (id, title) => {
   if (!sure) return;
   view.deleting = id;                                 // its "deleted" event is this tab's own doing
   await api(`/api/sessions/${id}/delete`, {});
+  window.freehandSuggestions?.forget?.(id);
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
   await loadOverview();

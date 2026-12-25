@@ -226,3 +226,35 @@ def test_reopened_controller_preserves_completed_turn_and_cached_prediction(clie
     finally:
         reopened.closed = True
         reopened.suggestions.cancel()
+
+
+def test_inflight_suggestion_status_check_does_not_start_second_model_call(tmp_path, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+
+    def gated(_body):
+        started.set()
+        release.wait(10)
+        return [say("Run the regression suite")]
+
+    srv = FakeResponses([gated])
+    monkeypatch.setattr(Agent, "credentials", lambda self, force_refresh=False: ("test-key", "api_key"))
+    published = []
+    manager = suggestions.Suggestions(tmp_path / "suggestion.json", published.append)
+    cfg = {"provider": "openai-responses", "api_base": srv.url, "model": "fake"}
+    try:
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "pending", "text": ""}
+        assert started.wait(10)
+        # Re-querying the same turn while still in-flight (e.g. after switching back) never starts a second call.
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "pending", "text": ""}
+        assert len(srv.requests) == 1
+        release.set()
+        assert finished(manager) == {"turn": "turn-1", "status": "ready", "text": "Run the regression suite"}
+        assert manager.request("turn-1", cfg, []) == {"turn": "turn-1", "status": "ready",
+                                                      "text": "Run the regression suite"}
+        assert len(srv.requests) == 1
+        wait_until(lambda: published, what="the suggestion publish event")
+        assert published == [manager.saved]
+    finally:
+        release.set()
+        manager.cancel()
+        srv.close()

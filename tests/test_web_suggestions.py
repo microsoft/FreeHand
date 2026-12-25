@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
 import browser_ui as ui
 import test_web_timeline as timeline
 from freehand import session
+from repl_driver import wait_until
 
 page = timeline.page
 GHOST = "!$('next-question').hidden"
@@ -137,7 +139,16 @@ def test_late_responses_cannot_replace_typing_or_cross_turns_or_sessions(page):
     page.eval("clearSession(); suggestionReplies.shift()()")
     pause(page)
     assert not page.eval(GHOST) and page.eval("view.session") is None
-    assert page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'leaving')")
+    assert not page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'leaving')")
+    # Page close/reload still cancels an in-flight request.
+    page.eval("view.session = 'suggestion-test'; "
+              "setState({id:'suggestion-test',model:'fake',project:null,next_question:true,"
+              "suggestion_turn:'unloading',busy:false})")
+    page.wait_for("suggestionReplies.length === 1")
+    page.eval("dispatchEvent(new PageTransitionEvent('pagehide')); suggestionReplies.shift()()")
+    pause(page)
+    assert not page.eval(GHOST)
+    assert page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'unloading')")
 
 
 def test_attachments_cancel_and_stale_sse_results_are_ignored_and_render_as_text(page):
@@ -295,7 +306,7 @@ def test_reloading_running_history_retains_only_current_turn_description(page):
     assert page.eval(f"{head}.textContent").startswith("Working")
 
 
-def test_switching_away_preserves_ready_suggestion_but_still_cancels_pending_requests(page):
+def test_switching_away_preserves_inflight_and_ready_suggestions_without_leaking(page):
     setup(page)
     page.wait_for(GHOST)
     page.eval("window.returnState = {...view.state}; clearSession()")
@@ -305,15 +316,175 @@ def test_switching_away_preserves_ready_suggestion_but_still_cancels_pending_req
     page.wait_for(GHOST)
     assert page.eval("$('next-question-text').textContent") == "Add a regression test"
     assert page.eval("$('input').value") == ""
+    assert page.eval("suggestionCalls.filter(c => !c.body.cancel && c.body.turn === 'one').length") == 1
     # Escape is deliberately different from navigation: it dismisses even a completed cached result.
     ui.key(page, "Escape")
     assert page.eval("suggestionCalls.filter(c => c.body.cancel).length") == 1
-    page.eval("holdSuggestions = true; setState({...view.state,suggestion_turn:'pending'})")
+
+    # Return BEFORE the in-flight response arrives: same attempt completes without starting a second request.
+    page.eval("holdSuggestions = true; setState({...returnState, suggestion_turn:'before-reply'})")
     page.wait_for("suggestionReplies.length === 1")
-    page.eval("clearSession(); suggestionReplies.shift()()")
+    page.eval("window.freehandSuggestions.leave(); view.session = 'other-session'; "
+              "setState({...returnState, id:'other-session', suggestion_turn:null}); "
+              "window.freehandSuggestions.resume()")
+    assert not page.eval(GHOST)
+    assert not page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'before-reply')")
+    page.eval("window.freehandSuggestions.leave(); view.session = 'suggestion-test'; "
+              "setState({...returnState, suggestion_turn:'before-reply'}); window.freehandSuggestions.resume()")
+    pause(page)
+    assert page.eval("suggestionCalls.filter(c => !c.body.cancel && c.body.turn === 'before-reply').length") == 1
+    page.eval("suggestionReplies.shift()()")
+    page.wait_for(GHOST)
+    assert page.eval("$('next-question-text').textContent") == "Add a regression test"
+    assert page.eval("suggestionCalls.filter(c => !c.body.cancel && c.body.turn === 'before-reply').length") == 1
+
+    # Return AFTER the in-flight response finishes while viewing B (which has its own suggestion):
+    # A's result never leaks into B, and returning to A reuses A's cached result without a second request.
+    page.eval("setState({...returnState, suggestion_turn:'after-reply'})")
+    page.wait_for("suggestionReplies.length === 1")
+    page.eval("window.freehandSuggestions.leave(); view.session = 'other-session'; "
+              "setState({...returnState, id:'other-session', suggestion_turn:'other-turn'}); "
+              "window.freehandSuggestions.resume()")
+    page.wait_for("suggestionReplies.length === 2")
+    page.eval("suggestionReplies.shift()()")
     pause(page)
     assert not page.eval(GHOST)
-    assert page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'pending')")
+    page.eval("window.freehandSuggestions.leave(); view.session = 'suggestion-test'; "
+              "setState({...returnState, suggestion_turn:'after-reply'}); window.freehandSuggestions.resume()")
+    page.wait_for(GHOST)
+    assert page.eval("$('next-question-text').textContent") == "Add a regression test"
+    assert page.eval("suggestionCalls.filter(c => !c.body.cancel && c.body.turn === 'after-reply').length") == 1
+    page.eval("suggestionReplies.shift()()")
+    pause(page)
+    assert page.eval("$('next-question-text').textContent") == "Add a regression test"
+    assert page.eval("suggestionCalls.filter(c => !c.body.cancel && c.body.turn === 'other-turn').length") == 1
+
+    # Leaving BEFORE the debounce submits must not start a background request.
+    page.eval("setState({...returnState, suggestion_turn:'before-submit'}); clearSession()")
+    pause(page)
+    assert not page.eval("suggestionCalls.some(c => c.body.turn === 'before-submit')")
+
+    # Returning to A when its composer already has a draft must not show the kept suggestion.
+    page.eval("view.session = 'suggestion-test'; setState({...returnState, suggestion_turn:'ineligible-return'})")
+    page.wait_for("suggestionReplies.length === 1")
+    page.eval("clearSession(); drafts['suggestion-test'] = 'already typing'; "
+              "view.session = 'suggestion-test'; bringDraft(); "
+              "setState({...returnState, suggestion_turn:'ineligible-return'}); suggestionReplies.shift()()")
+    pause(page)
+    assert not page.eval(GHOST) and page.eval("$('input').value") == "already typing"
+    page.eval("setInput(''); grow()")
+
+    # Returning to a newer turn, deleting/forgetting the session, or disabling Next question discards cleanly.
+    page.eval("setState({...returnState, suggestion_turn:'stale-turn'})")
+    page.wait_for("suggestionReplies.length === 1")
+    page.eval("clearSession()")
+    page.eval("view.session = 'suggestion-test'; setState({...returnState, suggestion_turn:'fresh-turn'})")
+    page.wait_for("suggestionReplies.length === 2")
+    page.eval("suggestionReplies.shift()()")
+    pause(page)
+    assert not page.eval(GHOST)
+    page.eval("setState({...returnState, suggestion_turn:'fresh-turn', next_question:false}); "
+              "suggestionReplies.shift()()")
+    pause(page)
+    assert not page.eval(GHOST)
+    assert page.eval("suggestionCalls.some(c => c.body.cancel && c.body.turn === 'fresh-turn')")
+
+    page.eval("setState({...returnState, suggestion_turn:'deleted-turn'})")
+    page.wait_for("suggestionReplies.length === 1")
+    page.eval("window.freehandSuggestions.forget('suggestion-test'); suggestionReplies.shift()()")
+    pause(page)
+    assert not page.eval(GHOST)
+
+
+def test_real_session_switch_keeps_inflight_suggestion_until_return(page, tmp_path):
+    from fakes import FakeResponses, say
+
+    session.set_trust(tmp_path, True)
+    session.save_setting("session_titles", "off")
+    started1, release1 = threading.Event(), threading.Event()
+    started2, release2 = threading.Event(), threading.Event()
+    started3, release3 = threading.Event(), threading.Event()
+
+    def gated(started, release, reply):
+        def respond(_body):
+            started.set()
+            release.wait(10)
+            return [say(reply)]
+        return respond
+
+    srv = FakeResponses([
+        [say("First reply")],
+        gated(started1, release1, "Run the regression suite"),
+        [say("Second reply")],
+        gated(started2, release2, "Check the diff"),
+        [say("Third reply")],
+        gated(started3, release3, "Update the docs"),
+    ])
+    session.save_setting("api_base", srv.url)
+    session.save_setting("next_question", True)
+    try:
+        first = page.eval("api('/api/sessions', {}).then(made => made.id)")
+        second = page.eval("api('/api/sessions', {}).then(made => made.id)")
+
+        # 1. Switch A -> B while suggestion is in-flight, return to A BEFORE response arrives.
+        page.eval(f"openSession({json.dumps(first)}).then(() => true)")
+        page.eval("api(at('message'), {text:'First task'}).then(() => true)")
+        assert started1.wait(10)
+        page.eval(f"openSession({json.dumps(second)}).then(() => true)")
+        assert not page.eval(GHOST)
+        page.eval(f"openSession({json.dumps(first)}).then(() => true)")
+        release1.set()
+        page.wait_for(GHOST)
+        assert page.eval("$('next-question-text').textContent") == "Run the regression suite"
+        assert len(srv.requests) == 2
+
+        # 2. Switch A -> B while suggestion is in-flight, response finishes while viewing B -> no leak, cached on A.
+        page.eval("api(at('message'), {text:'Second task'}).then(() => true)")
+        assert started2.wait(10)
+        page.eval(f"openSession({json.dumps(second)}).then(() => true)")
+        release2.set()
+        cached_file = session.sessions_dir() / first / ".state" / "suggestion.json"
+        wait_until(
+            lambda: cached_file.exists() and json.loads(cached_file.read_text()).get("status") == "ready"
+            and json.loads(cached_file.read_text()).get("text") == "Check the diff",
+            what="the background suggestion to finish while viewing another conversation",
+        )
+        pause(page)
+        assert not page.eval(GHOST)
+        page.eval(f"openSession({json.dumps(first)}).then(() => true)")
+        page.wait_for(GHOST)
+        assert page.eval("$('next-question-text').textContent") == "Check the diff"
+        assert len(srv.requests) == 4
+
+        # 3. Leave A BEFORE the 250ms debounce submits -> does not start a model request in the background.
+        prev_turn = page.eval("view.state.suggestion_turn")
+        page.eval("api(at('config'), {key:'next_question', value:false})"
+                  ".then(r => { setState(r.state); return true; })")
+        page.eval("api(at('message'), {text:'Third task'}).then(() => true)")
+        page.wait_for(f"Boolean(view.state && !view.state.busy && view.state.suggestion_turn "
+                      f"&& view.state.suggestion_turn !== {json.dumps(prev_turn)})")
+        assert len(srv.requests) == 5
+        page.eval(f"api(at('config'), {{key:'next_question', value:true}}).then(r => {{ "
+                  f"setState(r.state); return openSession({json.dumps(second)}); }})")
+        pause(page)
+        assert len(srv.requests) == 5 and not page.eval(GHOST)
+
+        # 4. Disabling Next question after returning cancels/discards the in-flight attempt cleanly.
+        page.eval(f"openSession({json.dumps(first)}).then(() => true)")
+        assert started3.wait(10)
+        page.eval(f"openSession({json.dumps(second)}).then(() => true)")
+        page.eval(f"openSession({json.dumps(first)}).then(() => true)")
+        page.eval("api(at('config'), {key:'next_question', value:false})"
+                  ".then(r => { setState(r.state); return true; })")
+        release3.set()
+        pause(page)
+        assert not page.eval(GHOST)
+        assert len(srv.requests) == 6
+    finally:
+        release1.set()
+        release2.set()
+        release3.set()
+        srv.close()
 
 
 def test_real_session_navigation_and_reload_reuse_the_same_model_result(page, tmp_path):
