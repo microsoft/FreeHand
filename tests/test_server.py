@@ -194,6 +194,18 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
 
 
+def test_newly_trusted_folder_can_warm_without_a_conversation(project):
+    from freehand import snapshots
+    work = project.hub.cwd
+    (work / "draft").write_text("before sending")
+    store = snapshots.store_for(work)
+    assert project.request("/api/trust", {"trusted": False}) == (200, {"ok": True})
+    assert not store.exists()
+    assert project.request("/api/trust", {"trusted": True}) == (200, {"ok": True})
+    wait_until(lambda: (store / "warm-index").is_file(), what="trust to start the first scan")
+    assert not project.hub.controllers
+
+
 def test_a_new_folder_is_asked_about_and_no_credentials_is_said_before_a_turn(tmp_path, client):
     status, err = client.request("/api/sessions", {})
     assert status == 409 and err["code"] == "needs_trust" and err["project"] == str(tmp_path.resolve())

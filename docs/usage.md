@@ -254,8 +254,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   from model configuration.
 - **Finding things.** ⌘K opens a switcher for sessions (including their contents), projects and existing interface
   actions; the shortcut button beside Settings opens it too. In the desktop app ⌘F finds
-  words in the conversation, opening folded work where they are (⌘G for the next). ⇧⌘O starts a new session in a
-  browser, which keeps ⌘N for itself.
+  your messages and final replies (⌘G for the next match). Choose **Include agent work** in the search scope
+  menu to also find intermediate updates, commands and output. If only the work matches, **Search agent work →**
+  switches scopes without retyping. ⇧⌘O starts a new session in a browser, which keeps ⌘N for itself.
 - **Settings.** General (how the model's thinking shows, the editor files open in, a notification when a reply is
   ready while you are elsewhere), Appearance (light or dark, type, density, language), Shortcuts, Models (sign in
   with ChatGPT or save an API key), Context, MCP servers (add, check, remove), Skills, Usage, Workspaces, Trash,

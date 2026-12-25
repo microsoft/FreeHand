@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  filter: "M3 6h18M6 12h12M9 18h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -432,7 +433,8 @@ const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 function fitEffort(effort, offered) {
   if (!offered?.length || offered.includes(effort)) return effort;
   const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
-  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
+  const choices = offered.filter((e) => e !== "none" && e !== "persistent");
+  if (!choices.length) return offered.includes("none") ? "none" : effort;
   const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
   return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
     && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
@@ -2036,6 +2038,7 @@ function showEvent(ev) {
       }
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
+      if (ev.snapshot_warning) add(el("div", "note", ev.snapshot_warning));
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
@@ -3128,7 +3131,7 @@ function drawModel() {
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = effortNow();
   chip.replaceChildren(modelName(model, modelLabel(model)));
-  const source = modelOrigin(model, pickerName(), hasMultipleSources(view.models));
+  const source = modelOrigin(model, pickerName(modelConnection()), hasMultipleSources(view.models));
   if (source) chip.append(el("span", "source raw", source));
   const offered = effortsFor(model);
   if (effort && offered.length) {
@@ -4093,6 +4096,9 @@ function clearSession(loading = false) {
   findAgain();
   setState(null);
   window.freehandSuggestions?.resume();
+  if (loading && view.cwd && view.overview?.trust === true) {
+    api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
+  }
   if (view.overview) drawSessions();
   // drawn again under a menu opened meanwhile (a project that has loaded): the menu keeps the focus, and stays open
   if (!document.querySelector(".pop")) $("input").focus();
@@ -5171,7 +5177,9 @@ function prefetchModels() {
 const modelNow = () => (view.state ? view.state.pending?.model || view.state.model : nextModel().model);
 
 const pickerConnection = () => (view.state ? view.state.connection : view.overview?.connection) || "current";
-const pickerName = () => view.overview?.connection_names?.[pickerConnection()]
+// A model of another connection chosen while the model works belongs to that connection until the turn ends.
+const modelConnection = () => view.state?.pending?.connection || pickerConnection();
+const pickerName = (id = pickerConnection()) => view.overview?.connection_names?.[id]
   || (view.state || view.overview)?.service || "";
 // Fall back to the original shared favorites until a connection first writes its own list.
 const favoriteLists = () => {
@@ -5218,6 +5226,14 @@ async function chooseConnectionModel(source, model) {
   if (fitted !== before) chooseNext("reasoning_effort", fitted);
   toast(hasDefault ? `New conversations will use ${connection.name} with ${model}`
     : `Saved ${model} as ${connection.name}'s default; new conversations will use ${connection.name}`);
+}
+
+// In a conversation, another connection's model moves that conversation there: the server converts the transcript
+// when the API format differs. New conversations keep their default connection.
+async function moveConversation(source, model) {
+  setState((await api(at("config"), { key: "model", value: model, connection: source.id })).state);
+  toast(view.state.pending?.connection ? `${model} on ${source.name}, from the next turn`
+    : `This conversation now uses ${model} on ${source.name}`);
 }
 
 async function setEffort(effort) {
@@ -5284,6 +5300,7 @@ function pickModelAndEffort() {
 
   // Browsing another connection is local to this panel. Only a model pick changes the default.
   const initial = { id: pickerConnection(), name: pickerName(), models: view.models, error: view.modelsError };
+  const opened = view.session;
   const sources = [initial];
   let browsing = initial, searchFrom = initial, shown = [], at = -1, lastQuery = null;
   let navigating = false, saving = false;
@@ -5325,7 +5342,12 @@ function pickModelAndEffort() {
   const pick = (row, close = false) => apply(async () => {
     const { source, name } = row;
     if (source.id === pickerConnection()) await chooseModel(name);
-    else {
+    else if (view.session) {
+      await moveConversation(source, name);
+      closeMenus();                                 // the conversation's own list is another one now
+      input.focus();
+      return;
+    } else {
       pop.dataset.activating = source.id;
       await chooseConnectionModel(source, name);
       if (source.id !== pickerConnection()) return;
@@ -5347,7 +5369,7 @@ function pickModelAndEffort() {
   };
   const addRow = (source, name, starred) => {
     const listed = starred !== undefined;
-    const current = source.id === pickerConnection() && name === modelNow();
+    const current = source.id === modelConnection() && name === modelNow();
     const button = el("button", current ? "current" : "");
     const index = shown.length, row = { source, name, button };
     shown.push(row);
@@ -5442,6 +5464,10 @@ function pickModelAndEffort() {
       row.append(button);
     }
     efforts.replaceChildren(el("span", "sub", "Reasoning effort"), row);
+    if (offered.includes("persistent")) {
+      row.classList.add("with-persistent");
+      efforts.append(el("span", "sub", "Persistent can run for up to 24 hours and may cost more."));
+    }
   };
   // Do not replace a pointed-at search result mid-click when a slower connection answers.
   let deferred = false;
@@ -5502,7 +5528,9 @@ function pickModelAndEffort() {
       button.setAttribute("role", "menuitemradio");
       button.setAttribute("aria-checked", String(source === browsing));
       button.append(el("span", "picker-label raw", source.name));
-      if (source.id === pickerConnection()) button.append(el("span", "picker-note", "Default"));
+      if (source.id === pickerConnection()) {
+        button.append(el("span", "picker-note", view.session ? "Current" : "Default"));
+      }
       else if (source.setup) button.append(el("span", "picker-note", "Sign in"));
       if (source === browsing) button.append(icon("check"));
       button.addEventListener("click", source.setup ? manage : () => {
@@ -5548,25 +5576,25 @@ function pickModelAndEffort() {
   prefetchModels().then(() => {
     if (pop.isConnected && initial.id === pickerConnection()) updateActive(initial);
   });
-  if (!view.session) {
-    api("/api/workbench/connections").then(({ items, active }) => {
-      if (!pop.isConnected || active !== initial.id || items.length < 2) return;
-      for (const profile of items) {
-        if (profile.id === active) {
-          initial.profile = profile;
-          initial.name = profile.name;
-        } else {
-          // Compatible endpoints may list and run models without credentials.
-          const setup = !profile.credential?.ready && profile.config.provider !== "openai-chat";
-          sources.push({ id: profile.id, name: profile.name, profile, setup });
-        }
+  api("/api/workbench/connections").then(({ items, active }) => {
+    // A new conversation starts on the default connection; a running one offers the others next to its own.
+    if (!pop.isConnected || items.length < 2 || view.session !== opened) return;
+    if (!opened && active !== initial.id) return;
+    for (const profile of items) {
+      if (profile.id === initial.id) {
+        initial.profile = profile;
+        initial.name = profile.name;
+      } else {
+        // Compatible endpoints may list and run models without credentials.
+        const setup = !profile.credential?.ready && profile.config.provider !== "openai-chat";
+        sources.push({ id: profile.id, name: profile.name, profile, setup });
       }
-      switcher.hidden = false;
-      refresh();
-    }, (err) => {
-      if (pop.isConnected) { pop.insertBefore(el("p", "empty", err.message), efforts); place(); }
-    });
-  }
+    }
+    switcher.hidden = false;
+    refresh();
+  }, (err) => {
+    if (pop.isConnected) { pop.insertBefore(el("p", "empty", err.message), efforts); place(); }
+  });
 }
 
 function pickEffort(anchor) {
@@ -7077,9 +7105,11 @@ document.addEventListener("keydown", (event) => {
 // ---- find in the conversation -------------------------------------------------------------------------------------
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
-const finder = { ranges: [], at: -1 };
+const finder = { ranges: [], at: -1, includeWork: false };
 // Search through inline Markdown, but never join separate paragraphs, lines or messages.
-function findTextRanges(query) {
+function findTextRanges(query, scope) {
+  // Probe work only after a conversation miss, and stop at its first hit, even in a long command output.
+  const probe = scope === "work";
   const inline = new Set(["STRONG", "EM", "DEL", "CODE", "A", "SPAN"]);
   const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
   const nodes = [], ranges = [];
@@ -7096,17 +7126,19 @@ function findTextRanges(query) {
       while (offset + nodes[at].length < end) offset += nodes[at++].length;
       range.setEnd(nodes[at], end - offset);
       ranges.push(range);
+      if (probe) break;
     }
     nodes.length = 0;
     text = "";
   }
   function visit(parent) {
     for (const node of parent.childNodes) {
+      if (probe && ranges.length) return;
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
-      } else if (node.classList?.contains("web-icon")) {
-        continue;  // A decorative icon before the first letter of a link is not a word boundary.
+      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar")) {
+        continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);
       } else {
@@ -7116,12 +7148,20 @@ function findTextRanges(query) {
       }
     }
   }
-  visit(log);
-  flush();
+  // Only completed replies and user messages belong to the conversation, regardless of open disclosures.
+  const messages = ".you, .say.final", work = ".turn, .say:not(.final), .work, .ctx, .note.viewed, .note.logline";
+  const selector = probe ? work : scope === "conversation" ? messages : `${messages}, ${work}`;
+  for (const node of log.children) {
+    if (!node.matches(selector)) continue;
+    visit(node);
+    flush();
+    if (probe && ranges.length) break;
+  }
   return ranges;
 }
 async function findMatches() {
   const q = $("findtext").value;
+  $("findwork").hidden = true;
   finder.ranges = [];
   if (q && log.querySelector(".earlier")) {
     // The next conversation may have already finished searching for the very same query.
@@ -7134,7 +7174,10 @@ async function findMatches() {
     }
     if (finder.ranges !== pending || !wanted()) return;
   }
-  if (q) finder.ranges = findTextRanges(q);
+  if (q) {
+    finder.ranges = findTextRanges(q, finder.includeWork ? "all" : "conversation");
+    if (!finder.includeWork && !finder.ranges.length) $("findwork").hidden = !findTextRanges(q, "work").length;
+  }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
 }
@@ -7146,7 +7189,7 @@ function showMatch() {
     if (here) marks.set("find-here", new Highlight(here)); else marks.delete("find-here");
   }
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
-    : "none";
+    : "No matches";
   if (!here) return;
   for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
@@ -7187,6 +7230,7 @@ function openFind() {
 }
 function closeFind() {
   $("findbar").hidden = true;
+  setFindScope(false);
   finder.ranges = [];
   if (window.CSS && CSS.highlights) { CSS.highlights.delete("find"); CSS.highlights.delete("find-here"); }
   input.focus();
@@ -7196,6 +7240,29 @@ $("findtext").addEventListener("keydown", (event) => {
   if (event.key === "Enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }
 });
+function setFindScope(includeWork) {
+  finder.includeWork = includeWork;
+  const button = $("findscope");
+  button.classList.toggle("on", includeWork);
+  button.title = includeWork ? "Search scope: Include agent work" : "Search scope: Conversation";
+  button.setAttribute("aria-label", button.title);
+  if (!$("findbar").hidden) {
+    $("findtext").focus();
+    findAgain();
+  }
+}
+$("findscope").append(icon("filter"));
+$("findscope").addEventListener("click", () => {
+  const pop = popMenu($("findscope"), [
+    ["Conversation", () => setFindScope(false)],
+    ["Include agent work", () => setFindScope(true)],
+  ], "find-scopes");
+  pop?.querySelectorAll("button").forEach((button, i) => {
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", String(i === Number(finder.includeWork)));
+  });
+});
+$("findwork").addEventListener("click", () => setFindScope(true));
 $("findprev").append(icon("up"));
 $("findnext").append(icon("down"));
 $("findclose").append(icon("close"));
