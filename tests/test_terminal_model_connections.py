@@ -138,6 +138,9 @@ def test_discovery_runs_in_parallel_and_skips_failed_or_unsigned_connections(tmp
 
     monkeypatch.setattr(ui, "_fetch_models", discover)
     drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    # Called from the test's thread, the waiting line would be a second application on the prompt's input, which
+    # the Windows console input does not survive; discovery itself is what is tested here.
+    monkeypatch.setattr(drv.app, "wait", lambda label, work: (True, work()))
     try:
         settings = session.settings_path().read_bytes()
         rows = drv.app.other_connection_models()
@@ -273,7 +276,7 @@ def test_cancelling_slow_discovery_does_not_delay_process_exit():
         import threading
         from pathlib import Path
         sys.path.insert(0, "tests")
-        from freehand import connections, session, ui
+        from freehand import connections, session, tui, ui
         from repl_driver import Driver, wait_until
         from test_terminal_model_connections import saved_connections
         ui.WARM = False
@@ -290,13 +293,22 @@ def test_cancelling_slow_discovery_does_not_delay_process_exit():
         drv = Driver(session.create(Path.cwd(), interactive=True), Path.cwd())
         drv.send("/model\\r")
         wait_until(started.is_set)
+        # Esc is pressed at the waiting line, as a person does, not while the line is still being put up.
+        wait_until(lambda: any(app.render_counter for app in tui._questions), what="the waiting line")
+        print("waiting", flush=True)
         drv.send("\\x1b")
-        wait_until(lambda: drv.app.asking == "Model")
+        wait_until(lambda: drv.app.asking == "Model", what="the picker")
+        print("picker", flush=True)
         drv.send("\\x1b")
-        wait_until(lambda: drv.app.asking is None and drv.app.prompt.app.is_running)
+        wait_until(lambda: drv.app.asking is None and drv.app.prompt.app.is_running, what="the prompt")
+        print("prompt", flush=True)
         drv.quit()
-        print("cancelled discovery and quit")
+        print("cancelled discovery and quit", flush=True)
     ''')
-    result = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
-                            capture_output=True, text=True, timeout=10, check=True)
+    # Discovery sleeps for a minute: leaving well inside that is what shows it was not waited for.
+    try:
+        result = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=30, check=True)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+        pytest.fail(f"{type(exc).__name__}: reached {exc.stdout!r}; stderr {str(exc.stderr)[-1500:]!r}")
     assert "cancelled discovery and quit" in result.stdout
