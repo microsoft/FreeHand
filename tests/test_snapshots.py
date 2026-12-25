@@ -654,9 +654,9 @@ def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monke
     monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     clock[0] = 30.0  # A long model call does not spend the command's wait budget.
     assert not gate.wait(0)
-    clock[0] += 1.99
+    clock[0] += 4.99
     assert not gate.wait(0)
-    clock[0] += 0.02
+    clock[0] = 35.0
     assert gate.wait(0) and gate.wait(0)
     assert gate.expired and replies == [None]
 
