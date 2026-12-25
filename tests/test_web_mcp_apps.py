@@ -718,6 +718,34 @@ def test_a_view_asking_for_an_mcp_app_signs_with_its_own_server(tmp_path, isolat
         httpd.server_close()
 
 
+def test_several_views_in_the_drawer_answer_to_their_own_tabs(tmp_path, isolated_home, page):
+    """Every view of one server shares a single resource URI, so tabs keyed by the URI alone collapse into each
+    other: click any of them and the drawer answers to the first, forever. Two documents now gather under two
+    names, each answering to its own tab; the presses on the same document still meet under one. Needs a browser;
+    no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "[one](mcp-app-preview://widget/charts?path=a.md) [two](mcp-app-preview://widget/charts?path=b.md)"
+                       " [one again](mcp-app-preview://widget/charts?path=a.md)")
+        for pressed, gathered in ((0, 1), (1, 2), (2, 2)):          # each press lands before the next asks
+            page.eval("[...document.querySelectorAll('a.app-link')][%d].click()" % pressed)
+            page.wait_for("fileTabs.length === %d" % gathered, 15)
+        page.wait_for("view.drawer === 'files' && Boolean(document.querySelector('.widget-frame'))")
+        assert page.eval("fileTabs[0].path") == "ui://charts/main?doc=a.md"
+        assert page.eval("fileTabs[1].path") == "ui://charts/main?doc=b.md"
+        # Each tab answers to itself: selecting the second shows the second under its own name. The idle panels
+        # stay mounted on purpose — a hidden view keeps whatever it was showing — so exactly one shows at a time.
+        page.eval("$('file-tab-' + fileTabs[1].id).click()")
+        assert page.eval("activeFile.path") == "ui://charts/main?doc=b.md"
+        assert page.eval("[...document.querySelectorAll('.file-preview.widget-document')]\n            .filter((p) => !p.hidden).length") == 1
+        page.eval("$('file-tab-' + fileTabs[0].id).click()")
+        assert page.eval("activeFile.path") == "ui://charts/main?doc=a.md"
+        assert page.eval("Boolean($('file-tab-' + fileTabs[0].id))")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_a_tab_wears_its_documents_own_name_and_whisper(tmp_path, isolated_home, page):
     """A widget tab opened for a document wears the document's own title rather than the tool's name, and hovers
     with title and description together — when the document's server has words to say about it. Needs a browser;

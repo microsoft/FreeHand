@@ -1682,11 +1682,28 @@ async function nameAfterItsDocument(tab, server, arguments_) {
   if (said) upgradeTabLabel(tab, said);
 }
 
+// A widget tab's own name is the view it wears plus the document it was called for: every view of a server shares
+// one resource URI, and a drawer keyed only by that URI cannot tell two documents apart — clicking any of their
+// tabs would forever answer to the first. Presses on the same document gather under one tab, as files always did.
+let widgetTabSequence = 0;
+function widgetTabPath(uri, arguments_) {
+  const askedFor = arguments_ && typeof arguments_.path === "string" ? arguments_.path : "";
+  return askedFor ? `${uri}?doc=${encodeURIComponent(askedFor)}` : `${uri}?w=${++widgetTabSequence}`;
+}
+
 async function openPreviewTab(meta, arguments_, result) {
+  const named = widgetTabPath(meta.uri, arguments_);
+  const twin = fileTabs.find((t) => t.sid === view.session && t.path === named && t.data?.kind === "widget");
+  if (twin) {                                           // the same document pressed again gathers under its own tab
+    activeFile = twin;
+    drawFilePreview();
+    return true;                                        // and nothing is minted to be thrown away
+  }
   const host = el("div", "widget-host");                 // a frame with nowhere to sit yet: the drawer is home
   await mountWidget(meta, host, arguments_, result);
   if (!host.widget) return false;                        // the view could not be minted: let the caller say so
-  fileTabs.push({ sid: view.session, path: meta.uri, id: ++fileTabSequence, loading: false, panel: null,
+  fileTabs.push({ sid: view.session, path: named,
+                  id: ++fileTabSequence, loading: false, panel: null,
                   data: { kind: "widget", name: `${meta.tool} — ${meta.server}` }, widget: host.widget, host });
   activeFile = fileTabs.at(-1);
   host.widget = null;                                    // the frame lives in the drawer now, once and only once
@@ -1750,7 +1767,8 @@ log.addEventListener("click", (event) => {
 function clipWidget(meta, host, clip, card) {
   if (!host.widget) return;
   const askedFor = host.widget.bridge?.arguments;        // what the mounting call wanted travels with the frame
-  fileTabs.push({ sid: view.session, path: meta.uri, id: ++fileTabSequence, loading: false, panel: null,
+  fileTabs.push({ sid: view.session, path: widgetTabPath(meta.uri, askedFor),
+                  id: ++fileTabSequence, loading: false, panel: null,
                   data: { kind: "widget", name: `${meta.tool} — ${meta.server}` },
                   widget: host.widget, host, clip });
   activeFile = fileTabs.at(-1);
@@ -3251,8 +3269,9 @@ function drawFilePreview() {
   const parent = baseName(fullPath.replaceAll("\\", "/").split("/").slice(0, -1).join("/"));
   if (parent && parent !== "/") breadcrumb.append(el("span", "preview-parent file-name", parent),
     el("span", "preview-separator", "›"));
+  const plain = tab.path.split(/[?#]/)[0];               // the piece a reader sees carries neither query nor mark
   const filename = el("span", "preview-filename file-name",
-                         tab.data?.kind === "widget" && tab.data.name ? tab.data.name : baseName(tab.path));
+                         tab.data?.kind === "widget" && tab.data.name ? tab.data.name : baseName(plain));
   breadcrumb.append(filename);
   breadcrumb.addEventListener("contextmenu", (event) => {
     event.preventDefault(); void fileMenu(breadcrumb, tab.sid, tab.path);
