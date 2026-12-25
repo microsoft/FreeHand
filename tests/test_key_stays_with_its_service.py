@@ -97,7 +97,7 @@ def test_a_session_saved_by_an_older_version_without_a_key_name_does_not_fall_ba
 
 
 @pytest.mark.parametrize("name, key_env", [("openai-responses", "OPENAI_API_KEY"),
-                                           ("anthropic", "ANTHROPIC_API_KEY")])
+                                           ("anthropic", "ANTHROPIC_API_KEY"), ("google-ai-ultra", None)])
 def test_the_providers_own_address_keeps_its_own_key(tmp_path, name, key_env):
     prov = providers.get(name)
     for cfg in ({}, {"api_base": prov.api_base}, {"api_base": prov.api_base + "/"}):

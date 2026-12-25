@@ -24,7 +24,7 @@ from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persiste
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
-                  providers.COPILOT: "auto"}
+                  providers.COPILOT: "auto", providers.GOOGLE_AI_ULTRA: "gemini-4-neon"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
 TRASHED_AT = ".trashed-at"
 # Appended to the system prompt in web and desktop sessions only, the interfaces that render Markdown images; the
@@ -130,7 +130,7 @@ CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-te
                    # Mainstream third-party models when GET /models omits a context window.
                    "gemini-4-neon": 1048576, "gemini-4-hydrogen": 1048576, "gemini-4-carbon": 1048576,
                    "gemini-4-argon": 1048576, "gemini-3.8-flash": 1048576, "gemini-3.1-pro-preview": 1048576,
-                   "gemini-2.5-pro": 1048576, "gemini-2.5-flash": 1048576,
+                   "gemini-2.5-pro": 1048576, "gemini-2.5-flash": 1048576, "gemini-helium": 1048576,
                    "deepseek-v4-pro": 1048576, "deepseek-v4.1-flash": 1048576, "deepseek-v4-flash": 1048576,
                    "deepseek-chat": 128000, "deepseek-reasoner": 128000,
                    "kimi-k3.1-pro": 1048576, "kimi-k3": 1048576, "kimi-k2.7-code": 262144, "kimi-k2.6": 262144,
@@ -481,6 +481,15 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         if not copilot.available():
             return copilot.install_hint()
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
+    if name == providers.GOOGLE_AI_ULTRA:
+        problem = providers.plan_problem({"model": DEFAULT_MODELS[name], **cfg})
+        if problem:
+            return problem
+        try:
+            auth.Store().google_ai_ultra_token()
+        except auth.NeedLogin as exc:
+            return str(exc)
+        return None
     mode = str(cfg.get("auth") or "auto")
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
@@ -704,7 +713,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     if (overrides or {}).get("provider"):
         gw = None
     route = None
-    if gw:
+    if gw and settings.get("provider") != providers.GOOGLE_AI_ULTRA:     # plan_problem refuses the plan with a gateway
         model = str((overrides or {}).get("model") or settings.get("model") or DEFAULT_MODEL)
         route = {"model": model, **gateway_route(model, gw)}
     name = ((route or {}).get("provider") or (overrides or {}).get("provider")
@@ -819,7 +828,7 @@ def _transcript_items(d: Path) -> list[dict[str, Any]]:
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
     for it in _transcript_items(d):
-        if it.get("role") == "user":
+        if it.get("role") == "user" or it.get("type") == "user_input":
             content = it.get("content") or []
             # Chat Completions keeps a message without images as a bare string, the other APIs as a list of parts
             if isinstance(content, str):
@@ -828,6 +837,8 @@ def first_user_text(d: Path) -> str:
                 text = "".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str))
             else:
                 text = ""
+            if it.get("type") == "user_input" and text.startswith("[harness]"):
+                continue                     # the Interactions API has no role that tells a note from a message
             text = text.rsplit("</context>", 1)[-1].strip()
             return clip_title(text.splitlines()[0]) if text else ""
     return ""

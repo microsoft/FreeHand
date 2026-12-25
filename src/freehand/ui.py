@@ -229,7 +229,7 @@ def key_text(env: str) -> str:
         env and providers.api_key(env) else ""
 
 
-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
+PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot", "Google AI Ultra plan")    # paid by the month, not by the token
 
 
 def service_text(cfg: dict[str, Any], kind: str = "") -> str:
@@ -243,6 +243,8 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = ""
     if provider == providers.COPILOT:
         return "GitHub Copilot"
+    if provider == providers.GOOGLE_AI_ULTRA:
+        return "Google AI Ultra plan"
     if base and own and base != own:
         # a server of the person's own is one service whichever API it is spoken to in: a gateway that serves GPT
         # and Claude is not three
@@ -278,6 +280,8 @@ def plan_text(agent: Agent) -> str:
                 else "Anthropic API · no key: freehand login anthropic")
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
+    if provider == providers.GOOGLE_AI_ULTRA:
+        return "Using Google AI Ultra plan"
     if provider == "openai-chat":
         return f"{agent.cfg.get('api_base') or 'set api_base'} · {key_text(env) or 'no API key'}"
     kind = agent.meta.get("auth") or ""
@@ -292,12 +296,13 @@ def plan_text(agent: Agent) -> str:
 
 def user_item_text(item: Any) -> str:
     """The text of a message the person sent (any provider's format); "" for other items."""
-    if not isinstance(item, dict) or item.get("role") != "user":
+    if not isinstance(item, dict) or item.get("role") != "user" and item.get("type") != "user_input":
         return ""
     content = item.get("content")
-    if isinstance(content, str):
-        return content
-    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+    text = content if isinstance(content, str) else " ".join(
+        str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+    # The Interactions API has no role that tells a harness note from a message.
+    return "" if item.get("type") == "user_input" and text.startswith("[harness]") else text
 
 
 def short_path(p: Path) -> str:
@@ -1296,6 +1301,8 @@ def said_item(provider: str, text: str) -> dict[str, Any] | None:
         return {"role": "assistant", "content": text}
     if provider == providers.ANTHROPIC:
         return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+    if provider == providers.GOOGLE_AI_ULTRA:
+        return {"type": "model_output", "content": [{"type": "text", "text": text}]}
     return None
 
 
@@ -1721,8 +1728,10 @@ class Interactive:
     def refresh_models_later(self) -> None:
         def work() -> None:
             try:
-                if session.models_stale() and auth.Store().has_login():
-                    session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
+                # The ChatGPT token goes only to the service it signs for, also when the session moves meanwhile.
+                cfg = dict(self.agent.cfg)
+                if session.models_stale() and plan_signs(cfg):
+                    session.refresh_models(auth.Store().access_token(), cfg["api_base"])
                     window = session.context_window(str(self.agent.cfg["model"]))
                     if window and window != self.agent.cfg.get("context_window"):
                         self.set_session_config("context_window", window)
@@ -3428,6 +3437,8 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         result = copilot.invoke("models")
         copilot.remember(result["status"])
         return [m["slug"] for m in result["models"]]
+    if provider == providers.GOOGLE_AI_ULTRA:        # a fixed list, before any key is read
+        return list(providers.GoogleInteractions.MODELS)
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
         return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),

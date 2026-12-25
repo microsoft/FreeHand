@@ -27,8 +27,8 @@ replaced by defaults and never written over.
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
-| `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
+| `provider` | `openai-responses`, `anthropic`, `openai-chat`, `google-ai-ultra` | `openai-responses` | the API of new sessions; `--provider` overrides it for one. `google-ai-ultra` is not usable yet: see [Google AI Ultra plan](#google-ai-ultra-plan) |
+| `model` | a model name | `gpt-6.1-sol`, `claude-opus-5-5` with `anthropic`, `gemini-4-neon` with `google-ai-ultra` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
@@ -45,6 +45,7 @@ replaced by defaults and never written over.
 | `unbounded_connection_retries` | boolean | `true` | keep waiting for a lost remote network until stopped |
 | `stream_idle_timeout_ms` | milliseconds | `300000` | timeout waiting for response data; a connection that sends only keep-alives gets four times as long |
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
+| `google_ai_ultra_client` | `{"id": "...", "secret": "..."}` | none | the Google client for the [Google AI Ultra plan](#google-ai-ultra-plan); `secret` is optional |
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
@@ -212,6 +213,31 @@ upgrade or downgrade levels to fit a model. An unsupported level can return a pr
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
 
+### Google AI Ultra plan
+
+The provider `google-ai-ultra` is for Gemini models on a Google AI Ultra plan, through Google's Interactions API.
+**It cannot be used yet**: Freehand cannot sign in to the plan, and the `freehand login google-ai-ultra` that its
+messages name does not exist. A session with this provider says what is missing and sends nothing.
+
+`google_ai_ultra_client` holds the ID of a Google OAuth client, and its secret if it has one. Freehand ships with
+none. The setting is read from your own `config.json` and is not copied into sessions or saved connections.
+
+- **Models:** `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-helium`, `gemini-3.5-flash-lite` and
+  `gemini-flash-lite-latest`. Another model is refused before anything is sent.
+- **Address and credentials:** only the plan's own sign-in at Google's address. A session with `gateway`,
+  `api_key_env`, `request_extra`, another `api_base` or an `auth` other than `auto` is refused, and Freehand never
+  falls back to an API key. For Gemini with a key, use `freehand login gemini`.
+- **Changing models:** a conversation can change between these models, but not move to another connection or from one.
+- **Cost:** the cost shown is an estimate at Google's list prices, not a charge.
+- **Reasoning:** `reasoning_effort` is sent as Google's `thinking_level`. A new session, or a change of model, first
+  picks the nearest level Freehand knows for the model; Google's `minimal` is not among them. Google asks for its
+  thoughts back unchanged, so `"keep_reasoning_items": false` in a session's config can lead to errors.
+- **No effect:** `stream` (replies are always streamed), `service_tier`, `mid_turn_steering`, `cache_keepalive_s`,
+  `parallel_tool_calls`, `prompt_cache_key`, `send_reasoning` and `accounts`.
+
+If long thinking ends in timeouts, raise `stream_idle_timeout_ms`; Google advises at least 15 minutes (`900000`) for
+hard tasks on `gemini-4-carbon`.
+
 ### Persistent
 
 For `gpt-6.3-astra` on the OpenAI Responses API with an API key, select **Persistent** in the reasoning
@@ -322,8 +348,8 @@ Recent messages keep their native API format and tool calls stay with their resu
 Freehand omits thinking and redacted thinking blocks tied to the replaced history from the active conversation.
 If a long task must be split, its early messages get a separate summary. The summarizer has no
 tools and cannot receive live steering; messages typed during it remain queued for the task. This works with
-Responses, Anthropic Messages and Chat Completions, including compatible gateways; it does not use a provider's
-native compact endpoint or automatically select a different model.
+Responses, Anthropic Messages and Chat Completions, including compatible gateways, and with Google Interactions; it
+does not use a provider's native compact endpoint or automatically select a different model.
 
 **Fallback.** While `enabled` is `false`, Freehand still summarizes the same way as a last resort, but only when
 the context exceeds the model's window less `reserve_tokens` (`threshold_tokens` is ignored; without a known window,

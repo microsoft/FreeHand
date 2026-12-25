@@ -287,6 +287,24 @@ class Store:
             self.save(data)
             return acct["access_token"]
 
+    def google_ai_ultra_token(self, force_refresh: bool = False) -> str:
+        """The access token of the Google AI Ultra sign-in. NeedLogin when there is none to use."""
+        client = google_ai_ultra_client()
+        if not client:
+            raise NeedLogin("The Google AI Ultra plan needs a Google client ID, and none is set up. "
+                            'See docs/config.md, "google_ai_ultra_client".')
+        record = self.load().get("google_ai_ultra") or {}
+        token = record.get("access_token")
+        # As for API keys: an HTTP header error would quote a damaged token in the trace.
+        if not (isinstance(token, str) and token and token.isascii() and token.isprintable()):
+            raise NeedLogin(f"Not signed in with a Google AI Ultra plan. Run {GOOGLE_AI_ULTRA_LOGIN} to sign in.")
+        if record.get("client_id") != client[0]:
+            raise NeedLogin(f"The Google client ID has changed. Run {GOOGLE_AI_ULTRA_LOGIN} to sign in again.")
+        if force_refresh or float(record.get("expires_at") or 0) - REFRESH_MARGIN_S <= time.time():
+            raise NeedLogin("The Google AI Ultra sign-in has ended; Google asks for a new one every 7 days. "
+                            f"Run {GOOGLE_AI_ULTRA_LOGIN} to sign in again.")
+        return token
+
 
 def _clear_tokens(acct: dict[str, Any]) -> None:
     for key in ("access_token", "refresh_token", "id_token", "expires_at"):
@@ -559,3 +577,18 @@ def google_token(force_refresh: bool = False) -> str:
         except google.auth.exceptions.TransportError as exc:
             raise AuthError(f"Google's sign-in service could not be reached: {exc}") from None
         return str(creds.token)
+
+
+# ---- Google AI Ultra plan ------------------------------------------------------------------------------------------ #
+GOOGLE_AI_ULTRA_LOGIN = "`freehand login google-ai-ultra`"
+
+
+def google_ai_ultra_client() -> tuple[str, str | None] | None:
+    """The Google client ID (and its secret, if it has one) that the plan's sign-in uses, from config.json in the
+    Freehand home; None when none is set. Not a session setting, so no session, command or container gets it."""
+    try:
+        client = json.loads(_osutil.read_text(home() / "config.json"))["google_ai_ultra_client"]
+        name, secret = client["id"], client.get("secret")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (name, secret or None) if isinstance(name, str) and name else None

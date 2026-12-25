@@ -391,6 +391,9 @@ def cmd_models(args: argparse.Namespace) -> int:
         for model in result["models"]:
             print(model["slug"])
         return 0
+    if name == providers.GOOGLE_AI_ULTRA:                              # a fixed list, before any key is read
+        print("\n".join(providers.GoogleInteractions.MODELS))
+        return 0
     prov = providers.get(name)
     mine = (settings.get("provider") or providers.RESPONSES) == name     # api_base and the key variable are its own
     base = str((gw or {}).get("api_base") or (mine and settings.get("api_base")) or prov.api_base)
@@ -436,6 +439,8 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
         return [str(b.get("content") or "") for i in items
                 if i.get("role") == "user" and isinstance(i.get("content"), list)
                 for b in i["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+    if prov_name == providers.GOOGLE_AI_ULTRA:
+        return [str(i.get("result") or "") for i in items if i.get("type") == "function_result"]
     return [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
 
 
@@ -509,6 +514,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 result = copilot.invoke("models")
                 copilot.remember(result["status"])
                 listed = result["models"]
+            elif prov_name == providers.GOOGLE_AI_ULTRA:                # a fixed list: the plan has no address for one
+                listed = [{"slug": name} for name in providers.GoogleInteractions.MODELS]
             else:
                 listed = sess.refresh_models(key or "", base, prov_name)
             slugs = [str(m.get("slug")) for m in listed if m.get("slug")]

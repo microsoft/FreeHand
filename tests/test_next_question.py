@@ -7,10 +7,12 @@ import threading
 import pytest
 
 import test_server as api
-from fake_providers import FakeAnthropic, FakeChat, text, tool_use
+from fake_providers import (FakeAnthropic, FakeChat, FakeInteractions, function_call, model_output, text, tool_use,
+                            use_plan_address)
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
 from freehand import session, suggestions
+from freehand.runtime import providers
 from freehand.runtime.agent import Agent
 
 client = api.client
@@ -21,15 +23,19 @@ def finished(manager):
     return manager.saved
 
 
-@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic", "google-ai-ultra"])
 @pytest.mark.parametrize("tools", [False, True])
 def test_one_tool_free_request_uses_public_text_and_never_executes_tools(tmp_path, monkeypatch, provider, tools):
     command = f"touch {tmp_path / 'MUST_NOT_EXIST'}"
     question = "Can you add a regression test?"
     script = {"openai-responses": [[call("bash", 1, command=command)] if tools else [say(question)]],
               "openai-chat": [{"tool_calls": [("bash", {"command": command})]} if tools else {"content": question}],
-              "anthropic": [[tool_use("bash", 1, command=command)] if tools else [text(question)]]}[provider]
-    srv = {"openai-responses": FakeResponses, "openai-chat": FakeChat, "anthropic": FakeAnthropic}[provider](script)
+              "anthropic": [[tool_use("bash", 1, command=command)] if tools else [text(question)]],
+              "google-ai-ultra": [[function_call("bash", 1, command=command)] if tools
+                                  else [model_output(question)]]}[provider]
+    srv = {"openai-responses": FakeResponses, "openai-chat": FakeChat, "anthropic": FakeAnthropic,
+           "google-ai-ultra": FakeInteractions}[provider](script)
+    use_plan_address(monkeypatch, srv.url, providers)
     monkeypatch.setattr(Agent, "credentials", lambda self, force_refresh=False: ("test-key", "api_key"))
     published = []
     manager = suggestions.Suggestions(tmp_path / "suggestion.json", published.append)
@@ -50,7 +56,7 @@ def test_one_tool_free_request_uses_public_text_and_never_executes_tools(tmp_pat
         assert reopened.request("turn-1", cfg, entries) == manager.saved
         assert len(srv.requests) == 1
         request = srv.requests[0]
-        assert request["tools"] == [] and request["model"] == cfg["model"]
+        assert request.get("tools", []) == [] and request["model"] == cfg["model"]
         wire = json.dumps(request)
         assert "Fix this failure" in wire and "Fixed it." in wire
         assert "private" not in wire and "## Progress updates" not in wire

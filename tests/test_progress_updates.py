@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_providers import FakeAnthropic, FakeChat, text, tool_use
+from fake_providers import FakeAnthropic, FakeChat, FakeInteractions, function_call, model_output, text, tool_use
 from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, transcript
 from freehand.runtime import progress, providers
 
@@ -58,13 +58,16 @@ def fake(provider, steps):
             script.append(([say(update)] if update else []) + ([] if final else [call("bash", i, **args)]))
         elif provider == providers.ANTHROPIC:
             script.append(([text(update)] if update else []) + ([] if final else [tool_use("bash", i, **args)]))
+        elif provider == providers.GOOGLE_AI_ULTRA:
+            script.append(([model_output(update)] if update else [])
+                          + ([] if final else [function_call("bash", i, **args)]))
         else:
             entry = {"content": update}
             if not final:
                 entry["tool_calls"] = [("bash", args)]
             script.append(entry)
     return {providers.RESPONSES: FakeResponses, providers.ANTHROPIC: FakeAnthropic,
-            providers.CHAT: FakeChat}[provider](script)
+            providers.CHAT: FakeChat, providers.GOOGLE_AI_ULTRA: FakeInteractions}[provider](script)
 
 
 def agent(tmp_path, srv, provider=providers.RESPONSES, **cfg):
@@ -76,12 +79,15 @@ def agent(tmp_path, srv, provider=providers.RESPONSES, **cfg):
     return a
 
 
-@pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC])
+@pytest.mark.parametrize("provider", [providers.RESPONSES, providers.CHAT, providers.ANTHROPIC,
+                                      providers.GOOGLE_AI_ULTRA])
 @pytest.mark.parametrize("enabled", [False, True])
-def test_opt_in_prompt_and_reminder_reach_all_providers_without_extra_calls(tmp_path, provider, enabled):
+def test_opt_in_prompt_and_reminder_reach_all_providers_without_extra_calls(tmp_path, monkeypatch, provider, enabled):
     srv = fake(provider, [None] * 6 + ["Done."])
     try:
         a = agent(tmp_path, srv, provider, progress_updates=enabled)
+        if provider == providers.GOOGLE_AI_ULTRA:               # its address is not a setting
+            monkeypatch.setattr(type(a.provider), "api_base", srv.url)
         original = expected_prompt(a.h, a.provider.image_part)
         assert a.prompt == original + (progress.PROMPT if enabled else "")
         assert a.submit("check it") == ("replied", "Done.")

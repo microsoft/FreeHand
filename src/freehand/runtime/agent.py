@@ -128,6 +128,9 @@ PRICING: dict[str, dict[str, Any]] = {
     "gemini-4-hydrogen": _per_million(1.50, 0.075, 1.50, 7.50),
     "gemini-4-carbon": _per_million(2.00, 0.10, 2.00, 10.00),
     "gemini-4-argon": _per_million(2.00, 0.10, 2.00, 10.00),
+    "gemini-helium": _per_million(1.50, 0.075, 1.50, 7.50),
+    "gemini-3.5-flash-lite": _per_million(0.30, 0.03, 0.30, 2.50),
+    "gemini-flash-lite-latest": _per_million(0.30, 0.03, 0.30, 2.50),
     "gemini-2.5-pro": {**_per_million(1.25, 0.125, 1.25, 10), "long": _per_million(2.50, 0.25, 2.50, 15),
                        "long_above": 200_000},
     "gemini-2.5-flash": _per_million(0.30, 0.03, 0.30, 2.50),
@@ -422,16 +425,16 @@ def estimate_tokens(t0: int, before: list[Any], after: list[Any]) -> tuple[int |
     return round(text * a / b + ai * IMAGE_TOKENS_EST), bi, ai
 
 
-IMAGE_TYPES = ("input_image", "image", "image_url")     # Responses, Messages, Chat Completions
+IMAGE_TYPES = ("input_image", "image", "image_url")     # Responses, Messages and Interactions, Chat Completions
 TEXT_TYPES = (None, "text", "input_text", "output_text")
 VIEW_LABEL_CHARS = 400                 # text a model may add beside the images it views ("[screenshot of ...]")
 
 
 def image_payload(part: dict[str, Any]) -> str:
-    """An image part's data (a data: URL, base64, or a URL), whichever of the three formats it is in."""
+    """An image part's data (a data: URL, base64, or a URL), whichever of the formats it is in."""
     if part.get("type") == "image":
-        src = part.get("source") or {}
-        return str(src.get("data") or src.get("url") or "")
+        src = part.get("source") or part            # Interactions has the data or the uri in the part itself
+        return str(src.get("data") or src.get("url") or src.get("uri") or "")
     url = part.get("image_url")
     return str((url.get("url") if isinstance(url, dict) else url) or "")
 
@@ -459,6 +462,10 @@ def image_size(payload: str) -> dict[str, int]:
     return out
 
 
+def _from_user(item: dict[str, Any]) -> bool:
+    return item.get("type") == "user_input" or item.get("role") == "user" and item.get("type") in (None, "message")
+
+
 def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
     """A transcript flattened for comparing two versions of it: ("t", text), ("i", image data), ("u", a user
     message's own fields) and ("o", anything else's own fields). A string content and a list of one text block are
@@ -474,17 +481,18 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         elif value.get("type") in TEXT_TYPES and isinstance(value.get("text"), str) and "content" not in value:
             out.append(("t", value["text"]))
         else:
-            own = {k: v for k, v in value.items() if k != "content"}
-            out.append(("u" if own.get("role") == "user" and own.get("type") in (None, "message") else "o",
+            own = {k: v for k, v in value.items() if k not in ("content", "result")}
+            out.append(("u" if _from_user(own) else "o",
                         json.dumps(own, sort_keys=True, ensure_ascii=False)))
             _edit_tokens(value.get("content"), out)
+            _edit_tokens(value.get("result"), out)           # what a tool returned, in Interactions
     elif value is not None:
         out.append(("o", json.dumps(value)))
 
 
 def _image_message(item: dict[str, Any]) -> bool:
     """A user image with optional text, independent of the journal's label limit and image deduplication."""
-    if item.get("role") != "user" or item.get("type") not in (None, "message"):
+    if not _from_user(item):
         return False
     parts: list[tuple[str, str]] = []
     _edit_tokens(item.get("content"), parts)
@@ -1182,9 +1190,14 @@ class Agent:
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
     def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
+        """The secret for the next call and which credential it is: "chatgpt", "google", "google-ai-ultra", "api_key" or
+        "none"."""
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
+        if self.provider.name == _providers.GOOGLE_AI_ULTRA:
+            if problem := _providers.plan_problem(self.cfg):
+                raise _auth.NeedLogin(problem)
+            return _auth.Store().google_ai_ultra_token(force_refresh), _providers.GOOGLE_AI_ULTRA
         mode = str(self.cfg.get("auth") or "auto")
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
@@ -1311,6 +1324,9 @@ class Agent:
         status = exc.status
         if status == 0:
             return f"No answer from {host}{retried}: {detail}"
+        own_text = getattr(self.provider, "failure_text", None)
+        if own_text is not None and (text := own_text(self, exc, detail)):
+            return text
         if status == 401 and self.provider.name == _providers.COPILOT:
             return "GitHub Copilot sign-in was not accepted. Run `freehand login copilot` to sign in again."
         if status == 401:
@@ -1460,7 +1476,8 @@ class Agent:
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
-        rate = self._rates(inp)
+        missing = resp.get("_usage_missing")            # a reply whose tokens are unknown, which is not zero tokens
+        rate = {} if missing else self._rates(inp)
         m = self.meta
         reported_cost = u.get("cost_usd")
         if rate:
@@ -1474,7 +1491,9 @@ class Agent:
         else:
             cost = 0.0
             has_cost = False
-            m["cost_known"] = False
+            # A blocked reply without usage is left out, as a failed attempt is.
+            if not (missing and resp.get("refusal")):
+                m["cost_known"] = False
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
@@ -1493,8 +1512,9 @@ class Agent:
             return
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
-        m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
-        self.context_est = None
+        if not missing:
+            m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
+            self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
@@ -2039,6 +2059,8 @@ class Agent:
                 if exc.code == USAGE_LIMIT_CODE:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
+                if exc.code == "quota_exceeded" and self.provider.name == _providers.GOOGLE_AI_ULTRA:
+                    return "stopped_usage_limit", self.failure_text(exc)
                 if exc.code == "context_length_exceeded" or re.search(
                         r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
                         r"exceeded the model's context size",
@@ -2055,7 +2077,7 @@ class Agent:
                 self.steered(list(resp["_steered"]))
             self.account(resp)
             rollback = None
-            if checkpoint is not None:
+            if checkpoint is not None and not resp.get("_usage_missing"):
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
             if refused:

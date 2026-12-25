@@ -1,4 +1,5 @@
-"""Scripted stand-ins for the Anthropic Messages API and an OpenAI-compatible Chat Completions service."""
+"""Scripted stand-ins for the Anthropic Messages API, an OpenAI-compatible Chat Completions service and Google's
+Interactions API."""
 from __future__ import annotations
 
 import json
@@ -185,3 +186,102 @@ class FakeChat(_Server):
             _sse(handler, [(None, c) for c in chunks] + [(None, "[DONE]")])
 
         super().__init__(respond)
+
+
+def thought(signature, summary=None):
+    return {"type": "thought", "signature": signature,
+            **({"summary": [{"type": "text", "text": summary}]} if summary else {})}
+
+
+def model_output(t):
+    return {"type": "model_output", "content": [{"type": "text", "text": t}]}
+
+
+def function_call(name, n, **arguments):
+    return {"type": "function_call", "id": f"call_{name}_{n}", "name": name, "arguments": arguments}
+
+
+def use_plan_address(monkeypatch, base, *modules):
+    """Point the plan provider of each loaded copy of runtime/providers.py at *base*."""
+    for module in modules:
+        monkeypatch.setattr(module.GoogleInteractions, "api_base", base)
+
+
+class FakeInteractions(_Server):
+    """Each script entry is a list of steps, ("status", steps, status) for another final status, ("cut", steps) for a
+    stream without interaction.completed, ("events", events) for exactly these events, ("error", status, payload[,
+    headers]) with a text payload sent as it is, or a callable taking the request body and returning one of those. The
+    arguments of a call may be text, to stream invalid JSON. A GET is recorded in paths only and answered with 404."""
+
+    def __init__(self, script, usage=None):
+        self.script = list(script)
+        self.usage = usage if usage is not None else {
+            "total_input_tokens": 1000, "total_cached_tokens": 800, "total_output_tokens": 30,
+            "total_thought_tokens": 20, "total_tokens": 1050}
+
+        def respond(handler, k, body):
+            entry = self.script[k] if k < len(self.script) else [model_output("script exhausted")]
+            if callable(entry):
+                entry = entry(body)
+            kind, value, *rest = entry if isinstance(entry, tuple) else ("steps", entry)
+            if kind == "error":
+                self.answer_error(handler, value, *rest)
+                return
+            if kind == "events":
+                events = value
+            else:
+                calls = any(step["type"] == "function_call" for step in value)
+                status = rest[0] if rest else "requires_action" if calls else "completed"
+                events = list(self.events(value, status, body.get("model")))
+                if kind == "cut":
+                    events = [e for e in events if e["event_type"] != "interaction.completed"]
+            _sse(handler, [(e.get("event_type") if isinstance(e, dict) else None, e) for e in events])
+
+        super().__init__(respond)
+
+        def do_GET(handler):
+            self.paths.append(handler.path)
+            send_json(handler, 404, {"error": {"code": "not_found", "message": "Not found."}})
+
+        self.httpd.RequestHandlerClass.do_GET = do_GET
+
+    def answer_error(self, handler, status, payload, headers=None):
+        if not isinstance(payload, str):
+            send_json(handler, status, payload, headers)
+            return
+        handler.send_response(status)
+        for k, v in (headers or {}).items():
+            handler.send_header(k, v)
+        handler.end_headers()
+        handler.wfile.write(payload.encode())
+
+    def events(self, steps, status, model):
+        interaction = {"id": "interaction_1", "object": "interaction", "model": model}
+        yield {"event_type": "interaction.created", "interaction": {**interaction, "status": "in_progress"}}
+        for i, step in enumerate(steps):
+            start, deltas = self.streamed(step)
+            yield {"event_type": "step.start", "index": i, "step": start}
+            for delta in deltas:
+                yield {"event_type": "step.delta", "index": i, "delta": delta}
+            yield {"event_type": "step.stop", "index": i}
+        yield {"event_type": "interaction.completed",
+               "interaction": {**interaction, "status": status, "usage": self.usage}}
+
+    def streamed(self, step):
+        """The step as step.start carries it, still without content, and the deltas that complete it."""
+        def halves(s):
+            return [piece for piece in (s[: len(s) // 2], s[len(s) // 2:]) if piece]
+
+        if step["type"] == "model_output":
+            return {**step, "content": []}, [{"type": "text", "text": piece}
+                                             for part in step["content"] for piece in halves(part["text"])]
+        if step["type"] == "thought":
+            start = {k: v for k, v in step.items() if k not in ("summary", "signature")}
+            deltas = [{"type": "thought_summary", "content": {**part, "text": piece}}
+                      for part in step.get("summary") or [] for piece in halves(part["text"])]
+            return start, deltas + [{"type": "thought_signature", "signature": piece}
+                                    for piece in halves(step.get("signature") or "")]
+        if step["type"] == "function_call":
+            raw = step["arguments"] if isinstance(step["arguments"], str) else json.dumps(step["arguments"])
+            return {**step, "arguments": {}}, [{"type": "arguments_delta", "arguments": piece} for piece in halves(raw)]
+        return step, []

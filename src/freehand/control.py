@@ -247,24 +247,25 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
 
 
 def item_summary(item: Any) -> dict[str, Any]:
-    """One item of the transcript for the context view: what it is, how big, and how it starts. The three APIs keep
-    different shapes; this reads all of them."""
+    """One item of the transcript for the context view: what it is, how big, and how it starts. The APIs keep different
+    shapes; this reads all of them."""
     size = len(json.dumps(item, ensure_ascii=False))
     kind, texts = "note", []
     if isinstance(item, dict):
         role, typ = item.get("role"), item.get("type")
-        content = item.get("content")
+        content = item.get("result" if typ == "function_result" else "content")
         blocks = content if isinstance(content, list) else []
         types = {b.get("type") for b in blocks if isinstance(b, dict)}
-        if typ == "reasoning" or types & {"thinking", "redacted_thinking"} and not types & {"text", "tool_use"}:
+        if (typ in ("reasoning", "thought")
+                or types & {"thinking", "redacted_thinking"} and not types & {"text", "tool_use"}):
             kind = "reasoning"
         elif typ == "function_call" or role == "assistant" and (item.get("tool_calls") or "tool_use" in types):
             kind = "call"
-        elif typ == "function_call_output" or role == "tool" or "tool_result" in types:
+        elif typ in ("function_call_output", "function_result") or role == "tool" or "tool_result" in types:
             kind = "result"
-        elif role == "user":
+        elif role == "user" or typ == "user_input":
             kind = "user"
-        elif role == "assistant":
+        elif role == "assistant" or typ == "model_output":
             kind = "assistant"
         if isinstance(content, str):
             texts.append(content)
@@ -274,10 +275,12 @@ def item_summary(item: Any) -> dict[str, Any]:
         texts.append(str(item.get("output") or ""))
         texts += [str(part.get("text") or "") for part in item.get("summary") or [] if isinstance(part, dict)]
         if typ == "function_call":
+            arguments = item.get("arguments")
             try:
-                texts.append(str(json.loads(item.get("arguments") or "{}").get("command") or item.get("arguments")))
-            except ValueError:
-                texts.append(str(item.get("arguments")))
+                parsed = arguments if isinstance(arguments, dict) else json.loads(arguments or "{}")
+                texts.append(str(parsed.get("command") or arguments))
+            except (ValueError, TypeError, AttributeError):          # not an object: the model can edit it
+                texts.append(str(arguments))
         for call in item.get("tool_calls") or []:
             texts.append(str((call.get("function") or {}).get("arguments") or ""))
     images = json.dumps(item).count('"input_image"') + json.dumps(item).count('"image"') if size < 5_000_000 else 0

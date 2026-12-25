@@ -32,6 +32,8 @@ Only summarize information present in the input. Omit obsolete or redundant deta
 SPLIT_FORMAT = ("Summarize the beginning of this user task so the retained later messages can be understood. "
                 "Use headings: Original Request, Early Progress, Context Needed to Continue. "
                 "Preserve exact paths, decisions, constraints and pending work. Do not infer later messages.")
+# Responses separates one assistant output into reasoning, text and call items, Interactions into steps.
+OUTPUT_TYPES = ("reasoning", "function_call", "thought", "model_output")
 
 
 class SummaryRequest:
@@ -151,8 +153,8 @@ def context_tokens(agent: Any) -> int:
 def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     calls, results = [], []
     if item.get("type") == "function_call":
-        calls.append(item.get("call_id"))
-    if item.get("type") == "function_call_output":
+        calls.append(item.get("call_id") or item.get("id"))      # Interactions has only an id
+    if item.get("type") in ("function_call_output", "function_result"):
         results.append(item.get("call_id"))
     if item.get("role") == "tool":
         results.append(item.get("tool_call_id"))
@@ -168,7 +170,7 @@ def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
 
 
 def user_start(item: dict[str, Any]) -> bool:
-    return (item.get("role") == "user" and not calls_and_results(item)[1]
+    return ((item.get("role") == "user" or item.get("type") == "user_input") and not calls_and_results(item)[1]
             and not text(item.get("content")).startswith(("[harness]", PREFIX)))
 
 
@@ -181,10 +183,9 @@ def prepare(items: list[dict[str, Any]], keep_tokens: int) -> dict[str, Any] | N
     for i, item in enumerate(items):
         calls, results = calls_and_results(item)
         before = items[i - 1] if i else {}
-        assistant = item.get("role") == "assistant" or item.get("type") in ("reasoning", "function_call")
-        # Responses separates one assistant output into reasoning, text and call items; keep that group whole.
-        continuation = (before.get("type") in ("reasoning", "function_call") or
-                        before.get("role") == "assistant")
+        assistant = item.get("role") == "assistant" or item.get("type") in OUTPUT_TYPES
+        # Keep the group of items that make up one assistant output whole.
+        continuation = before.get("type") in OUTPUT_TYPES or before.get("role") == "assistant"
         if i >= start and not pending and not results and (user_start(item) or (assistant and not continuation)):
             valid.append(i)
         pending.update(calls)
@@ -221,6 +222,12 @@ def serialize(items: list[dict[str, Any]], provider: Any) -> str:
         except ImportError:
             from providers import to_responses
         items = to_responses(items)
+    elif provider.name == "google-ai-ultra":
+        try:
+            from .providers import interactions_to_responses
+        except ImportError:
+            from providers import interactions_to_responses
+        items = interactions_to_responses(items)
     lines = []
     for item in items:
         kind = item.get("type")

@@ -116,6 +116,7 @@ def test_the_sidebar_names_the_service_in_use(monkeypatch, tmp_path):
                 {"provider": "openai-chat", "api_base": "http://127.0.0.1:4000/v1"}):
         assert ui.service_text(cfg) == "127.0.0.1:4000"
     assert ui.service_text({"provider": "copilot"}) == "GitHub Copilot"
+    assert ui.service_text({"provider": "google-ai-ultra"}) == "Google AI Ultra plan"
     assert ui.service_text({"provider": "openai-responses", "auth": "api_key"}) == "OpenAI API"
     assert ui.service_text({"provider": "openai-responses", "auth": "auto"}, "chatgpt") == "ChatGPT plan"
     assert ui.service_text({"provider": "openai-chat", "api_base": "https://llm.example/v1"}) == "llm.example"

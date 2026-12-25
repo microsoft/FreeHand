@@ -48,6 +48,7 @@ except ImportError:                    # run as a script (container mode)
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
+GOOGLE_AI_ULTRA = "google-ai-ultra"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
 
 
@@ -204,14 +205,7 @@ def stall_timeout(agent: Any) -> float:
 
 
 image_mime = imagefiles.image_mime
-
-
-def _data_url(url: str) -> tuple[str, str] | None:
-    """(media type, base64 data) from a data: URL."""
-    if not url.startswith("data:") or ";base64," not in url:
-        return None
-    head, data = url[5:].split(";base64,", 1)
-    return head, data
+_data_url = imagefiles.data_url
 
 
 def _text(parts: Any) -> str:
@@ -1723,7 +1717,386 @@ class Copilot(Chat):
             agent._resp = None
 
 
-PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot}
+# ----------------------------------------------------------------------------------------------------------------- #
+# Google AI Ultra: Google's answers in the statuses and codes the agent loop knows, so that it retries, recovers or
+# stops as for every other provider. A plan problem becomes a 403: a 400 would be blamed on a pending transcript edit.
+GOOGLE_BLOCKED = {"safety", "recitation", "prohibited_content", "spii", "blocklist", "language", "content_blocked",
+                  "image_safety", "image_prohibited_content", "image_recitation", "image_other"}
+# (Google's status, what its answer contains, status and code for the loop); the first match counts. The loop knows an
+# effort error by its name, and one that "isn't supported for this request" is not about the model.
+GOOGLE_ERRORS = (
+    (400, r"\bthinking[_ ]level\b", 400, "reasoning_effort"),
+    (400, r"not supported for per-user quota|\b(?:isn|aren).t supported for this request", 403, "model_not_found"),
+    (400, r"User location is not supported", 403, "permission_error"),
+    (401, r"", 401, "authentication"),
+    (402, r"", 402, "plan_not_eligible"),
+    (403, r"ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes", 403, "plan_scope_missing"),
+    (403, r"SERVICE_DISABLED|OAuth client is not authorized", 403, "plan_unavailable"),
+    (403, r"", 403, "plan_not_eligible"),
+    (404, r"\bmodel_not_found\b", 403, "model_not_found"),
+    (404, r"", 404, "plan_address_not_found"),
+)
+# An error inside the stream has no HTTP status. Google names its codes after one, in more than one spelling.
+GOOGLE_STATUS = {code: status for status, codes in {
+    400: "invalid_request failed_precondition parameter_unknown bad_request",
+    401: "authentication unauthorized", 402: "payment_required", 403: "permission_denied forbidden",
+    404: "not_found model_not_found", 408: "request_timeout", 409: "aborted already_exists conflict",
+    413: "content_too_large payload_too_large request_entity_too_large", 414: "uri_too_long request_uri_too_long",
+    416: "out_of_range", 422: "unprocessable_content unprocessable_entity",
+    429: "rate_limit_exceeded quota_exceeded too_many_requests", 499: "cancelled",
+}.items() for code in codes.split()}
+GOOGLE_BURST_WAIT_S = 15.0             # Google says a short limit clears within 15 to 60 seconds
+GOOGLE_LONG_WAIT_S = 300               # a Retry-After from here on is the allowance's reset, not a short limit
+_ALLOWANCE_USED = re.compile(r"reached (?:your monthly|today.s) .*(?:allowance|limit)", re.I)
+_ALLOWANCE_LIMIT = re.compile(r"rate limit exceeded(?: for model [^(]+)?\s*\((?:limit: ([\d.,]+) )?"
+                              r"(?:tokens|requests|usage|allowance) per (?:month|day)\b", re.I)
+_ALLOWANCE_QUOTA = re.compile(r"Month|Per30Days|Week|PerDay")
+
+
+def _google_error(body: str) -> dict[str, Any]:
+    """The error object in *body*, which can be JSON, a list of one, or an event frame sent as the body."""
+    frame = next((data for _event, data in iter_sse(body.encode("utf-8").splitlines())), "")
+    for text in (body, frame):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(data, list) and data:
+            data = data[0]
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            return data["error"]
+    title = re.search(r"<title>(.*?)</title>", body, re.I | re.S)      # an HTML page from Google's front end
+    return {"message": title[1] if title else body}
+
+
+def _google_limit(code: str, message: str, details: list[dict[str, Any]],
+                  retry_after: float | None) -> tuple[int, str]:
+    """Which limit a 429 is about: a model outside the plan, the allowance, or a short limit worth waiting for."""
+    violations = [v for d in details for v in d.get("violations") or [] if isinstance(v, dict)]
+    long_term = [v for v in violations if _ALLOWANCE_QUOTA.search(str(v.get("quotaId")))]
+    quota = (long_term or violations or [{}])[0].get("quotaValue")
+    used, limit = _ALLOWANCE_USED.search(message), _ALLOWANCE_LIMIT.search(message)
+    upgrade = "Please upgrade your tier" in message and "Please retry in" not in message and retry_after is None
+    if (limit and limit[1] == "0") or (not used and (str(quota) == "0" or upgrade)):
+        return 403, "model_not_found"
+    if used or limit or long_term or code == "quota_exceeded" or (retry_after or 0) >= GOOGLE_LONG_WAIT_S:
+        return 429, "quota_exceeded"
+    return 429, "rate_limit_exceeded"
+
+
+def _google_failure(exc: Any, error: dict[str, Any]) -> Exception:
+    """The HTTPStatusError or StreamFailure *exc*, whose body holds *error*, as the loop is to see it."""
+    code, message, retry_after = error.get("code"), str(error.get("message") or ""), exc.retry_after
+    details = [d for d in error.get("details") or [] if isinstance(d, dict)]
+    http = isinstance(exc, HTTPStatusError)
+    status = exc.status if http else code if isinstance(code, int) else GOOGLE_STATUS.get(code, 200)
+    if http and status < 400:
+        return exc                          # a redirect, which _post has put in words
+    if not isinstance(code, str):
+        code = str(error.get("status") or f"http_{status}").lower()
+    extra = {}
+    if status == 429:
+        status, code = _google_limit(code, message, details, retry_after)
+        if code == "rate_limit_exceeded" and retry_after is None:
+            retry_after = GOOGLE_BURST_WAIT_S
+        elif code == "quota_exceeded":
+            if (retry_after or 0) >= GOOGLE_LONG_WAIT_S:
+                extra["reset_after_s"] = retry_after
+            retry_after = None              # nothing to wait for within a turn
+    else:
+        answer = " ".join([code, message, *(str(d.get("reason")) for d in details)])
+        for given, pattern, *known in GOOGLE_ERRORS:
+            if status == given and re.search(pattern, answer, re.I):
+                status, code = known
+                break
+    body = json.dumps({"error": {"code": code, "message": message, **extra}}, ensure_ascii=False)
+    if http or 400 <= status < 500:
+        return HTTPStatusError(status, body, retry_after)
+    return StreamFailure(code, body, retry_after)
+
+
+class _InteractionStream:
+    """Assembles a streamed interaction from its steps, and passes them on in the Responses event names the display
+    understands. *total* is the newest running usage that covers all of the reply so far."""
+
+    STATUS = {"completed": "completed", "requires_action": "completed",
+              "incomplete": "incomplete", "requires_continuation": "incomplete"}
+
+    def __init__(self, agent: Any) -> None:
+        self.agent = agent
+        self.steps: dict[int, dict[str, Any]] = {}
+        self.arguments: dict[int, str] = {}
+        self.stopped: set[int] = set()
+        self.summarized: set[int] = set()
+        self.total: dict[str, Any] | None = None
+        self.finished = False
+
+    def read(self, lines: Any) -> dict[str, Any]:
+        for _event, data in iter_sse(lines):
+            if data.strip() == "[DONE]":
+                break
+            event = json.loads(data)
+            self.agent._check_cancel()
+            kind = event.get("event_type")
+            if kind in ("step.start", "step.delta"):
+                self.total = None
+            self.total = event.get("usage") or (event.get("metadata") or {}).get("total_usage") or self.total
+            if kind == "error" or event.get("error"):
+                raise StreamFailure(None, data)
+            index = event.get("index")
+            # An event for no step, or for one that is not open, could pass an unfinished call off as finished.
+            if (kind == "step.start" and (type(index) is not int or index in self.steps)
+                    or kind in ("step.delta", "step.stop")
+                    and (type(index) is not int or index not in self.steps or index in self.stopped)):
+                raise StreamInterrupted(f"the stream sent {kind} for step {index} out of order")
+            if kind == "step.start":
+                self.start(index, event.get("step") or {})
+            elif kind == "step.delta":
+                self.delta(index, event.get("delta") or {})
+            elif kind == "step.stop":
+                self.stop(index)
+            elif kind == "interaction.completed":
+                return self.finish(event.get("interaction") or {})
+        raise StreamInterrupted("the stream ended before interaction.completed")
+
+    def start(self, index: int, step: dict[str, Any]) -> None:
+        self.steps[index] = step
+        shown = {"thought": "summary", "model_output": "content"}.get(str(step.get("type")))
+        for part in step.get(shown) or []:
+            self.show(index, part)
+
+    def delta(self, index: int, delta: dict[str, Any]) -> None:
+        step, kind = self.steps[index], delta.get("type")
+        if kind == "text":
+            self.add(index, "content", {"type": "text", "text": delta.get("text") or ""})
+        elif kind == "thought_summary":
+            self.add(index, "summary", delta.get("content") or {})
+        elif kind == "thought_signature":
+            step["signature"] = (step.get("signature") or "") + (delta.get("signature") or "")
+        elif kind == "arguments_delta":
+            if not isinstance(delta.get("arguments"), str):
+                raise StreamInterrupted("a piece of a call's arguments is missing")     # never run what is left of it
+            self.arguments[index] = self.arguments.get(index, "") + delta["arguments"]
+
+    def add(self, index: int, key: str, part: dict[str, Any]) -> None:
+        if not part.get("text") and part.get("type") in (None, "text"):
+            return
+        parts = self.steps[index][key] = self.steps[index].get(key) or []
+        if parts and part.get("type") == parts[-1].get("type") == "text":
+            parts[-1]["text"] = (parts[-1].get("text") or "") + (part.get("text") or "")
+        else:
+            parts.append(part)
+        self.show(index, part)
+
+    def show(self, index: int, part: dict[str, Any]) -> None:
+        if part.get("type") != "text" or not part.get("text"):
+            return
+        if self.steps[index].get("type") != "thought":
+            self.agent._on_stream("response.output_text.delta", {"delta": part["text"]})
+            return
+        if index not in self.summarized:
+            self.summarized.add(index)
+            self.agent._on_stream("response.reasoning_summary_part.added", {})
+        self.agent._on_stream("response.reasoning_summary_text.delta", {"delta": part["text"]})
+
+    def stop(self, index: int) -> None:
+        self.stopped.add(index)
+        self.agent._on_stream("response.reasoning_summary_part.done" if index in self.summarized
+                              else "response.output_item.done", {})
+
+    def finish(self, final: dict[str, Any]) -> dict[str, Any]:
+        reason = str(final.get("status") or "unknown")
+        status = self.STATUS.get(reason)
+        if not status:
+            raise StreamFailure(None, json.dumps({"error": {
+                "code": f"interaction_{reason}", "message": f"The interaction ended with the status {reason}."}}))
+        output, broken = [], {}
+        for index in sorted(self.steps):
+            step = self.steps[index]
+            if step.get("type") == "function_call":
+                raw = self.arguments.get(index, json.dumps(step.get("arguments") or {}))
+                try:
+                    arguments = json.loads(raw)
+                except ValueError:
+                    arguments = None
+                step["arguments"] = arguments if isinstance(arguments, dict) else {}
+                if index not in self.stopped:
+                    broken[len(output)] = {"invalid": "the response was cut off before this call was complete; "
+                                                      "it was not run"}
+                elif not isinstance(arguments, dict):
+                    broken[len(output)] = {"raw": raw}
+            output.append(step)
+        self.agent._on_stream("response.completed", {})
+        self.finished = True
+        return {"output": output, "_calls": broken, "model": final.get("model") or self.agent.cfg["model"],
+                "status": status, "incomplete_details": {"reason": reason} if status == "incomplete" else None,
+                **self.usage(final.get("usage"))}
+
+    def usage(self, final: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The usage fields of the response. A running total stands in for a missing final one only when it adds up:
+        Google can send one without the thinking tokens."""
+        u = final or self.total or {}
+        inp, out, thought, total = (int(u.get(f"total_{k}tokens") or 0) for k in ("input_", "output_", "thought_", ""))
+        if not final and not 0 < total == inp + out + thought:
+            return {"usage": {}, "_usage_missing": True}
+        return {"usage": {
+            "input_tokens": inp,
+            "input_tokens_details": {"cached_tokens": int(u.get("total_cached_tokens") or 0), "cache_write_tokens": 0},
+            "output_tokens": out + thought, "output_tokens_details": {"reasoning_tokens": thought}}}
+
+
+class GoogleInteractions:
+    """Gemini on a Google AI Ultra plan, through the Interactions API. The transcript is the list of steps, kept exactly
+    as returned (thoughts and signatures included); Google is asked to store none of it."""
+
+    name = GOOGLE_AI_ULTRA
+    api_base = "https://generativelanguage.googleapis.com/v1beta"
+    api_key_env = None
+    image_part = "an image part"
+    MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium", "gemini-3.5-flash-lite",
+              "gemini-flash-lite-latest")
+    FAILURES = {
+        "model_not_found": "{model} is not available on the Google AI Ultra plan: {message} "
+                           "Pick another model with /model.",
+        "authentication": "Google did not accept the sign-in (HTTP 401): {message} "
+                          f"Run {_auth.GOOGLE_AI_ULTRA_LOGIN} to sign in again.",
+        "plan_scope_missing": "The Google sign-in does not include the AI Ultra plan: {message} "
+                              f"Run {_auth.GOOGLE_AI_ULTRA_LOGIN} and allow access.",
+        "plan_unavailable": "The Google AI Ultra plan is not available in Freehand at the moment: {message}",
+        "plan_not_eligible": "Google refused this account for the AI Ultra plan (HTTP {status}): {message} The plan "
+                             "works only with a personal account that has its own Google AI Ultra subscription.",
+        "plan_address_not_found": "Google's plan address answered HTTP 404: {message} "
+                                  "Google may not have approved this app yet.",
+        "quota_exceeded": "Your Google AI Ultra allowance for other apps is used up: {message}",
+    }
+
+    def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"type": "user_input", "content": [
+            imagefiles.step_image(str(p.get("image_url") or "")) if p.get("type") == "input_image"
+            else {"type": "text", "text": p.get("text", "")} for p in parts]}
+
+    def note(self, text: str) -> dict[str, Any]:
+        # Not a system_input step: the API refuses one in a request that also has a tool result.
+        return self.user([{"type": "input_text", "text": text}])
+
+    def add_note(self, agent: Any, text: str) -> None:
+        agent.items.append(self.note(text))
+
+    def tool_result(self, call_id: str, output: str) -> dict[str, Any]:
+        return {"type": "function_result", "call_id": call_id, "result": output}
+
+    def pair_calls(self, items: list[dict[str, Any]], text: str) -> int:
+        """Missing results go after the whole reply, which can have thoughts between its calls."""
+        missing = set(self.open_calls(items))
+        out: list[dict[str, Any]] = []
+        pending: list[Any] = []
+        added = 0
+        for it in items + [{}]:
+            kind = it.get("type")
+            if pending and kind != "function_result" and (
+                    kind in (None, "user_input") or out[-1].get("type") == "function_result"):
+                out += [{**self.tool_result(c, text), "is_error": True} for c in pending]
+                added += len(pending)
+                pending = []
+            if it:
+                out.append(it)
+            if kind == "function_call" and it.get("id") in missing:
+                pending.append(it.get("id"))
+        items[:] = out
+        return added
+
+    def digest(self, resp: dict[str, Any], keep_reasoning: bool = True
+               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+        steps, broken = resp.get("output") or [], resp.get("_calls") or {}       # broken: see _InteractionStream.finish
+        calls = []
+        for i, step in enumerate(steps):
+            if step.get("type") == "function_call":
+                problem = broken.get(i) or {}
+                calls.append({"call_id": step.get("id"), "name": step.get("name"), "invalid": problem.get("invalid"),
+                              "arguments": problem.get("raw", json.dumps(step.get("arguments")))})
+        text = "".join(_text(step.get("content")) for step in steps if step.get("type") == "model_output")
+        return [step for step in steps if keep_reasoning or step.get("type") != "thought"], calls, text
+
+    def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
+        answered = {i.get("call_id") for i in items if i.get("type") == "function_result"}
+        return [i.get("id") for i in items if i.get("type") == "function_call" and i.get("id") not in answered]
+
+    def strip_images(self, items: list[dict[str, Any]]) -> int:
+        removed = 0
+        for it in items:
+            key = imagefiles.STEP_PARTS.get(str(it.get("type")))
+            if not isinstance(it.get(key), list):
+                continue
+            images = [isinstance(part, dict) and part.get("type") == "image" for part in it[key]]
+            if any(images):
+                removed += sum(images)
+                it[key] = [{"type": "text", "text": IMAGE_REMOVED} if image else part
+                           for part, image in zip(it[key], images)]
+        return removed
+
+    def strip_reasoning(self, items: list[dict[str, Any]]) -> int:
+        kept = [it for it in items if it.get("type") != "thought"]
+        removed = len(items) - len(kept)
+        items[:] = kept
+        return removed
+
+    @staticmethod
+    def sendable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What of the transcript can go out; the transcript itself keeps everything. A thought without its signature
+        (a reply cut off mid-thinking) or a message without content would fail every later request."""
+        needs = {"thought": "signature", "user_input": "content", "model_output": "content"}
+        return [it for it in items if it.get("type") not in needs or it.get(needs[it["type"]])]
+
+    def body(self, agent: Any) -> dict[str, Any]:
+        cfg = agent.cfg
+        body: dict[str, Any] = {"model": cfg["model"], "store": False, "stream": True,
+                                "system_instruction": agent.prompt}
+        if agent.tools:
+            body["tools"] = agent.tools
+        generation: dict[str, Any] = {}
+        if cfg.get("reasoning_effort"):
+            generation["thinking_level"] = cfg["reasoning_effort"]
+        if cfg.get("reasoning_summary"):
+            generation["thinking_summaries"] = "auto"
+        if cfg.get("max_output_tokens"):
+            generation["max_output_tokens"] = int(cfg["max_output_tokens"])
+        if generation:
+            body["generation_config"] = generation
+        body["input"] = self.sendable(imagefiles.outgoing(agent, self.name))
+        return body
+
+    def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream",
+                   "Authorization": f"Bearer {token}"}
+        body = self.body(agent)
+        agent.sending(body, "input")
+        stream = _InteractionStream(agent)
+        try:
+            # Always the plan's own address, whatever the config says: the token must not reach another one.
+            out = _post(agent, f"{self.api_base}/interactions:createPerUserQuota", headers, body, stream.read)
+            return check_json_reply(out, lambda _: stream.finished)     # assembled by read, never one JSON answer
+        except (HTTPStatusError, StreamFailure) as exc:
+            error = _google_error(exc.body)
+            if error.get("code") in GOOGLE_BLOCKED:
+                return {"output": [], "status": "completed", "model": body["model"], **stream.usage(),
+                        "refusal": {"type": "refusal", "category": error["code"]}}
+            raise _google_failure(exc, error) from None
+
+    def failure_text(self, agent: Any, exc: Any, message: str) -> str | None:
+        """What a failure means on the plan, in words for the person; None when there is nothing to add to *message*."""
+        text = self.FAILURES.get(exc.code)
+        if not text:
+            return None
+        text = text.format(model=agent.cfg.get("model"), status=exc.status, message=message)
+        seconds = _google_error(exc.body).get("reset_after_s")
+        if seconds:
+            size, unit = next(u for u in ((86400, "days"), (3600, "hours"), (60, "minutes")) if seconds >= 2 * u[0])
+            text += f" It resets in about {round(seconds / size)} {unit}."
+        return text
+
+
+PROVIDERS = {RESPONSES: Responses, CHAT: Chat, ANTHROPIC: Anthropic, COPILOT: Copilot,
+             GOOGLE_AI_ULTRA: GoogleInteractions}
 
 
 # ---- switching APIs mid-session (/model across Responses, Anthropic Messages and Chat Completions) ----------------- #
@@ -1817,6 +2190,9 @@ def _responses_parts(blocks: list[Any]) -> list[dict[str, Any]]:
         t = b.get("type") if isinstance(b, dict) else None
         if t in ("text", "input_text", "output_text") and b.get("text"):
             out.append({"type": "input_text", "text": b["text"]})
+        elif t == "image" and (b.get("uri") or b.get("data")):              # Interactions
+            url = b.get("uri") or f"data:{b.get('mime_type')};base64,{b['data']}"
+            out.append({"type": "input_image", "image_url": url})
         elif t == "image":
             src = b.get("source") or {}
             if src.get("type") == "url" and str(src.get("url")).startswith(imagefiles.PREFIX):
@@ -1934,6 +2310,31 @@ def chat_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def interactions_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """An Interactions transcript as Responses items. Thoughts only verify for Gemini, so they are left out; an image
+    inside a tool result follows the output as a user message."""
+    out: list[dict[str, Any]] = []
+    for it in items:
+        kind, c = it.get("type"), it.get("result" if it.get("type") == "function_result" else "content")
+        c = c if isinstance(c, (str, list, type(None))) else json.dumps(c)         # a result can be any JSON
+        parts = [{"type": "input_text", "text": c}] if isinstance(c, str) else _responses_parts(c or [])
+        if kind == "user_input" and parts:
+            out.append({"type": "message", "role": "user", "content": parts})
+        elif kind == "model_output":
+            text = _plain(c)
+            if text:
+                out.append({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]})
+        elif kind == "function_call":
+            out.append({"type": "function_call", "call_id": it.get("id"), "name": it.get("name"),
+                        "arguments": json.dumps(it.get("arguments") or {})})
+        elif kind == "function_result":
+            out.append({"type": "function_call_output", "call_id": it.get("call_id"), "output": _plain(c)})
+            images = [p for p in parts if p["type"] == "input_image"]
+            if images:
+                out.append({"type": "message", "role": "user", "content": images})
+    return out
+
+
 def convert(items: list[dict[str, Any]], src: str, dst: str) -> list[dict[str, Any]] | None:
     """*items* in the transcript format of *dst*, or None when *src* or *dst* is unknown."""
     if src == dst and src in PROVIDERS:
@@ -1960,6 +2361,23 @@ def key_env(cfg: dict[str, Any], provider: Any) -> str | None:
         return str(named)
     own = str(provider.api_base or "").rstrip("/")
     return provider.api_key_env if own and str(cfg.get("api_base") or own).rstrip("/") == own else None
+
+
+def plan_problem(cfg: dict[str, Any]) -> str | None:
+    """Why a session with this config cannot use the Google AI Ultra plan, or None. Its requests must never become paid
+    ones, nor its token reach another address, so every setting that could do either is refused."""
+    base = GoogleInteractions.api_base
+    foreign = {"gateway": cfg.get("gateway"), "api_base": str(cfg.get("api_base") or base).rstrip("/") != base,
+               "auth": (cfg.get("auth") or "auto") != "auto", "api_key_env": cfg.get("api_key_env"),
+               "request_extra": cfg.get("request_extra")}
+    setting = next((name for name, value in foreign.items() if value), None)
+    if setting:
+        return ("The Google AI Ultra plan works only with its own sign-in at Google's plan address. "
+                f"Remove {setting} from this connection.")
+    if cfg.get("model") not in GoogleInteractions.MODELS:
+        return (f"{cfg.get('model')} is not available on the Google AI Ultra plan. "
+                f"Choose one of: {', '.join(GoogleInteractions.MODELS)}.")
+    return None
 
 
 def api_key(env_name: str | None) -> str | None:

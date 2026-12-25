@@ -333,6 +333,9 @@ def picker_config(cid: str | None, cwd: Path) -> dict:
     cfg["api_key_env"] = providers.key_env(cfg, prov)       # the provider's own key only at the provider's own address
     # A profile without an explicit model runs the provider's default (new_config sets it); current answers it.
     cfg.setdefault("model", session.DEFAULT_MODELS.get(prov.name))
+    if prov.name == providers.GOOGLE_AI_ULTRA:              # before a gateway can turn it into a paid route
+        problem = providers.plan_problem(cfg)
+        require(not problem, problem or "", 409)
     gw = config.get("gateway")
     if gw:
         cfg.update(session.gateway_route(str(config.get("model") or session.DEFAULT_MODEL), gw))

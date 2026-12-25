@@ -18,6 +18,8 @@ except ImportError:  # standalone runtime
 PREFIX = "freehand-image:"
 DIRECTORY = "image-blobs"
 MAX_BYTES = 20_000_000
+# Where the steps of Google's Interactions API can hold images.
+STEP_PARTS = {"user_input": "content", "function_result": "result"}
 
 
 def image_mime(data: bytes) -> str:
@@ -130,8 +132,24 @@ def _store(home: Path, data: bytes) -> str:
     return PREFIX + digest
 
 
-def _url(block: dict[str, Any]) -> str | None:
+def data_url(url: str) -> tuple[str, str] | None:
+    """(media type, base64 data) from a data: URL."""
+    if not url.startswith("data:") or ";base64," not in url:
+        return None
+    head, data = url[5:].split(";base64,", 1)
+    return head, data
+
+
+def step_image(url: str) -> dict[str, Any]:
+    """The image at *url* as a part of an Interactions step."""
+    data = data_url(url)
+    return {"type": "image", "mime_type": data[0], "data": data[1]} if data else {"type": "image", "uri": url}
+
+
+def _url(block: dict[str, Any], provider: str) -> str | None:
     kind = block.get("type")
+    if kind == "image" and provider == "google-ai-ultra":
+        return None if block.get("data") else block.get("uri") or block.get("path")
     if kind == "image":
         source = block.get("source") or {}
         if isinstance(source, dict):
@@ -154,7 +172,7 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
             return block
         if block.get("type") == "tool_result" and isinstance(block.get("content"), list):
             return message(block)
-        url = _url(block)
+        url = _url(block, provider)
         if not isinstance(url, str) or not url:
             return block
         cache = {"cache_control": block["cache_control"]} if "cache_control" in block else {}
@@ -178,18 +196,27 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
                 mime, data = value[5:].split(";base64,", 1)
                 source = {"type": "base64", "media_type": mime, "data": data}
             return {"type": "image", "source": source, **cache}
+        if provider == "google-ai-ultra":
+            kept = {k: v for k, v in block.items() if k not in ("uri", "path", "image_url", "detail")}
+            return {**kept, **step_image(value)}
         if provider == "openai-responses":
             return {"type": "input_image", "image_url": value, **options}
         return {"type": "image_url", "image_url": {"url": value, **options}, **cache}
 
-    def message(item: dict[str, Any]) -> dict[str, Any]:
-        old = item["content"]
+    def message(item: dict[str, Any], key: str = "content") -> dict[str, Any]:
+        old = item[key]
         new = [part(b) for b in old]
-        return item if all(a is b for a, b in zip(old, new)) else {**item, "content": new}
+        return item if all(a is b for a, b in zip(old, new)) else {**item, key: new}
+
+    def attachments(item: Any) -> Any:
+        if not isinstance(item, dict):
+            return item
+        key = STEP_PARTS.get(str(item.get("type"))) if provider == "google-ai-ultra" else (
+            "content" if item.get("role") == "user" else None)
+        return message(item, key) if key and isinstance(item.get(key), list) else item
 
     # Never interpret a path in free text, an assistant response, or a tool's arguments as an attachment.
-    result = [message(m) if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), list)
-              else m for m in items]
+    result = [attachments(m) for m in items]
     return items if all(a is b for a, b in zip(items, result)) else result
 
 

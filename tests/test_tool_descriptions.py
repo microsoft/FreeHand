@@ -6,7 +6,7 @@ import io
 import pytest
 from rich.console import Console
 
-from fake_providers import FakeAnthropic, FakeChat, text, tool_use
+from fake_providers import FakeAnthropic, FakeChat, FakeInteractions, function_call, model_output, text, tool_use
 from fakes import FakeResponses, call, say
 from test_progress_updates import agent, fake
 from freehand import ui
@@ -28,16 +28,21 @@ def test_interactive_protocol_requires_description_and_returns_fresh_specs():
     assert tool_specs("someone")[0]["parameters"]["required"] == ["command", "description"]
 
 
-@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic", "google-ai-ultra"])
 @pytest.mark.parametrize("enabled", [False, True])
-def test_descriptions_survive_all_providers_and_progress_toggle_without_extra_requests(tmp_path, provider, enabled):
+def test_descriptions_survive_all_providers_and_progress_toggle_without_extra_requests(tmp_path, monkeypatch, provider,
+                                                                                       enabled):
     args = {"command": "printf actual-output", "description": "检查回归测试"}
     script = {"openai-responses": [[call("bash", 1, **args)], [say("Done")]],
               "openai-chat": [{"tool_calls": [("bash", args)]}, {"content": "Done"}],
-              "anthropic": [[tool_use("bash", 1, **args)], [text("Done")]]}[provider]
-    srv = {"openai-responses": FakeResponses, "openai-chat": FakeChat, "anthropic": FakeAnthropic}[provider](script * 2)
+              "anthropic": [[tool_use("bash", 1, **args)], [text("Done")]],
+              "google-ai-ultra": [[function_call("bash", 1, **args)], [model_output("Done")]]}[provider]
+    srv = {"openai-responses": FakeResponses, "openai-chat": FakeChat, "anthropic": FakeAnthropic,
+           "google-ai-ultra": FakeInteractions}[provider](script * 2)
     try:
         a = agent(tmp_path, srv, provider, progress_updates=enabled)
+        if provider == "google-ai-ultra":                       # its address is not a setting
+            monkeypatch.setattr(type(a.provider), "api_base", srv.url)
         seen = []
         a.observer = lambda kind, data: seen.append((kind, data))
         assert a.submit("check") == ("replied", "Done")
@@ -59,11 +64,13 @@ def test_descriptions_survive_all_providers_and_progress_toggle_without_extra_re
         srv.close()
 
 
-@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic"])
-def test_headless_runs_omit_description_even_with_progress_updates(tmp_path, provider):
+@pytest.mark.parametrize("provider", ["openai-responses", "openai-chat", "anthropic", "google-ai-ultra"])
+def test_headless_runs_omit_description_even_with_progress_updates(tmp_path, monkeypatch, provider):
     srv = fake(provider, [None, "Done."])
     try:
         a = agent(tmp_path, srv, provider, progress_updates=True)
+        if provider == "google-ai-ultra":                       # its address is not a setting
+            monkeypatch.setattr(type(a.provider), "api_base", srv.url)
         assert a.run() == 0
         assert len(srv.requests) == 2
         for request in srv.requests:
