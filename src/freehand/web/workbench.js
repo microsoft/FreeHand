@@ -24,9 +24,6 @@
   // repository; it is let go once committed
   const commitDrafts = new Map();
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
-  // Windows paths come from the server with backslashes while git reports forward slashes: compare and split
-  // them on one separator, and keep the separator out of what the server is given back.
-  const normPath = (value) => String(value || "").replaceAll("\\", "/");
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
     skills: "skills", appearance: "appearance", health: "about", compaction: "context", shortcuts: "shortcuts" };
@@ -218,7 +215,7 @@
     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
   }
   async function saveAs(path, sid) {
-    const name = path.split("/").pop();
+    const name = baseName(path);
     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
@@ -557,19 +554,18 @@
         folder = data.folder;
         filesAt.set(sid, { folder, root, order, mode });
         items = data.items;
-        const rootPath = normPath(data.root).replace(/\/+$/, "");
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
-          const paths = new Set(changes.files.map((f) => `${rootPath}/${normPath(f.path)}`));
-          items = items.filter((f) => f.directory || paths.has(normPath(f.path)));
+          const paths = new Set(changes.files.map((f) => pathKey(joinPath(data.root, f.path))));
+          items = items.filter((f) => f.directory || paths.has(pathKey(f.path)));
         }
         // the folder as the steps from the top one, each a way back up
         const steps = [];
-        const here = normPath(folder);
-        const inside = here.startsWith(rootPath) ? here.slice(rootPath.length).split("/").filter(Boolean) : [];
+        const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
+        const inside = relative.split("/").filter(Boolean);
         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
-          const target = i ? [rootPath, ...inside.slice(0, i)].join("/") : data.root;
+          const target = joinPath(data.root, inside.slice(0, i).join("/"));
           if (i) steps.push(el("span", "crumb-sep", "/"));
           const step = button(name, () => { folder = target; return load(); }, "crumb");
           step.title = target;
@@ -630,6 +626,12 @@
     async git(body, sid) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
+      if (data.repo === false) {                      // nothing went wrong and nothing would change on a second try
+        body.replaceChildren(panelEmpty("gitbranch", tr("Not a Git repository", "不是 Git 仓库"), tr(
+          "This conversation's folder is not inside a Git repository, so there are no changes or history to show.",
+          "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
+        return;
+      }
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
@@ -1018,6 +1020,9 @@
         // opened with nothing running, it shows what finished since it was looked at: what its badge counted
         if (first && !items.some((s) => s.busy) && items.some(unread)) filter = "unread";
         first = false;
+        draw();
+      };
+      const draw = () => {
         const shown = items.filter(tests[filter]);
         const ids = new Set(shown.map((s) => s.id));
         for (const [id, card] of cards) if (!ids.has(id)) { leave(card); cards.delete(id); }
@@ -1052,9 +1057,15 @@
       all.addEventListener("click", () => review(items.filter(tests[filter]).map((s) => s.id)));
       await load();
       if (!active(body)) return;
+      // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
+      addEventListener("freehand-read-change", draw);
       let tick = 0;
       const timer = setInterval(() => {
-        if (!active(body)) { clearInterval(timer); return; }
+        if (!active(body)) {
+          removeEventListener("freehand-read-change", draw);
+          clearInterval(timer);
+          return;
+        }
         for (const card of cards.values()) {
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
@@ -2566,7 +2577,7 @@
       const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
       language.setAttribute("aria-label", "Language");
-      body.append(el("h3", "", tr("Appearance", "外观")),
+      body.append(el("h3", "", tr("Theme and spacing", "主题与间距")),    // the page itself is "Appearance"
         card(tr("Theme", "主题"), tr("System follows your computer's light or dark setting",
           "“系统”跟随电脑的浅色或深色设置"), seg([["system", tr("System", "系统"), "monitor"],
           ["light", tr("Light", "浅色"), "sun"], ["dark", tr("Dark", "深色"), "moon"]], themeNow, async (choice) => {

@@ -15,19 +15,26 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from freehand import __version__, session
+from freehand.runtime import osutil
 from freehand.runtime.agent import image_mime
 
 MAX_OUTPUT_LINES = 400
 
 
-def journal(d: Path) -> Iterator[dict[str, Any]]:
+def _journal_lines(d: Path) -> Iterator[bytes]:
+    # Only LF separates JSONL records. Unicode line separators can be part of the message being rewound.
     try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+        stream = (d / "log" / "journal.jsonl").open("rb")
     except FileNotFoundError:
         return
-    for raw in lines:
+    with stream:
+        yield from stream
+
+
+def journal(d: Path) -> Iterator[dict[str, Any]]:
+    for raw in _journal_lines(d):
         try:
-            yield json.loads(raw)
+            yield json.loads(raw.decode("utf-8"))
         except ValueError:
             continue
 
@@ -68,7 +75,7 @@ OLD_TEXT_CUT = 4000                                    # before 0.1 the journal 
 def _known_calls(d: Path) -> dict[str, Any]:
     """Tool calls and replies still in transcript.json, keyed the way the old journal cut them, to restore them."""
     try:
-        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "transcript.json")))
     except (OSError, ValueError):
         return {}
     out: dict[str, Any] = {}
@@ -87,17 +94,55 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
+_KIND_FIRST = re.compile(rb'\A\s*\{\s*"kind"\s*:\s*"([^"\\]*)"')
+_KIND_JOURNAL = re.compile(
+    rb'\A\s*\{\s*"ts"\s*:\s*[^,}\s]+\s*,\s*(?:"turn"\s*:\s*[^,}\s]+\s*,\s*)?"kind"\s*:\s*"([^"\\]*)"')
+
+
+def asked_count(d: Path) -> int:
+    """How many messages the person sent as turns, without rebuilding the timeline."""
+    count = 0
+    for raw in _journal_lines(d):
+        # Skip huge tool/reply records without parsing them when their kind is written up front.
+        m = _KIND_JOURNAL.match(raw) or _KIND_FIRST.match(raw)
+        if m and m.group(1) not in (b"user", b"rewind"):
+            continue
+        try:
+            ev = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            continue
+        kind = ev.get("kind")
+        if kind == "user":
+            if not ev.get("context_only") and not ev.get("queued"):
+                count += 1
+        elif kind == "rewind":
+            n = max(0, int(ev.get("users") or 0))
+            if n < count:
+                count = n
+    return count
+
+
 def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
+    yield from after_rewinds(_timeline(d, journal(d) if events is None else events), first)
+
+
+def after_rewinds(entries: Iterable[dict[str, Any]], first: int = 0) -> Iterator[dict[str, Any]]:
+    """Apply the same turn boundaries to raw journal events and rendered timeline entries."""
     out: list[dict[str, Any]] = []
-    for e in _timeline(d, journal(d) if events is None else events):
-        if e["kind"] != "rewind":
-            out.append(e)
+    starts: list[int] = []
+    for e in entries:
+        kind = e.get("kind")
+        if kind == "rewind":
+            n = max(0, int(e.get("users") or 0) - first)
+            if n < len(starts):
+                del out[starts[n]:]
+                del starts[n:]
             continue
-        starts = [i for i, x in enumerate(out) if x["kind"] == "user" and not x.get("queued")]
-        n = max(0, int(e.get("users") or 0) - first)
-        del out[starts[n] if n < len(starts) else len(out):]
+        if kind == "user" and not e.get("queued") and not e.get("context_only"):
+            starts.append(len(out))
+        out.append(e)
     yield from out
 
 
@@ -203,22 +248,28 @@ def store_image(d: Path, data: bytes) -> Path:
 
 # ---- HTML -------------------------------------------------------------------------------------------------------- #
 CSS = """
-:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --accent:#0e8a7e; --ok:#1a7f37;
-  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eef6f5; }
+:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --ok:#1a7f37;
+  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eff1f3; --link:#0969da; }
 @media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --dim:#8b949e; --card:#161b22; --line:#30363d;
-  --accent:#4fd1c5; --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#122624; } }
+  --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#1f242c;
+  --link:#58a6ff; } }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",
   Helvetica,Arial,sans-serif; }
 main { max-width:880px; margin:0 auto; padding:40px 20px 80px; }
+a { color:var(--link); text-underline-offset:2px; }
 header h1 { font-size:24px; line-height:1.3; margin:0 0 8px; }
 .meta { color:var(--dim); font-size:13px; }
 .stats { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 32px; }
 .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:13px; }
 .stat b { display:block; font-size:16px; }
 .entry { margin:18px 0; }
-.you { background:var(--you); border-left:3px solid var(--accent); border-radius:6px; padding:10px 14px;
-  white-space:pre-wrap; overflow-wrap:anywhere; }
+.mine { display:flex; flex-direction:column; align-items:flex-end; }
+.you { max-width:80%; background:var(--you); border-radius:18px; padding:9px 15px; white-space:pre-wrap;
+  overflow-wrap:anywhere; }
+.you:empty { display:none; }
+.mine img.att { max-width:80%; }
+@media (max-width:600px) { .you, .mine img.att { max-width:92%; } }
 .label { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
 .reply > :first-child { margin-top:0; } .reply > :last-child { margin-bottom:0; }
 .reply pre, pre.out { background:var(--code); border-radius:6px; padding:10px 12px; overflow-x:auto; font-size:13px;
@@ -280,15 +331,27 @@ def _diff(patch: str) -> str:
     return f'<div class="diff">{"".join(rows)}</div>'
 
 
+def _html_entries(d: Path) -> Iterator[dict[str, Any]]:
+    # A rewind keeps the original files. Bind by number before filtering: timestamps can coincide, and
+    # a missing file must not shift another message's attachment into its place.
+    images = {int(p.stem): p for p in stored_images(d) if p.stem.isdecimal()}
+    number = 1
+    for e in _timeline(d, journal(d)):
+        if e["kind"] == "user":
+            end = number + e["images"]
+            e["pictures"] = [images[i] for i in range(number, end) if i in images]
+            number = end
+        yield e
+
+
 def export_html(d: Path) -> str:
     s = session.info(d)
     meta = s.get("meta") or {}
     try:
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
     except (OSError, ValueError):
         cfg = {}
     title = s.get("title") or d.name
-    images = iter(stored_images(d))
     cwd = Path(str(s.get("cwd") or "/"))
 
     def rel(path: str) -> str:
@@ -296,13 +359,13 @@ def export_html(d: Path) -> str:
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
     out: list[str] = []
-    for e in timeline(d):
+    for e in after_rewinds(_html_entries(d)):
         k = e["kind"]
         if k == "user":
-            pics = "".join(_img(p) for p in [next(images, None) for _ in range(e["images"])] if p)
-            label = "You" + (" · sent while the model worked" if e.get("queued") else "")
-            out.append(f'<div class="entry"><div class="label">{label}</div><div class="you">{html.escape(e["text"])}'
-                       f'</div>{pics}</div>')
+            pics = "".join(_img(p) for p in e["pictures"])
+            # as in the app: what the person sent is a bubble on the right, which says whose it is without a label
+            label = '<div class="label">Sent while the model worked</div>' if e.get("queued") else ""
+            out.append(f'<div class="entry mine">{label}<div class="you">{html.escape(e["text"])}</div>{pics}</div>')
         elif k == "shared":
             out.append(f'<div class="entry"><div class="label">You · shared output</div><pre class="out">'
                        f'{html.escape(e["text"])}</pre></div>')
