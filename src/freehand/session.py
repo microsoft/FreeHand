@@ -493,13 +493,14 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
         return None                         # (only OpenAI's own address gets the sign-in: agent.plan_signs)
     if mode in ("auto", "api_key") and providers.api_key(env):
         return None
-    # The setting is user input, not necessarily a variable name. Never echo it in a script's output.
-    hint = prov.api_key_env if env == prov.api_key_env else "the configured API key environment variable"
+    # A custom setting is user input, not necessarily a variable name. Show only the documented defaults.
     if name == providers.ANTHROPIC:
+        hint = "ANTHROPIC_API_KEY" if env == "ANTHROPIC_API_KEY" else "the configured key variable"
         return (f"No Anthropic API key. Save one with `freehand login anthropic`, or set {hint}.\n"
                 "(Claude subscriptions cannot be used; Claude models need an API key.)")
     if mode == "chatgpt":
         return "Not signed in with ChatGPT. Run `freehand login`."
+    hint = "OPENAI_API_KEY" if env == "OPENAI_API_KEY" else "the configured key variable"
     return ("Not signed in. One of these sets Freehand up:\n"
             "  freehand login             sign in with ChatGPT (uses your Plus or Pro plan)\n"
             f"  freehand login openai      save an OpenAI API key (or set {hint})\n"
