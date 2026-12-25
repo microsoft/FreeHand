@@ -25,6 +25,9 @@ All notable changes to Freehand are recorded here. The format follows
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
   command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
+- Signing in to GitHub Copilot in the desktop app on macOS and Linux uses the Copilot SDK of your installed
+  `freehand` command when both are the same version, and says what to install or update otherwise. Sign-in errors
+  show on the settings page instead of behind it (#565).
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
 
 ## [0.1.6] - 2026-12-19
