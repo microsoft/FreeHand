@@ -7,6 +7,10 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
+  search intermediate updates, commands and output too.
+- Use native Persistent reasoning for `gpt-6.3-astra` on the OpenAI Responses API with an API key: pick
+  **Persistent** in the reasoning picker, or use `/effort persistent` or `--effort persistent` (#555).
 - Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 

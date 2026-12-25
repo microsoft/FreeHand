@@ -300,14 +300,22 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
           box-shadow: var(--shadow); z-index: 2; }
 
 /* ---- find in the conversation (the desktop app's ⌘F: Electron has none of its own) ---- */
-#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 4px;
+#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; display: grid; align-items: center;
+           grid-template-columns: minmax(0, 220px) auto repeat(4, 28px); gap: 4px;
            padding: 4px 6px; background: var(--raised); border: 1px solid var(--hair);
            border-radius: 10px; box-shadow: var(--shadow); max-width: calc(100% - 32px); }
 #findbar[hidden] { display: none; }
-#findtext { width: 220px; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
+#findtext { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
             font-size: 13px; padding: 4px 6px; }
 #findcount { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 44px;
-             text-align: right; }
+             text-align: right; white-space: nowrap; }
+#findscope.on { background: var(--press); color: var(--link); }
+#findwork { grid-column: 1 / -1; justify-self: start; font-size: 12px; color: var(--link); padding: 2px 6px 4px; }
+#findwork:hover { text-decoration: underline; }
+.find-scopes button::after { content: ""; width: 1em; margin-left: auto; }
+.find-scopes [aria-checked="true"]::after { content: "✓"; }
+/* one ✕ in the bar, and it closes: a second beside it that clears reads as the same button twice */
+#findtext::-webkit-search-cancel-button { display: none; }
 ::highlight(find) { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
 ::highlight(find-here) { background: var(--amber); color: #000; }
 
@@ -478,11 +486,15 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .turn > summary .took::before { content: "· "; }
 .turn > summary .retry { color: var(--amber); }
 .turn > summary .retry::before { content: "· "; }
-.retry-status { border-left: 3px solid var(--amber); padding: 10px 14px; margin: 12px 0; }
-.retry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--amber); }
+/* tinted as the notice above the composer is: the app marks trouble with a fill and a mark, not a bar down the side */
+.retry-status { padding: 9px 12px; margin: 12px 0; border-radius: 12px;
+                background: color-mix(in srgb, var(--amber) 13%, var(--bg)); }
+.retry-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink); }
+.retry-title .mark { display: grid; place-items: center; color: var(--amber); }
+.retry-title .mark svg.i { width: 15px; height: 15px; }
 .retry-title .link { margin-left: auto; }
-.retry-count, .retry-countdown { font-variant-numeric: tabular-nums; }
-.retry-countdown { color: var(--muted); font-size: 13px; }
+.retry-count, .retry-countdown { color: var(--muted); font-variant-numeric: tabular-nums; }
+.retry-countdown { font-size: 13px; }
 .diagnostic { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto;
               font-size: 13px; margin-top: 6px; color: var(--muted); }
 .transport-warning { border-left: 3px solid var(--amber); padding-left: 14px; }
@@ -550,7 +562,13 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt, .note { font-size: 12.5px; color: var(--faint); margin-top: 8px; margin-bottom: 8px; display: flex;
                   gap: 10px; align-items: center; flex-wrap: wrap; }
 .receipt.ok::before { content: "✓"; color: var(--ok); margin-right: -4px; }
-.receipt.err { color: var(--red); white-space: pre-wrap; }
+.receipt.err { color: var(--soft); align-items: flex-start; flex-wrap: nowrap; gap: 8px; line-height: 20px; }
+.receipt.err .mark { flex: none; display: grid; place-items: center; height: 20px; color: var(--red); }
+.receipt.err .mark svg.i { width: 15px; height: 15px; }
+.receipt.err .said { flex: 0 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.receipt .again { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px; border: 1px solid var(--hair);
+                  border-radius: 6px; background: none; font: inherit; color: var(--soft); cursor: pointer; }
+.receipt .again:hover { background: var(--hover); color: var(--ink); }
 .note.warn { color: var(--amber); white-space: pre-wrap; }
 .note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
               text-decoration: underline; text-underline-offset: 2px; }
@@ -572,9 +590,19 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #dock > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 #dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px; max-width: none;
                 background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
-#notice { margin-bottom: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--hair));
-          color: var(--amber); background: var(--raised); border-radius: 10px; white-space: pre-wrap;
-          font-size: 13px; }
+/* something went wrong: as wide as its words and tinted, so it is not one more outlined box the width of the input */
+#notice { display: flex; align-items: flex-start; gap: 8px; width: fit-content; margin-bottom: 8px;
+          padding: 5px 6px 5px 11px; border-radius: 12px; color: var(--ink); font-size: 13px; line-height: 20px;
+          background: color-mix(in srgb, var(--amber) 13%, var(--bg)); }
+#notice > span:first-child { flex: 0 1 auto; min-width: 0; padding: 2px 0; white-space: pre-wrap;
+                             overflow-wrap: anywhere; }
+#notice .mark { order: -1; flex: none; display: grid; place-items: center; height: 24px; color: var(--amber); }
+#notice .btn { flex: none; padding: 2px 9px; background: none; border-color: color-mix(in srgb, var(--ink) 16%,
+               transparent); }
+#notice .btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+#notice .close { width: 24px; height: 24px; border-radius: 8px; }
+#notice .close:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+#notice .close svg.i { width: 14px; height: 14px; }
 #composer { position: relative; background: var(--raised); border-radius: 16px; padding: 14px 10px 8px 16px;
   box-shadow: 0 3px 14px rgba(0, 0, 0, .035); border: 1px solid var(--hair); container-type: inline-size;
   transition: border-color .15s; }
@@ -715,6 +743,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models .seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
 .pop.models .seg button { flex: 1; justify-content: center; padding: 4px 0; font-size: 12.5px; border-radius: 6px;
                           color: var(--muted); }
+.pop.models .seg.with-persistent { flex-wrap: wrap; }
+.pop.models .seg.with-persistent button { width: auto; flex: 1 0 auto; padding-inline: 5px; }
+@media (max-width: 400px) {
+  .pop.models .seg.with-persistent button { flex-basis: 30%; }
+}
+.pop.models .seg.with-persistent + .sub { padding: 6px 6px 0; }
 .pop.models .seg button:hover { background: none; color: var(--ink); }
 .pop.models .seg button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
 
@@ -776,6 +810,14 @@ dialog .choices { padding: 1px; margin-left: -1px; margin-right: -1px; }
   font: 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
 .trust-folder .i { color: var(--muted); }
 .list { gap: 0; }
+/* a list that goes on past its edge fades out there, where its last row used to be cut in half */
+.menu.more-down::after, .list.more-down::after, .menu.more-up::before, .list.more-up::before {
+  content: ""; display: block; flex: none; position: sticky; z-index: 1; height: 28px; pointer-events: none; }
+.menu.more-down::after, .list.more-down::after { bottom: 0; margin-top: -28px;
+                                                 background: linear-gradient(transparent, var(--raised)); }
+.menu.more-up::before, .list.more-up::before { top: 0; margin-bottom: -28px;
+                                               background: linear-gradient(var(--raised), transparent); }
+.menu, .list { scroll-padding-block: 22px; }     /* the row the keys move to stays clear of the fade */
 dialog .choices button, .setup .choices button { text-align: left; padding: 8px 12px; border: 1px solid var(--hair);
                                                  border-radius: 10px; font-weight: 500; }
 dialog .choices button:hover, .setup .choices button:hover { background: var(--hover); }
@@ -815,7 +857,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .rewind-dialog .row { margin-top: 28px; gap: 12px; }
 .rewind-dialog .btn { padding: 8px 16px; border-radius: 999px; }
 .rewind-dialog .rewind-confirm { background: #3478ed; color: #fff; border-color: transparent; }
-.rewind-dialog .rewind-confirm.danger { background: var(--red); color: #fff; }
+.rewind-dialog .rewind-confirm.danger { background: var(--red); color: var(--bg); }
 .rewind-confirm kbd { color: inherit; opacity: .65; margin-left: 10px; font-size: 16px; }
 .card { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .card .what { flex: 1; min-width: 0; }
@@ -833,7 +875,8 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .card .ask, dialog .row .ask { font-size: 12.5px; color: var(--soft); margin-right: auto; }
 .lede.warn { color: var(--amber); margin-top: 8px; }
 
-#toasts { position: fixed; inset: auto; left: 50%; bottom: max(24px, env(safe-area-inset-bottom));
+#toasts { position: fixed; inset: auto; left: var(--toast-x, 50%);
+          bottom: var(--toast-bottom, max(24px, env(safe-area-inset-bottom)));
           transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center;
           width: max-content; max-width: min(520px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0;
           background: transparent; color: var(--ink); overflow: visible; z-index: 50; pointer-events: none; }
@@ -1482,7 +1525,9 @@ dialog.settings .usage-total .change { display: block; margin-top: 10px; font-si
   font-variant-numeric: tabular-nums; }
 dialog.settings .usage-head .seg { padding: 2px; }
 dialog.settings .usage-head .seg button { height: 26px; padding: 0 12px; font-size: 12.5px; }
-dialog.settings .usage-empty { padding: 56px 24px; text-align: center; font-size: 13px; color: var(--faint); }
+/* the card frames it already: the panel's dashed box here ran edge to edge and met the total above it */
+dialog.settings .usage-empty { padding: 56px 24px; border: 0; text-align: center; font-size: 13px;
+  color: var(--faint); }
 
 /* the chart runs to the card's edges; the line and its fade are the only colour on the page */
 dialog.settings .usage-chart { position: relative; margin-top: 30px; }
@@ -1769,7 +1814,8 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn { height: 32px; padding: 0 1
 dialog:not(.settings):not(.rewind-dialog) .row .btn:hover { background: var(--fill-strong); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.ink { background: var(--ink); color: var(--bg); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.ink:hover { opacity: .86; }
-dialog:not(.settings):not(.rewind-dialog) .row .btn.danger { background: var(--red); color: #fff; }
+/* the page's own ground on red, as .btn.ink has it on ink: white is lost on the dark theme's lighter red */
+dialog:not(.settings):not(.rewind-dialog) .row .btn.danger { background: var(--red); color: var(--bg); }
 dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: color-mix(in srgb, var(--red) 86%,
   black); }
 

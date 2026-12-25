@@ -1,6 +1,8 @@
 # Configuration
 
-Freehand keeps everything under `~/.freehand/` (or `$FREEHAND_HOME`).
+Freehand stores its files under `~/.freehand/` (or `$FREEHAND_HOME`). The default profile also reads shared
+personal skills from `~/.agents/skills/`. Set `FREEHAND_HOME` to a different directory for an isolated profile
+that uses only its own personal skills. Trusted project skills are still available.
 
 | Path | Contents |
 |---|---|
@@ -27,7 +29,7 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
@@ -196,6 +198,19 @@ upgrade or downgrade levels to fit a model. An unsupported level can return a pr
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
 
+### Persistent
+
+For `gpt-6.3-astra` on the OpenAI Responses API with an API key, select **Persistent** in the reasoning
+picker, use `/effort persistent`, or start `freehand --model gpt-6.3-astra --effort persistent`.
+This is an opt-in [native mode](https://developers.openai.com/api/docs/guides/persistent-reasoning), not a
+higher fixed effort. A task can run for up to 24 hours and use substantially more tokens. Existing turn
+and cost limits still apply. Switch back with `/effort high`.
+
+Freehand sends the hosted clock and a 24-hour deadline instead of `reasoning.effort`. Tool continuations
+replay the original cutoff. Freehand does not renew it, emulate a clock, or retry expired tasks at another
+effort. A new user turn after a final answer can receive a new deadline from the service. ChatGPT sign-in
+and custom endpoints are not supported for this mode.
+
 ### Progress updates
 
 Interactive sessions (terminal, browser and desktop) give brief progress updates by default: one short sentence
@@ -358,9 +373,13 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
-| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
+| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `on_session_end`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
+
+The interactive terminal sends `on_session_end` with the `session` ID and `cwd` it is leaving, before the next
+`on_session_start` on a switch and once on normal exit. The saved session can still be resumed. Finishing a turn
+does not send this event, and a forced process kill cannot guarantee delivery.
 
 Freehand waits for a hook's own command; processes the hook starts in the background keep running after it exits.
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a

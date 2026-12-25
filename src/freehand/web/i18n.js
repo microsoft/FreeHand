@@ -18,7 +18,7 @@
     ["This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough."]:
       "当前本地服务不支持排队到下一轮，消息尚未发送。请等待正在运行的任务结束后重启本地服务；仅刷新窗口不够。",
-    "Confirm Undo": "确认回退", "Confirm": "确认", "Revert file changes": "同时回退文件改动",
+    "Confirm undo": "确认回退", "Confirm": "确认", "Revert file changes": "同时回退文件改动",
     "The conversation will go back to before this message.": "对话将回退到这条消息发送之前。",
     "No file changes to revert.": "没有需要回退的文件改动。",
     "No saved file checkpoint for this message.": "这条消息没有保存文件检查点，仅回退对话。",
@@ -79,6 +79,8 @@
     "Delete permanently…": "永久删除…", "Trash is empty.": "废纸篓为空。", "No managed workspaces yet.": "暂无托管工作空间。",
     "This month": "本月", "Last 7 days": "最近 7 天", "All time": "全部时间", "Protocol": "协议",
     "Default model": "默认模型", "Custom API endpoint": "自定义 API 地址", "API key environment variable": "API 密钥变量名",
+    "Persistent": "持续推理",
+    "Persistent can run for up to 24 hours and may cost more.": "持续推理最长可运行 24 小时，费用可能更高。",
     "Reasoning effort": "推理强度", "Shell timeout (seconds)": "终端命令超时（秒）",
     "Retry wait cap (seconds, optional)": "累计重试等待上限（秒，可选）", "Save defaults": "保存默认配置",
     "HTTP request retries": "HTTP 请求重试次数", "Stream reconnect retries": "流中断重试次数",
@@ -229,6 +231,9 @@
     "Session menu": "会话菜单",
     "Rename (Enter or F2)": "重命名（Enter 或 F2）",
     "Find in this conversation": "在此会话中查找",
+    "Search scope: Conversation": "搜索范围：对话",
+    "Search scope: Include agent work": "搜索范围：包含执行过程",
+    "Include agent work": "包含执行过程", "Search agent work →": "搜索执行过程 →",
     "Appearance & keys": "外观与快捷键",
     "Connections": "连接与参数",
     "Usage": "用量",
@@ -263,6 +268,7 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [/^(\d+) of (\d+)$/, "$1 / $2"],
     [/^(\d+) more$/, "还有 $1 条"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
@@ -487,6 +493,7 @@
       "来自 MCP 服务器的工具。模型通过 bash 中的 freehand mcp 使用它们。",
     "Instructions you keep for particular kinds of task, read by the model when one matches.":
       "为特定任务准备的说明，任务匹配时模型会读取。",
+    "Shared personal skills (read-only)": "共享的个人技能（只读）",
     "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
     "Folders Freehand made so a conversation could work apart from your checkout.":
       "Freehand 为会话单独创建的工作目录，与你的检出互不干扰。",
