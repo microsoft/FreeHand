@@ -142,3 +142,22 @@ def test_cdp_timeout_names_method_without_retrying_or_capturing_on_broken_connec
     page.capture_failure(tmp_path, 'failure')
     page.ws.send_json.assert_called_once()
     assert not list(tmp_path.iterdir())
+
+
+def test_pointer_rechecks_after_hover_without_replaying_the_click(chrome_binary):
+    from browser_ui import click
+
+    with closing(e2e.CDPPage(chrome_binary)) as page:
+        page.eval("""document.body.innerHTML = '<button>Move on hover</button>';
+            window.presses = [];
+            const button = document.querySelector('button');
+            button.addEventListener('pointerenter', () => button.style.marginLeft = '240px', {once: true});
+            document.addEventListener('pointerdown', e => presses.push(e.target.tagName));
+            button.addEventListener('click', () => presses.push('clicked')); true""")
+        click(page, 'button')
+        assert page.eval('presses') == ['BUTTON', 'clicked']
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 0, 'y': 0})
+        page.eval("button.addEventListener('pointerenter', () => button.disabled = true, {once: true})")
+        with pytest.raises(AssertionError, match='disabled'):
+            click(page, 'button')
+        assert page.eval('presses') == ['BUTTON', 'clicked']
