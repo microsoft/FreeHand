@@ -2,15 +2,16 @@
 (() => {
   const hint = $("next-question"), words = $("next-question-text");
   const placeholder = input.placeholder;
-  let job = null, navigating = false;
+  let job = null, navigating = false, inComposition = false;
 
   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
   const empty = () => !input.value && !attachments();
   const current = (item) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
-  const restorable = () => job?.accepted && !job.dismissed && current(job) && !attachments();
+  // Editing only hides an already-paid-for suggestion; pending requests still get cancelled.
+  const restorable = () => job?.text && !job.dismissed && current(job) && !attachments();
   const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
-    && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
+    && !atWork(view.state) && !inComposition && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide = () => {
@@ -67,11 +68,7 @@
   const resume = () => { navigating = false; sync(); };
   const accept = () => {
     if (hint.hidden || !job?.text || !matches(job) || job.dismissed) return false;
-    const text = job.text;
-    // Acceptance is not dismissal: clearing this draft may restore the same already-paid-for suggestion.
-    job.accepted = true;
-    hide();
-    setInput(text);
+    setInput(job.text);
     grow();
     return true;
   };
@@ -83,7 +80,8 @@
     } else if (!empty()) cancel();
   };
   window.freehandSuggestions = {sync, cancel, accept, display, draftChanged, editing, leave, resume};
-  input.addEventListener("compositionstart", cancel);
+  input.addEventListener("compositionstart", () => { inComposition = true; editing(); });
+  input.addEventListener("compositionend", () => { inComposition = false; draftChanged(); });
   addEventListener("freehand-state", sync);
   addEventListener("pagehide", leave);
   addEventListener("pageshow", resume);

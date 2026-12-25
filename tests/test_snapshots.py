@@ -11,7 +11,7 @@ import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, ignores_case
+from freehand.snapshots import SnapshotBlocked, SnapshotConflict, SnapshotError, Snapshots, ignores_case
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -581,7 +581,9 @@ def test_diff_counts_edits_without_hiding_line_endings_only_changes(tmp_path):
 @pytest.mark.parametrize("terminal", [False, True])
 def test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout(tmp_path, monkeypatch, terminal):
     import threading
-    from freehand import control
+    from freehand import control, snapshots
+
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
 
     work = tmp_path / "project"
     work.mkdir()
@@ -647,6 +649,7 @@ def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monke
 
     clock = [0.0]
     replies = []
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
     gate = snapshots.CheckpointGate(SimpleNamespace(), replies.append)
     monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     clock[0] = 30.0  # A long model call does not spend the command's wait budget.
@@ -734,6 +737,7 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
     import threading
     from freehand import snapshots
 
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
     work = tmp_path / "project"
     work.mkdir()
     session.set_trust(work, True)
@@ -767,7 +771,9 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
         assert not other.is_alive()  # A second window never queues another scan behind this one.
         gate = snaps.checkpoint_async("first", replies.append)
         assert entered.wait(5)
-        assert gate.wait(5) and gate.expired and replies == [None]
+        # polled as the agent does: one wait can end a moment before the deadline, which only means "not yet"
+        wait_until(lambda: gate.wait(0.2), timeout=5, what="the gate to give up on the snapshot")
+        assert gate.expired and replies == [None]
         (work / "first").write_text("keep")
     finally:
         release.set()
@@ -818,3 +824,68 @@ def test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan(tmp_path, mo
     assert run("show", f"{commit}:new") == "added before sending"
     assert calls.count("ls-files") <= 2  # One scan for new and changed files, one for newly ignored paths.
     assert "update-index" not in calls
+
+
+@pytest.mark.parametrize("path, ignore", [("foo/notes.txt", ""), ("foo/build.log", "*.log\n"), ("foo", "foo\n")])
+def test_undo_does_not_delete_what_now_sits_where_a_deleted_file_was(tmp_path, path, ignore):
+    work, snaps, turn = turns(tmp_path, {"foo": "original\n"})
+    c1 = turn("turn 1", {"foo": None})
+    if ignore:
+        (work / ".gitignore").write_text(ignore)
+    (work / path).parent.mkdir(exist_ok=True)
+    (work / path).write_text("mine\n")
+    for force in (False, True):                 # an overwrite could not give these back, so it is not one to force
+        with pytest.raises(SnapshotBlocked) as stopped:
+            snaps.restore_to(c1, require_end=True, force=force)
+        assert stopped.value.paths == ["foo"] and "Move it somewhere else" in str(stopped.value)
+        assert (work / path).read_text() == "mine\n" and snaps.overwritten is None
+    (work / "foo").rename(work / "aside")       # out of the way, as the message asks: the file comes back
+    snaps.restore_to(c1, require_end=True)
+    assert (work / "foo").read_text() == "original\n"
+    assert (work / "aside" / Path(path).relative_to("foo")).read_text() == "mine\n"
+
+
+def test_undo_in_the_repl_does_not_offer_to_overwrite_a_folder_where_a_deleted_file_was(tmp_path):
+    work = tmp_path / "project"
+    work.mkdir()
+    (work / "foo").write_text("original\n")
+    srv = FakeResponses([[call("bash", 1, command="rm foo")], [say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(work, interactive=True), work)
+        drv.turn("remove the file")
+        (work / "foo").mkdir()
+        (work / "foo" / "notes.txt").write_text("mine\n")
+        drv.send("/undo\r")
+        wait_until(lambda: "Restore the files" in drv.out, what="the undo question")
+        time.sleep(0.3)
+        drv.send("\x1b[B\r")
+        wait_until(lambda: "foo is in the way of a file the agent removed" in drv.out, what="what is in the way")
+        assert "Move it somewhere else, then try again." in drv.out and "Overwrite those changes" not in drv.out
+        drv.quit()
+    finally:
+        srv.close()
+    assert (work / "foo" / "notes.txt").read_text() == "mine\n"
+
+
+def test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"foo": "original\n"})
+    commit = snaps.checkpoint("turn 1")
+    (work / "foo").unlink()
+    (work / "foo").mkdir()
+    (work / "foo" / "a.txt").write_text("agent\n")
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    snaps.restore_to(commit, require_end=True)
+    assert (work / "foo").read_text() == "original\n"
+
+
+def test_undo_does_not_delete_an_empty_folder_where_a_deleted_file_was(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"foo": "original\n"})
+    c1 = turn("turn 1", {"foo": None})
+    (work / "foo").mkdir()
+    with pytest.raises(SnapshotConflict) as stopped:
+        snaps.restore_to(c1, require_end=True)
+    assert stopped.value.paths == ["foo"]
+    assert (work / "foo").is_dir()
+    snaps.restore_to(c1, require_end=True, force=True)
+    assert (work / "foo").read_text() == "original\n"

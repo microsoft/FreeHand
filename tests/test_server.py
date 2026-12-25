@@ -1379,6 +1379,23 @@ def test_the_persons_own_command_is_stopped_by_an_interrupt(tmp_path):
     assert time.time() - t0 < 8 and done["output"].endswith("[stopped]") and "never" not in done["output"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows stops the whole job without SIGTERM")
+def test_interrupt_stops_a_child_holding_the_pipe_after_the_shell_exits(tmp_path):
+    hub = server.Hub(tmp_path)
+    c = hub.controller(session.create(tmp_path, interactive=True).name)
+    # The shell exits on TERM but its child keeps stdout open until the whole group is stopped.
+    command = "(trap '' TERM; echo ready > child-ready; sleep 7; echo never) & wait"
+    done = {}
+    worker = threading.Thread(target=lambda: done.update(c.shell(command, share=False)))
+    worker.start()
+    wait_until(lambda: (tmp_path / "child-ready").exists(), what="child ignoring TERM")
+    before = time.monotonic()
+    c.interrupt()
+    worker.join(4)
+    assert not worker.is_alive() and time.monotonic() - before < 5
+    assert done["output"].endswith("[stopped]") and "never" not in done["output"]
+
+
 def test_two_folders_of_one_name_are_told_apart_by_the_folder_above(tmp_path, client):
     a, b = tmp_path / "work" / "proj", tmp_path / "play" / "proj"
     a.mkdir(parents=True), b.mkdir(parents=True)

@@ -18,6 +18,7 @@ def test_show_skipped_snapshot_for_a_completed_command(tmp_path, isolated_home, 
         return real(self, message)
 
     monkeypatch.setattr(snapshots.Snapshots, "_commit", blocked)
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
     srv = FakeResponses([[call("bash", 1, command="echo Draft > notes.txt", description="Create notes.txt")],
                          [say("Created notes.txt with the first draft.")]])
     httpd = None

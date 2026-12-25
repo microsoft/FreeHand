@@ -423,8 +423,19 @@ def stop_shell(proc: Any) -> None:
     import signal
     proc.stopped_by_person = True                 # Windows ends it with exit code 1, which says nothing: see stopped()
     osutil.kill_tree(proc, signal.SIGTERM)
+    deadline = time.monotonic() + 2
+    if not osutil.WINDOWS and proc.stdout is not None:
+        import select
+        # A child can outlive the shell and keep run_shell blocked in read1. Wait for hangup, not readable data,
+        # before reaping the group leader so its process group can still be stopped within the same grace period.
+        pipe = select.poll()
+        pipe.register(proc.stdout, select.POLLHUP)
+        if not pipe.poll(2000):
+            osutil.kill_tree(proc)
+            proc.wait()
+            return
     try:
-        proc.wait(2)
+        proc.wait(max(0, deadline - time.monotonic()))
     except (OSError, subprocess.TimeoutExpired):
         osutil.kill_tree(proc)
     proc.wait()

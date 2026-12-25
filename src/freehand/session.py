@@ -479,7 +479,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         if not copilot.available():
-            return copilot.INSTALL
+            return copilot.install_hint()
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
     env = str(providers.key_env(cfg, prov) or "")

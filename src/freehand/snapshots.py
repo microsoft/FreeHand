@@ -59,6 +59,19 @@ class SnapshotConflict(SnapshotError):
                          "places. Nothing was restored, so those changes are kept.")
 
 
+class SnapshotBlocked(SnapshotError):
+    """Files that could not be put back afterwards sit where a file is to return. Nothing was restored, forced or
+    not: the person moves *paths* away first."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = paths
+        shown = ", ".join(paths[:10]) + (f" and {len(paths) - 10} more" if len(paths) > 10 else "")
+        many = len(paths) > 1
+        super().__init__(f"{shown} {'are' if many else 'is'} in the way of {'files' if many else 'a file'} the agent "
+                         f"removed, and {'hold' if many else 'holds'} files that could not be put back afterwards. "
+                         f"Nothing was restored. Move {'them' if many else 'it'} somewhere else, then try again.")
+
+
 def store_for(workdir: Path) -> Path:
     """The folder's snapshot repository, shared by every session that works in it."""
     try:
@@ -473,7 +486,8 @@ class Snapshots(_Store):
         """What going back before *entries* (oldest first) does to each file they changed, as (path, how, result,
         source). The turns' own edits are taken back newest first, as `git revert` would, so what changed between
         and after them stays. *how*: "restore" (no one else touched it), "kept" (taken back around someone else's
-        change), "conflict" (someone changed the same lines; *result* is then the file before the first turn).
+        change), "conflict" (someone changed the same lines; *result* is then the file before the first turn),
+        "blocked" (files that an overwrite could not give back sit where the file is to return).
         *result*: (mode, object) from commit *source*, merged bytes, or None (no file). Also returns the commit of
         the files now. None for older checkpoints without an end boundary."""
         if not entries or not all(e.get("end") for e in entries):
@@ -523,7 +537,41 @@ class Snapshots(_Store):
                          and result == self._text(trees[now].get(path)))
             if not unchanged:
                 out.append((path, how, result, source))
+        # A folder, or a file left out of snapshots, can sit where a file is to come back. The tree does not list it,
+        # so the comparison above takes the path for empty; putting the file back would delete it.
+        removed = [self.workdir / path for path, _, result, _ in out if result is None]
+        out = [(path, self._in_the_way(self.workdir, self.workdir / path, removed) or how, result, source)
+               if result is not None and path not in trees[now] else (path, how, result, source)
+               for path, how, result, source in out]
         return now, out
+
+    @staticmethod
+    def _in_the_way(root: Path, target: Path, removed: list[Path]) -> str | None:
+        """What *target* is to a file coming back there: "conflict" for an empty folder, which an overwrite loses
+        nothing by deleting; "blocked" when it is or holds a file not among those being removed anyway, since the
+        files put back after an overwrite are those of the tree, and these are not in it under that path."""
+        if not os.path.lexists(target):
+            return None
+        try:
+            safepath.check_within(root, target)
+        except safepath.OutsideRoot:
+            return "conflict"                   # a link on the way: the restore refuses that itself, and says so
+        if target.is_dir() and not osutil.is_link(target):
+            found = [Path(folder) / name for folder, dirs, files in os.walk(target)
+                     for name in files + [d for d in dirs if osutil.is_link(Path(folder) / d)]]
+            if not found:
+                return "conflict"
+        else:
+            found = [target]
+        going = set()
+        for path in removed:
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            going.add((info.st_dev, info.st_ino))
+        # By file identity, so that undoing a rename in case only, where case is ignored, is not a conflict.
+        return "blocked" if any((info.st_dev, info.st_ino) not in going for info in map(os.lstat, found)) else None
 
     def _tree(self, commit: str, paths: list[str]) -> dict[str, tuple[str, str]]:
         """path -> (mode, object id) in *commit*, for those of *paths* it has."""
@@ -642,7 +690,7 @@ class Snapshots(_Store):
             files = []
             for path, how, result, _ in steps:
                 row = {"path": path, "status": _status(current.get(path), result), "kept": how == "kept",
-                       "conflict": how == "conflict", "binary": False, "added": 0, "deleted": 0}
+                       "conflict": how in ("conflict", "blocked"), "binary": False, "added": 0, "deleted": 0}
                 if isinstance(result, bytes):
                     old = self._text(current.get(path)) or b""
                     row.update(zip(("added", "deleted"), _counts(old, result)))
@@ -666,6 +714,9 @@ class Snapshots(_Store):
         return changes
 
     def _apply(self, now: str, steps: list[tuple[str, str, Any, str]], force: bool = False) -> list[tuple[str, str]]:
+        blocked = [path for path, how, _, _ in steps if how == "blocked"]
+        if blocked:
+            raise SnapshotBlocked(blocked)
         conflicts = [path for path, how, _, _ in steps if how == "conflict"]
         if conflicts and not force:
             raise SnapshotConflict(conflicts)

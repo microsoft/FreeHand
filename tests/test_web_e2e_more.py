@@ -194,6 +194,8 @@ def test_the_drawer_leaves_the_input_in_sight_and_closes_from_beside_it(tmp_path
             page.set_viewport(width, 800)
             page.eval("showChanges()")
             page.wait_for("!$('drawer').hidden && view.drawer === 'changes'")
+            # The sidebar slides off screen at the breakpoint. Measure the final layout, not an in-between frame.
+            page.wait_for("!$('side').getAnimations().some(a => a.transitionProperty === 'transform')")
             assert page.eval(clear), f"the drawer covers the input at {width}px"
             assert page.eval("$('side').getBoundingClientRect().right <= 0") == (width <= 1320)
             assert page.eval("document.documentElement.scrollWidth - innerWidth") <= 1
