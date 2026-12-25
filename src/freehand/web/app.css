@@ -2024,6 +2024,12 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .widget-server { color: var(--muted); font-size: 12px; }
 /* A turn's widgets: a strip along the top and the selected one below. The strip scrolls sideways with its bar
    hidden, the way the conversation's vertical rail does. */
+/* A link naming an mcp-app rather than a page: clicked, it asks the host to run the tool and show the answer —
+   a card in the conversation, or the preview drawer when the link says mcp-app-preview. */
+.app-link { border-bottom: 1px dashed currentColor; padding-bottom: 1px; cursor: pointer; }
+.app-link::after { content: " \25C1"; font-size: 0.7em; opacity: 0.65; }
+.app-link.app-preview::after { content: " \25A2"; }
+.app-link.opening { opacity: 0.55; }
 .widget-rail { margin: 8px 0; border: 1px solid var(--hair); border-radius: 10px; background: var(--raised); }
 .widget-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none;
                 padding: 6px; }

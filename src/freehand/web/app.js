@@ -1130,6 +1130,15 @@ class WidgetBridge {
 
   async openLink(message) {
     const url = String((message.params || {}).url || "");
+    if (APP_LINK_SCHEME.test(url)) {                      // a view may name an mcp-app too: same routes, no DOM
+      try {
+        await followAppLink(url);
+        this.reply(message.id, {});
+      } catch (err) {
+        this.reply(message.id, null, -32603, err.message);
+      }
+      return;
+    }
     try {
       await api("/api/open-link", { url });
       this.reply(message.id, {});
@@ -1587,6 +1596,79 @@ async function mountWidget(meta, host, arguments_, result) {
   host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result,
                                                    (mode) => { if (card) setWidgetMode(card, mode); }) };
 }
+
+// ---- mcp-app links ---------------------------------------------------------------------------------------------
+// Two link conventions name an mcp-app instead of a page: mcp-app://server/tool?arguments opens the answer as a
+// card in the conversation, mcp-app-preview:// carries it to the preview drawer. Clicking runs the named tool with
+// the query as its arguments — exactly the way a command would — and the answer's own mcp-ui marker decides what
+// mounts. A view asking the host for the same address through ui/open-link takes these routes too.
+
+const APP_LINK_SCHEME = /^mcp-app(-preview)?:\/\/([^/?#]+)\/?([^?#]*)(?:\?([^#]*))?(?:#.*)?$/i;
+
+function parseAppLink(url) {
+  const text = String(url || "");
+  if (text.length > 2048) return null;                                // the ceiling /api/open-link keeps for pages
+  const found = APP_LINK_SCHEME.exec(text);
+  if (!found) return null;
+  const [, kind, server, tool, query] = found;
+  if (!server || !tool) return null;
+  const arguments_ = {};
+  for (const [key, value] of new URLSearchParams(query || "")) arguments_[key] = value;
+  if (arguments_.args !== undefined) {                                // nested arguments arrive as one JSON object
+    try { Object.assign(arguments_, JSON.parse(arguments_.args)); } catch { return null; }
+    delete arguments_.args;
+  }
+  return { preview: String(kind).toLowerCase() === "-preview", server, tool, arguments: arguments_ };
+}
+
+async function openPreviewTab(meta, arguments_, result) {
+  const host = el("div", "widget-host");                 // a frame with nowhere to sit yet: the drawer is home
+  await mountWidget(meta, host, arguments_, result);
+  if (!host.widget) return false;                        // the view could not be minted: let the caller say so
+  fileTabs.push({ sid: view.session, path: meta.uri, id: ++fileTabSequence, loading: false, panel: null,
+                  data: { kind: "widget", name: `${meta.tool} — ${meta.server}` }, widget: host.widget, host });
+  activeFile = fileTabs.at(-1);
+  host.widget = null;                                    // the frame lives in the drawer now, once and only once
+  drawFilePreview();
+  return true;
+}
+
+async function followAppLink(url) {
+  const parsed = parseAppLink(url);
+  if (!parsed) throw new Error(`"${url}" names no mcp-app tool.`);
+  const body = { session: view.session, from: parsed.server, server: parsed.server, tool: parsed.tool,
+                 arguments: parsed.arguments };
+  const data = await api("/api/mcp/call", body);
+  const answer = ((data.result || {}).content || []).filter((part) => part.type === "text")
+    .map((part) => String(part.text || "")).join("\n");
+  const meta = widgetIn(answer);
+  if (!meta) throw new Error(`${parsed.server}/${parsed.tool} answered no view to show.`);
+  const result = answer.replace(/^mcp-ui: .*$/m, "").trimEnd();
+  if (parsed.preview) {
+    if (!await openPreviewTab(meta, parsed.arguments, result)) {
+      throw new Error(`${parsed.server} could not mint a view for ${meta.uri}.`);
+    }
+    return;
+  }
+  const box = el("details", "step tool");                // the card arrives where new things do: at the foot
+  box.append(el("summary", "", `${parsed.tool} · opened from a link`));
+  log.appendChild(box);
+  addWidget({ box, command: `freehand mcp call ${parsed.server} ${parsed.tool} '${JSON.stringify(parsed.arguments)}'` },
+             { output: answer });
+}
+
+log.addEventListener("click", (event) => {
+  const link = event.target && event.target.closest ? event.target.closest("a.app-link") : null;
+  if (!link) return;
+  event.preventDefault();
+  if (link.dataset.busy) return;                          // one ask per press, however impatient the finger
+  link.dataset.busy = "1";
+  link.classList.add("opening");
+  followAppLink(link.getAttribute("href")).catch((err) => toast(err.message)).finally(() => {
+    delete link.dataset.busy;
+    link.classList.remove("opening");
+  });
+});
 
 // The clip moves the one live frame into the preview drawer rather than mounting a second one, so a widget keeps one
 // set of authority. Reparenting a frame reloads its document, and the bridge meets it again.

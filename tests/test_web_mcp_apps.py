@@ -597,6 +597,112 @@ def test_cards_mounted_before_the_folding_still_gather_under_one_scrubber(tmp_pa
         httpd.server_close()
 
 
+# A stub whose charts tool answers with its own mcp-ui marker, so a link naming it has a view to mount.
+LINK_APP_SERVER = r'''
+import json, sys
+UI = {"resourceUri": "ui://charts/main", "csp": {"connectDomains": [], "resourceDomains": []}}
+HTML = %r
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, params = m.get("method"), m.get("params") or {}
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": params["protocolVersion"],
+              "serverInfo": {"name": "widget", "version": "1"},
+              "capabilities": {"tools": {}, "extensions": {"io.modelcontextprotocol/ui": {}}}}})
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [
+            {"name": "charts", "description": "Draw it.", "inputSchema": {"type": "object"}, "_meta": {"ui": UI}}]}})
+    elif method == "resources/read" and params.get("uri") == "ui://charts/main":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
+            {"uri": "ui://charts/main", "mimeType": "text/html;profile=mcp-app", "text": HTML, "_meta": {"ui": UI}}]}})
+    elif method == "tools/call":
+        answer = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts",
+                                                       "uri": "ui://charts/main"})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": answer}]}})
+'''
+
+
+def _link_page(tmp_path, page, html=HANDSHAKE):
+    """A running page whose widget server answers calls with a marker, as a named tool would."""
+    import threading
+
+    from freehand import server
+
+    script = tmp_path / "link_widget_server.py"
+    script.write_text(LINK_APP_SERVER % html)
+    session.save_setting("mcp_servers", {"widget": {"command": sys.executable, "args": [str(script)]}})
+    session.set_trust(tmp_path, True)
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    page.navigate(server.address(httpd, hub))
+    page.wait_for("Boolean(view.overview && view.overview.version)")
+    return httpd
+
+
+def _mention(page, markdown):
+    page.eval("""((text) => {
+        const say = el("div", "say"); log.appendChild(say);
+        renderMarkdown(say, text);
+    })(%s)""" % json.dumps(markdown))
+
+
+def test_a_link_naming_an_mcp_app_opens_its_card_in_the_conversation(tmp_path, isolated_home, page):
+    """A markdown link wearing the mcp-app scheme names a server and a tool: pressed, it runs that tool with the
+    query as its arguments, and the answer's own marker arrives as a card at the foot of the conversation.
+    Needs a browser; no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "See [the charts](mcp-app://widget/charts?range=week) for detail.")
+        assert page.eval("document.querySelector('a.app-link').getAttribute('href')") == \
+            "mcp-app://widget/charts?range=week"
+        page.eval("document.querySelector('a.app-link').click()")
+        page.wait_for("Boolean(document.querySelector('.widget-rail .widget-frame'))")
+        # One card shows, the call that drew it keeps its line to the widget, and the strip has nothing to choose.
+        assert page.eval("[...document.querySelectorAll('.widget-card')].filter((c) => !c.hidden).length") == 1
+        assert page.eval("Boolean(document.querySelector('.widget-pointer'))")
+        assert page.eval("!document.querySelector('.widget-strip') || document.querySelector('.widget-strip').hidden")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_preview_link_takes_the_view_to_the_drawer_instead(tmp_path, isolated_home, page):
+    """The same press under the mcp-app-preview scheme carries the one live frame to the preview drawer instead
+    of leaving a card behind: the drawer's tab names the tool and the server that answered. Needs a browser;
+    no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "[the charts](mcp-app-preview://widget/charts)")
+        assert page.eval("Boolean(document.querySelector('a.app-link.app-preview'))")
+        page.eval("document.querySelector('a.app-link').click()")
+        page.wait_for("view.drawer === 'files' && Boolean(document.querySelector('.widget-frame'))")
+        assert page.eval("activeFile && activeFile.data && activeFile.data.kind") == "widget"
+        assert page.eval("activeFile.data.name") == "charts — widget"
+        assert page.eval("document.querySelectorAll('.widget-frame').length") == 1   # the one life, kept
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_link_naming_no_registered_server_leaves_the_conversation_alone(tmp_path, isolated_home, page):
+    """A link whose server is not registered is refused where every refusal lives: a toast, and nothing mounted.
+    Needs a browser; no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "[nowhere](mcp-app://nosuchserver/charts)")
+        page.eval("document.querySelector('a.app-link').click()")
+        page.wait_for("$('toasts').textContent.includes('No MCP server')")
+        assert page.eval("document.querySelectorAll('.widget-card, .widget-frame').length") == 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_each_dot_names_its_card_with_the_apps_name_at_the_end(tmp_path, isolated_home, page):
     """A hover on a dot lifts a tip over it saying what that card holds — the answer's own words when no better
     naming exists — with the app's name in brackets at the end. The dot carries the same words for assistive tech.

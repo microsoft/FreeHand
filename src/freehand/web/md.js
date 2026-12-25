@@ -144,6 +144,13 @@ function webIcon(href) {
     + ` referrerpolicy="no-referrer" draggable="false">`;
 }
 
+// A link that names an mcp-app rather than a page wears a different face: two conventions, one shape.
+// mcp-app://server/tool opens the answer as a card in the conversation; mcp-app-preview:// takes it to the drawer.
+function appLink(href, text) {
+  const preview = /^mcp-app-preview:/i.test(href);
+  return `<a class="app-link${preview ? " app-preview" : ""}" href="${href}" title="${href}">${text}</a>`;
+}
+
 // The icon and the first character (a bare address's scheme) share a line: an icon alone at a line's end is no link.
 function webLink(href, text) {
   const first = /^(?:https?:\/\/|&[#\w]+;|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^<&\u0000-\u0003\s])/.exec(text)?.[0] ?? "";
@@ -813,7 +820,8 @@ function inline(source) {
     ? webLink(src, alt || src)
     : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
-  const link = (href, text) => hold(webLink(href, text));
+  const link = (href, text) => hold(/^mcp-app(-preview)?:\/\//i.test(href)
+    ? appLink(href, text) : webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
     + /(&lt;[^\n]*?&gt;|(?:[^\s()\u0000-\u0003]|\([^\s()\u0000-\u0003]*\))+)/.source
     + /(?:\s+&quot;[^\n]*?&quot;)?[ \t]*\)/.source, "g");
@@ -821,6 +829,7 @@ function inline(source) {
     const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
     if (/^https?:\/\//i.test(href)) return link(href, text);
+    if (/^mcp-app(-preview)?:\/\//i.test(href)) return link(href, text);   // the host's own conventions ride the same door
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
         && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
     return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
