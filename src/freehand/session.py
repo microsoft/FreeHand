@@ -14,7 +14,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, BinaryIO, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
@@ -301,6 +301,18 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     return changed
 
 
+def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Apply --model and --effort to a resumed session's config for this run. A new model brings its own context
+    window and output limits, as /model and a new session give it, so the context meter and compaction follow the
+    model in use rather than the one the session was saved with."""
+    if not overrides:
+        return
+    if "model" in overrides:
+        config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    # Only inherited settings should be fitted to the model, not an explicit --effort.
+    config.update(overrides)
+
+
 def save_setting(key: str, value: Any) -> None:
     """Set one key. Raises SettingsError rather than replace a file it could not read."""
     with _settings_lock():
@@ -308,6 +320,70 @@ def save_setting(key: str, value: Any) -> None:
         data[key] = value
         sync_connection(data)
         write_settings(data)
+
+
+def additional_directories(project: Path, settings: dict[str, Any] | None = None) -> list[Path]:
+    """Folders the person added for file completion in this project, including any now missing."""
+    saved = (load_settings() if settings is None else settings).get("additional_directories")
+    paths = saved.get(str(project.resolve())) if isinstance(saved, dict) else None
+    if not isinstance(paths, list):
+        return []
+    return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
+
+
+def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
+    """Change the person's file picker without loading configuration from the added folder."""
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    if not raw:
+        raise ValueError("Which folder?")
+    try:
+        path = Path(os.path.abspath(cwd / Path(raw).expanduser()))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+    try:
+        target = path.resolve()
+        if not remove and not target.is_dir():
+            raise ValueError(f"{target} is not a folder.")
+    except (OSError, RuntimeError) as exc:
+        if not remove:
+            raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+        target = path
+    if not remove and target == project.resolve():
+        raise ValueError("That is already the project folder.")
+    with _settings_lock():
+        data = read_settings()
+        saved = data.get("additional_directories")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        paths = additional_directories(project, data)
+        if remove:
+            # A saved folder may now be a link to another entry. Prefer the exact saved path.
+            entry = path if path in paths else target
+            if entry in paths:
+                paths.remove(entry)
+        elif target not in paths:
+            paths.append(target)
+        key = str(project.resolve())
+        if paths:
+            saved[key] = [str(p) for p in paths]
+        else:
+            saved.pop(key, None)
+        data["additional_directories"] = saved
+        write_settings(data)
+    return paths
+
+
+def file_search_roots(cwd: Path, project: Path | None) -> list[Path]:
+    roots = [cwd]
+    for path in additional_directories(project) if project is not None else []:
+        try:
+            # A deleted folder or one replaced with a symlink should not silently point the picker elsewhere.
+            if path not in roots and path.is_dir() and path.resolve() == path:
+                roots.append(path)
+        except (OSError, RuntimeError, ValueError):
+            pass
+    return roots
 
 
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
@@ -881,7 +957,7 @@ def clean_title(reply: str) -> str:
 
 
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
-    """The whole session as Markdown, from its journal: every message, command, output, patch and context edit,
+    """The conversation after rewinds as Markdown: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
     s = info(d)
     meta = s.get("meta") or {}
@@ -897,15 +973,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     open_console = False
     from freehand import export
     known = export._known_calls(d)
-    try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    for raw in lines:
-        try:
-            ev = json.loads(raw)
-        except ValueError:
-            continue
+    for ev in export.after_rewinds(export.journal(d)):
         kind = ev.get("kind")
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
@@ -1017,7 +1085,11 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
-    fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    try:
+        fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    except SettingsError:
+        # An unreadable setting may have disabled optional instructions. AGENTS.md still applies.
+        fallbacks = []
     if not isinstance(fallbacks, list):
         fallbacks = INSTRUCTION_FALLBACKS
     names = ["AGENTS.md"]
@@ -1054,14 +1126,18 @@ def user_file() -> Path | None:
 def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
+    return _parse_header(iter(text.splitlines()))[0]
+
+
+def _parse_header(lines: Iterator[str]) -> tuple[dict[str, str], bool]:
+    """Return the fields and whether we saw a complete header (or no header at all)."""
+    if next(lines, "").strip() != "---":
+        return {}, True
     out: dict[str, str] = {}
     key = None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
+    for line in lines:
+        if line.rstrip() == "---":
+            return out, True
         if key and line[:1] in (" ", "\t"):
             out[key] = (out[key] + " " + line.strip()).strip()
             continue
@@ -1069,33 +1145,73 @@ def front_matter(text: str) -> dict[str, str]:
         if not sep or not name.strip() or name.lstrip().startswith("#"):
             continue
         key, value = name.strip(), value.strip()
-        out[key] = "" if value in (">", "|", ">-", "|-") else value.strip("\"'")
-    return out
+        if value in (">", "|", ">-", "|-"):
+            value = ""
+        elif len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        out[key] = value
+    # A later disable-model-invocation may be outside the scan budget. Keep the slash command only.
+    return out, False
 
 
-def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
+    """Skill roots in increasing order of precedence, with their source for Settings."""
+    home = Path.home()
+    managed = auth.home().absolute()
+    dirs = {}
+    if managed == home / ".freehand":
+        dirs[home / ".agents" / "skills"] = "shared"
+    dirs[managed / "skills"] = "freehand"
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
-            dirs += [base / ".agents" / "skills", base / ".freehand" / "skills"]
+            # A trusted home is not a project override, even when using an isolated profile.
+            if base == home.resolve():
+                continue
+            for folder in (".agents", ".freehand"):
+                dirs.setdefault(base / folder / "skills", "project")
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+def _skill_lines(source: BinaryIO) -> Iterator[str]:
+    remaining = 64 * 1024
+    encoding = "utf-8-sig"
+    while remaining:
+        # Limit readline itself so a single long line cannot exceed the scan budget.
+        line = source.readline(remaining)
+        if not line:
+            return
+        remaining -= len(line)
+        if not remaining and not line.endswith(b"\n"):
+            return  # A truncated field could give the skill a different name.
+        yield line.decode(encoding, errors="replace")
+        encoding = "utf-8"
+
+
+def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
-    found: dict[str, dict[str, str]] = {}
-    for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
+    found: dict[str, dict[str, Any]] = {}
+    for root, source in skill_dirs(cwd, project).items():
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            f = entry / "SKILL.md"
             try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
+                if not f.is_file():
+                    continue
+                with f.open("rb") as stream:
+                    meta, complete = _parse_header(_skill_lines(stream))
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
-            found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                           "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
+            found[name] = {
+                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                "path": str(f), "source": source,
+                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+            }
     return list(found.values())
 
 

@@ -189,6 +189,55 @@ def test_git_operations_and_isolated_worktree(client):
     assert not path.exists()
 
 
+def test_git_panel_operates_on_the_selected_symbolic_link(client):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    target = cwd / "target.md"
+    target.write_text("original\n")
+    git(cwd, "add", "target.md")
+    git(cwd, "commit", "-m", "initial")
+    target.write_text("separate edit\n")
+    link = cwd / "link.md"
+    link.symlink_to("target.md")
+
+    status, preview = get(client, "git-diff", sid, path=link.name, untracked="1")
+    assert status == 200 and preview["patch"] == "+target.md"
+    assert post(client, "git", sid, action="stage", paths=[link.name])[0] == 200
+    assert git(cwd, "diff", "--cached", "--name-only").splitlines() == [link.name]
+    assert "target.md" in get(client, "git-diff", sid, path=link.name, staged="1")[1]["patch"]
+    assert post(client, "git", sid, action="unstage", paths=[link.name])[0] == 200
+    assert git(cwd, "diff", "--cached", "--name-only") == ""
+    git(cwd, "add", link.name)
+    link.unlink()
+    link.symlink_to("missing.md")
+    assert post(client, "git", sid, action="discard", paths=[link.name], confirm=True)[0] == 200
+    assert link.readlink() == Path("target.md")
+    assert target.read_text() == "separate edit\n"
+    (cwd / "directory-link").symlink_to(cwd.parent, target_is_directory=True)
+    assert get(client, "git-diff", sid, path="directory-link/file", untracked="1")[0] == 403
+
+
+def test_discard_retargeted_link_preserves_edit_to_its_new_target(client):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    target = cwd / "second.txt"
+    target.write_text("original\n")
+    (cwd / "first.txt").write_text("first\n")
+    link = cwd / "current"
+    link.symlink_to("first.txt")
+    git(cwd, "add", "first.txt", target.name, link.name)
+    git(cwd, "commit", "-m", "initial")
+    link.unlink()
+    link.symlink_to(target.name)
+    target.write_text("independent edit\n")
+
+    assert post(client, "git", sid, action="discard", paths=[link.name], confirm=True)[0] == 200
+    assert target.read_text() == "independent edit\n"
+    assert link.readlink() == Path("first.txt")
+
+
 def test_terminal_interaction_interrupt_and_owner_isolation(client):
     sid, other = create(client), create(client, True)
     status, terminal = post(client, "terminal", sid, action="start")
@@ -255,6 +304,24 @@ def test_health_invalid_config_backup_and_no_model_calls(client):
     assert get(client, "usage")[1]["items"] == []
     assert get(client, "tasks")[1]["items"] == []
     assert get(client, "not-a-route")[0] == 409
+
+
+def test_returned_followups_survive_missed_events_until_their_draft_is_saved(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    path = f"/api/sessions/{sid}?history=recent"
+    c.emit({"type": "returned", "texts": ["first"]})
+    first, = client.request(path)[1]["returned"]
+    receipt = {first["return_id"]: sid}
+    # The snapshot is not a destructive read, even after the SSE replay window expires.
+    for _ in range(c.buffer.maxlen):
+        c.emit({"type": "text", "delta": "x"})
+    assert post(client, "state", changes={"invalid": "value"}, returns=receipt)[0] == 400
+    assert client.request(path)[1]["returned"] == [first]
+    c.emit({"type": "returned", "texts": ["second"]})
+    assert post(client, "state", changes={"freehand.drafts": {sid: "first"}}, returns=receipt)[0] == 200
+    remaining, = client.request(path)[1]["returned"]
+    assert remaining["texts"] == ["second"]
 
 
 def test_state_bad_values_are_transactional():
@@ -428,3 +495,10 @@ def test_windows_folder_and_editor_share_the_system_launcher(client, monkeypatch
     assert calls == [str(cwd), f'"C:\\Tools\\code.cmd" --goto "{file}:4"']
     (cwd / '100%.py').touch()
     assert post(client, 'editor', sid, path='100%.py')[0] == 415
+
+
+def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure(client):
+    sid = create(client)
+    assert get(client, "git", sid) == (200, {"repo": False})
+    git(client.hub.cwd, "init", "-b", "main")
+    assert get(client, "git", sid)[1]["branch"] == "main"

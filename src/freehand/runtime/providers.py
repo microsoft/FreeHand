@@ -99,11 +99,30 @@ def iter_sse(lines: Any) -> Iterator[tuple[str | None, str]]:
         yield event, "\n".join(data)
 
 
+class _ResponseItems:
+    """A replayed done event replaces the item at that index, within one response only."""
+
+    def __init__(self) -> None:
+        self.items: dict[tuple[int, bool], dict[str, Any]] = {}
+
+    def add(self, event: dict[str, Any]) -> None:
+        index = event.get("output_index")
+        # A missing index gives arrival order, not an identity that can replace an indexed item.
+        position = len(self.items) if index is None else int(index)
+        self.items[position, index is not None] = event["item"]
+
+    def finish(self, event: dict[str, Any]) -> dict[str, Any]:
+        final = dict(event.get("response") or {})
+        if self.items:
+            final["output"] = [self.items[key] for key in sorted(self.items, key=lambda k: k[0])]
+        return final
+
+
 def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None = None) -> dict[str, Any]:
     """Assemble a streamed Responses API call into the response object a non-streamed call returns.
     Output items come from `response.output_item.done` (complete items, including encrypted reasoning); the final
     `response.completed` (or `response.incomplete`) supplies status and usage. Anything else is a failure."""
-    items: list[tuple[int, dict[str, Any]]] = []
+    items = _ResponseItems()
     for event, data in iter_sse(lines):
         if data.strip() == "[DONE]":
             break
@@ -115,12 +134,9 @@ def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | Non
         if listener:
             listener(kind, d)
         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-            items.append((int(d.get("output_index", len(items))), d["item"]))
+            items.add(d)
         elif kind in ("response.completed", "response.incomplete"):
-            final = dict(d.get("response") or {})
-            if items:
-                final["output"] = [it for _, it in sorted(items, key=lambda p: p[0])]
-            return final
+            return items.finish(d)
         elif kind == "response.failed":
             err = (d.get("response") or {}).get("error") or {}
             raise StreamFailure(err.get("code"), json.dumps({"error": err}))
@@ -259,10 +275,11 @@ class Responses:
             elif t == "message" and it.get("role") == "user":     # steered in mid-turn: the person's words
                 kept.append(it)
             elif t == "message":
-                kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
-                             "content": it.get("content", [])})
-                if "phase" in it:
-                    kept[-1]["phase"] = it["phase"]
+                msg = {"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
+                       "content": it.get("content", [])}
+                if isinstance(it.get("phase"), str) and it["phase"]:
+                    msg["phase"] = it["phase"]
+                kept.append(msg)
                 text += _text(it.get("content"))
             elif t == "function_call":
                 kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
@@ -297,6 +314,26 @@ class Responses:
         removed = len(items) - len(kept)
         items[:] = kept
         return removed
+
+    @staticmethod
+    def prune_transformations(items: list[dict[str, Any]], entries: list[Any],
+                              keep_ids: set[str] | None = None) -> int:
+        """Drop reasoning items the API already removed from the request (prefix or organization mismatch)."""
+        removed_ids = {
+            e["id"] for e in entries
+            if isinstance(e, dict) and e.get("type") == "reasoning" and e.get("action") == "removed"
+            and isinstance(e.get("id"), str) and e["id"]
+        }
+        if keep_ids:
+            removed_ids -= keep_ids
+        if not removed_ids:
+            return 0
+        kept = [it for it in items
+                if not (isinstance(it, dict) and it.get("type") == "reasoning" and it.get("id") in removed_ids)]
+        dropped = len(items) - len(kept)
+        if dropped:
+            items[:] = kept
+        return dropped
 
     # Output items go back without their IDs: with store=false nothing refers to them, and an
     # upstream that pools connections rejects an ID minted on another connection
@@ -427,7 +464,7 @@ class Responses:
 
             output: list[dict[str, Any]] = []
             consumed: list[str] = []
-            items: list[tuple[int, dict[str, Any]]] = []
+            items = _ResponseItems()
             last: dict[str, Any] | None = None
             streaming = True                                  # a response of the chain is under way
             agent._resp = ws
@@ -468,14 +505,12 @@ class Responses:
                                 early, state["early"] = state["early"], []
                                 for text in early:
                                     send_steer(text)
-                            items, streaming = [], True
+                            items, streaming = _ResponseItems(), True
                         agent._on_stream(kind, d)
                         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
-                            items.append((int(d.get("output_index", len(items))), d["item"]))
+                            items.add(d)
                         elif kind in ("response.completed", "response.incomplete"):
-                            final = dict(d.get("response") or {})
-                            if items:
-                                final["output"] = [it for _, it in sorted(items, key=lambda p: p[0])]
+                            final = items.finish(d)
                             output.extend(final.get("output") or [])
                             if last is not None:
                                 agent.account(last)               # an earlier response of the chain

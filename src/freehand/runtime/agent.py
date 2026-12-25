@@ -482,6 +482,15 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         out.append(("o", json.dumps(value)))
 
 
+def _image_message(item: dict[str, Any]) -> bool:
+    """A user image with optional text, independent of the journal's label limit and image deduplication."""
+    if item.get("role") != "user" or item.get("type") not in (None, "message"):
+        return False
+    parts: list[tuple[str, str]] = []
+    _edit_tokens(item.get("content"), parts)
+    return any(k == "i" for k, _ in parts) and all(k in ("i", "t") for k, _ in parts)
+
+
 def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
     """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
     images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
@@ -791,11 +800,15 @@ class Agent:
         except Exception:  # noqa: BLE001
             self.user = "the current user"
         self.provider: Any = _providers.get(None)
+        self.user_input: Any = None  # only interfaces that can collect answers install this tool
         self._interactive = True
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user, interactive=self._interactive)
+        specs = tool_specs(self.user, interactive=self._interactive)
+        if self._interactive and self.user_input is not None:
+            specs.append(self.user_input.spec)
+        return specs
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -881,16 +894,19 @@ class Agent:
             self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
-        """Take back the latest matching message, unless the live transport may already have it."""
+        return self.withdraw_pending(text) is not None
+
+    def withdraw_pending(self, text: str) -> list[dict[str, Any]] | None:
+        """Take back the latest matching message. An empty list means text only, None means not withdrawn."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
                 queued, images = self._inbox[i]
                 if queued == text:
-                    if self._steer is not None and not images:
-                        return False
+                    if self._steer is not None and not images:  # the live transport may already have it
+                        return None
                     del self._inbox[i]
-                    return True
-            return False
+                    return images
+            return None
 
     def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
         """Take queued messages with their image parts, in delivery order."""
@@ -957,6 +973,8 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
+        if self._interactive and self.user_input is not None:
+            self.prompt = self.prompt.replace("Tool: bash.", "Tools: bash, request_user_input.", 1)
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
 
@@ -1046,8 +1064,8 @@ class Agent:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
-        """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
-        results, when the edit happened mid-turn through bash) are kept after the edited items."""
+        """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
+        follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
         try:
             raw = p.read_bytes()
@@ -1064,20 +1082,22 @@ class Agent:
             return
         before = self.saved_len
         old = self.items[:before]
+        viewed = viewed_images(old, items) if when != "between turns" else None
+        extra = items[before:]
+        append_view = (when == "mid-turn" and bool(extra) and items[:before] == old
+                       and all(_image_message(item) for item in extra))
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = items + tail
+        self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
+        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
         # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
         # two edits come before the next request), and an estimate of the edited context until the next request
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
         t1, i0, i1 = estimate_tokens(t0, old, items)
         self.context_est = t1
-        # the model viewing images (adding them, as the prompt says to) rather than editing what it has seen
-        viewed = viewed_images(old, items) if when != "between turns" else None
         self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
                      bytes_before=self.saved_bytes, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
                      images_before=i0, images_after=i1, viewed=viewed)
@@ -1891,7 +1911,10 @@ class Agent:
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
         # A session can move between an interactive interface and a headless script.
-        self._interactive = interactive
+        if self._interactive != interactive:
+            self._interactive = interactive
+            if self.user_input is not None:
+                self.load_prompt()
         persistent = self.cfg.get("reasoning_effort") == "persistent"
         deadline = latest_deadline(self.items) if persistent and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
@@ -2032,6 +2055,12 @@ class Agent:
                 return "error", DEADLINE_EXPIRED
             keep_reasoning = persistent or bool(self.cfg.get("keep_reasoning_items", True))
             new_items, calls, reply = self.provider.digest(resp, keep_reasoning)
+            transformations = resp.get("input_transformations")
+            if transformations:                           # reasoning/thinking blocks the API dropped (e.g. after edits)
+                self.journal("input_transformations", entries=transformations)
+            prune = None
+            if isinstance(transformations, list) and transformations:
+                prune = getattr(self.provider, "prune_transformations", None)
             if persistent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
@@ -2040,7 +2069,12 @@ class Agent:
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
-                self.items.extend(item for item in new_items if persistent or item.get("role") == "user")
+                kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
+                self.items.extend(kept_new)
+                if prune is not None:  # The retry must honor input removals, but not drop what this response added.
+                    prune(self.items, transformations, {
+                        it["id"] for it in kept_new
+                        if it.get("type") == "reasoning" and isinstance(it.get("id"), str)})
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -2061,8 +2095,6 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
-            if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
-                self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2081,6 +2113,9 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "request_user_input" and interactive and self.user_input is not None:
+                            result = self.user_input(args, self._check_cancel)
+                            self.journal("tool_result", tool=name, result=result)
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
@@ -2094,6 +2129,12 @@ class Agent:
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
+            if prune is not None:
+                new_ids = {
+                    it["id"] for it in new_items
+                    if isinstance(it, dict) and it.get("type") == "reasoning" and isinstance(it.get("id"), str)
+                }
+                prune(self.items, transformations, new_ids)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())

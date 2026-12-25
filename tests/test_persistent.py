@@ -213,3 +213,26 @@ def test_expired_stream_never_retries(tmp_path, monkeypatch):
         assert len(server.requests) == 1
     finally:
         server.close()
+
+
+def test_empty_reply_keeps_its_reasoning_when_the_api_reports_removed_input(tmp_path, monkeypatch):
+    server = FakeResponses([[DEADLINE], [{**say("Done"), "phase": "final_answer"}]])
+    try:
+        h, mod = native(tmp_path, monkeypatch, server.url)
+        monkeypatch.setattr(mod, "RETRY_DELAY_S", 0)
+        account = mod.Agent.account
+
+        def with_removals(self, resp):
+            if len(server.requests) == 1:
+                resp["input_transformations"] = [{"type": "reasoning", "action": "removed", "id": "rs0"}]
+            return account(self, resp)
+
+        monkeypatch.setattr(mod.Agent, "account", with_removals)
+        agent = mod.Agent(h)
+        agent.start()
+        assert agent.submit("Verify") == ("replied", "Done")
+        retry = server.requests[1]["input"]
+        assert [i["encrypted_content"] for i in retry if i["type"] == "reasoning"] == ["enc0"]
+        assert [i for i in retry if i["type"] == "reasoning_deadline"] == [DEADLINE]
+    finally:
+        server.close()

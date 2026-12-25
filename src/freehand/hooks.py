@@ -29,7 +29,7 @@ from typing import Any, Callable
 from freehand import session
 from freehand.runtime import osutil
 
-EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0

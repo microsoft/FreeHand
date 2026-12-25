@@ -8,6 +8,8 @@ import signal
 import subprocess
 import threading
 import time
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from prompt_toolkit.key_binding import KeyPress
@@ -482,6 +484,51 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     assert len(srv.requests) == 2
 
 
+def test_terminal_session_end_follows_the_session_being_left(tmp_path, monkeypatch):
+    events = []
+
+    def record(event, payload, cwd, **kw):
+        if event in ("on_session_start", "on_session_end"):
+            events.append((event, payload["session"], payload["cwd"], cwd))
+
+    monkeypatch.setattr(ui.hooks, "run_event", record)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != first, what="the new session")
+        second = drv.app.dir
+        monkeypatch.setattr(drv.app, "select", lambda *a, **kw: 0)  # resume the only other session
+        drv.send("/resume\r")
+        wait_until(lambda: drv.app.dir == first, what="the original session")
+        drv.quit()
+    finally:
+        srv.close()
+    assert events == [(event, d.name, str(tmp_path), tmp_path) for d in (first, second, first)
+                      for event in ("on_session_start", "on_session_end")]
+
+
+def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    first = session.create(tmp_path, interactive=True)
+    second = session.create(other, interactive=True)
+    with patch.object(ui.hooks, "run_event", autospec=True) as events:
+        app = ui.Interactive(first, tmp_path, console=Console(file=io.StringIO()))
+        with patch.object(session, "all_sessions", return_value=[session.info(second)]), \
+                patch.object(app, "select", side_effect=[("all", None), 0]):
+            app.resume()
+        app.end_session()
+    assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
+        (event, {"session": directory.name, "cwd": str(folder)}, folder)
+        for directory, folder in ((first, tmp_path), (second, other))
+        for event in ("on_session_start", "on_session_end")
+    ]
+
+
 def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("claude rules")
     assert [f.name for f in session.project_files(tmp_path)] == ["CLAUDE.md"]
@@ -492,6 +539,28 @@ def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):
     assert [f.name for f in session.project_files(tmp_path)] == ["RULES.md"]
     (tmp_path / "AGENTS.md").write_text("a")
     assert [f.name for f in session.project_files(tmp_path)] == ["AGENTS.md"]
+
+
+@pytest.mark.parametrize("with_agents", [False, True])
+def test_a_config_file_broken_mid_session_still_sends_the_first_message(tmp_path, with_agents):
+    srv = FakeResponses([[say("Hello back.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        session.save_setting("instruction_fallbacks", [])
+        if with_agents:
+            (tmp_path / "AGENTS.md").write_text("project rules")
+        (tmp_path / "CLAUDE.md").write_text("claude rules")
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        session.settings_path().write_text('{"model": ', encoding="utf-8")     # being edited by hand
+        drv.turn("hello there")
+        drv.quit()
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1 and "Hello back." in drv.out
+    first = srv.requests[0]["input"][0]["content"][0]["text"]
+    assert "claude rules" not in first and first.endswith("hello there")
+    assert ("project rules" in first) == with_agents
 
 
 def test_instruction_fallbacks_ignores_paths_hidden_names_and_duplicates(tmp_path):
