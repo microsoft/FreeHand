@@ -14,15 +14,10 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, BinaryIO, Iterator
 
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-
-from freehand import modelmetadata
-from freehand.runtime import auth, providers
+from freehand import modelmetadata, safepath
+from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -46,12 +41,13 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question",
-                 "context_window", "max_output_tokens", "model_options", "service_tier")
+                 "next_question", "send_reasoning", "image_max_bytes",
+                 "context_window", "max_output_tokens", "model_options", "service_tier",
+                 "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
-                     "max_output_tokens", "model_options", "service_tier")
-PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that exists
+                     "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
+INSTRUCTION_FALLBACKS = ["CLAUDE.md"]          # setting `instruction_fallbacks`: read when a directory has no AGENTS.md
 # Context windows reported by GET /v1/models on the ChatGPT plan, 2026-10-11; the cache in models.json is preferred.
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
@@ -59,6 +55,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
+    "aimlapi": {"label": "AI/ML API", "provider": providers.CHAT, "api_key_env": "AIMLAPI_API_KEY",
+                "api_base": "https://api.aimlapi.com/v1", "model": "anthropic/claude-opus-5.5"},
     "gemini": {"label": "Google Gemini", "provider": providers.CHAT, "api_key_env": "GEMINI_API_KEY",
                "api_base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-4-neon"},
@@ -220,20 +218,18 @@ def _settings_lock() -> Iterator[None]:
     home = auth.home()
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "config.lock", "a+") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        osutil.lock(f)
         try:
             yield
         finally:
-            if fcntl:
-                fcntl.flock(f, fcntl.LOCK_UN)
+            osutil.unlock(f)
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    osutil.replace(tmp, path)
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -274,22 +270,37 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
+    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
+    routed = config.get("provider") == providers.COPILOT and model == "auto"
     options = config.get("model_options") or {}
     if not options:
         window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or context_window(model)}
+        changed: dict[str, Any] = {"context_window": window or (None if routed else context_window(model))}
     else:
         defaults = config.get("model_defaults") or {}
-        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "request_extra", "service_tier")}
+        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
+                                                "request_extra", "service_tier")}
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-        if not changed.get("context_window"):
+        if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
         changed["reasoning_effort"] = fitted
     return changed
+
+
+def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Apply --model and --effort to a resumed session's config for this run. A new model brings its own context
+    window and output limits, as /model and a new session give it, so the context meter and compaction follow the
+    model in use rather than the one the session was saved with."""
+    if not overrides:
+        return
+    if "model" in overrides:
+        config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    # Only inherited settings should be fitted to the model, not an explicit --effort.
+    config.update(overrides)
 
 
 def save_setting(key: str, value: Any) -> None:
@@ -299,6 +310,70 @@ def save_setting(key: str, value: Any) -> None:
         data[key] = value
         sync_connection(data)
         write_settings(data)
+
+
+def additional_directories(project: Path, settings: dict[str, Any] | None = None) -> list[Path]:
+    """Folders the person added for file completion in this project, including any now missing."""
+    saved = (load_settings() if settings is None else settings).get("additional_directories")
+    paths = saved.get(str(project.resolve())) if isinstance(saved, dict) else None
+    if not isinstance(paths, list):
+        return []
+    return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
+
+
+def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
+    """Change the person's file picker without loading configuration from the added folder."""
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        raw = raw[1:-1]
+    if not raw:
+        raise ValueError("Which folder?")
+    try:
+        path = Path(os.path.abspath(cwd / Path(raw).expanduser()))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+    try:
+        target = path.resolve()
+        if not remove and not target.is_dir():
+            raise ValueError(f"{target} is not a folder.")
+    except (OSError, RuntimeError) as exc:
+        if not remove:
+            raise ValueError(f"Cannot resolve {raw}: {exc}") from None
+        target = path
+    if not remove and target == project.resolve():
+        raise ValueError("That is already the project folder.")
+    with _settings_lock():
+        data = read_settings()
+        saved = data.get("additional_directories")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        paths = additional_directories(project, data)
+        if remove:
+            # A saved folder may now be a link to another entry. Prefer the exact saved path.
+            entry = path if path in paths else target
+            if entry in paths:
+                paths.remove(entry)
+        elif target not in paths:
+            paths.append(target)
+        key = str(project.resolve())
+        if paths:
+            saved[key] = [str(p) for p in paths]
+        else:
+            saved.pop(key, None)
+        data["additional_directories"] = saved
+        write_settings(data)
+    return paths
+
+
+def file_search_roots(cwd: Path, project: Path | None) -> list[Path]:
+    roots = [cwd]
+    for path in additional_directories(project) if project is not None else []:
+        try:
+            # A deleted folder or one replaced with a symlink should not silently point the picker elsewhere.
+            if path not in roots and path.is_dir() and path.resolve() == path:
+                roots.append(path)
+        except (OSError, RuntimeError, ValueError):
+            pass
+    return roots
 
 
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
@@ -394,7 +469,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             return copilot.INSTALL
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
-    env = str(cfg.get("api_key_env") or prov.api_key_env)
+    env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
     if mode == "none" or name == providers.CHAT:
@@ -418,7 +493,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
 
 def models_cache() -> dict[str, Any]:
     try:
-        data = json.loads((auth.home() / "models.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((auth.home() / "models.json")))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
@@ -545,7 +620,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config: dict[str, Any] = {"provider": name, "model": DEFAULT_MODELS.get(name),
                               "reasoning_effort": DEFAULT_CONFIG["reasoning_effort"], "workdir": str(cwd),
                               "auth": "auto",
-                              "api_key_env": prov.api_key_env, "retry_budget_s": RETRY_BUDGET_S}
+                              "api_key_env": None, "retry_budget_s": RETRY_BUDGET_S}
     if prov.api_base:
         config["api_base"] = prov.api_base
     same = bool(route) or (settings.get("provider") or providers.RESPONSES) == name
@@ -558,13 +633,15 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
-                                ("reasoning_effort", "context_window", "max_output_tokens",
+                                ("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes",
                                  "request_extra", "service_tier")}
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
     config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    # Last, once the address is settled: the provider's own key only goes to the provider's own address.
+    config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
 
 
@@ -580,7 +657,7 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
+    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
@@ -606,13 +683,13 @@ def project_path(info: dict[str, Any]) -> str | None:
 
 def info(d: Path) -> dict[str, Any]:
     try:
-        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
         meta = {}
     if not isinstance(meta, dict):
@@ -621,7 +698,7 @@ def info(d: Path) -> dict[str, Any]:
     data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
-        records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+        records = json.loads(osutil.read_text((d / "messages.json")))
         data["asked"] = float(records[-1]["time"]) if records else 0.0
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
@@ -636,7 +713,7 @@ def info(d: Path) -> dict[str, Any]:
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
     """Read transcript.json whether wrapped in {"items": [...]} or edited as a bare list."""
     try:
-        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((d / "transcript.json")))
     except (FileNotFoundError, ValueError, OSError):
         return []
     items = data.get("items") if isinstance(data, dict) else data
@@ -707,7 +784,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
-    for name in ("images", "snapshots.git"):
+    for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
@@ -715,7 +792,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
     meta = {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
+        meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
         pass
     if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
@@ -724,7 +801,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
                                 "users": rewind_users}) + "\n")
     if messages is None:
         try:
-            messages = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+            messages = json.loads(osutil.read_text((d / "messages.json")))
         except (FileNotFoundError, ValueError):
             messages = []
     _atomic_write_json(new / "messages.json", messages)
@@ -742,19 +819,54 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     return new
 
 
+@contextlib.contextmanager
+def _file_lock(d: Path, name: str, *, shared: bool = False) -> Iterator[None]:
+    if not osutil.can_lock():
+        yield
+        return
+    # Validate the session itself even when Windows keeps the locks outside the directory being moved.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / name)
+    if osutil.WINDOWS:
+        lock = session_lock_path(d)
+        if name == "checkpoint.lock":
+            lock = lock.with_suffix(".checkpoint.lock")
+        lock = safepath.check_within(auth.home(), lock)
+        if osutil.is_link(lock):
+            raise safepath.OutsideRoot(f"{lock} is a link")
+    lock.parent.mkdir(exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(lock, flags, 0o600), "r+") as f:
+        try:
+            osutil.lock(f, exclusive=not shared, blocking=False)
+        except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
+            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
+                               "first") from None
+        yield
+
+
+def checkpointing(d: Path) -> contextlib.AbstractContextManager[None]:
+    # Several text turns can finish before their checkpoints. Don't block the next model call.
+    return _file_lock(d, "checkpoint.lock", shared=True)
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep the session idle, including checkpoint callbacks still writing after a text reply."""
+    with _file_lock(d, "session.lock"), _file_lock(d, "checkpoint.lock"):
+        yield
+
+
+def session_lock_path(d: Path) -> Path:
+    """The file a turn in session *d* holds locked while it runs (see osutil.session_lock_path)."""
+    return osutil.session_lock_path(d, auth.home())
+
+
 def trash(d: Path) -> Path:
     """Take a session out of every list by moving it to trash/ under Freehand's home (as the web's delete does):
     not deleted, so a mistake can be undone by moving it back. Refused while a turn runs in it elsewhere."""
-    import fcntl
-    # Taken even when no turn has made the lock file yet (a branch that never ran), and held until the folder has
-    # moved: a turn starting meanwhile in another Freehand is refused instead of writing into it.
-    (d / ".state").mkdir(exist_ok=True)
-    with open(d / ".state" / "session.lock", "a+") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("the model is working in that session in another Freehand; stop it there "
-                               "first") from None
+    with locked(d):
         return _move_to_trash(d)
 
 
@@ -772,7 +884,7 @@ def _move_to_trash(d: Path) -> Path:
 
 def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(osutil.read_text(path))
     data["title"] = title
     _atomic_write_json(path, data)
 
@@ -794,21 +906,21 @@ def auto_title(d: Path) -> str | None:
 
     from freehand import export
     from freehand.runtime.agent import Agent
-    if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if json.loads(osutil.read_text((d / "session.json"))).get("title"):
         return None
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
     if not asked:
         return None
-    cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+    cfg = json.loads(osutil.read_text((d / "config.json")))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
         h.mkdir()
         cfg.update({"workdir": td, "reasoning_effort": "low", "max_turns": 1, "status_line": False,
                     "progress_updates": False})
         (h / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8")
+        (h / "prompt.md").write_text(TITLE_PROMPT, encoding="utf-8", newline="\n")
         agent = Agent(h)
         agent.log_to_stderr = False
         try:
@@ -819,7 +931,7 @@ def auto_title(d: Path) -> str | None:
         except Exception:  # noqa: BLE001  -- a name is a nicety: any failure leaves the session as it was
             return None
     title = clean_title(reply)
-    if not title or calls or json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
+    if not title or calls or json.loads(osutil.read_text((d / "session.json"))).get("title"):
         return None                                   # named by the person meanwhile: theirs stays
     set_title(d, title)
     return title
@@ -834,13 +946,13 @@ def clean_title(reply: str) -> str:
 
 
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
-    """The whole session as Markdown, from its journal: every message, command, output, patch and context edit,
+    """The conversation after rewinds as Markdown: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
     s = info(d)
     meta = s.get("meta") or {}
     cfg: dict[str, Any] = {}
     try:
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
     except (FileNotFoundError, ValueError):
         pass
     out = [f"# {s.get('title') or d.name}", "",
@@ -850,15 +962,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     open_console = False
     from freehand import export
     known = export._known_calls(d)
-    try:
-        lines = (d / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    for raw in lines:
-        try:
-            ev = json.loads(raw)
-        except ValueError:
-            continue
+    for ev in export.after_rewinds(export.journal(d)):
         kind = ev.get("kind")
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
@@ -934,8 +1038,9 @@ GIT = ("git", "-c", "core.fsmonitor=false")
 
 def git_root(cwd: Path) -> Path | None:
     try:
+        # Git writes paths as UTF-8 whatever the Windows code page is, so that is how they are read.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             timeout=5)
+                             encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
@@ -969,8 +1074,20 @@ def project_files(cwd: Path) -> list[Path]:
     root = git_root(cwd) or cwd
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
+    try:
+        fallbacks = read_settings().get("instruction_fallbacks", INSTRUCTION_FALLBACKS)
+    except SettingsError:
+        # An unreadable setting may have disabled optional instructions. AGENTS.md still applies.
+        fallbacks = []
+    if not isinstance(fallbacks, list):
+        fallbacks = INSTRUCTION_FALLBACKS
+    names = ["AGENTS.md"]
+    for n in fallbacks:
+        # plain, visible file names only: no separators, `.`/`..`, hidden names or absolute paths
+        if isinstance(n, str) and n and Path(n).name == n and not n.startswith(".") and "\\" not in n and n not in names:
+            names.append(n)
     for d in reversed(dirs):
-        for name in PROJECT_FILES:
+        for name in names:
             if (d / name).is_file():
                 found.append(d / name)
                 break
@@ -998,14 +1115,18 @@ def user_file() -> Path | None:
 def front_matter(text: str) -> dict[str, str]:
     """The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
     indented lines after `>` or `|`. Nothing else of YAML is read: a skill needs its name and description only."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
+    return _parse_header(iter(text.splitlines()))[0]
+
+
+def _parse_header(lines: Iterator[str]) -> tuple[dict[str, str], bool]:
+    """Return the fields and whether we saw a complete header (or no header at all)."""
+    if next(lines, "").strip() != "---":
+        return {}, True
     out: dict[str, str] = {}
     key = None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
+    for line in lines:
+        if line.rstrip() == "---":
+            return out, True
         if key and line[:1] in (" ", "\t"):
             out[key] = (out[key] + " " + line.strip()).strip()
             continue
@@ -1013,37 +1134,84 @@ def front_matter(text: str) -> dict[str, str]:
         if not sep or not name.strip() or name.lstrip().startswith("#"):
             continue
         key, value = name.strip(), value.strip()
-        out[key] = "" if value in (">", "|", ">-", "|-") else value.strip("\"'")
-    return out
+        if value in (">", "|", ">-", "|-"):
+            value = ""
+        elif len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+            value = value[1:-1]
+        out[key] = value
+    # A later disable-model-invocation may be outside the scan budget. Keep the slash command only.
+    return out, False
 
 
-def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
+    """Skill roots in increasing order of precedence, with their source for Settings."""
+    home = Path.home()
+    managed = auth.home().absolute()
+    dirs = {}
+    if managed == home / ".freehand":
+        dirs[home / ".agents" / "skills"] = "shared"
+    dirs[managed / "skills"] = "freehand"
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
-            dirs += [base / ".agents" / "skills", base / ".freehand" / "skills"]
+            # A trusted home is not a project override, even when using an isolated profile.
+            if base == home.resolve():
+                continue
+            for folder in (".agents", ".freehand"):
+                dirs.setdefault(base / folder / "skills", "project")
     return dirs
 
 
-def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+def _skill_lines(source: BinaryIO) -> Iterator[str]:
+    remaining = 64 * 1024
+    encoding = "utf-8-sig"
+    while remaining:
+        # Limit readline itself so a single long line cannot exceed the scan budget.
+        line = source.readline(remaining)
+        if not line:
+            return
+        remaining -= len(line)
+        if not remaining and not line.endswith(b"\n"):
+            return  # A truncated field could give the skill a different name.
+        yield line.decode(encoding, errors="replace")
+        encoding = "utf-8"
+
+
+def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
-    found: dict[str, dict[str, str]] = {}
-    for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
+    found: dict[str, dict[str, Any]] = {}
+    for root, source in skill_dirs(cwd, project).items():
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            f = entry / "SKILL.md"
             try:
-                meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
+                if not f.is_file():
+                    continue
+                with f.open("rb") as stream:
+                    meta, complete = _parse_header(_skill_lines(stream))
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
-            found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                           "path": str(f)}
+            found[name] = {
+                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                "path": str(f), "source": source,
+                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+            }
     return list(found.values())
 
 
-def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> str:
+def _model_invocation(value: str | None) -> bool:
+    """Whether a skill may be offered to the model. `disable-model-invocation: true` (or yes) in a SKILL.md's
+    frontmatter keeps it out of the model's context while leaving it available to the person as a slash command."""
+    return (value or "").strip().lower() not in ("true", "yes", "1")
+
+
+def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
+                  mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
@@ -1056,13 +1224,13 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
         if len(text) > max_chars:
             text = text[:max_chars] + f"\n…[truncated; full file: {f}]"
         parts.append(f'<{tag} path="{f}">\n{text.strip()}\n</{tag}>')
-    listed = skills(cwd, project)
+    listed = [s for s in skills(cwd, project) if s["model_invocation"]]
     if listed:
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
     from freehand import mcp
-    names = list(mcp.servers(load_settings()))
+    names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
@@ -1070,11 +1238,14 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True) -> st
 
 def own_command() -> str:
     """How a command the model runs reaches this Freehand: `freehand` when that name on PATH is this installation,
-    else this interpreter (a source checkout, or a PATH without the installation's directory)."""
+    else this interpreter (a source checkout, or a PATH without the installation's directory). The desktop app's
+    bundled CLI is the program itself, not a Python that takes `-m`."""
     import shlex
     import shutil
     import sys
     found = shutil.which("freehand")
     if found and Path(found).resolve().parent == Path(sys.executable).parent:
         return "freehand"
+    if getattr(sys, "frozen", False):
+        return shlex.quote(sys.executable)
     return f"{shlex.quote(sys.executable)} -m freehand"

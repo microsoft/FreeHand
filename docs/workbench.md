@@ -62,24 +62,36 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 - **Worktrees:** worktrees share Git history while keeping working trees and indexes separate. Parallel conversations
   editing the same folder can still conflict; use a worktree for reliable isolation.
 - **Git safety:** write operations use your Git configuration, identity, credentials and hooks. Diff reads disable
-  external diff drivers and `textconv` filters, and pass paths literally. Remote operations run only when explicitly
+  external diff drivers and `textconv` filters, and pass paths literally. Selecting a symbolic link shows its stored
+  target path. Stage, unstage and discard operate on the link itself. Remote operations run only when explicitly
   triggered. A timeout does not guarantee an operation did not finish—check Git status before retrying.
 - **Symlink boundaries:** the file tree does not traverse symlinks outside the workspace, directory exports do not
   follow symlinks to external files, and exports never overwrite existing destinations.
 
 ## Undo and rewind safety
 
-Completed turns in the browser and desktop interfaces record both start and end snapshots. Undo restores only the
-files touched within that turn's interval and leaves other files untouched:
+Completed turns record both start and end snapshots, in the browser, the desktop app and the terminal. Undo and
+code rewind take back only the lines those turns changed, newest turn first, as `git revert` would, and leave other
+files untouched:
 
-- If a file from that turn was modified afterwards, the undo is refused rather than partially overwriting changes.
+- If you (or anything else) changed a file after the agent did, in other places, those changes are kept: only the
+  agent's own lines go back. The rewind preview marks such files "Keeps your changes".
+- If you changed the same lines the agent did, nothing is restored at first, and the preview marks the file
+  "Overwrites your changes". **Revert anyway** (the terminal asks "Overwrite those changes too?") then puts the
+  whole file back as it was. Your version is kept: **Put them back** in the browser, or the next `/undo` in the
+  terminal, restores it. Binary files, links, and a file the agent created and you then edited count as the same
+  lines.
 - If another conversation overlapped in the same folder, one-click undo is refused because edits cannot be reliably
   attributed; use a worktree when working in parallel.
-- Older snapshots without an end boundary are also refused.
+- Older snapshots without an end boundary are also refused in the browser; the terminal restores them whole.
 
-Code rewind enforces the same safeguards; conversation-only rewind leaves files untouched. Directory snapshots cannot
-identify arbitrary external editors or provide filesystem-level transactions. The terminal's snapshot interface keeps
-its existing behaviour.
+**Revert this file…** in Changes is different: it restores the **entire file** to its state before your last
+message. This discards later edits, including your own. For a new file, the confirmation warns that it will be
+deleted. Use **Put them back** in the notification to recover the version just replaced. A file that changed again
+is not overwritten, and a folder is never replaced with a file by this action.
+
+Conversation-only rewind leaves files untouched. Directory snapshots cannot identify arbitrary external editors or
+provide filesystem-level transactions.
 
 ## Storage, terminal and preview isolation
 
@@ -93,7 +105,8 @@ its existing behaviour.
   line/character insert and delete, alternate screen, bracketed paste, application cursor keys, wide CJK characters
   and 3,000 lines of scrollback. Mouse reporting and terminal graphics protocols are not supported; use an external
   terminal for programs that require them. Terminal output never executes HTML or OSC clipboard sequences.
-- **Local web preview:** uses a loopback hostname distinct from Freehand's own origin so Freehand's session cookie is
-  never sent to your dev server. Freehand's own port is refused and top-level navigation from the iframe is blocked.
+- **Local web preview:** uses a loopback hostname distinct from Freehand's own origin, so Freehand's page storage and
+  cookies are never sent to your dev server. Freehand's own port is refused and top-level navigation from the iframe
+  is blocked.
   Servers that send restrictive `CSP` or `X-Frame-Options` headers cannot be embedded—use **Open in browser** instead.
   Similarly, if browser policy blocks inline PDF rendering, download the file or open it in the default application.

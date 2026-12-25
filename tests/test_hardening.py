@@ -20,7 +20,7 @@ import pytest
 from fakes import FakeResponses, call, make_session, say, transcript
 from freehand import cli, hooks, mcp, server, session, stats
 from freehand.runtime import agent as runtime
-from freehand.runtime import shellenv, wsclient
+from freehand.runtime import osutil, shellenv, wsclient
 from freehand.snapshots import Snapshots
 
 
@@ -78,8 +78,8 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
         f"import json, sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n"
     )
     session.save_setting("hooks", {
-        "pre_bash": [f"{sys.executable} {pre_script}"],
-        "post_bash": [f"{sys.executable} {post_script}"],
+        "pre_bash": [f"{shlex.quote(sys.executable)} {shlex.quote(str(pre_script))}"],
+        "post_bash": [f"{shlex.quote(sys.executable)} {shlex.quote(str(post_script))}"],
     })
     srv = FakeResponses([
         [call("bash", 1, command="echo forbidden")],
@@ -140,7 +140,8 @@ def test_a_blocking_hook_reason_comes_from_stdout_when_stderr_is_silent(tmp_path
     script = tmp_path / "refuse.py"
     script.write_text("import sys\nprint('refused on stdout')\nsys.exit(1)\n")
     monkeypatch.setattr(hooks, "configured",
-                        lambda event: [{"command": f"{sys.executable} {script}", "timeout_s": 5.0}])
+                        lambda event: [{"command": f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}",
+                                        "timeout_s": 5.0}])
     assert hooks.run_event("pre_bash", {"command": "echo hi"}, blocking=True) == "refused on stdout"
 
 
@@ -211,6 +212,37 @@ def test_session_lock_rejects_concurrent_writer(tmp_path):
                 pass
 
 
+def test_main_leaves_a_busy_session_untouched(tmp_path, monkeypatch):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    (h / ".state").mkdir(exist_ok=True)
+    transcript_before = json.dumps({"items": [{"role": "user", "content": "keep me"}]})
+    meta_before = json.dumps({"turn": 4, "session_id": "keep-this"})
+    (h / "transcript.json").write_text(transcript_before)
+    (h / ".state" / "meta.json").write_text(meta_before)
+    agent = runtime.Agent(h)
+    agent.log_to_stderr = False
+    monkeypatch.setattr(runtime, "Agent", lambda: agent)
+    with agent._session_lock():
+        assert runtime.main() == 2
+    assert (h / "transcript.json").read_text() == transcript_before
+    assert (h / ".state" / "meta.json").read_text() == meta_before
+    assert not (h / ".state" / "last_error.txt").exists()
+
+
+def test_main_does_not_truncate_when_metadata_is_malformed(tmp_path, monkeypatch):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    (h / ".state").mkdir(exist_ok=True)
+    transcript_before = json.dumps({"items": [{"role": "user", "content": "keep me"}]})
+    (h / "transcript.json").write_text(transcript_before)
+    (h / ".state" / "meta.json").write_text("{not json")
+    agent = runtime.Agent(h)
+    agent.log_to_stderr = False
+    monkeypatch.setattr(runtime, "Agent", lambda: agent)
+    assert runtime.main() == 1
+    assert (h / "transcript.json").read_text() == transcript_before
+    assert "JSONDecodeError" in (h / ".state" / "last_error.txt").read_text()
+
+
 def test_server_rejects_negative_and_non_numeric_content_length(tmp_path):
     httpd, hub = server.make_server(tmp_path, 0)
     port = httpd.server_address[1]
@@ -271,6 +303,49 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
 
 
+def test_doctor_redacts_proxy_userinfo(tmp_path, isolated_home, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:password@proxy.example:8080")
+    monkeypatch.setenv("HTTP_PROXY", "user:password@plain-proxy.example:8080")
+    monkeypatch.setenv("ALL_PROXY", "socks5://proxy.example:1080")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+
+    cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert "HTTPS_PROXY=http://***@proxy.example:8080" in out
+    assert "HTTP_PROXY=***@plain-proxy.example:8080" in out
+    assert "ALL_PROXY=socks5://proxy.example:1080" in out
+    assert "user:password" not in out
+
+
+@pytest.mark.parametrize("secret", ["pa#ss", "pa?ss", "pa/ss", "p@ss", "pa://ss"])
+def test_doctor_redacts_a_proxy_password_that_is_not_percent_encoded(secret, tmp_path, isolated_home, capsys,
+                                                                     monkeypatch):
+    # urllib takes everything up to the last "@" of the authority as user information, so these settings work
+    monkeypatch.chdir(tmp_path)
+    for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://user:{secret}@proxy.example:8080")
+
+    cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert "HTTPS_PROXY=http://***@proxy.example:8080" in out
+    assert secret not in out and "user:" not in out
+
+
+def test_doctor_shows_a_malformed_proxy_instead_of_failing(tmp_path, isolated_home, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ("HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:password@[::1:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,.corp.example")
+
+    assert cli.main(["doctor"]) in (0, 1)
+    out = capsys.readouterr().out
+    assert "HTTPS_PROXY=http://***@[::1:8080" in out and "NO_PROXY=localhost,127.0.0.1,.corp.example" in out
+    assert "password" not in out
+
+
 @pytest.mark.parametrize("web", [False, True], ids=["cli", "web"])
 def test_gc_retention_starts_when_session_moves_to_trash(web, tmp_path, isolated_home):
     if web:
@@ -318,9 +393,8 @@ def test_gc_keeps_a_recent_snapshot_of_a_missing_workdir_and_the_trace_of_a_tras
 
 @pytest.mark.parametrize("has_lock_file", [True, False], ids=["ran", "never-ran"])
 def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, isolated_home, monkeypatch):
-    import fcntl
     folder = session.create(None, interactive=True)
-    lock = folder / ".state" / "session.lock"
+    lock = session.session_lock_path(folder)                  # outside the folder on Windows
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.unlink(missing_ok=True)
     if has_lock_file:
@@ -331,9 +405,9 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
     def move(src, dst):
         with open(lock, "a+") as f:                               # what a turn starting in another Freehand does
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                osutil.lock(f, blocking=False)
                 held.append(False)
-                fcntl.flock(f, fcntl.LOCK_UN)
+                osutil.unlock(f)
             except BlockingIOError:
                 held.append(True)
         return real_move(src, dst)
@@ -477,7 +551,7 @@ def test_snapshots_batch_restore_and_md_js_nested_links(tmp_path):
               f"vm.runInNewContext(fs.readFileSync({str(md_path)!r}, 'utf8'), ctx); "
               "const h = ctx.markdown('[see https://a.example](https://b.example)'); "
               "if ((h.match(/<a /g) || []).length !== 1) process.exit(1); console.log('ok');")
-        out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+        out = subprocess.run([node, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=10)
         assert out.returncode == 0 and out.stdout.strip() == "ok"
 
 
@@ -503,5 +577,5 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
     js = (f"const fs=require('fs'), vm=require('vm'); const ctx={{}}; "
           f"vm.runInNewContext(fs.readFileSync({str(md_path)!r}, 'utf8'), ctx); "
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+    out = subprocess.run([node, "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert wanted in out.stdout, out.stdout

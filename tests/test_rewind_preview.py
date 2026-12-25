@@ -1,6 +1,8 @@
 """The confirmation previews only the files that the existing ownership-checked rewind can restore."""
 import threading
 
+import pytest
+
 from freehand import session
 from test_server import project as project_fixture
 
@@ -74,6 +76,27 @@ def test_preview_uses_the_selected_message_not_just_the_latest_turn(project):
     assert project.request(f'/api/sessions/{c.dir.name}/rewind-preview?n=2')[0] == 409
 
 
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\n"])
+def test_rewind_matches_preview_when_a_message_contains_a_line_separator(project, separator):
+    c = conversation(project)
+    text = "First" + separator + "question"
+    first = message(c, text)
+    (c.cwd / "first.txt").write_text("one")
+    finish(c, first)
+    second = message(c, "Second")
+    (c.cwd / "second.txt").write_text("two")
+    finish(c, second)
+
+    expected = {"first.txt", "second.txt"}
+    assert {f["path"] for f in preview(project, c, 0)["files"]} == expected
+    status, data = project.request(f"/api/sessions/{c.dir.name}/rewind", {"n": 0, "what": "both"})
+    assert status == 200
+    assert data["text"] == text
+    assert data["files"] == len(expected)
+    assert all(not (c.cwd / name).exists() for name in expected)
+    assert c.asked_count() == len(c.asked()) == 0
+
+
 def test_preview_conflict_still_allows_conversation_only(project):
     c = conversation(project)
     commit = message(c, 'Change a file')
@@ -81,10 +104,32 @@ def test_preview_conflict_still_allows_conversation_only(project):
     finish(c, commit)
     (c.cwd / 'changed.txt').write_text('my later edit\n')
     data = preview(project, c)
-    assert not data['files'] and 'changed after' in data['off']
+    assert [(f['path'], f['conflict']) for f in data['files']] == [('changed.txt', True)] and not data.get('off')
     status, _ = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'conversation'})
     assert status == 200
     assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+
+
+def test_a_conflict_stops_the_rewind_until_forced_and_the_change_can_be_put_back(project):
+    c = conversation(project)
+    (c.cwd / 'changed.txt').write_text('start\n')
+    message(c, 'Before')
+    commit = message(c, 'Change a file')
+    (c.cwd / 'changed.txt').write_text('model edit\n')
+    finish(c, commit)
+    (c.cwd / 'changed.txt').write_text('my later edit\n')
+    at = f'/api/sessions/{c.dir.name}'
+    status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code'})
+    assert status == 409 and 'changed after the agent edited it' in data['error']
+    assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+    assert project.request(at + '/put-back', {})[0] == 409
+    status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code', 'force': True})
+    assert status == 200 and data['overwritten'] == ['changed.txt']
+    assert (c.cwd / 'changed.txt').read_text() == 'start\n'
+    status, data = project.request(at + '/put-back', {})
+    assert status == 200 and [f['path'] for f in data['files']] == ['changed.txt']
+    assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
+    assert 'put back their own changes to these files: changed.txt' in c.agent.notes[-1]
 
 
 def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
@@ -105,3 +150,17 @@ def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
         other.busy = False
     c.save_messages([])
     assert 'No saved file checkpoint' in preview(project, c)['off']
+
+
+def test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind(project):
+    c = conversation(project)
+    commit = message(c, 'Change a file')
+    (c.cwd / 'changed.txt').write_text('agent edit\n')
+    finish(c, commit)
+    at = f'/api/sessions/{c.dir.name}'
+    assert project.request(at + '/undo', {})[0] == 200
+    (c.cwd / 'changed.txt').write_text('later edit\n')
+    data = project.request(at + '/rewind-preview?n=0')[1]
+    assert data['files'] == [] and 'No saved file checkpoint' in data['off']
+    assert project.request(at + '/rewind', {'n': 0, 'what': 'code'})[0] == 409
+    assert (c.cwd / 'changed.txt').read_text() == 'later edit\n'

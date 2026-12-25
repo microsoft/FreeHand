@@ -1,10 +1,12 @@
 """Getting set up and scripting: settings that cannot be read, credentials (none, saved keys), headless sessions."""
 from __future__ import annotations
 
+import os
 import io
 import json
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -66,7 +68,8 @@ def test_a_gateway_or_a_local_server_needs_no_credentials():
 def test_a_saved_api_key_signs_requests_and_is_never_printed(tmp_path, monkeypatch, capsys, isolated_home):
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-saved-key\n"))
     assert cli.main(["login", "openai"]) == 0
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
     assert providers.api_key("OPENAI_API_KEY") == "sk-saved-key"
     assert session.credentials_problem({"provider": "openai-responses"}) is None
     assert cli.main(["status"]) == 0
@@ -76,6 +79,7 @@ def test_a_saved_api_key_signs_requests_and_is_never_printed(tmp_path, monkeypat
     srv = FakeResponses([[say("hi")]])
     try:
         session.save_setting("api_base", srv.url)
+        session.save_setting("api_key_env", "OPENAI_API_KEY")       # named: another address is not sent it otherwise
         monkeypatch.chdir(tmp_path)
         assert cli.main(["-p", "say hi"]) == 0
         assert srv.headers[0]["Authorization"] == "Bearer sk-saved-key"
@@ -177,6 +181,62 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
     assert cli.main(["skills"]) == 0
     out = capsys.readouterr().out
     assert "release" in out and "db-migrations" in out and str(theirs / "SKILL.md") in out
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"], ids=["utf8", "utf8-bom"])
+def test_skills_command_reads_shared_skill_metadata(default_profile, tmp_path, monkeypatch, capsys, encoding):
+    skill = default_profile.parent / ".agents" / "skills" / "digest" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    description = "Compare the release notes with the changelog."
+    skill.write_text(
+        f'---\n#{" " * 8000}\nname: release-digest\ndescription: "{description}"\n---\n# Draft a release digest\n',
+        encoding=encoding,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["skills"]) == 0
+    listed, path, *_ = capsys.readouterr().out.splitlines()
+    assert listed.split(maxsplit=1) == ["release-digest", description]
+    assert Path(path.strip()) == skill
+
+
+@pytest.mark.parametrize(("trusted", "selected"), [(False, "shared"), (False, "personal"), (True, "project")])
+def test_skills_command_resolves_a_skill_using_personal_priority_and_project_trust(
+        tmp_path, default_profile, monkeypatch, capsys, trusted, selected):
+    roots = {"shared": default_profile.parent / ".agents" / "skills", "personal": default_profile / "skills",
+             "project": tmp_path / ".agents" / "skills"}
+    descriptions = {"shared": "Use the shared rules", "personal": "Use personal rules",
+                    "project": 'Label project results as "ready"'}
+    for source, root in roots.items():
+        if source == "personal" and selected == "shared":
+            continue
+        skill = root / "format-report" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\ndescription: {descriptions[source]}\n---\n# {source} report rules\n", encoding="utf-8")
+
+    session.set_trust(tmp_path, trusted)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["skills"]) == 0
+    output = capsys.readouterr().out
+    listed, path, *_ = output.splitlines()
+    assert listed.split(maxsplit=1) == ["format-report", descriptions[selected]]
+    assert Path(path.strip()) == roots[selected] / "format-report" / "SKILL.md"
+    assert all(descriptions[source] not in output for source in roots if source != selected)
+
+
+def test_skills_command_keeps_an_indented_separator_in_a_skill_description(
+        tmp_path, isolated_home, monkeypatch, capsys):
+    skill = isolated_home / "skills" / "verify-release" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\ndescription: >-\n  Verify the package signature.\n  ---\n  Check the release manifest.\n"
+                     "---\n# List verification results\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["skills"]) == 0
+    listed = capsys.readouterr().out.splitlines()[0]
+    assert listed.split(maxsplit=1) == [
+        "verify-release", "Verify the package signature. --- Check the release manifest.",
+    ]
 
 
 # ---- headless ------------------------------------------------------------------------------------------------------ #

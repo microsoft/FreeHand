@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import textwrap
 import threading
 import time
@@ -45,7 +46,8 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
-from freehand import meter
+from freehand import meter, usercommands
+from freehand.runtime import osutil
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -68,7 +70,13 @@ MODEL = "\x00model"                                   # Alt-P: open the model pi
 # what pasted text and images stand for in the input until it is sent: removed whole, never in part
 PLACEHOLDER = re.compile(r"\[Pasted text #\d+ \+\d+ lines\]|\[Image #\d+\]")
 # the thread's marks at the start of a log line: left out of what a drag copies
-GUTTER = re.compile(r"^ (?:[├╰]─ |│ {0,2}| › )")
+GUTTER = re.compile(r"^ (?:[├╰]─ |│ {0,2}|› )")
+# Marks the full screen's log carries for a copy and never shows (no cell wide): where what is drawn beside the text
+# ends (the thread, the › of your message), and the end of a line wrapped to the width, whose text goes on in the
+# next one after a space or inside a word. A copy then takes the text as it was written, not as it was laid out.
+TEXT_START, WRAP_SPACE, WRAP_JOIN = "\u2064", "\u2063", "\u2062"
+MARKS = re.compile("[\u2062\u2063\u2064]")
+LEAD = re.compile(r"\s*[^\w\s]*\s*")              # a wrapped line drawn again before each part
 WORD = re.compile(r"[\w./~:@%+=-]+")                  # what a double click selects
 mouse_capture = [True]                                # off (/mouse): the terminal's own selection works
 _questions: list[Application[Any]] = []                # the questions (pickers, waits) on screen, newest last
@@ -122,6 +130,24 @@ def fit(text: str, width: int) -> str:
     return out + "…"
 
 
+def _clip_fragments(frags: Fragments, width: int) -> Fragments:
+    """Cut styled *frags* to at most *width* terminal cells while stripping control chars and keeping ANSI styles."""
+    if width <= 0:
+        return []
+    out: Fragments = []
+    used = 0
+    for st, text in frags:
+        for ch in text:
+            if ord(ch) < 32 or ord(ch) == 127:
+                continue
+            w = get_cwidth(ch)
+            if used + w > width:
+                return out
+            out.append((st, ch))
+            used += w
+    return out
+
+
 def hold_screen(app: Application[Any]) -> None:
     """Keep the alternate screen when `app` ends: the session's apps run one after another on one fixed screen,
     and the host leaves it once, at the end. Erasing goes to the top left by absolute position: after a resize the
@@ -168,8 +194,9 @@ class ScreenLog:
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
-        self.sel: tuple[Pos, Pos] | None = None   # (where the drag started, where it is)
-        self._parsed: dict[str, Fragments] = {}
+        self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
+        self.word = False                      # a double click's word: one cell is a selection too
+        self._parsed: dict[str, tuple[Fragments, int, str | None]] = {}
         self.query = ""                        # Ctrl-F: what is searched for, marked wherever it is shown
         self.found: Pos | None = None          # the match moved to last
         self.marks: Callable[[], list[int]] = lambda: []   # the lines your messages start on (LogConsole)
@@ -232,16 +259,14 @@ class ScreenLog:
             frags = self._parse(line)
             if query:
                 text = "".join(t for _, t in frags).lower()
-                at = text.find(query)
-                while at >= 0:
-                    start = get_cwidth(text[:at])
-                    current = found == (n, start)
-                    frags = highlight(frags, start, start + get_cwidth(query),
-                                      " class:search.current" if current else " class:search")
-                    at = text.find(query, at + len(query))
+                starts = match_cells(text, query)
+                if starts:
+                    current = found[1] if found and found[0] == n else None
+                    frags = highlight_matches(frags, starts, get_cwidth(query), current)
             if sel and sel[0][0] <= n <= sel[1][0]:
-                frags = highlight(frags, sel[0][1] if n == sel[0][0] else 0,
-                                  sel[1][1] if n == sel[1][0] else 10**6)
+                lo, hi = self._bounds(n)
+                frags = highlight(frags, max(sel[0][1] if n == sel[0][0] else 0, lo),
+                                  min(sel[1][1] if n == sel[1][0] else 10**6, hi))
             out.append(frags)
         if self.offset and out:
             out[-1] = [("class:dim", f"  ↓ {self.offset} newer lines · scroll down, PgDn or End")]
@@ -274,10 +299,7 @@ class ScreenLog:
             if q:
                 for n in range(self._count()):
                     text = self.plain(n).lower()
-                    at = text.find(q)
-                    while at >= 0:
-                        hits.append((n, get_cwidth(text[:at])))
-                        at = text.find(q, at + len(q))
+                    hits.extend((n, start) for start in match_cells(text, q))
             if not hits:
                 self.found = None
                 self.on_change()
@@ -315,31 +337,54 @@ class ScreenLog:
         return True
 
     def _parse(self, line: str) -> Fragments:
+        return self._read(line)[0]
+
+    def _read(self, line: str) -> tuple[Fragments, int, str | None]:
+        """*line* as drawn, the cell its text starts on, and what joins it to the next line when it was wrapped
+        there (a space, or nothing inside a word; None at the end of a line of the text)."""
         if line not in self._parsed:
             if len(self._parsed) > 5000:
                 self._parsed.clear()
             text = OSC.sub("", line.rsplit("\r", 1)[-1])     # prompt_toolkit's ANSI reads no OSC: its words stay
-            self._parsed[line] = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
+            frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
+            plain = "".join(t for _, t in frags)
+            end = plain.rstrip()
+            join = " " if end.endswith(WRAP_SPACE) else "" if end.endswith(WRAP_JOIN) else None
+            if TEXT_START in plain:
+                start = get_cwidth(MARKS.sub("", plain[:plain.rindex(TEXT_START)]))
+            else:                                      # printed without a mark: the thread is told by its look
+                mark = GUTTER.match(plain)
+                start = mark.end() if mark else 0
+            frags = [(st, MARKS.sub("", t)) for st, t in frags if MARKS.sub("", t)]
+            self._parsed[line] = (frags, start, join)
         return self._parsed[line]
+
+    def _bounds(self, n: int) -> tuple[int, int]:
+        """The cells of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
+        frags, start, _ = self._read(self.lines[n])
+        return start, get_cwidth("".join(t for _, t in frags).rstrip())
 
     # ---- selection -------------------------------------------------------------------------------------------- #
     def _ordered(self) -> tuple[Pos, Pos] | None:
-        if not self.sel or self.sel[0] == self.sel[1]:
+        """The selection from its first cell up to the cell after its last (a press and release on one cell, a
+        click, selects nothing)."""
+        if not self.sel or (self.sel[0] == self.sel[1] and not self.word):
             return None
-        return (min(self.sel), max(self.sel))
+        first, last = min(self.sel), max(self.sel)
+        return first, (last[0], last[1] + 1)
 
     def press(self, row: int, col: int) -> None:
         with self.lock:
             at = (self.top + row, col)
             last, self._pressed = self._pressed, (time.time(), at)
-            self.sel = (at, at)
+            self.sel, self.word = (at, at), False
             if self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
                 text = self.plain(at[0])               # a double click: the word under it
                 for m in WORD.finditer(text):
                     start = get_cwidth(text[:m.start()])
                     end = start + get_cwidth(m.group(0))
                     if start <= col < end:
-                        self.sel = ((at[0], start), (at[0], end))
+                        self.sel, self.word = ((at[0], start), (at[0], end - 1)), True
                         break
         self.on_change()
 
@@ -369,12 +414,21 @@ class ScreenLog:
             if not sel:
                 return ""
             lines = self.lines[sel[0][0]:sel[1][0] + 1]
-        out = []
+        out: list[str] = []
+        join: str | None = None
+        lead = ""                                      # what the line that was wrapped starts with: a quote's ▌
         for n, line in enumerate(lines, sel[0][0]):
-            text = "".join(t for _, t in self._parse(line))
-            mark = GUTTER.match(text)                  # the thread beside the text is not part of it
-            start = max(sel[0][1] if n == sel[0][0] else 0, mark.end() if mark else 0)
-            out.append(cells(text, start, sel[1][1] if n == sel[1][0] else 10**6).rstrip())
+            frags, start, wrapped = self._read(line)
+            start = max(sel[0][1] if n == sel[0][0] else 0, start)
+            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
+            if join is not None and out:               # the line before was wrapped here: the text goes on
+                if lead.strip() and text.startswith(lead):
+                    text = text[len(lead):]
+                out[-1] += join + text.lstrip() if out[-1] else text.lstrip()
+            else:
+                out.append(text)
+                lead = LEAD.match(text).group()  # type: ignore[union-attr]
+            join = wrapped
         return textwrap.dedent("\n".join(out)) if len(out) > 1 else "\n".join(out)
 
     def window(self) -> Window:
@@ -389,6 +443,39 @@ def cells(text: str, start: int, end: int) -> str:
             out.append(ch)
         col += get_cwidth(ch)
     return "".join(out)
+
+
+def match_cells(text: str, query: str) -> list[int]:
+    """Cell offsets of non-overlapping matches in lowercased text. Measure each gap just once."""
+    starts = []
+    at = text.find(query)
+    if at < 0 or not query:
+        return starts
+    width = get_cwidth(query)
+    pos = col = 0
+    while at >= 0:
+        col += get_cwidth(text[pos:at])
+        starts.append(col)
+        col += width
+        pos = at + len(query)
+        at = text.find(query, pos)
+    return starts
+
+
+def highlight_matches(frags: Fragments, starts: list[int], width: int, current: int | None) -> Fragments:
+    """Walk the styled line once, advancing through matches in display order."""
+    out: Fragments = []
+    col = i = 0
+    for style, text in frags:
+        for ch in text:
+            while i < len(starts) and col >= starts[i] + width:
+                i += 1
+            mark = ""
+            if i < len(starts) and col >= starts[i]:
+                mark = " class:search.current" if starts[i] == current else " class:search"
+            out.append((style + mark, ch))
+            col += get_cwidth(ch)
+    return out
 
 
 def highlight(frags: Fragments, start: int, end: int, mark: str = " reverse") -> Fragments:
@@ -520,14 +607,17 @@ class LogControl(UIControl):
 
 
 def copy_to_clipboard(text: str, output: Any) -> None:
-    """pbcopy, xclip or wl-copy when there is one; otherwise OSC 52, which asks the terminal itself (also over ssh)."""
+    """pbcopy, xclip or wl-copy (clip on Windows) when there is one; otherwise OSC 52, which asks the terminal itself
+    (also over ssh)."""
     import base64
     import shutil
     import subprocess
-    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+    windows = sys.platform == "win32"
+    for cmd in ([["clip"]] if windows else (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"])):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
+                # clip reads the console's code page unless the text starts with a UTF-16 byte order mark
+                subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"), timeout=2, check=True)
                 return
             except (OSError, subprocess.SubprocessError):
                 break
@@ -550,13 +640,19 @@ class ShellMark(Processor):
                               display_to_source=lambda i: min(i, n) if i <= n else i - 1)
 
 
-def editor_command(path: str, text: str) -> list[str]:
-    """$VISUAL or $EDITOR (else nano or vi) on *path*, told to put the cursor at the end of *text* where its
-    command line takes a place to start at: going on from where the input left off."""
-    import shlex
+def default_editor() -> str:
     import shutil
-    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    argv = shlex.split(raw) or ["vi"]
+    if sys.platform == "win32":
+        return "notepad"
+    return "nano" if shutil.which("nano") else "vi"
+
+
+def editor_command(path: str, text: str) -> list[str]:
+    """$VISUAL or $EDITOR (else nano or vi; Notepad on Windows) on *path*, told to put the cursor at the end of
+    *text* where its command line takes a place to start at: going on from where the input left off."""
+    import shutil
+    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or default_editor()
+    argv = osutil.split_command(raw) or [default_editor()]
     lines = text.split("\n")
     line, col = len(lines), len(lines[-1]) + 1
     found = shutil.which(argv[0])
@@ -701,7 +797,11 @@ class InputArea:
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
                  log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
+        self.answer = Buffer(multiline=False)
+        self.question: dict[str, Any] | None = None
+        self.answers: list[str] = []
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
         self.found = (0, 0)                    # (which match, how many)
@@ -812,7 +912,7 @@ class InputArea:
 
         def run() -> int | None:
             try:
-                return subprocess.call(argv)
+                return subprocess.call(osutil.resolve_command(argv))    # `code` is code.cmd on Windows
             except OSError:
                 return None
             finally:
@@ -859,6 +959,8 @@ class InputArea:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
         self.buffer.history.append_string(self.buffer.text)
         self.buffer.reset()
+        # reset() leaves the history to be read back at the next repaint; ↑ can arrive before that, on Windows often
+        self.buffer.load_history_if_not_yet_loaded()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:
@@ -892,6 +994,16 @@ class InputArea:
             inside = [c for c in self.commands if before[1:] and before[1:] in c[1:] and c not in starts]
             return [(c, c, self.commands[c]) for c in starts + inside]
         word = before.split()[-1] if before and not before[-1].isspace() else ""
+        if word.startswith("/") and len(before) > len(word) and not before.startswith("!"):
+            visible = usercommands.prose(before)
+            if not visible.endswith(word):
+                return []
+            # in the middle of a message only skills complete, and one already named is not offered again
+            named = {"/" + m[1].lower() for m in usercommands.INLINE.finditer(visible[:-len(word)])}
+            starts = [c for c in self.skills if c.startswith(word.lower()) and c not in named]
+            inside = [c for c in self.skills if len(word) > 1 and word[1:].lower() in c[1:] and c not in starts
+                      and c not in named]
+            return [(c, c, self.commands.get(c, "")) for c in starts + inside]
         if word.startswith("@") and self.files is not None:
             # a folder goes in without the space after it, and the menu stays open on what is inside it
             return [("@" + p + ("" if p.endswith("/") else " "), p, "folder" if p.endswith("/") else "")
@@ -904,7 +1016,7 @@ class InputArea:
     def _accept_menu(self) -> str:
         insert = self.menu[self.menu_at][0]
         before = self.buffer.document.text_before_cursor
-        token = before if insert.startswith("/") else before.split()[-1]
+        token = before.split()[-1]
         self.buffer.delete_before_cursor(len(token))
         self.buffer.insert_text(insert)
         self.menu_closed = not insert.endswith("/")
@@ -931,6 +1043,33 @@ class InputArea:
         return None
 
     # ---- keys -------------------------------------------------------------------------------------------------- #
+    def _pending_questions(self) -> list[dict[str, Any]]:
+        box = getattr(self.host, "questions", None)
+        return box.snapshot() if box else []
+
+    def _close_question(self) -> None:
+        self.question = None
+        self.app.layout.focus(self.buffer)
+
+    def _question_text(self) -> Fragments:
+        pending = self._pending_questions()
+        if not pending:
+            return []
+        request = self.question or pending[0]
+        index = len(self.answers) if self.question else 0
+        questions = request["questions"]
+        q = questions[index]
+        number = f" {index + 1}/{len(questions)}" if len(questions) > 1 else ""
+        heading = "Waiting for your answer" if request["wait"] else "Question for you"
+        out = [("class:accent.bold", f" ◆ {heading}{number}  "), ("", q["title"])]
+        if not self.question:
+            return out + [("class:dim", "   F2 to answer")]
+        for text in q.get("options", []):
+            active = self.answer.text == text
+            out.append(("class:accent" if active else "class:dim", ("\n   ● " if active else "\n   ○ ") + text))
+        hint = "↑↓ select or type" if q.get("options") else "Type your answer"
+        return out + [("class:dim", f"\n   {hint} · Enter confirm · F3 skip request · Esc back")]
+
     def _bindings(self) -> KeyBindings:
         kb = KeyBindings()
         menu = Condition(self.menu_visible)
@@ -938,7 +1077,49 @@ class InputArea:
         finding = Condition(lambda: self.finding is not None)
         moving = Condition(lambda: self.finding == "moving")
         helping = Condition(lambda: self.help)
-        typing = ~finding                                   # the message input has the keys
+        answering = Condition(lambda: self.question is not None)
+        typing = ~finding & ~answering
+
+        @kb.add("f2", filter=typing)
+        def _(event: Any) -> None:
+            requests = self._pending_questions()
+            if requests:
+                self.question = requests[0]
+                self.answers = []
+                self.answer.reset()
+                self.app.layout.focus(self.answer)
+
+        @kb.add("escape", filter=answering, eager=True)
+        @kb.add("f2", filter=answering)
+        def _(event: Any) -> None:
+            self._close_question()
+
+        @kb.add("up", filter=answering)
+        @kb.add("down", filter=answering)
+        def _(event: Any) -> None:
+            choices = self.question["questions"][len(self.answers)].get("options", [])
+            if choices:
+                step = 1 if event.key_sequence[0].key == Keys.Down else -1
+                pos = choices.index(self.answer.text) if self.answer.text in choices else (-1 if step == 1 else 0)
+                text = choices[(pos + step) % len(choices)]
+                self.answer.document = Document(text, len(text))
+
+        @kb.add("enter", filter=answering)
+        @kb.add("f3", filter=answering)
+        def _(event: Any) -> None:
+            skip = event.key_sequence[0].key == Keys.F3
+            if not skip:
+                if not self.answer.text.strip():
+                    return
+                self.answers.append(self.answer.text.strip())
+                self.answer.reset()
+                if len(self.answers) < len(self.question["questions"]):
+                    return
+            try:
+                self.host.questions.answer(self.question["id"], None if skip else self.answers)
+            except ValueError as exc:
+                self.flash(str(exc))
+            self._close_question()
         operator = create_operator_decorator(kb)
 
         def token_operator(action: str, registered: bool) -> None:
@@ -985,9 +1166,11 @@ class InputArea:
         def _(event: Any) -> None:
             insert = self.menu[self.menu_at][0]
             if insert.startswith("/"):
-                if insert in self.needs_arg:
+                before = self.buffer.document.text_before_cursor
+                if insert in self.needs_arg or len(before) > len(before.split()[-1]):
                     self._accept_menu()
-                    self.buffer.insert_text(" ")
+                    if not self.buffer.document.text_after_cursor[:1].isspace():
+                        self.buffer.insert_text(" ")
                     return
                 self._accept_menu()
                 self._submit()
@@ -1096,7 +1279,9 @@ class InputArea:
 
         @kb.add("c-c")
         def _(event: Any) -> None:
-            if self.finding:
+            if self.question:
+                self._close_question()
+            elif self.finding:
                 self.end_find()
             elif self.host.busy:
                 self.host.interrupt()
@@ -1179,7 +1364,7 @@ class InputArea:
                 self.log.to_mark(1)
 
         # ---- Ctrl-F -------------------------------------------------------------------------------------------- #
-        @kb.add("c-f", filter=~finding)
+        @kb.add("c-f", filter=typing)
         def _(event: Any) -> None:
             self.start_find()
 
@@ -1205,6 +1390,9 @@ class InputArea:
 
         @kb.add(Keys.BracketedPaste)
         def _(event: Any) -> None:
+            if self.question:
+                self.answer.insert_text(event.data.replace("\n", " "))
+                return
             if self.finding:
                 self.find.insert_text(event.data.replace("\n", " "))
                 return
@@ -1235,21 +1423,30 @@ class InputArea:
                                   get_line_prefix=lambda line, wrap: [("class:accent.bold", "⌕ "),
                                                                       ("class:dim", "search: ")])
         finding = Condition(lambda: self.finding is not None)
+        answering = Condition(lambda: self.question is not None)
+        answer = Window(BufferControl(buffer=self.answer), height=1,
+                        get_line_prefix=lambda line, wrap: [("class:accent.bold", " › ")])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
             Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
             ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
+            ConditionalContainer(Window(FormattedTextControl(self._question_text), dont_extend_height=True,
+                                        wrap_lines=True), filter=Condition(lambda: bool(self._pending_questions()))),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
             Window(char="─", height=1, style=rule),
-            ConditionalContainer(self.input_window, filter=~finding),
+            ConditionalContainer(self.input_window, filter=~finding & ~answering),
+            ConditionalContainer(answer, filter=answering),
             ConditionalContainer(self.find_window, filter=finding),
             Window(char="─", height=1, style=rule),
             ConditionalContainer(Window(FormattedTextControl(self._menu), dont_extend_height=True),
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
+            ConditionalContainer(Window(FormattedTextControl(self._status_row), height=1, wrap_lines=False),
+                                 filter=Condition(lambda: bool(self._status_line())
+                                                  and not self.menu_visible() and not self.help)),
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
                                  filter=Condition(lambda: not self.menu_visible() and not self.help)),
         ])
@@ -1314,6 +1511,8 @@ class InputArea:
         return out
 
     def _hints(self) -> Fragments:
+        if self.question:
+            return [("class:dim", "enter confirms answer")]
         if self.finding:
             which, count = self.found
             got = (f"{which} of {count}" if count else "no match") if self.find.text else "type to search"
@@ -1326,6 +1525,21 @@ class InputArea:
         if self.host.busy:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
+
+    def _status_line(self) -> str | None:
+        """The user's status-line command output, if any (one row above the footer)."""
+        fn = getattr(self.host, "status_line_text", None)
+        text = fn() if callable(fn) else None
+        return text if isinstance(text, str) and text else None
+
+    def _status_row(self) -> Fragments:
+        """Render the user status line above the footer, keeping ANSI colors and clipping to terminal width."""
+        line = self._status_line()
+        if line is None:
+            return []
+        text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
+        frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
+        return _clip_fragments(frags, self._width())
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first

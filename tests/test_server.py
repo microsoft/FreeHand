@@ -16,7 +16,13 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import server, session
+from freehand import control, server, session
+
+
+def node(script):
+    """Run a script in node. On its input, not with -e: a Windows command line holds 32767 characters."""
+    import subprocess
+    return subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True)
 
 
 class Client:
@@ -213,9 +219,15 @@ def test_only_the_page_that_holds_the_token_is_answered(client):
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
     with opener.open(f"{client.base}/?token={client.hub.token}", timeout=20) as page:   # what `freehand web` opens
         html = page.read().decode()
-        assert page.url == client.base + "/" and "<title>Freehand</title>" in html
+        assert "<title>Freehand</title>" in html
         assert "default-src 'self'" in page.headers["Content-Security-Policy"]
-    with opener.open(client.base + "/api/state", timeout=20) as resp:                   # now by the cookie alone
+        assert "Set-Cookie" not in page.headers
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        opener.open(client.base + "/api/state", timeout=20)                             # a cookie is not auth
+    assert refused.value.code == 403
+    request = urllib.request.Request(client.base + "/api/state",
+                                     headers={"Authorization": f"Bearer {client.hub.token}"})
+    with urllib.request.urlopen(request, timeout=20) as resp:
         assert json.loads(resp.read())["version"]
     for name in ("/app.js", "/app.css"):
         with opener.open(client.base + name, timeout=20) as resp:
@@ -225,18 +237,123 @@ def test_only_the_page_that_holds_the_token_is_answered(client):
     assert bad.value.code == 403
 
 
-def test_two_servers_on_one_machine_keep_their_pages_signed_in(tmp_path):
-    # A browser sends a cookie for 127.0.0.1 to every port, so with one name for all, opening the second server's
-    # address signed the first one's pages out ("did not come from Freehand's own page").
+def test_model_icons_are_public_but_static_files_still_check_the_host(client):
+    with urllib.request.urlopen(f"{client.base}/api/model-icons/anthropic.svg", timeout=20) as icon:
+        assert icon.status == 200 and icon.read()
+    with urllib.request.urlopen(client.base + "/app.js", timeout=20) as app:
+        assert app.status == 200
+    for path in ("/api/model-icons/anthropic.svg", "/app.js"):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(urllib.request.Request(client.base + path,
+                                                          headers={"Host": "evil.example:80"}), timeout=20)
+        assert refused.value.code == 403
+
+
+def test_a_short_lived_ticket_authorizes_only_asset_routes(client):
+    session.set_trust(client.hub.cwd, True)
+    (client.hub.cwd / "dot.png").write_bytes(
+        base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
+    status, made = client.request("/api/sessions", {})
+    assert status == 200
+    sid = made["id"]
+    status, data = client.request(f"/api/sessions/{sid}")
+    assert status == 200
+    ticket = data["asset_ticket"]
+    assert data["asset_ticket_expires_in"] > 0
+    with urllib.request.urlopen(f"{client.base}/api/sessions/{sid}/file?path=dot.png&ticket={ticket}",
+                                timeout=20) as resp:
+        assert resp.status == 200 and resp.read().startswith(b"\x89PNG")
+    for path in (f"/api/sessions/{sid}/context", f"/api/sessions/{sid}/export", "/api/state"):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(f"{client.base}{path}?ticket={ticket}", timeout=20)
+        assert refused.value.code == 403
+    body = json.dumps({"trusted": True}).encode()
+    request = urllib.request.Request(f"{client.base}/api/trust?ticket={ticket}", data=body, method="POST",
+                                     headers={"Content-Type": "application/json"})
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=20)
+    assert refused.value.code == 403
+
+
+def test_a_ticket_expires_and_a_new_one_works(client, monkeypatch):
+    session.set_trust(client.hub.cwd, True)
+    (client.hub.cwd / "dot.png").write_bytes(
+        base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
+    status, made = client.request("/api/sessions", {})
+    assert status == 200
+    sid = made["id"]
+    status, data = client.request(f"/api/sessions/{sid}")
+    ticket = data["asset_ticket"]
+    now = [time.time()]
+    monkeypatch.setattr(server.time, "time", lambda: now[0])
+    now[0] += server.TICKET_TTL_S + 1
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(f"{client.base}/api/sessions/{sid}/file?path=dot.png&ticket={ticket}", timeout=20)
+    assert refused.value.code == 403
+    status, fresh = client.request(f"/api/ticket?scope={urllib.parse.quote(f'/api/sessions/{sid}/', safe='')}")
+    assert status == 200 and fresh["ticket"] and fresh["expires_in"] > 0
+    with urllib.request.urlopen(f"{client.base}/api/sessions/{sid}/file?path=dot.png&ticket={fresh['ticket']}",
+                                timeout=20) as resp:
+        assert resp.status == 200
+
+
+def test_a_held_ticket_is_given_more_time_only_while_it_is_good(client, monkeypatch):
+    session.set_trust(client.hub.cwd, True)
+    (client.hub.cwd / "dot.png").write_bytes(
+        base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA"
+                         "60e6kgAAAABJRU5ErkJggg=="))
+    sid, other = (client.request("/api/sessions", {})[1]["id"] for _ in range(2))
+    ticket = client.request(f"/api/sessions/{sid}")[1]["asset_ticket"]
+
+    def renew(session_id):
+        scope = urllib.parse.quote(f"/api/sessions/{session_id}/", safe="")
+        return client.request(f"/api/ticket?scope={scope}&held={ticket}")[1]["ticket"]
+
+    def status(session_id):
+        try:
+            with urllib.request.urlopen(f"{client.base}/api/sessions/{session_id}/file?path=dot.png&ticket={ticket}",
+                                        timeout=20) as resp:
+                return resp.status
+        except urllib.error.HTTPError as err:
+            return err.code
+
+    now = [time.time()]
+    monkeypatch.setattr(server.time, "time", lambda: now[0])
+    # The page asks again at half the lifetime. What it built with the ticket (an image not loaded yet, the event
+    # stream when it reconnects) carries that ticket, so it has to outlive the first lifetime.
+    for _ in range(3):
+        now[0] += server.TICKET_TTL_S * 0.6
+        assert renew(sid) == ticket
+        assert status(sid) == 200
+    # Only the page can ask: a ticket (from a copied image URL, say) cannot keep itself alive.
+    scope = urllib.parse.quote(f"/api/sessions/{sid}/", safe="")
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(f"{client.base}/api/ticket?scope={scope}&held={ticket}&ticket={ticket}", timeout=20)
+    assert refused.value.code == 403
+    assert renew(other) != ticket and status(other) == 403        # nor is it carried over to another session
+    assert status(sid) == 200
+    now[0] += server.TICKET_TTL_S + 1                             # the page is gone, or the computer slept
+    assert status(sid) == 403
+    assert renew(sid) != ticket and status(sid) == 403
+
+
+def test_two_servers_keep_their_tokens_separate(tmp_path):
     first, second = Client(tmp_path / "one"), Client(tmp_path / "two")
     try:
-        jar = urllib.request.HTTPCookieProcessor()
-        opener = urllib.request.build_opener(jar)
         for c in (first, second):
-            opener.open(f"{c.base}/?token={c.hub.token}", timeout=20).read()
+            with urllib.request.urlopen(f"{c.base}/?token={c.hub.token}", timeout=20) as page:
+                assert page.status == 200
+                assert "Set-Cookie" not in page.headers
         for c in (first, second):
-            with opener.open(c.base + "/api/state", timeout=20) as resp:
-                assert resp.status == 200
+            request = urllib.request.Request(c.base + "/api/state",
+                                             headers={"Authorization": f"Bearer {c.hub.token}"})
+            with urllib.request.urlopen(request, timeout=20) as resp:
+                assert json.loads(resp.read())["version"]
+        request = urllib.request.Request(second.base + "/api/state",
+                                         headers={"Authorization": f"Bearer {first.hub.token}"})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(request, timeout=20)
+        assert refused.value.code == 403
     finally:
         first.close()
         second.close()
@@ -260,10 +377,14 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
             assert name in html
             with opener.open(started["url"].split("/?")[0] + "/" + name, timeout=20) as asset:   # each one is served
                 assert asset.status == 200 and asset.read()
-        with opener.open(started["url"].split("/?")[0] + "/api/state", timeout=20) as resp:
+        token = urllib.parse.parse_qs(urllib.parse.urlsplit(started["url"]).query)["token"][0]
+        request = urllib.request.Request(started["url"].split("/?")[0] + "/api/state",
+                                         headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
-        assert proc.wait(20) == 0
+        if os.name != "nt":                 # Windows has no Ctrl-C for one process; the finally below ends it
+            proc.send_signal(signal.SIGINT)
+            assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -399,11 +520,16 @@ def test_a_message_carries_images_and_thinking_comes_back_with_the_history(proje
             return {"output": []}
 
         # Reasoning becomes history only after its request succeeds; a failed attempt must stay out of it.
+        start = len(seen)
         with monkeypatch.context() as patch:
             patch.setattr(c.agent.provider, "send", summarize)
             c.agent.call_model()
-        wait_until(lambda: seen[-1]["type"] == "block_end", what="the summary's end")
-        assert seen[-2] == {"type": "reasoning", "delta": "**Looking**\n\nIt is one pixel.", "seq": seen[-2]["seq"]}
+        # macOS under the three-way shard load can take longer than the default wait to deliver this event.
+        wait_until(lambda: any(e["type"] == "block_end" for e in seen[start:]), timeout=60, what="the summary's end")
+        fresh = seen[start:]
+        ended = next(i for i, e in enumerate(fresh) if e["type"] == "block_end")
+        assert fresh[ended - 1] == {"type": "reasoning", "delta": "**Looking**\n\nIt is one pixel.",
+                                     "seq": fresh[ended - 1]["seq"]}
         history = project.request(at)[1]["history"]
         assert history[0]["images"] == 1 and history[0]["n"] == 0
         assert history[0]["pictures"] == ["0001.png"]                     # shown again when the session is opened
@@ -485,6 +611,34 @@ def test_mcp_servers_are_added_asked_and_removed_from_the_page(tmp_path, client)
     assert [(m["name"], m["kind"]) for m in shown["mcp"]] == [("files", "command"), ("docs", "url")]
     status, shown = client.request("/api/mcp", {"name": "files", "remove": True})
     assert [m["name"] for m in shown["mcp"]] == ["docs"]
+
+
+def test_additional_directories_are_scoped_to_the_project_and_used_for_file_mentions(project, tmp_path):
+    cwd = project.hub.cwd
+    reference, other, worktree = (tmp_path / name for name in ("reference folder", "other", "worktree"))
+    for path in (reference, other, worktree):
+        path.mkdir()
+    (cwd / "notes.md").write_text("")
+    (reference / "notes.md").write_text("")
+    (worktree / "tree.md").write_text("")
+    endpoint = "/api/additional-directories"
+    assert project.request("/api/files?q=notes")[1]["files"] == ["notes.md"]
+    assert project.request(endpoint, {"path": "missing"})[0] == 400
+    assert project.request(endpoint, {"path": "notes.md"})[0] == 400
+    assert project.request(endpoint, {"path": "."})[0] == 400
+    assert project.request(endpoint, {"path": "../reference folder"}) == (200, {"directories": [str(reference)]})
+    assert project.request(endpoint) == (200, {"directories": [str(reference)]})
+    assert project.request(endpoint, {"path": str(reference)})[1]["directories"] == [str(reference)]
+    expected = ["notes.md", (reference / "notes.md").as_posix()]
+    assert project.request("/api/files?q=notes")[1]["files"] == expected
+    assert project.request(f"/api/files?cwd={urllib.parse.quote(str(other))}&q=notes")[1]["files"] == []
+    assert project.request(endpoint, {"project": None, "path": str(reference)})[0] == 400
+    d = session.create(worktree, interactive=True, web=True, worktree={"project": cwd, "branch": "test"})
+    assert project.request(f"/api/files?session={d.name}&q=notes")[1]["files"] == [expected[1]]
+    assert project.request(f"/api/files?session={d.name}&q=tree")[1]["files"] == ["tree.md"]
+    assert project.request(endpoint, {"session": d.name, "path": str(reference), "remove": True}) == (
+        200, {"directories": []})
+    assert project.request("/api/files?q=notes")[1]["files"] == ["notes.md"]
 
 
 def test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention(project):
@@ -613,7 +767,6 @@ def test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_tak
 def test_shift_enter_in_a_list_starts_the_next_item(tmp_path):
     """The composer's list continuation, run as it ships (node is not a dependency; skipped without it)."""
     import shutil
-    import subprocess
     from pathlib import Path
     if not shutil.which("node"):
         pytest.skip("node is not installed")
@@ -623,14 +776,14 @@ def test_shift_enter_in_a_list_starts_the_next_item(tmp_path):
              ("plain text", None), ("1. ab", 4), ("1. ab", 1)]
     script = fn + "\nconst cases = " + json.dumps(cases) + ";\nconsole.log(JSON.stringify(cases.map(([t, at]) => " \
         "continueList(t, at === null ? t.length : at))));"
-    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
-    assert out == [{"text": "1. buy milk\n2. ", "at": 15},
-                   {"text": "note\n  9) nine\n  10) ", "at": 21},
-                   {"text": "1. a\n", "at": 5},                       # an empty item ends the list
-                   {"text": "- item\n- ", "at": 9},
+    out = json.loads(node(script).stdout)
+    assert out == [{"start": 11, "end": 11, "text": "\n2. "},
+                   {"start": 14, "end": 14, "text": "\n  10) "},
+                   {"start": 5, "end": 8, "text": ""},                # an empty item ends the list
+                   {"start": 6, "end": 6, "text": "\n- "},
                    None,
-                   {"text": "1. a\n2. b", "at": 8},                   # the rest of the line moves to the new item
-                   None]                                               # inside the marker: a plain new line
+                   {"start": 4, "end": 4, "text": "\n2. "},          # the rest of the line moves to the new item
+                   None]                                            # inside the marker: a plain new line
 
 
 def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(project):
@@ -759,21 +912,45 @@ def test_a_session_is_listed_from_its_first_message_and_projects_keep_the_order_
 
 
 def test_a_new_session_is_listed_at_once_even_while_its_first_snapshot_is_slow(tmp_path, client, monkeypatch):
-    import time as _time
-    from freehand import snapshots
-    real = snapshots.Snapshots.checkpoint
-    monkeypatch.setattr(snapshots.Snapshots, "checkpoint", lambda self, label: (_time.sleep(1.5), real(self, label))[1])
-    srv = FakeResponses([[say("ok")]])
+    started, release = threading.Event(), threading.Event()
+
+    # A text reply can finish before the checkpoint, at which point the turn no longer has a start time.
+    def reply(_body):
+        release.wait(10)
+        return [say("ok")]
+
+    srv = FakeResponses([reply])
     try:
         session.save_setting("api_base", srv.url)
         session.set_trust(tmp_path, True)
         sid = client.request("/api/sessions", {"cwd": str(tmp_path)})[1]["id"]
-        client.request(f"/api/sessions/{sid}/message", {"text": "a big folder"})
-        projects = client.request("/api/state")[1]["projects"]
-        assert projects[0]["path"] == str(tmp_path.resolve()) and [s["id"] for s in projects[0]["sessions"]] == [sid]
-        since = client.request(f"/api/sessions/{sid}")[1]["state"]["since"]
-        assert since and abs(since - __import__("time").time()) < 10          # a page opened now times the whole turn
-        wait_until(lambda: not client.request(f"/api/sessions/{sid}")[1]["state"]["busy"], what="the turn")
+        controller = client.hub.controller(sid)
+        checkpoint = controller.snaps.checkpoint
+
+        def slow(label):
+            started.set()
+            release.wait(10)
+            return checkpoint(label)
+
+        monkeypatch.setattr(controller.snaps, "checkpoint", slow)
+        at = f"/api/sessions/{sid}"
+        before = time.time()
+        assert client.request(at + "/message", {"text": "a big folder"}) == (200, {"result": "started"})
+        sent = time.time()
+        try:
+            wait_until(lambda: started.is_set() and srv.requests, timeout=5, what="the checkpoint and model call")
+            project = client.request("/api/state")[1]["projects"][0]
+            assert project["path"] == str(tmp_path.resolve())
+            assert [s["id"] for s in project["sessions"]] == [sid]
+            state = client.request(at)[1]["state"]
+            assert state["busy"] and before <= state["since"] <= sent
+            assert not controller._last_snap.is_set()
+        finally:
+            release.set()
+            controller.worker.join(5)
+            if controller._last_snap is not None:
+                assert controller._last_snap.wait(5)
+        assert not client.request(at)[1]["state"]["busy"]
     finally:
         srv.close()
 
@@ -797,18 +974,139 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
 
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
     import shutil
-    import subprocess
     from pathlib import Path as P
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     md = (P(server.__file__).parent / "web" / "md.js").read_text(encoding="utf-8")
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    out = node(script).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
     # the picture on the web is not fetched; the link carries only its site's icon
     web = out.split(" and ")[1]
     assert 'class="web-link" href="https://example.com/a.png"' in web and 'src="https://example.com' not in web
     assert web.count("<img") == 1 and 'class="web-icon web-favicon"' in web
+
+
+@pytest.mark.parametrize("stop_first", [False, True])
+def test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order(project, monkeypatch, stop_first):
+    responding = threading.Event()
+    resume = threading.Event()
+
+    def first(_body):
+        responding.set()
+        if stop_first:
+            resume.wait(10)
+        return [say("First answer")]
+
+    srv = FakeResponses([first, [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    started, release = threading.Event(), threading.Event()
+    checkpoint = c.snaps.checkpoint
+    events = []
+    c.listeners.append(events.append)
+
+    def slow(label):
+        if label == "First question":
+            started.set()
+            release.wait(10)
+        return checkpoint(label)
+
+    monkeypatch.setattr(c.snaps, "checkpoint", slow)
+    try:
+        c.send("First question")
+        assert started.wait(5) and responding.wait(5)
+        if stop_first:
+            c.interrupt()
+            resume.set()
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        c.send("Second question")
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+        assert [r["commit"] for r in c.messages()] == [None, None]
+        first_status = "interrupted" if stop_first else "replied"
+        assert [e["status"] for e in events if e["type"] == "turn_end"] == [first_status, "replied"]
+        assert not any(e["type"] == "changes" for e in events)
+    finally:
+        resume.set()
+        release.set()
+        c.worker.join(5)
+        assert c._last_snap.wait(5)
+        srv.close()
+    entries = c.snaps.entries()
+    assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+    assert [r["commit"] for r in c.messages()] == [e["commit"] for e in entries]
+    assert all(e["end"] == e["commit"] for e in entries)
+    later = project.hub.cwd / "personal.txt"
+    later.write_text("mine")
+    assert c.undo()["files"] == []
+    assert later.read_text() == "mine"
+
+
+def test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint(project, monkeypatch):
+    import subprocess
+    from freehand.runtime import calltrace
+
+    srv = FakeResponses([[say("First answer")], [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    trace = calltrace.trace_dir(c.dir)
+    calltrace.Trace(trace).put({"x": 1})
+    saving, release = threading.Event(), threading.Event()
+    finish = c.snaps.finish
+
+    def slow_finish(commit, end):
+        saving.set()
+        release.wait(20)
+        finish(commit, end)
+
+    monkeypatch.setattr(c.snaps, "finish", slow_finish)
+    # Hold the checkpoint until the reply is idle, so finish runs in the background callback.
+    start = threading.Event()
+    checkpoint = c.snaps.checkpoint
+    monkeypatch.setattr(c.snaps, "checkpoint", lambda label: start.wait(20) and checkpoint(label))
+    cmd = [sys.executable, "-m", "freehand", "sessions", "rm", c.dir.name, "-y"]
+    try:
+        c.send("First question")
+        c.worker.join(5)
+        assert not c.busy
+        start.set()
+        assert saving.wait(5)
+        c.send("Second question")
+        c.worker.join(5)
+        assert not c.busy and not c._last_snap.is_set()
+        refused = subprocess.run(cmd, capture_output=True, timeout=10)
+        assert refused.returncode == 1 and b"checkpoint" in refused.stderr
+        assert c.dir.is_dir() and trace.is_dir()
+        with pytest.raises(RuntimeError, match="checkpoint"):
+            session.trash(c.dir)
+    finally:
+        start.set()
+        release.set()
+        srv.close()
+        assert c._last_snap.wait(5)
+    assert len(c.snaps.entries()) == 2
+    assert subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+    assert not c.dir.exists() and not trace.exists()
+
+
+def test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint(project):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    sid = c.dir.name
+    events = []
+    c.listeners.append(events.append)
+    with session.checkpointing(c.dir):
+        status, reply = project.request(f"/api/sessions/{sid}/delete", {})
+        assert status == 409 and "checkpoint" in reply["error"]
+        assert c.dir.is_dir() and not c.closed and project.hub.controller(sid) is c
+        assert not any(e["type"] == "deleted" for e in events)
+    assert project.request(f"/api/sessions/{sid}/delete", {}) == (200, {"ok": True})
+    assert not c.dir.exists() and c.closed
 
 
 def test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping(tmp_path, client, monkeypatch):
@@ -963,6 +1261,52 @@ def test_a_refused_post_closes_its_connection_so_the_next_request_is_not_read_fr
     assert resp.status == 200 and json.loads(resp.read())["pid"]
 
 
+def test_refused_post_sends_403_before_draining_the_in_flight_body(client, monkeypatch):
+    import http.client
+    import socket
+
+    # urllib can send the headers and the body in different packets. Hold back the body until the 403.
+    finished = threading.Event()
+    received = []
+    original = server.Handler.do_POST
+
+    def observe(handler):
+        read = handler.rfile.read1
+
+        def record(size):
+            chunk = read(size)
+            received.append(chunk)
+            return chunk
+
+        handler.rfile.read1 = record
+        original(handler)
+        finished.set()
+
+    monkeypatch.setattr(client.httpd.RequestHandlerClass, "do_POST", observe)
+    with socket.create_connection(client.httpd.server_address, timeout=3) as sock:
+        host = f"127.0.0.1:{client.httpd.server_port}"
+        sock.sendall(f"POST /api/sessions HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n"
+                     "Content-Length: 4\r\n\r\n".encode())
+        with http.client.HTTPResponse(sock) as response:
+            response.begin()
+            assert response.status == 403 and response.getheader("Connection") == "close"
+            sock.sendall(b"null")
+            assert json.loads(response.read())["code"] == "forbidden"
+        assert finished.wait(2) and b"".join(received) == b"null"
+
+
+def test_refused_body_cleanup_is_bounded_even_if_input_keeps_arriving(monkeypatch):
+    from unittest.mock import Mock
+
+    handler = Mock(headers={"Content-Length": str(server.BODY_MAX)})
+    handler.rfile.read1.return_value = b"part"
+    clock = iter([0.0, 0.01, 0.26])
+    monkeypatch.setattr(server, "time", Mock(monotonic=lambda: next(clock)))
+    server.Handler._discard_refused_body(handler)
+    handler.rfile.read1.assert_called_once_with(64 * 1024)
+    handler.connection.settimeout.assert_called_once_with(pytest.approx(0.24))
+
+
 def test_the_persons_own_command_is_stopped_by_an_interrupt(tmp_path):
     from freehand import server as srv_mod
     hub = srv_mod.Hub(tmp_path)
@@ -997,13 +1341,14 @@ def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     observed = []
     monkeypatch.setattr(session, "credentials_problem", lambda _cfg: None)
 
-    def submit(text, images, clear_cancel):
+    def submit(text, images, clear_cancel, on_cancel):
         c.agent.items.append(c.agent.provider.user([{"type": "input_text", "text": text}]))
         c.agent.journal("user", text=text)
         c.agent.save_transcript()
         assert c._last_snap.wait(5)
         started.set()
         assert c.agent._cancel.wait(5)
+        on_cancel()                         # as the real one does, before the stop reaches the controller
         raise Cancelled()
 
     def stopped(event):
@@ -1116,6 +1461,7 @@ def test_queued_images_can_be_withdrawn_or_returned_on_stop(project, mode):
         end = next(e for e in seen if e["type"] == "turn_end")
         assert end["not_sent"] == end["give_back"] == ["look"]
         assert end["returned_images"][0]["data"] == data
+        assert not any(e["type"] == "returned" for e in seen)
         assert not (project.hub.controller(sid).dir / "images").exists()
     finally:
         srv.close()
@@ -1186,6 +1532,61 @@ def test_a_failed_turn_returns_followups_it_never_started(project, monkeypatch):
     assert not c.queued and not c.deferred
 
 
+@pytest.mark.parametrize("with_image", [False, True])
+def test_failed_turn_does_not_append_an_old_steer_to_the_next_prompt(project, monkeypatch, with_image):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        png = b"\x89PNG\r\n\x1a\nqueued"
+
+        def fail_first_call():
+            c.send("pending correction", [("shot.png", png)] if with_image else [])
+            raise ModelError(400, "invalid request")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(c.agent, "call_model", fail_first_call)
+            assert c.send("start") == "started"
+            c.worker.join(10)
+        assert not c.busy and not c.state()["queued_messages"]
+        assert [e["status"] for e in c.buffer if e["type"] == "turn_end"] == ["error"]
+        returned = [e for e in c.buffer if e["type"] == "returned"]
+        assert c.send("new prompt") == "started"
+        c.worker.join(10)
+        assert not c.busy and len(srv.requests) == 1
+        sent = json.dumps(srv.requests[0]["input"])
+        assert "new prompt" in sent and "pending correction" not in sent and "input_image" not in sent
+        assert [e["texts"] for e in returned] == [["pending correction"]]
+        images = [(im["name"], base64.b64decode(im["data"])) for im in returned[0]["images"]]
+        assert images == ([("shot.png", png)] if with_image else [])
+    finally:
+        srv.close()
+
+
+def test_failed_turn_returns_only_waiting_messages_in_composer_order(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    monkeypatch.setattr(c, "turn", lambda text, images: False)
+    c.busy = True
+    c.send("delivered")
+    c.agent.steered(["delivered"])
+    c.send("withdrawn")
+    c.unqueue("withdrawn")
+    c.agent.queue_message("shared command output")
+    c.send("same", [("first.png", b"\x89PNG\r\n\x1a\nfirst")])
+    c.send("later", mode="queue")
+    c.send("same", [("second.png", b"\x89PNG\r\n\x1a\nsecond")])
+    c.work("start", [])
+    returned = [e for e in c.buffer if e["type"] == "returned"]
+    assert [e["texts"] for e in returned] == [["same", "later", "same"]]
+    images = [(im["name"], base64.b64decode(im["data"])) for im in returned[0]["images"]]
+    assert images == [("first.png", b"\x89PNG\r\n\x1a\nfirst"), ("second.png", b"\x89PNG\r\n\x1a\nsecond")]
+    assert c.agent.take_pending() == [("shared command output", [])]
+
+
 def test_queue_state_ids_attachment_recovery_and_exact_withdrawal(project):
     session.set_trust(project.hub.cwd, True)
     sid = project.request("/api/sessions", {})[1]["id"]
@@ -1238,3 +1639,93 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
     assert not c.queued and not c.deferred
+
+
+def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(client):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+
+    def opened():
+        data = client.request(f"/api/sessions/{sid}")[1]
+        return data["said"], data["seq"]
+
+    def say(text):
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
+
+    assert opened() == ("", c.seq)
+    c.observe("model_call", {"turn": 1})
+    say("Half of ")
+    said, seq = opened()
+    assert said == "Half of "
+    say("a reply")
+    assert [e["delta"] for e in c.replay_after(seq)] == ["a reply"]      # what follows, neither lost nor repeated
+    assert opened()[0] == "Half of a reply"
+    c.agent.items.append({"role": "assistant", "content": "Half of a reply"})
+    assert opened()[0] == "Half of a reply"      # in memory, but history is read from the journal
+    c.agent.journal("assistant", text="Half of a reply")
+    assert opened()[0] == ""
+    c.observe("model_call", {"turn": 1})
+    say("Cut off")
+    c.emit({"type": "turn_end", "status": "error", "summary": "no connection"})
+    assert opened()[0] == ""                                             # not a reply being written any more
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay(client, monkeypatch, query):
+    sid = client.request("/api/sessions", {"project": None})[1]["id"]
+    c = client.hub.controller(sid)
+    c.observe("model_call", {"turn": 1})
+    c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Complete answer"}})
+    target, name = (c.history_index, "page") if query else (control, "history")
+    read = getattr(target, name)
+
+    def finish_after_read(*args, **kwargs):
+        result = read(*args, **kwargs)
+        monkeypatch.setattr(target, name, read)
+        c.agent.items.append({"role": "assistant", "content": "Complete answer"})
+        c.agent.journal("assistant", text="Complete answer")
+        c.emit({"type": "turn_end", "status": "replied", "summary": ""})
+        return result
+
+    monkeypatch.setattr(target, name, finish_after_read)
+    data = client.request(f"/api/sessions/{sid}{query}")[1]
+    assert getattr(target, name) == read
+    answers = [e["text"] for e in data["history"] if e["type"] == "assistant"]
+    replay = c.replay_after(data["seq"])
+    suffix = "".join(e["delta"] for e in replay if e["type"] == "text")
+    assert "".join(answers) + data["said"] + suffix == "Complete answer"
+
+
+@pytest.mark.parametrize("query", ["?history=recent", ""])
+def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project, monkeypatch, query):
+    answer = "A reply in transit"
+    model = FakeResponses([[say(answer)]])
+    session.save_setting("api_base", model.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    path = f"/api/sessions/{c.dir.name}{query}"
+    entered, release = threading.Event(), threading.Event()
+    journal = c.agent.journal
+
+    def paused(kind, **fields):
+        if kind == "assistant":
+            entered.set()
+            release.wait(10)
+        journal(kind, **fields)
+
+    monkeypatch.setattr(c.agent, "journal", paused)
+    try:
+        c.send("A question")
+        assert entered.wait(5)
+        status, data = project.request(path)
+        assert status == 200
+        assert data["said"] == answer
+        assert not any(e["type"] == "assistant" for e in data["history"])
+    finally:
+        release.set()
+        c.worker.join(5)
+        model.close()
+    assert not any(e["type"] == "text" for e in c.replay_after(data["seq"]))
+    saved = project.request(path)[1]
+    assert not saved["said"]
+    assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]

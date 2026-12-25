@@ -24,6 +24,7 @@
 
 <p align="center">
   <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
 </p>
 
 **一个把决定权交给模型的智能体运行框架（agent harness）。**
@@ -42,18 +43,20 @@ Freehand 得分最高、成本最低，平均耗时也最短。
 > （[方法](docs/container.md)），并阅读[安全模型](docs/security.md)。
 
 <p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand 与第一方框架、OpenCode、Pi、DeepSeek Harness 的对比，在 GPT-6-astra 和 Claude Opus 5.5 上对五个基准取平均：平均得分最高（63.2%）、单任务平均成本最低（3.23 美元）、单任务归一化平均耗时最短（31.7 分钟）。">
+  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand 与第一方框架、OpenCode、Pi、DeepSeek Harness 的对比，在 GPT-6-astra 和 Claude Opus 5.5 上对五个基准取平均：平均得分最高（63.2%）、单任务平均成本最低（3.41 美元）、单任务归一化平均耗时最短（31.7 分钟）。">
 </p>
 
 ## 动态
 
+- **[2026.12]** 🪟 **Freehand 原生 Windows 支持现已开放预览。** 无需 WSL，即可使用命令行、网页版和 x64 桌面版。
+  [查看源码安装指南](docs/windows.md)。
+- **[2026.12]** ⭐ 感谢每一位为 Freehand 点亮 star 的朋友！可在 [Stargazers 页面](https://microsoft.github.io/FreeHand/stargazers/)查看所有人。
 - **[2026.12]** 📄 发布 [Freehand 论文](https://arxiv.org/abs/2612.02442)，并在 [PyPI](https://pypi.org/project/freehand-ai/) 开源 `freehand-ai`。
 
 ## 安装
 
-支持平台：**macOS 和 Linux**。命令行和 Web 界面也可在 WSL2 的 Linux 环境中运行。
-**原生 Windows：coming soon（即将支持）。** 桌面构建面向 macOS（Apple Silicon 和 Intel）及 Linux（x64），
-构建说明见 [desktop/README.md](desktop/README.md)。
+支持平台：**macOS、Linux 和 Windows（预览版）**（也可在 WSL2 的 Linux 环境中运行）。桌面构建面向 macOS（Apple Silicon 和
+Intel）、Linux（x64）及 Windows（x64），构建说明见 [desktop/README.md](desktop/README.md)。
 
 在 macOS 或 Linux 上安装：
 
@@ -61,15 +64,24 @@ Freehand 得分最高、成本最低，平均耗时也最短。
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-也可以直接从 [PyPI](https://pypi.org/project/freehand-ai/) 安装（需 Python 3.10+）：
+macOS 和 Linux 用户也可以直接从 [PyPI](https://pypi.org/project/freehand-ai/) 安装（需 Python 3.10+）：
 
 ```bash
 pip install freehand-ai
 # 或：uv tool install freehand-ai
 ```
 
-脚本会在缺少 [uv](https://docs.astral.sh/uv/) 时先安装它，再安装 Freehand 及其自带的 Python 3.12。已经装了 uv 的话，等价命令是
-`uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`。通过 uv tool 安装的版本可用 `freehand update` 升级。
+**原生 Windows（预览版）：** PyPI 已发布的 0.1.6 不包含 Windows 支持。
+
+- **桌面版：** [从源码构建 Windows x64 安装包](#windows-x64)，无需单独安装命令行工具。
+- **命令行和网页版：** 安装 [Git for Windows](https://git-scm.com/download/win) 和 [uv](https://docs.astral.sh/uv/)，
+  在仓库根目录打开 PowerShell，运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
+
+更新方式与使用限制见 [Windows 指南](docs/windows.md)。
+
+在 macOS 和 Linux 上，脚本会在缺少 [uv](https://docs.astral.sh/uv/) 时先安装它，再安装 Freehand 及其自带的 Python 3.12。已经装了 uv 的话，等价命令是
+`uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`。
+通过 uv tool 安装的版本可用 `freehand update` 升级。
 如果要参与开发，见[开发](#开发)。
 
 ## 快速开始
@@ -97,6 +109,26 @@ freehand web              # 在浏览器中打开同样的会话
 
 桌面应用是可选的：文件、改动、Git 和终端都在对话旁边，并且与终端版共用同一套会话和设置，在一边开始的会话可以在另一边继续。
 
+在应用里登录，或使用 `freehand login`。更多说明见 [desktop/README.md](desktop/README.md)、
+[docs/web-ui.md](docs/web-ui.md) 和 [docs/workbench.md](docs/workbench.md)（英文）。
+
+#### Windows x64
+
+Windows 预览版需要从源码构建。请安装 [Git for Windows](https://git-scm.com/download/win)、
+[uv](https://docs.astral.sh/uv/) 和 [Node.js](https://nodejs.org/) 22.12 或更高版本，在仓库根目录打开 PowerShell，依次运行：
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+双击 `desktop\dist` 目录下的 `Freehand-Beta-Setup-*.exe` 完成安装，然后从开始菜单打开 **Freehand**。
+本地构建的安装包未签名，已包含命令行工具。如果只想试用，把最后一条 `npm run dist` 换成 `npm start` 即可，无需安装。
+
+#### macOS 和 Linux
+
 [GitHub Releases](https://github.com/microsoft/FreeHand/releases) 已提供未签名预览版安装包（macOS Apple Silicon
 `.dmg`/`.zip` 及 Linux `.AppImage`、`.deb` 与 `.rpm`）。由于正式的 Apple 签名公证安装包暂未发布，macOS 用户下载后请先将
 **Freehand.app** 拖入 **Applications**，首次打开前在终端执行一次以下命令解除隔离属性：
@@ -113,9 +145,6 @@ npm install
 npm run app        # 构建 desktop/dist/mac-arm64/Freehand.app；用 `npm start` 可以不构建直接运行
 ```
 
-在应用里登录，或使用 `freehand login`。更多说明见 [desktop/README.md](desktop/README.md)、
-[docs/web-ui.md](docs/web-ui.md) 和 [docs/workbench.md](docs/workbench.md)（英文）。
-
 ## 理念
 
 https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
@@ -127,7 +156,7 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 
 <p align="center">
   <img src="docs/assets/harness-overview.png" width="900"
-       alt="主流框架（Codex、Claude Code、Gemini CLI、OpenCode、Pi）给模型详细的指令、20 多个预设工具、运行时提醒，以及在固定阈值触发的自动压缩。Freehand 只给模型一段约 200 词的运行环境说明和一个由模型自行设定超时的 bash 工具，由模型自己裁剪历史。">
+       alt="主流框架（Codex、Claude Code、Gemini CLI、DeepSeek Harness、OpenCode、Pi）给模型详细的指令、20 多个预设工具、运行时提醒，以及在固定阈值触发的自动压缩。Freehand 只给模型一段约 200 词的运行环境说明和一个由模型自行设定超时的 bash 工具，由模型自己裁剪历史。">
 </p>
 
 | 决定 | 常见框架 | Freehand |
@@ -139,6 +168,7 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 
 自动压缩仍作为可选功能保留，默认关闭。如果你更喜欢它，可以在 **Settings → Context** 或 `config.json` 中打开，
 详见 [docs/config.md](docs/config.md#optional-context-compaction)。
+自动压缩关闭时，仍有一个兜底：只有上下文即将超出模型窗口时才压缩一次，避免小模型在这里中断。
 其实现改写自 [pi](https://github.com/badlogic/pi-mono)。
 
 任务开始前，模型看到的只有约 0.35K 个 token 和一个工具。每一轮结束后，模型还能看到自己的用量：上下文大小、token 数
@@ -150,29 +180,41 @@ Markdown、随时中断、会话与恢复、逐轮撤销、切换模型、费用
 ## 结果
 
 在 11 项设置中（五个基准，模型为 GPT-6-astra、Claude Opus 5.5 和 Gemini 4 Carbon），Freehand 每一项都取得了最高得分和
-最低成本，单任务平均耗时也最短。相较第一方框架，平均提分 5.1 个百分点、降本 49%，并全面超越 OpenCode、Pi、DeepSeek
+最低成本，单任务平均耗时也最短。相较第一方框架，平均提分 5.1 个百分点、降本 45%，并全面超越 OpenCode、Pi、DeepSeek
 Harness 以及同样只用 bash 的 mini-swe-agent。在同一批机器、同一 API 端点上的受控并行重跑中，其他框架的耗时都多出
 17–62%。
 
 | 基准 | 模型 | Freehand（得分 · 单任务成本） | 第一方框架（得分 · 单任务成本） |
 |---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.12** | Codex 54.6% · $5.88 |
+| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
 | | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
 | | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$7.71** | Codex 58.1% · $12.99 |
+| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$8.54** | Codex 58.1% · $12.99 |
 | | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$1.92** | Codex 63.6% · $4.45 |
-| | Claude Opus 5.5 | **66.5%** · **$1.16** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$3.96** | Codex 68.3% · $14.94 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $7.49 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.56** | Codex 44.8% · $0.89 |
+| Agents' Last Exam | GPT-6-astra | **67.5%** · **$2.06** | Codex 63.6% · $4.64 |
+| | Claude Opus 5.5 | **66.5%** · **$1.20** | Claude Code 62.2% · $2.29 |
+| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$4.51** | Codex 68.3% · $15.33 |
+| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $4.47 |
+| AutomationBench | GPT-6-astra | **49.5%** · **$0.61** | Codex 44.8% · $0.89 |
 | | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
 
 换成较弱的模型，结果就反过来了。在 Terminal-Bench 4 上，第一方框架在 GPT-6 Sol（Codex 34.9% 对 29.2%）、Claude Sonnet 5.5
 （Claude Code 41.6% 对 34.9%）和 DeepSeek V4.1 Flash（DeepSeek Harness 28.9% 对 23.8%）上得分都更高。Freehand 面向前沿
 模型；用较小的模型时，该模型的第一方框架可能更合适。
 
-其他基线、消融实验和分析见论文；如何用 Freehand 跑这些基准见 [docs/benchmarks.md](docs/benchmarks.md)。
+其他基线、消融实验和分析见论文。
+
+### 运行基准测试
+
+**进行基准评测时，请使用 Freehand 的无交互运行时（Headless Runtime）。** 它与交互式产品共用相同的 Agent Loop 和基础系统提示词，
+但不要求模型生成面向用户的命令描述。交互式进度汇报和下一句建议默认关闭。
+
+- **基于 Harbor 的基准测试：** 使用内置的 [Harbor 适配器](docs/benchmarks.md#using-harbor)。
+- **其他评测框架：** 在任务环境中直接运行 [Freehand Runtime](src/freehand/runtime/)。使用默认的 Responses API 时，
+  仅需 Python 3.9+ 和标准库。
+- **简单自动化：** 使用 `freehand -p` 进行非交互式执行，同时保留本地配置。
+
+安装和配置方法见[基准测试文档](docs/benchmarks.md)。
 
 ## 模型与服务商
 
@@ -180,7 +222,7 @@ Harness 以及同样只用 bash 的 mini-swe-agent。在同一批机器、同一
 |---|---|
 | OpenAI（默认） | `freehand login` 使用 ChatGPT Plus 或 Pro 订阅，或 `freehand login openai` 使用 API key |
 | Anthropic | `freehand login anthropic`，然后 `freehand --provider anthropic` |
-| 任意兼容 OpenAI Chat Completions 的接口 | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| 任意兼容 OpenAI Chat Completions 的接口 | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | LiteLLM 等网关，用一个 key 访问 GPT、Claude 和 Gemini | [docs/gateway.md](docs/gateway.md) |
 
 在运行中的会话里用 `/model` 切换模型，服务商会随之切换。
@@ -237,7 +279,8 @@ Freehand 属于微软研究院的 **AgentOpt** 系列。每个项目处理智能
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

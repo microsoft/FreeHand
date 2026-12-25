@@ -18,6 +18,7 @@ freehand --provider anthropic        # Claude through the Anthropic API (ANTHROP
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
 freehand skills           # the skills a session here is told about
+freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
@@ -39,7 +40,7 @@ list back at any time.
 |---|---|---|
 | OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
-| OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
+| OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
 
 Claude subscriptions cannot be used; Claude models need an API key.
 
@@ -65,6 +66,7 @@ input and a footer with the model, context use and cost.
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
+| F2 | answer a pending question without losing your draft; ↑/↓ select or type, Enter confirms, F3 skips, Esc returns |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -94,6 +96,8 @@ sharing.
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
+| `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
+| `/remove-dir` | remove an additional folder from this project's `@` file completion (optional path argument) |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
@@ -107,6 +111,11 @@ sharing.
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
+
+Additional folders are saved in your local Freehand settings for the selected project. The `@` picker inserts
+absolute paths for their files. Other projects have their own lists; the working directory and file preview and
+undo boundaries stay the same. In web and desktop, the project picker's **Additional folders…** menu also manages
+these folders.
 
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
 startup; run `/theme auto` again to request a fresh background reading. Explicit `light` and `dark` selections stay
@@ -137,11 +146,15 @@ description: Cut a release: bump the version, tag, build, publish.
 1. ...
 ```
 
-Freehand looks in `~/.freehand/skills/`, and in a folder you trust also in `.agents/skills/` and
-`.freehand/skills/` of the repository and of the current directory. The model is told each skill's name,
-description and path, and reads the file itself when a task matches; nothing of a skill is in the context until
-then. `freehand skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
-it was. `/NAME` (a skill's name) asks the model to use that skill.
+The default profile looks in `~/.agents/skills/` (shared, read-only in Settings), then `~/.freehand/skills/`.
+If you set `FREEHAND_HOME` to a different directory, only `$FREEHAND_HOME/skills/` supplies personal skills.
+In a trusted folder Freehand also checks `.agents/skills/` and `.freehand/skills/` in the repository root and
+then the current directory. A later skill with the same name wins. Your home directory is not a project override.
+
+`freehand skills` (or `/skills`) lists available skills. `/NAME` asks the model to use one. Normally the model
+sees the name, description and path and reads the file when a task matches. Set `disable-model-invocation: true`
+in the header to keep a skill manual-only. If a header starts with `---` but does not close within 64 KiB,
+Freehand also keeps the skill manual-only.
 
 ### Your own commands
 
@@ -264,8 +277,8 @@ rename.
 Not there: editing the transcript by hand (`/context` in the terminal opens it in your editor).
 
 The server listens on 127.0.0.1 only and answers only requests that carry the token in the address it printed (the
-page keeps it in a cookie). Anyone who has that address while the server runs can run commands as you, so do not
-share it, and do not put the port behind a proxy.
+page keeps it in this origin's storage, not a cookie). Anyone who has that address while the server runs can run
+commands as you, so do not share it, and do not put the port behind a proxy.
 
 The desktop app in [`desktop/`](../desktop/README.md) is a window around this page, with the system's folder dialog,
 an application menu, and a mark in the Dock when a turn ends in the background. Its server keeps running when the
@@ -345,10 +358,22 @@ is off when the working directory is your home directory.
 | `~/.freehand/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.freehand/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.freehand/AGENTS.md` | your own instructions for every session |
-| `~/.freehand/skills/` | your skills |
+| `~/.agents/skills/`, `~/.freehand/skills/` | your skills |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
+
+## Long commands and the prompt cache
+
+While a command runs, Freehand can refresh the Anthropic prompt cache rather than pay to rewrite the conversation
+when its five-minute lifetime ends. By default it repeats the last cached request every 240 seconds from request
+start, with `max_tokens: 0`. It never generates a reply or sends refreshes while waiting for you.
+
+Each refresh is a paid request. Reported usage counts toward the session total and is logged as `cache_keepalive`
+in `log/journal.jsonl`. Freehand skips refreshes when prices are unknown or the cache has already expired, and
+stops refreshing that request on a miss or error. It also stops if the next read would use up the savings or exceed
+`max_cost_usd`. Set `cache_keepalive_s` to `0` or `null` to turn it off, or `cache_keepalive_max` to limit refreshes
+per command.
 
 ## Prices
 
@@ -369,11 +394,36 @@ first finishing what it was doing. A response that ends in a command is not cont
 then goes with the command's output, as before. `"mid_turn_steering": false` in `config.json` turns this off,
 `true` turns it on for a gateway that supports it; headless runs never use it.
 
+### Questions from the model
+
+In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
+By default the tool returns immediately so independent work can continue. Answer above the message input, or
+press F2 in the terminal. Choose an option or type your own answer. The reply goes to the model like a steering
+message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
+or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
+
+Pending questions survive switching conversations or reloading the browser while the same service is running.
+Stopping the turn dismisses them. Questions are not permission checks: commands still run without approval.
+Headless runs and ACP clients do not receive this tool.
+
+### Local images in an edited transcript
+
+An explicit image attachment in a user message can point to a local image, for example a `file:///tmp/shot.png`
+URL or a path relative to the session's working directory. Freehand reads only regular PNG, JPEG, GIF or WebP
+files under the working directory, the session's `images` folder or the system temporary directories. The limit
+is 20 MB or a smaller configured `image_max_bytes`. Plain text paths and tool arguments do not attach files.
+
+When Freehand takes up a local attachment, the image is copied to `image-blobs/` in that session. The transcript
+keeps a short content reference. Each request sends the saved image, even if the original file later changes or
+is deleted. Add the path again to show a newer screenshot. If a local file cannot be used, a text note replaces
+only that attachment. Keep `image-blobs/` with the transcript when moving a session; forks copy it automatically.
+
 ### Optional fixed-threshold context compaction
 
 By default, the model decides what to keep by editing its own transcript. To enable automatic rolling summaries,
 open **Settings → Context** in the browser or desktop app: turn on **Summarize automatically**, set where it
 starts (a token threshold), and choose how much recent context to keep. Save for new conversations, or for the current conversation and
 new defaults. A running turn finishes before the setting changes. Turning it off restores model-managed behavior
-for future requests; existing summaries remain. See [configuration](config.md#optional-context-compaction) for
+for future requests; existing summaries remain. While it is off, a last-resort fallback still summarizes once
+if the context would no longer fit the model's window. See [configuration](config.md#optional-context-compaction) for
 JSON settings, per-model overrides, archives, token estimates and the information that summaries may lose.

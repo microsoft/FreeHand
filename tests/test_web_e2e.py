@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,9 @@ class CDPPage:
         # Ubuntu 24.04 AppArmor blocks unprivileged user namespaces on CI runners unless sandbox is disabled.
         if sys.platform.startswith("linux") and (os.environ.get("CI") or os.environ.get("FREEHAND_CHROME_NO_SANDBOX")):
             args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
-        args.append("about:blank")
+        # A command-line page can still be navigating when DevTools becomes available on Windows.
+        # Start without a window: the test creates the only tab, and its first real navigation is the app.
+        args.append("--no-startup-window")
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             ws_url = self._wait_ws_url()
@@ -76,6 +79,7 @@ class CDPPage:
             self.call("Emulation.setEmulatedMedia", {
                 "features": [{"name": "prefers-reduced-motion", "value": "no-preference"}],
             })
+            self.wait_for("location.href === 'about:blank' && document.readyState === 'complete'")
             self.live.add(self)
         except Exception:
             self.close()
@@ -98,18 +102,9 @@ class CDPPage:
             time.sleep(0.05)
         if not port:
             raise RuntimeError("Chrome did not write DevToolsActivePort")
-        deadline = time.time() + 10.0
-        while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as r:
-                    targets = json.loads(r.read())
-                for t in targets:
-                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                        return str(t["webSocketDebuggerUrl"])
-            except Exception:  # noqa: BLE001
-                pass
-            time.sleep(0.05)
-        raise RuntimeError("Chrome page target did not appear")
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return str(json.loads(r.read())["webSocketDebuggerUrl"])
 
     def _handle_event(self, msg: dict[str, Any]) -> None:
         m = msg.get("method")
@@ -139,7 +134,9 @@ class CDPPage:
                 return dict(msg.get("result") or {})
 
     def navigate(self, url: str) -> None:
-        self.call("Page.navigate", {"url": url})
+        result = self.call("Page.navigate", {"url": url})
+        if result.get("errorText"):
+            raise AssertionError(f"Chrome navigation failed: {result['errorText']}")
         self.wait_for("document.readyState === 'complete' && Boolean(document.getElementById('app'))")
 
     def set_viewport(self, width: int, height: int) -> None:
@@ -211,6 +208,47 @@ def chrome_page(chrome_binary):
         yield page
     finally:
         page.close()
+
+
+def test_urls_built_with_an_asset_ticket_stay_good_while_the_page_is_open(
+        tmp_path, isolated_home, chrome_page, monkeypatch):
+    monkeypatch.setattr(server, "TICKET_TTL_S", 2.0)
+    (tmp_path / "dot.png").write_bytes(
+        base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA"
+                         "60e6kgAAAABJRU5ErkJggg=="))
+    srv = FakeResponses([])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    hub = httpd.RequestHandlerClass.hub
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def status(url):
+        try:
+            with urllib.request.urlopen(url if url.startswith("http") else base + url, timeout=20) as resp:
+                return resp.status
+        except urllib.error.HTTPError as err:
+            return err.code
+
+    try:
+        sid = hub.create(tmp_path).dir.name
+        picture = f"authURL('/api/sessions/{sid}/file?path=dot.png')"
+        chrome_page.eval(f"void openSession({sid!r})")
+        chrome_page.wait_for(f"view.session === {sid!r} && Boolean(view.assetTicket) && Boolean(view.stream)")
+        first = chrome_page.eval("view.assetTicket")
+        image, stream = chrome_page.eval(picture), chrome_page.eval("view.stream.url")
+        time.sleep(4.5)                                  # more than two lifetimes of a ticket
+        # An image that was not loaded yet (they are lazy) and the event stream, when it reconnects, use the URL
+        # they were given at the start.
+        assert chrome_page.eval("view.assetTicket") == first
+        assert status(image) == 200 and status(stream) == 200
+        with hub.lock:                                   # the computer slept past the lifetime: the ticket is gone
+            hub.tickets.clear()
+        chrome_page.wait_for(f"view.assetTicket && view.assetTicket !== {json.dumps(first)}"
+                             " && view.stream && view.stream.url.includes(view.assetTicket)", timeout=10)
+        assert status(image) == 403
+        assert status(chrome_page.eval(picture)) == 200  # the session was loaded again, with a ticket that works
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_web_e2e_settings_inline_key_and_a_command_that_runs_without_a_question(
@@ -723,7 +761,11 @@ def test_web_e2e_the_model_is_picked_on_a_new_session_without_starting_one(tmp_p
         chrome_page.wait_for("document.querySelector('#model .effort').textContent === 'Low'")
         assert chrome_page.eval("view.session") is None and not hub.controllers
         assert chrome_page.eval("document.getElementById('input').value") == "half a message"
-        assert chrome_page.eval("document.activeElement.id") == "input"          # typing goes on where it was
+        assert chrome_page.eval("document.activeElement.matches('.pop.models input')")
+        assert chrome_page.eval("document.querySelector('.pop.models .seg .on').textContent") == "Low"
+        chrome_page.eval("document.getElementById('input').focus()")
+        assert chrome_page.eval("!document.querySelector('.pop.models') && document.activeElement.id === 'input'")
+        assert chrome_page.eval("document.activeElement.value") == "half a message"
         chrome_page.eval("window.__beforeReload = 1; location.reload()")
         chrome_page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && Boolean(view.overview)"
                              " && document.getElementById('input').value === 'half a message'"

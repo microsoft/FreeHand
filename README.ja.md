@@ -24,6 +24,7 @@
 
 <p align="center">
   <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
 </p>
 
 **判断をモデルに委ねるエージェントハーネスです。**
@@ -42,18 +43,29 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 > VM を使用し（[方法](docs/container.md)）、[セキュリティモデル](docs/security.md)をお読みください。
 
 <p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand とファーストパーティのハーネス、OpenCode、Pi、DeepSeek Harness の比較（GPT-6-astra と Claude Opus 5.5 による五つのベンチマークの平均）：平均スコアは最高（63.2%）、タスクあたりの平均コストは最低（$3.23）、タスクあたりの正規化平均時間は最短（31.7 分）。">
+  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand とファーストパーティのハーネス、OpenCode、Pi、DeepSeek Harness の比較（GPT-6-astra と Claude Opus 5.5 による五つのベンチマークの平均）：平均スコアは最高（63.2%）、タスクあたりの平均コストは最低（$3.41）、タスクあたりの正規化平均時間は最短（31.7 分）。">
 </p>
 
 ## ニュース
 
+- **[2026.12]** 🪟 **Windows ネイティブ対応のプレビューを開始しました。** WSL なしで CLI、ウェブ版、デスクトップ版（x64）を利用できます。
+  [ソースからのビルド手順](docs/windows.md)をご覧ください。
+- **[2026.12]** ⭐ Freehand にスターを付けてくださった皆さん、ありがとうございます！[Stargazers ページ](https://microsoft.github.io/FreeHand/stargazers/)で全員をご覧いただけます。
 - **[2026.12]** 📄 [Freehand の論文](https://arxiv.org/abs/2612.02442) を公開し、`freehand-ai` を [PyPI](https://pypi.org/project/freehand-ai/) でオープンソース化しました。
 
 ## インストール
 
-対応プラットフォームは **macOS と Linux** です。CLI と Web インターフェイスは WSL2 上の
-Linux でも動作します。**Windows へのネイティブ対応は近日予定です**。デスクトップ版のビルド対象は macOS（Apple Silicon と
-Intel）と Linux（x64）です。ビルドの詳細は [desktop/README.md](desktop/README.md) を参照してください。
+対応プラットフォームは **macOS、Linux、Windows（プレビュー版）** です。WSL2 上の Linux でも動作します。
+デスクトップ版は macOS（Apple Silicon と Intel）、Linux x64、Windows x64 向けです。
+詳しくは [desktop/README.md](desktop/README.md) を参照してください。
+
+**ネイティブ Windows:** PyPI で公開済みの 0.1.6 は Windows 非対応です。
+
+- **デスクトップ版：** [Windows x64 版をソースからビルド](#windows-x64)します。CLI を別途インストールする必要はありません。
+- **CLI とウェブ版：** [Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
+  PowerShell でリポジトリのルートから `.\install.ps1` を実行します。次に `freehand doctor` で Git Bash を確認してください。
+
+更新方法と制限事項については [Windows ガイド](docs/windows.md) を参照してください。
 
 macOS または Linux の場合：
 
@@ -61,7 +73,7 @@ macOS または Linux の場合：
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-または [PyPI](https://pypi.org/project/freehand-ai/) から直接インストール（Python 3.10+）：
+macOS と Linux では [PyPI](https://pypi.org/project/freehand-ai/) から直接インストール（Python 3.10+）：
 
 ```bash
 pip install freehand-ai
@@ -98,6 +110,28 @@ freehand web              # the same sessions in a browser window
 
 デスクトップアプリは必須ではありません。ファイル、変更内容、Git、ターミナルが会話の横に並び、セッションと設定はターミナル版と共有されるため、一方で始めたセッションをもう一方で続けられます。
 
+サインインはアプリから行うか、`freehand login` を使用します。詳しくは
+[desktop/README.md](desktop/README.md)、[docs/web-ui.md](docs/web-ui.md)、
+[docs/workbench.md](docs/workbench.md) を参照してください。
+
+#### Windows x64
+
+Windows プレビュー版はソースからビルドします。[Git for Windows](https://git-scm.com/download/win)、
+[uv](https://docs.astral.sh/uv/)、[Node.js](https://nodejs.org/) 22.12 以降をインストールし、
+リポジトリのルートで PowerShell を開いて次のコマンドを実行してください。
+
+```powershell
+uv sync --locked
+cd desktop
+npm ci
+npm run dist
+```
+
+`desktop\dist` 内の `Freehand-Beta-Setup-*.exe` をダブルクリックしてインストールし、スタートメニューから **Freehand** を開きます。
+このインストーラーは未署名で、CLI も含まれています。インストールせずに試すには、最後の `npm run dist` の代わりに `npm start` を実行してください。
+
+#### macOS と Linux
+
 未署名のプレビュー版インストーラー（macOS Apple Silicon 向け `.dmg`/`.zip` および Linux 向け `.AppImage`、`.deb`、`.rpm`）は
 [GitHub Releases](https://github.com/microsoft/FreeHand/releases) からダウンロードできます。署名・公証済みの macOS
 ビルドはまだ公開していないため、**Freehand.app** を **Applications** にドラッグした後、初回起動前にターミナルで一度だけ次を実行して検疫属性を解除してください：
@@ -115,9 +149,6 @@ npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
 
-サインインはアプリから行うか、`freehand login` を使用します。詳しくは
-[desktop/README.md](desktop/README.md)、[docs/web-ui.md](docs/web-ui.md)、[docs/workbench.md](docs/workbench.md) を参照してください。
-
 ## 考え方
 
 https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
@@ -126,7 +157,7 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 
 <p align="center">
   <img src="docs/assets/harness-overview.png" width="900"
-       alt="主流のハーネス（Codex、Claude Code、Gemini CLI、OpenCode、Pi）は、モデルに詳細な指示、20 以上のプリセットツール、実行時のリマインダー、固定しきい値での自動圧縮を与えます。Freehand が与えるのは約 200 語の実行環境の説明と、タイムアウトをモデルが設定する bash ツール一つだけで、履歴はモデル自身が刈り込みます。">
+       alt="主流のハーネス（Codex、Claude Code、Gemini CLI、DeepSeek Harness、OpenCode、Pi）は、モデルに詳細な指示、20 以上のプリセットツール、実行時のリマインダー、固定しきい値での自動圧縮を与えます。Freehand が与えるのは約 200 語の実行環境の説明と、タイムアウトをモデルが設定する bash ツール一つだけで、履歴はモデル自身が刈り込みます。">
 </p>
 
 | 判断 | 一般的なハーネス | Freehand |
@@ -149,29 +180,41 @@ https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
 
 11 の設定（五つのベンチマークを
 GPT-6-astra、Claude Opus 5.5、Gemini 4 Carbon で実行）のすべてで、Freehand は最も高いスコアと最も低いコストを記録し、タスクあたりの平均時間も最短でした。ファーストパーティのハーネスと比べると、スコアは
-5.1 ポイント高く、コストは 49% 低く、さらに OpenCode、Pi、DeepSeek Harness、そして bash だけを使う
+5.1 ポイント高く、コストは 45% 低く、さらに OpenCode、Pi、DeepSeek Harness、そして bash だけを使う
 mini-swe-agent も上回りました。同じマシンと
 API エンドポイントを使い、条件をそろえて並べて再実行したところ、ほかのハーネスはいずれも 17–62% 長くかかりました。
 
 | ベンチマーク | モデル | Freehand（スコア · タスクあたりのコスト） | ファーストパーティのハーネス（スコア · タスクあたりのコスト） |
 |---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.12** | Codex 54.6% · $5.88 |
+| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
 | | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
 | | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$7.71** | Codex 58.1% · $12.99 |
+| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$8.54** | Codex 58.1% · $12.99 |
 | | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$1.92** | Codex 63.6% · $4.45 |
-| | Claude Opus 5.5 | **66.5%** · **$1.16** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$3.96** | Codex 68.3% · $14.94 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $7.49 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.56** | Codex 44.8% · $0.89 |
+| Agents' Last Exam | GPT-6-astra | **67.5%** · **$2.06** | Codex 63.6% · $4.64 |
+| | Claude Opus 5.5 | **66.5%** · **$1.20** | Claude Code 62.2% · $2.29 |
+| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$4.51** | Codex 68.3% · $15.33 |
+| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $4.47 |
+| AutomationBench | GPT-6-astra | **49.5%** · **$0.61** | Codex 44.8% · $0.89 |
 | | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
 
 下位のモデルでは順位が逆転します。Terminal-Bench 4 では、GPT-6 Sol（Codex 34.9% 対
 29.2%）、Claude Sonnet 5.5（Claude Code 41.6% 対 34.9%）、DeepSeek V4.1 Flash（DeepSeek Harness 28.9% 対
 23.8%）のいずれでも、ファーストパーティのハーネスのほうがスコアが高くなりました。Freehand はフロンティアモデル向けに作られています。より小さなモデルを使う場合は、そのモデルのファーストパーティのハーネスのほうが適している可能性があります。
 
-その他のベースライン、アブレーション、分析は論文に掲載しています。Freehand でベンチマークを実行する方法は、[docs/benchmarks.md](docs/benchmarks.md) で説明しています。
+その他のベースライン、アブレーション、分析は論文に掲載しています。
+
+### ベンチマークの実行
+
+**ベンチマークには Freehand のヘッドレスランタイムを使用してください。** 対話版と同じエージェントループと基本システムプロンプトを使いますが、
+ユーザー向けのコマンド説明をモデルに求めません。進捗報告と次の質問の提案はデフォルトで無効です。
+
+- **Harbor ベースのベンチマーク：** 組み込みの [Harbor アダプター](docs/benchmarks.md#using-harbor)を使用します。
+- **その他の評価フレームワーク：** タスク環境内で [Freehand ランタイム](src/freehand/runtime/)を直接実行します。
+  デフォルトの Responses API を使う場合、Python 3.9 以降とその標準ライブラリだけで動作します。
+- **簡単な自動化：** `freehand -p` を使うと、ローカル設定をそのまま使って非対話形式で実行できます。
+
+セットアップと設定については、[ベンチマークの実行](docs/benchmarks.md)を参照してください。
 
 ## モデルとプロバイダー
 
@@ -179,7 +222,7 @@ API エンドポイントを使い、条件をそろえて並べて再実行し�
 |---|---|
 | OpenAI（既定） | ChatGPT Plus または Pro プランなら `freehand login`、API キーなら `freehand login openai` |
 | Anthropic | `freehand login anthropic` の後、`freehand --provider anthropic` |
-| OpenAI 互換の任意の Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| OpenAI 互換の任意の Chat Completions API | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | LiteLLM などのゲートウェイ（GPT、Claude、Gemini を一つのキーで利用） | [docs/gateway.md](docs/gateway.md) |
 
 実行中のセッションでは `/model` でモデルを切り替えられ、プロバイダーもそれに合わせて切り替わります。
@@ -238,7 +281,8 @@ AgentOpt シリーズのプロジェクトは今後も追加予定です。詳�
 @article{zeng2026freehand,
   title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
   author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},
+            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
+            and Zhu, Jihua and Luo, Chong},
   journal = {arXiv preprint arXiv:2612.02442},
   year   = {2026}
 }

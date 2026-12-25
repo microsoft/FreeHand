@@ -6,7 +6,6 @@ import importlib.util
 import json
 import os
 import queue
-import signal
 import subprocess
 import sys
 import threading
@@ -14,9 +13,11 @@ import time
 from typing import Any, Callable
 
 try:
-    from . import auth
+    from . import auth, osutil, pylaunch
 except ImportError:
     import auth
+    import osutil
+    import pylaunch
 
 IDLE_SECONDS = 60
 INSTALL = 'Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]".'
@@ -35,7 +36,7 @@ def available() -> bool:
 
 def cached_status() -> dict[str, Any]:
     try:
-        data = json.loads((auth.home() / "copilot-status.json").read_text(encoding="utf-8"))
+        data = json.loads(osutil.read_text((auth.home() / "copilot-status.json")))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -53,6 +54,17 @@ def remember(status: dict[str, Any]) -> None:
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def storage() -> Any:
+    """Where the official runtime keeps a device-code sign-in. Freehand starts it with its system keychain turned
+    off, so the sign-in is a file here and the person is asked before one is written."""
+    return auth.home() / "copilot-sdk"
+
+
+def storage_notice() -> str:
+    return ("Freehand runs the official Copilot runtime with its system keychain turned off, so your GitHub sign-in "
+            f"is kept in a file under {storage()} instead of the keychain.")
 
 
 def ready() -> bool:
@@ -88,9 +100,9 @@ class Bridge:
                 env.pop(key)
         python = env.get("FREEHAND_COPILOT_PYTHON") or sys.executable
         try:
-            proc = subprocess.Popen([python, "-u", "-m", "freehand.copilot_bridge"],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, encoding="utf-8", env=env, start_new_session=os.name != "nt")
+            command = pylaunch.module_command("freehand.copilot_bridge", python=python)
+            proc = osutil.popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, encoding="utf-8", env={**pylaunch.child_env(env), "PYTHONUNBUFFERED": "1"})
         except OSError:
             raise CopilotError("Could not start the Copilot SDK adapter. " + INSTALL) from None
         self.process = proc
@@ -176,23 +188,23 @@ class Bridge:
             return
         try:
             if proc.poll() is None:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                osutil.kill_tree(proc)
             proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
         for pipe in (proc.stdin, proc.stdout):
             if pipe:
-                pipe.close()
+                try:
+                    pipe.close()
+                except (OSError, ValueError):   # a request the stopped adapter never read cannot be flushed
+                    pass
 
 
 def invoke(operation: str, *, notify: Callable[[dict[str, Any]], Any] | None = None,
-           timeout: float = 300) -> Any:
+           timeout: float = 300, data: dict[str, Any] | None = None) -> Any:
     bridge = Bridge()
     try:
-        result = bridge.request(operation, notify=notify, timeout=timeout)
+        result = bridge.request(operation, data, notify=notify, timeout=timeout)
         if operation in ("login", "status", "logout"):
             remember(result)
         return result
