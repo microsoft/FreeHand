@@ -16,7 +16,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import control, server, session
+from freehand import control, export, server, session
 
 
 def node(script):
@@ -506,6 +506,22 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         srv.close()
 
 
+def test_rewind_restores_pictures_only_for_the_selected_message(client):
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    c = client.hub.controller(sid)
+    for text in ("Missing", "Selected", "Later"):
+        c.agent.items.append(c.agent.provider.user([{"type": "input_text", "text": text}]))
+        export.store_image(c.dir, b"\x89PNG\r\n\x1a\n" + text.encode())
+        c.agent.journal("user", text=text, images=1, ts=1)
+    c.agent.save_transcript()
+    (c.dir / "images" / "0001.png").unlink()
+
+    status, back = client.request(f"/api/sessions/{sid}/rewind", {"n": 1, "what": "conversation"})
+    assert status == 200 and back["text"] == "Selected" and back["pictures"] == ["0002.png"]
+    assert [(e["text"], e["pictures"]) for e in back["history"] if e["type"] == "user"] == [("Missing", [])]
+
+
 def test_a_message_carries_images_and_thinking_comes_back_with_the_history(project, monkeypatch):
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
                            "rkJggg==")
@@ -835,6 +851,36 @@ def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(p
         assert shown == ["One.", "Two.", "Three."]
     finally:
         srv.close()
+
+
+def test_a_branch_does_not_inherit_a_journal_line_caught_mid_write(project):
+    srv = FakeResponses([[say("One.")], [say("Another answer.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid, seen = project.request("/api/sessions", {})[1]["id"], []
+        at = f"/api/sessions/{sid}"
+        project.events(sid, seen)
+        project.request(at + "/message", {"text": "first"})
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn")
+        journal = session.sessions_dir() / sid / "log" / "journal.jsonl"
+        with open(journal, "ab") as f:
+            f.write(b'{"ts": 1, "kind": "assistant", "text": "half a record')      # another process mid-write
+        before = journal.read_bytes()
+
+        status, made = project.request(at + "/branch", {"n": 0})
+        assert status == 200 and journal.read_bytes() == before
+        bid = made["id"]
+        project.request(f"/api/sessions/{bid}/message", {"text": "another way"})
+        wait_until(lambda: not project.request(f"/api/sessions/{bid}")[1]["state"]["busy"], what="the branch turn")
+        opened = project.request(f"/api/sessions/{bid}")[1]
+    finally:
+        srv.close()
+    assert [(e["type"], e.get("text")) for e in opened["history"] if e["type"] in ("user", "assistant")] == [
+        ("user", "first"), ("assistant", "One."), ("user", "another way"), ("assistant", "Another answer.")]
+    lines = (session.sessions_dir() / bid / "log" / "journal.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines]                  # no glued or half-written line
+    assert not any("half a record" in line for line in lines)
 
 
 def test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it(project, monkeypatch):
