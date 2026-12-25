@@ -80,6 +80,8 @@ here, and uses the model for the new conversation. A connection without a defaul
 saved as its default in the same step.
 
 In a conversation, the same picker and the terminal's `/model` offer the other saved connections' models as well.
+The terminal shows one connection's list at a time: ←/→ or Tab move between connections, and typing searches every
+connection at once and names the connection of each match.
 Picking one moves that conversation alone: its next request goes to that connection's endpoint with that
 connection's credential, and the default for new conversations stays as it was. The transcript is converted when
 the two connections speak different API formats, and reasoning that the new service cannot read is left out. A pick

@@ -157,3 +157,38 @@ def test_an_effort_the_other_connection_does_not_take_is_not_carried_over(tmp_pa
     assert changes["reasoning_effort"] != "persistent"
     kept, _ = connections.session_route(cid, "work-model", tmp_path, "low")
     assert kept["reasoning_effort"] == "low"
+
+
+def test_terminal_model_picker_has_a_list_for_each_connection(tmp_path, services, monkeypatch):
+    source, work, cid = services
+    connections.mutate({"operation": "models", "id": cid, "models": ["work-model", "work-large"]})
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    asked = {}
+    select = drv.app.select
+
+    def recorded(title, rows, **more):
+        asked.update(more, rows=rows)
+        return select(title, rows, **more)
+
+    monkeypatch.setattr(drv.app, "select", recorded)
+    try:
+        drv.turn("first question")
+        drv.send("/model\r")
+        wait_until(lambda: drv.app.asking == "Model", what="model picker")
+        assert asked["tabs"][1:] == ["Work"] and asked["tab_of"] == [0, 1, 1]
+        assert [label for label, _ in asked["rows"]] == ["source-model", "work-model", "work-large"]
+        assert "Continues this conversation on Work" in asked["subtitle"][1]
+        drv.send("\x1b[C\x1b[B\r")                     # → the Work list, ↓ its second model: no long way down
+        wait_until(lambda: drv.app.asking is None and drv.app.prompt.app.is_running, what="model choice")
+        cfg = drv.app.agent.cfg
+        assert (cfg["connection_id"], cfg["model"]) == (cid, "work-large")
+        drv.send("/model\r")
+        wait_until(lambda: drv.app.asking == "Model", what="model picker")
+        assert asked["tabs"][0] == "Work" and asked["tab_of"] == [0, 0, 1]     # the list in view is its own now
+        drv.send("\x1b[Ctyped-name\r")                 # a name typed in another connection's list is used there
+        wait_until(lambda: drv.app.asking is None and drv.app.prompt.app.is_running, what="model choice")
+        cfg = drv.app.agent.cfg
+        assert (cfg.get("connection_id") or "current", cfg["model"], cfg["provider"]) == (
+            "current", "typed-name", "openai-responses")
+    finally:
+        drv.quit()

@@ -2531,19 +2531,30 @@ class Interactive:
                 current = str(self.agent.cfg["model"])
                 if models or others:
                     profiles = session.load_settings().get("connections") or {}
-                    name = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
-                    rows = [(m, " · ".join(filter(None, (name, "current" if m == current else ""))))
-                            for m in models]
-                    rows += [(m, name) for _, name, m in others]
+                    own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
+                    rows = [(m, "current" if m == current else "") for m in models] + [(m, "") for _, _, m in others]
+                    # One list a connection, as the browser's picker has them: ←/→ move between them and a
+                    # search covers them all, so no model is a long way down a merged list.
+                    cids = list(dict.fromkeys(cid for cid, _, _ in others))
+                    tabs = [own or "This connection"] + [next(n for c, n, _ in others if c == cid) for cid in cids]
+                    here = "Used for this session and new ones · type a name the list does not have to use it"
                     # A conversation that moves to another connection leaves the default for new sessions alone.
-                    scope = ("Used for this session and new ones · on another connection, for this session only"
-                             if others and self.agent.items else
-                             "Used for this session and new ones · type a name the list does not have to use it")
+                    there = ("Continues this conversation on {} · new sessions keep their default"
+                             if self.agent.items else "Starts this session on {} · the default for new ones too")
+                    found = ("A model of another connection continues this conversation there" if self.agent.items
+                             else "A model of another connection starts this session there")
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle=scope,
-                                       typed=("Use “{}”", "a name the service did not list"))
-                    if isinstance(pick, int) and pick >= len(models):
-                        cid, name, model = others[pick - len(models)]
+                                       subtitle=[here, *(there.format(name) for name in tabs[1:]), found],
+                                       typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
+                                       tab_of=[0] * len(models) + [1 + cids.index(cid) for cid, _, _ in others],
+                                       across="All connections", keys="←→ connection" if others else "",
+                                       empty="no models listed here · type a name to use it" if others else "")
+                    if isinstance(pick, tuple):          # a name typed while another connection was in view
+                        pick = pick[0] if not pick[1] else (cids[pick[1] - 1], tabs[pick[1]], pick[0])
+                    elif isinstance(pick, int) and pick >= len(models):
+                        pick = others[pick - len(models)]
+                    if isinstance(pick, tuple):
+                        cid, name, model = pick
                         if self.agent.items:             # a conversation moves; an unused session starts over there
                             self.move_connection(cid, name, model)
                         else:
