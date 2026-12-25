@@ -122,10 +122,15 @@ def asked_count(d: Path) -> int:
     return count
 
 
-def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0) -> Iterator[dict[str, Any]]:
+def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0, *,
+             image_offset: int | None = None) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
-    changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
-    yield from after_rewinds(_timeline(d, journal(d) if events is None else events), first)
+    changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before.
+    Pass the number of images preceding this page as image_offset to include attachment paths."""
+    entries = _timeline(d, journal(d) if events is None else events)
+    if image_offset is not None:
+        entries = _with_pictures(d, entries, image_offset)
+    yield from after_rewinds(entries, first)
 
 
 def after_rewinds(entries: Iterable[dict[str, Any]], first: int = 0) -> Iterator[dict[str, Any]]:
@@ -158,11 +163,12 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
             pending = None
         if kind == "user":
             text = str(ev.get("text", ""))
+            images = int(ev.get("images") or 0)
             if ev.get("context_only"):
-                yield {"kind": "shared", "text": text}
+                yield {"kind": "shared", "text": text, "images": images}
             else:
                 yield {"kind": "user", "text": user_text(text), "queued": bool(ev.get("queued")),
-                       "images": int(ev.get("images") or 0), "ts": ev.get("ts")}
+                       "images": images, "ts": ev.get("ts")}
         elif kind == "assistant":
             text = str(ev.get("text", ""))
             if len(text) == OLD_TEXT_CUT and known is None:
@@ -224,6 +230,20 @@ def bash_output(entry: dict[str, Any]) -> str:
     command = entry["args"].get("command")
     prefix = f"$ {command}\n" if isinstance(command, str) else None
     return text[len(prefix):] if prefix and text.startswith(prefix) else text.split("\n", 1)[-1]
+
+
+def _with_pictures(d: Path, entries: Iterable[dict[str, Any]], image_offset: int) -> Iterator[dict[str, Any]]:
+    # A rewind keeps the original files. Bind by number before filtering: timestamps can coincide, and
+    # a missing file must not shift another message's attachment into its place.
+    images = {int(p.stem): p for p in stored_images(d) if p.stem.isdecimal()}
+    number = image_offset + 1
+    for e in entries:
+        if e["kind"] in ("user", "shared"):
+            end = number + e["images"]
+            if e["kind"] == "user":
+                e["pictures"] = [images[i] for i in range(number, end) if i in images]
+            number = end
+        yield e
 
 
 def stored_images(d: Path) -> list[Path]:
@@ -331,19 +351,6 @@ def _diff(patch: str) -> str:
     return f'<div class="diff">{"".join(rows)}</div>'
 
 
-def _html_entries(d: Path) -> Iterator[dict[str, Any]]:
-    # A rewind keeps the original files. Bind by number before filtering: timestamps can coincide, and
-    # a missing file must not shift another message's attachment into its place.
-    images = {int(p.stem): p for p in stored_images(d) if p.stem.isdecimal()}
-    number = 1
-    for e in _timeline(d, journal(d)):
-        if e["kind"] == "user":
-            end = number + e["images"]
-            e["pictures"] = [images[i] for i in range(number, end) if i in images]
-            number = end
-        yield e
-
-
 def export_html(d: Path) -> str:
     s = session.info(d)
     meta = s.get("meta") or {}
@@ -359,7 +366,7 @@ def export_html(d: Path) -> str:
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
     out: list[str] = []
-    for e in after_rewinds(_html_entries(d)):
+    for e in timeline(d, image_offset=0):
         k = e["kind"]
         if k == "user":
             pics = "".join(_img(p) for p in e["pictures"])
