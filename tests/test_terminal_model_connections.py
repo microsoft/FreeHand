@@ -279,6 +279,10 @@ def test_cancelling_slow_discovery_does_not_delay_process_exit():
         from freehand import connections, session, tui, ui
         from repl_driver import Driver, wait_until
         from test_terminal_model_connections import saved_connections
+        # As conftest does for the tests in this process: stdout is a pipe here, which is no Windows console.
+        from prompt_toolkit.output import DummyOutput
+        import prompt_toolkit.output.defaults
+        prompt_toolkit.output.defaults.create_output = lambda *args, **kwargs: DummyOutput()
         ui.WARM = False
         saved_connections()
         connections.mutate({"name": "Slow", "config": {
