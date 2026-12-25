@@ -1057,6 +1057,21 @@ function setWidgetMode(card, mode) {
   }
 }
 
+// A view asking for full size while it lives in the preview drawer answers with the drawer itself grown over the
+// window: the frame never moves to oblige an ask, exactly as for the card's answer, and Escape brings it back.
+function setDrawerFull(full) {
+  const drawer = $("drawer");
+  drawer.classList.toggle("drawer-full", full);
+  if (full && !drawer.escaper) {
+    drawer.escaper = (event) => { if (event.key === "Escape") setDrawerFull(false); };
+    document.addEventListener("keydown", drawer.escaper);
+  }
+  else if (!full && drawer.escaper) {
+    document.removeEventListener("keydown", drawer.escaper);
+    drawer.escaper = null;
+  }
+}
+
 const WIDGET_DOWNLOAD_FILES = 8;          // one ask cannot queue a hundred saves in the person's downloads
 const WIDGET_DOWNLOAD_BYTES = 32 * 1024 * 1024;
 const WIDGET_EXT = { "image/svg+xml": ".svg", "image/png": ".png", "application/json": ".json",
@@ -1592,9 +1607,15 @@ async function mountWidget(meta, host, arguments_, result) {
   frame.referrerPolicy = "no-referrer";
   frame.src = data.url;
   host.replaceChildren(frame);
-  const card = host.closest(".widget-card");
   host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result,
-                                                   (mode) => { if (card) setWidgetMode(card, mode); }) };
+    // The answer lands wherever the view lives when it asks, not where it was born: a widget clipped into the
+    // drawer or opened straight there has no card by then, and the drawer itself is what grows.
+    (mode) => {
+      const living = host.closest(".widget-card");
+      if (living) setWidgetMode(living, mode);
+      // The frame travels even when its old home does not: what lives in the drawer is the frame itself.
+      else if (frame.isConnected && $("drawer").contains(frame)) setDrawerFull(mode === "fullscreen");
+    }) };
 }
 
 // ---- mcp-app links ---------------------------------------------------------------------------------------------
@@ -3117,6 +3138,7 @@ function previewFile(sid, path) {
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
+  if (tab.data?.kind !== "widget") setDrawerFull(false);   // the room reverts whenever anything but a view holds it
   // A document-looking symlink can resolve to an image; the server's classification takes precedence.
   if (tab.data?.kind === "image") {
     fileTabs.splice(fileTabs.indexOf(tab), 1);
@@ -6425,6 +6447,7 @@ function panelEmpty(glyph, title, detail, ...actions) {
 }
 
 function closeDrawer() {
+  setDrawerFull(false);                                    // whatever grew over the window comes back down with it
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();

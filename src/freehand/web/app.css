@@ -2072,5 +2072,11 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
    child asked to fill it would be measured inside that box and come out the size of its own content. The 90px is
    the summary, the buttons and the padding between them and the frame. */
 .widget-card.widget-full .widget-frame { height: calc(100vh - 2 * var(--widget-inset) - 90px); }
+
+/* A view in the preview drawer asked for full size, so the drawer itself covers the window. The height stands over
+   the measured pixels the view once reported for its card: those are stamped inline, and full size is the one moment
+   they must not hold. */
+#drawer.drawer-full { position: fixed; inset: 0; z-index: 40; border-left: none; }
+#drawer.drawer-full .widget-frame { height: calc(100vh - 140px) !important; max-height: none !important; }
 .widget-document { padding: 0; height: 100%; }
 .widget-document .widget-frame { height: 100%; border: 0; border-radius: 0; }

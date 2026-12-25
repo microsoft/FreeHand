@@ -712,6 +712,25 @@ def test_a_view_asking_for_an_mcp_app_signs_with_its_own_server(tmp_path, isolat
         httpd.server_close()
 
 
+def test_a_view_in_the_drawer_answers_full_size_with_a_full_window(tmp_path, isolated_home, page):
+    """A view that asked for full size from inside the preview drawer gets the drawer itself grown over the whole
+    window — the frame never moves — and Escape brings it all back down. Needs a browser; no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "[the charts](mcp-app-preview://widget/charts)")
+        page.eval("document.querySelector('a.app-link').click()")
+        page.wait_for("view.drawer === 'files' && Boolean(document.querySelector('.widget-frame'))")
+        page.eval("activeFile.widget.bridge.requestMode({ id: 901, params: { mode: 'fullscreen' } })")
+        assert page.eval("$('drawer').classList.contains('drawer-full')")
+        assert page.eval("Math.round($('drawer').getBoundingClientRect().width)") \
+            == page.eval("Math.round(window.innerWidth)")
+        page.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
+        assert page.eval("!$('drawer').classList.contains('drawer-full')")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_a_link_naming_no_registered_server_leaves_the_conversation_alone(tmp_path, isolated_home, page):
     """A link whose server is not registered is refused where every refusal lives: a toast, and nothing mounted.
     Needs a browser; no model is called."""
