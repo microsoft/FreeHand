@@ -197,6 +197,76 @@ def test_a_slash_command_is_echoed_without_starting_a_turn():
     assert buf.getvalue().splitlines()[-3:] == [" │", " › /theme", " │  Theme: dark"]  # beside the turn's thread
 
 
+def test_display_math_in_a_streamed_reply_and_replay():
+    reply = r"""**Example:**
+$$x^2 + y^2 = z^2$$
+\[
+\alpha_{12} \times 10^{-3} \leq \pi
+\]
+Done."""
+    r, buf = renderer(live=True)
+    for char in reply:
+        r("stream", {"event": "response.output_text.delta", "data": {"delta": char}})
+    r("stream", {"event": "response.completed", "data": {}})
+    assert buf.getvalue().splitlines() == [" ├─ Example:", " │  x² + y² = z²", " │  α₁₂ × 10⁻³ ≤ π", " │  Done."]
+
+    entry = {"kind": "assistant", "text": reply}
+    replay, log = renderer(live=True)
+    replay.replay(entry)
+    assert log.getvalue() == buf.getvalue()
+    assert entry["text"] == reply
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("$$\n" + r"\sum_{i=1}^{n} x_i^2" + "\n$$", "∑ᵢ₌₁ⁿ xᵢ²"),
+    (r"\[ x_0 \to \infty \]", "x₀ → ∞"),
+    ("$$a + b = c$$", "a + b = c"),
+])
+def test_display_math_symbols_and_scripts(source, expected):
+    r, buf = renderer(live=True)
+    r.write(source, "text")
+    r.close_line()
+    assert buf.getvalue().splitlines() == [" ├─ " + expected]
+
+
+@pytest.mark.parametrize("source", [
+    r"$$x^2 + \frac{a}{b}$$", r"\[\beta_i + \unknown{x_y}\]", r"\[x^{2k}\]", r"$$x_i^2 + y_{q}$$",
+    r"\[\text{**label**} + x^2\]", r"$$x^2^3$$", r"$$x^2 + y^{3$$", r"$$x^2 +", r"\[x^2",
+    r"$5 and $10", r"$$100$$", r"$x^2$", r"Inline $$x^2$$.", r"$$x^2$$ in prose",
+])
+def test_display_math_keeps_unsupported_incomplete_and_inline_source(source):
+    r, buf = renderer(live=True)
+    r.write(source, "text")
+    r.close_line()
+    assert buf.getvalue().splitlines() == [" ├─ " + source]
+
+
+def test_display_math_does_not_render_a_cut_short_block():
+    r, buf = renderer(live=True)
+    r.write("\\[\nx^2 + ", "text")
+    assert not buf.getvalue()
+    r.close_line()
+    assert buf.getvalue().splitlines() == [r" ├─ \[", " │  x^2 +"]
+
+
+def test_unclosed_display_math_preserves_following_markdown():
+    r, buf = renderer(live=True)
+    r.write("$$\nx^2\n**Still bold** and `code`", "text")
+    r.close_line()
+    shown = buf.getvalue()
+    assert "$$" in shown and "x^2" in shown and "Still bold and code" in shown
+
+
+def test_display_math_leaves_code_alone():
+    r, buf = renderer(live=True)
+    r.write("```text\n$$x^2$$\n```\n~~~\n\\[x^2\\]\n~~~\n`$$x^2$$`\n\n    $$x^2$$\n\n", "text")
+    r.write("`start\n$$y^2$$\nend`", "text")
+    r.close_line()
+    assert buf.getvalue().count("$$x^2$$") == 3
+    assert r"\[x^2\]" in buf.getvalue()
+    assert "start $$y^2$$ end" in buf.getvalue()
+
+
 def test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal():
     for theme, p in style.PALETTES.items():
         buf = io.StringIO()

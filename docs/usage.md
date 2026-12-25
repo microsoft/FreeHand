@@ -61,6 +61,10 @@ stays under that line with how it ended and the end of its output; Ctrl-O shows 
 While the model works, a line above the input names the command that is running and for how long. Below sit the
 input and a footer with the model, context use and cost.
 
+In terminal replies, simple equations on their own lines between `$$…$$` or `\[…\]` use Unicode symbols,
+subscripts and superscripts: `$$x^2 + y^2 = z^2$$` appears as `x² + y² = z²`. Unsupported expressions keep their source.
+`/copy` and the saved conversation still use the original Markdown.
+
 | Key | What it does |
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
