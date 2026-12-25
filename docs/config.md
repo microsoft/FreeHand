@@ -29,7 +29,7 @@ replaced by defaults and never written over.
 |---|---|---|---|
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
-| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max` | `high` | written by `/effort`; `--effort` overrides it |
+| `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
@@ -205,6 +205,19 @@ For providers with an effort field, Freehand sends the selected `reasoning_effor
 upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
 have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
+
+### Persistent
+
+For `gpt-6.3-astra` on the OpenAI Responses API with an API key, select **Persistent** in the reasoning
+picker, use `/effort persistent`, or start `freehand --model gpt-6.3-astra --effort persistent`.
+This is an opt-in [native mode](https://developers.openai.com/api/docs/guides/persistent-reasoning), not a
+higher fixed effort. A task can run for up to 24 hours and use substantially more tokens. Existing turn
+and cost limits still apply. Switch back with `/effort high`.
+
+Freehand sends the hosted clock and a 24-hour deadline instead of `reasoning.effort`. Tool continuations
+replay the original cutoff. Freehand does not renew it, emulate a clock, or retry expired tasks at another
+effort. A new user turn after a final answer can receive a new deadline from the service. ChatGPT sign-in
+and custom endpoints are not supported for this mode.
 
 ### Progress updates
 

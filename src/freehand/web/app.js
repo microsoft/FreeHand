@@ -432,7 +432,8 @@ const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 function fitEffort(effort, offered) {
   if (!offered?.length || offered.includes(effort)) return effort;
   const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
-  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
+  const choices = offered.filter((e) => e !== "none" && e !== "persistent");
+  if (!choices.length) return offered.includes("none") ? "none" : effort;
   const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
   return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
     && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
@@ -5458,6 +5459,10 @@ function pickModelAndEffort() {
       row.append(button);
     }
     efforts.replaceChildren(el("span", "sub", "Reasoning effort"), row);
+    if (offered.includes("persistent")) {
+      row.classList.add("with-persistent");
+      efforts.append(el("span", "sub", "Persistent can run for up to 24 hours and may cost more."));
+    }
   };
   // Do not replace a pointed-at search result mid-click when a slower connection answers.
   let deferred = false;

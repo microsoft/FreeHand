@@ -18,7 +18,7 @@ from typing import Any, BinaryIO, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -254,7 +254,10 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     name = str(model if model is not None else config.get("model") or "")
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
-    return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    levels = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    if supports_persistent({**config, "model": name}):
+        return [*levels, "persistent"]
+    return levels
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
@@ -263,7 +266,10 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
         return effort
     levels = modelmetadata.LEVELS
     at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
-    choices = [e for e in efforts if e != "none"] or efforts
+    # A long-running mode is never a nearby level of fixed effort.
+    choices = [e for e in efforts if e not in ("none", "persistent")]
+    if not choices:
+        return "none" if "none" in efforts else effort
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
@@ -285,6 +291,10 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
+    # A deliberate model switch can refit the effort. Reopening the same configuration must not
+    # silently downgrade Persistent if the connection no longer supports it.
+    if effort == "persistent" and model == config.get("model"):
+        return changed
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
         changed["reasoning_effort"] = fitted
@@ -297,8 +307,10 @@ def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> No
     model in use rather than the one the session was saved with."""
     if not overrides:
         return
-    if "model" in overrides:
-        config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    model = overrides.get("model")
+    # Repeating the saved model is not a model switch; keep the session's saved settings (such as explicit effort).
+    if model and str(model) != config.get("model"):
+        config.update(model_changes({**config, **overrides}, str(model)))
     # Only inherited settings should be fitted to the model, not an explicit --effort.
     config.update(overrides)
 
@@ -639,7 +651,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if config.get("reasoning_effort") != "persistent":
+        config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config

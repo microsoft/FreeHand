@@ -737,6 +737,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models .seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
 .pop.models .seg button { flex: 1; justify-content: center; padding: 4px 0; font-size: 12.5px; border-radius: 6px;
                           color: var(--muted); }
+.pop.models .seg.with-persistent { flex-wrap: wrap; }
+.pop.models .seg.with-persistent button { width: auto; flex: 1 0 auto; padding-inline: 5px; }
+@media (max-width: 400px) {
+  .pop.models .seg.with-persistent button { flex-basis: 30%; }
+}
+.pop.models .seg.with-persistent + .sub { padding: 6px 6px 0; }
 .pop.models .seg button:hover { background: none; color: var(--ink); }
 .pop.models .seg button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
 

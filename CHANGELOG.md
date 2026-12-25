@@ -7,6 +7,8 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Use native Persistent reasoning for `gpt-6.3-astra` on the OpenAI Responses API with an API key: pick
+  **Persistent** in the reasoning picker, or use `/effort persistent` or `--effort persistent` (#555).
 - Pick a model of another saved connection inside a running conversation, in the browser's model picker and with
   the terminal's `/model`, instead of changing the default connection and starting over. The conversation moves
   to that connection's endpoint and credential; the default for new conversations is unchanged (#234).
