@@ -291,3 +291,44 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_saving_a_model_the_connection_does_not_list_is_refused(client):
+    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
+    cid = add(client, config={**work, "model": "listed"}, key="fake-key")
+    assert connections.mutate({"operation": "models", "id": cid, "models": ["listed", "other"]})["ok"]
+
+    status, result = post(client, id=cid, name="Work", config={**work, "model": "surplus"})
+    assert status == 400 and "not a model this connection lists" in result["error"]
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "listed"
+
+    assert post(client, id=cid, name="Work", config={**work, "model": "other"})[0] == 200
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "other"
+
+
+def test_a_connection_without_a_saved_list_still_takes_a_typed_model(client):
+    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
+    cid = add(client, config={**work, "model": "custom"})
+    assert post(client, id=cid, name="Work", config={**work, "model": "surplus"})[0] == 200
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "surplus"
+
+
+def test_activating_with_a_model_the_connection_does_not_list_is_refused(client):
+    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
+    cid = add(client, config={**work, "model": "listed"}, key="fake-key")
+    assert connections.mutate({"operation": "models", "id": cid, "models": ["listed", "other"]})["ok"]
+
+    status, result = post(client, operation="activate", id=cid, model="surplus")
+    assert status == 400 and "not a model this connection lists" in result["error"]
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "listed"
+    assert session.read_settings().get("active_connection") != cid
+
+    assert post(client, operation="activate", id=cid, model="other")[0] == 200
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "other"
+
+
+def test_activating_a_connection_without_a_saved_list_still_takes_a_typed_model(client):
+    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
+    cid = add(client, config={**work, "model": "custom"})
+    assert post(client, operation="activate", id=cid, model="surplus")[0] == 200
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "surplus"
