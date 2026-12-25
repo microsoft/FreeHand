@@ -267,60 +267,141 @@ def store_image(d: Path, data: bytes) -> Path:
 
 
 # ---- HTML -------------------------------------------------------------------------------------------------------- #
-CSS = """
-:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --ok:#1a7f37;
-  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eff1f3; --link:#0969da; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --dim:#8b949e; --card:#161b22; --line:#30363d;
-  --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#1f242c;
-  --link:#58a6ff; } }
+# The page reads as the conversation does in the app: its colours (web/app.css, which a test holds these to), its
+# column and its folded work.
+LIGHT = {"bg": "#ffffff", "side": "#f7f7f8", "ink": "#18181b", "soft": "#3f3f46", "muted": "#5c5c65",
+         "faint": "#6e6e77", "hair": "#e4e4e7", "codebg": "#f6f6f7", "red": "#dc2626", "ok": "#16803c",
+         "link": "#007387", "syntax-keyword": "#a33b75", "syntax-string": "#26734d", "syntax-number": "#956218",
+         "syntax-function": "#6550ad", "syntax-type": "#28618b"}
+DARK = {"bg": "#0f0f11", "side": "#141417", "ink": "#ededef", "soft": "#c9c9cf", "muted": "#a4a4ad", "faint": "#84848f",
+        "hair": "#27272d", "codebg": "#151518", "red": "#f87171", "ok": "#4ade80", "link": "#0096af",
+        "syntax-keyword": "#e5a0cb", "syntax-string": "#8bc7a3", "syntax-number": "#d7b87a",
+        "syntax-function": "#baa7ed", "syntax-type": "#89bddd"}
+
+
+def _vars(palette: dict[str, str]) -> str:
+    return " ".join(f"--{name}:{value};" for name, value in palette.items())
+
+
+CSS = (":root { color-scheme:light dark; " + _vars(LIGHT) + " }\n"
+       "@media (prefers-color-scheme: dark) { :root { " + _vars(DARK) + " } }\n" + """
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",
-  Helvetica,Arial,sans-serif; }
-main { max-width:880px; margin:0 auto; padding:40px 20px 80px; }
-a { color:var(--link); text-underline-offset:2px; }
-header h1 { font-size:24px; line-height:1.3; margin:0 0 8px; }
-.meta { color:var(--dim); font-size:13px; }
-.stats { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 32px; }
-.stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:13px; }
-.stat b { display:block; font-size:16px; }
-.entry { margin:18px 0; }
+body { margin:0; background:var(--bg); color:var(--ink); overflow-wrap:break-word; font:14px/1.65 -apple-system,
+  BlinkMacSystemFont,"Segoe UI","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+main { max-width:808px; margin:0 auto; padding:48px 24px 64px; }
+a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; text-underline-offset:2px; }
+header { padding-bottom:20px; margin-bottom:32px; border-bottom:1px solid var(--hair); }
+header h1 { font-size:20px; font-weight:600; line-height:1.35; letter-spacing:-.01em; margin:0 0 8px; }
+.meta { color:var(--muted); font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
+.meta + .meta { color:var(--faint); }
+.entry { margin:16px 0; }
 .mine { display:flex; flex-direction:column; align-items:flex-end; }
-.you { max-width:80%; background:var(--you); border-radius:18px; padding:9px 15px; white-space:pre-wrap;
-  overflow-wrap:anywhere; }
+.entry:not(.mine) + .mine { margin-top:40px; }
+.you { max-width:80%; background:color-mix(in srgb, var(--ink) 7%, var(--bg)); border-radius:16px; padding:8px 14px;
+  white-space:pre-wrap; overflow-wrap:anywhere; }
 .you:empty { display:none; }
 .mine img.att { max-width:80%; }
 @media (max-width:600px) { .you, .mine img.att { max-width:92%; } }
-.label { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
+.label { font-size:12px; color:var(--faint); margin-bottom:4px; }
+code, pre { font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace; }
 .reply > :first-child { margin-top:0; } .reply > :last-child { margin-bottom:0; }
-.reply pre, pre.out { background:var(--code); border-radius:6px; padding:10px 12px; overflow-x:auto; font-size:13px;
-  line-height:1.45; }
-code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.92em; }
-.reply :not(pre) > code { background:var(--code); padding:1px 5px; border-radius:4px; }
-.reply table { border-collapse:collapse; } .reply td, .reply th { border:1px solid var(--line); padding:4px 10px; }
-details.tool { border:1px solid var(--line); border-radius:8px; background:var(--card); }
-details.tool > summary { cursor:pointer; padding:8px 12px; list-style:none; display:flex; gap:8px; align-items:baseline;
-  font-size:14px; }
-details.tool > summary::-webkit-details-marker { display:none; }
-details.tool[open] > summary { border-bottom:1px solid var(--line); }
-.dot { color:var(--ok); } .bad .dot { color:var(--err); }
-.name { font-weight:600; } .arg { font-family:ui-monospace,Menlo,monospace; font-size:13px; overflow:hidden;
-  text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0; } .side { color:var(--dim); font-size:12px; white-space:nowrap; }
-details.tool .body { padding:4px 12px 12px; }
-pre.out { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
-.diff { font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.45; overflow-x:auto; margin-top:8px; }
-.diff div { white-space:pre; padding:0 8px; } .diff .a { background:var(--add); } .diff .d { background:var(--del); }
-.diff .f { color:var(--dim); padding-top:6px; }
-.note { color:var(--dim); font-size:13px; text-align:center; margin:22px 0; }
-.note::before, .note::after { content:"—"; margin:0 8px; color:var(--line); }
-.done { border-left:3px solid var(--ok); padding:2px 14px; }
-img.att { max-width:100%; border-radius:6px; border:1px solid var(--line); margin-top:8px; display:block; }
-footer { color:var(--dim); font-size:12px; margin-top:48px; text-align:center; }
-"""
+.reply :is(h1,h2,h3,h4) { font-weight:600; line-height:1.35; margin:20px 0 8px; }
+.reply h1 { font-size:1.4em; } .reply h2 { font-size:1.2em; } .reply h3 { font-size:1.08em; }
+.reply h4 { font-size:1em; }
+.reply p { margin:10px 0; } .reply :is(ul,ol) { margin:10px 0; padding-left:24px; } .reply li { margin:4px 0; }
+.reply blockquote { margin:10px 0; padding-left:14px; border-left:2px solid var(--hair); color:var(--muted); }
+.reply hr { border:0; border-top:1px solid var(--hair); margin:18px 0; }
+.reply :not(pre) > code { font-size:.88em; border-radius:6px; padding:1.5px 5px;
+  background:color-mix(in srgb, var(--ink) 6.5%, transparent); }
+.reply table { display:block; overflow-x:auto; border-collapse:collapse; font-size:13px; margin:12px 0; }
+.reply :is(th,td) { border-bottom:1px solid var(--hair); padding:6px 16px 6px 0; text-align:left; vertical-align:top; }
+.reply th { font-weight:600; color:var(--muted); font-size:12px; white-space:nowrap; }
+.code { margin:12px 0; border:1px solid var(--hair); border-radius:12px; background:var(--codebg); overflow:hidden; }
+.code .lang { padding:7px 14px 0; font-size:12px; color:var(--muted); }
+.code pre { margin:0; padding:10px 14px 12px; overflow-x:auto; font-size:13px; line-height:1.6; }
+.code .lang + pre { padding-top:4px; }
+summary { cursor:pointer; list-style:none; } summary::-webkit-details-marker { display:none; }
+summary::after { content:"›"; color:var(--faint); transition:transform .12s; }
+details[open] > summary::after { transform:rotate(90deg); }
+summary:focus-visible { outline:2px solid var(--link); outline-offset:2px; border-radius:6px; }
+.work > summary { display:inline-flex; gap:8px; font-size:13px; color:var(--muted); padding:2px 0; }
+.work > summary span + span::before { content:"·"; margin-right:8px; color:var(--faint); }
+.work > summary:hover, .tool > summary:hover { color:var(--ink); }
+.work > .steps { margin:8px 0 24px; padding-left:16px; border-left:1px solid var(--hair); }
+.work > .steps > .entry { margin:12px 0; } .work > .steps > .entry:has(> .tool) { margin:2px 0; }
+.tool > summary { display:flex; gap:8px; align-items:baseline; padding:3px 0; font-size:13px; color:var(--soft); }
+.tool .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.tool .name code { font-size:12px; }
+.tool .side { color:var(--faint); font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.tool .side.bad { color:var(--red); }
+.tool .body { padding:4px 0 10px; }
+.tool .body pre.out:first-child { background:none; border-color:transparent; padding:0; color:var(--soft); }
+pre.out { margin:8px 0 0; padding:9px 12px; background:var(--codebg); border:1px solid var(--hair); border-radius:8px;
+  font-size:12px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--muted); }
+.diff { font:12px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace; overflow-x:auto; margin-top:8px; padding:6px 0;
+  border:1px solid var(--hair); border-radius:8px; }
+.diff div { white-space:pre; padding:0 12px; min-width:max-content; }
+.diff .a { background:color-mix(in srgb, var(--ok) 14%, transparent); }
+.diff .d { background:color-mix(in srgb, var(--red) 14%, transparent); }
+.diff .f { color:var(--faint); }
+.t-k { color:var(--syntax-keyword); } .t-s { color:var(--syntax-string); } .t-n { color:var(--syntax-number); }
+.t-f { color:var(--syntax-function); } .t-t { color:var(--syntax-type); }
+.t-c { color:var(--muted); font-style:italic; }
+.note { color:var(--faint); font-size:12px; margin:16px 0; }
+.done { border-left:2px solid var(--ok); padding-left:14px; }
+img.att { max-width:100%; border-radius:8px; border:1px solid var(--hair); margin-top:8px; display:block; }
+footer { color:var(--faint); font-size:12px; margin-top:56px; padding-top:16px; border-top:1px solid var(--hair); }
+""")
+
+HIGHLIGHT_LIMIT = 60_000                                # characters: a pasted log is not worth a lexer's time
+
+
+def _code(text: str, language: str) -> str:
+    """Code as HTML, coloured by the same few roles the app colours."""
+    from pygments.lexers import get_lexer_by_name
+    from pygments.token import Token
+    from pygments.util import ClassNotFound
+    try:
+        if not language or len(text) > HIGHLIGHT_LIMIT:
+            return html.escape(text)
+        lexer = get_lexer_by_name(language, stripnl=False, ensurenl=False)
+    except ClassNotFound:
+        return html.escape(text)
+    # the first that holds a token's type: the narrower ones come before those they are part of
+    roles = ((Token.Comment, "c"), (Token.Operator.Word, "k"), (Token.Keyword.Type, "t"), (Token.Keyword, "k"),
+             (Token.Literal.Number, "n"), (Token.Literal.String, "s"), (Token.Name.Function, "f"),
+             (Token.Name.Decorator, "f"), (Token.Name.Class, "t"), (Token.Name.Exception, "t"), (Token.Name.Tag, "k"),
+             (Token.Name.Attribute, "t"))
+    out = []
+    for kind, piece in lexer.get_tokens(text):
+        role = next((name for held, name in roles if kind in held), "")
+        out.append(f'<span class="t-{role}">{html.escape(piece)}</span>' if role else html.escape(piece))
+    return "".join(out)
+
+
+def _fence(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+    language = (tokens[idx].info or "").split(maxsplit=1)
+    name = language[0] if language else ""
+    label = f'<div class="lang">{html.escape(name)}</div>' if name else ""
+    code = _code(tokens[idx].content.rstrip("\n"), name)
+    return f'<div class="code">{label}<pre><code>{code}</code></pre></div>\n'
+
+
+def _link(self: Any, tokens: Any, idx: int, options: Any, env: Any) -> str:
+    """A link to a file of the project leads nowhere from a page that was sent to someone: only its words are kept."""
+    if tokens[idx].type == "link_open":
+        env["file"] = not re.match(r"(?:https?:|mailto:|#)", str(tokens[idx].attrs.get("href", "")), re.I)
+    if env["file"]:
+        return ""
+    return self.renderToken(tokens, idx, options, env)
 
 
 def _md(text: str) -> str:
     from markdown_it import MarkdownIt
-    return MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").enable("strikethrough").render(text)
+    md = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").enable("strikethrough")
+    for rule, draw in (("fence", _fence), ("code_block", _fence), ("link_open", _link), ("link_close", _link)):
+        md.add_render_rule(rule, draw)
+    return md.render(text)
 
 
 def _img(path: Path) -> str:
@@ -334,10 +415,30 @@ def _img(path: Path) -> str:
     return f'<img class="att" alt="{html.escape(path.name)}" src="data:{mime};base64,{base64.b64encode(data).decode()}">'
 
 
-def _tool(cls: str, name: str, arg: str, side: str, body: str, open_: bool = False) -> str:
-    return (f'<details class="tool {cls}"{" open" if open_ else ""}><summary><span class="dot">●</span>'
-            f'<span class="name">{html.escape(name)}</span><span class="arg">{html.escape(arg)}</span>'
-            f'<span class="side">{html.escape(side)}</span></summary><div class="body">{body}</div></details>')
+def _tool(name: str, side: str, body: str, bad: bool = False, code: bool = False) -> str:
+    """One step: what it was for, or the command itself (`code`) when the model did not say."""
+    words = f"<code>{html.escape(name)}</code>" if code else html.escape(name)
+    return (f'<details class="tool"><summary><span class="name">{words}</span>'
+            f'<span class="side{" bad" if bad else ""}">{html.escape(side)}</span></summary>'
+            f'<div class="body">{body}</div></details>')
+
+
+def _folded(turn: list[tuple[str, str]], took: float) -> list[str]:
+    """A turn as the app shows it: everything up to its last step in one line, then the reply. With no reply after
+    the work, the work is all there is to read, and stays open."""
+    last = max((i for i, (kind, _) in enumerate(turn) if kind in ("step", "failed")), default=-1)
+    if last < 0:
+        return [text for _, text in turn]
+    from freehand.tui import duration
+    steps = sum(kind in ("step", "failed") for kind, _ in turn)
+    failed = sum(kind == "failed" for kind, _ in turn)
+    open_ = "" if any(kind == "reply" for kind, _ in turn[last + 1:]) else " open"
+    label = (f"<span>{'Worked for ' + duration(took) if took >= 1 else 'Worked'}</span>"
+             f"<span>{steps} step{'' if steps == 1 else 's'}</span>"
+             + (f"<span>{failed} failed</span>" if failed else ""))
+    inside = "\n".join(text for _, text in turn[:last + 1])
+    return [f'<details class="entry work"{open_}><summary>{label}</summary><div class="steps">{inside}</div></details>',
+            *(text for _, text in turn[last + 1:])]
 
 
 def _diff(patch: str) -> str:
@@ -366,18 +467,29 @@ def export_html(d: Path) -> str:
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
     out: list[str] = []
+    turn: list[tuple[str, str]] = []                      # (kind, html) since the person's latest message
+    began = ended = 0.0
+
+    def step(ok: bool, text: str) -> None:
+        turn.append(("step" if ok else "failed", f'<div class="entry">{text}</div>'))
+
     for e in timeline(d, image_offset=0):
         k = e["kind"]
         if k == "user":
+            out += _folded(turn, ended - began if began else 0)
+            turn = []
+            began = ended = float(e.get("ts") or 0)
             pics = "".join(_img(p) for p in e["pictures"])
             # as in the app: what the person sent is a bubble on the right, which says whose it is without a label
             label = '<div class="label">Sent while the model worked</div>' if e.get("queued") else ""
             out.append(f'<div class="entry mine">{label}<div class="you">{html.escape(e["text"])}</div>{pics}</div>')
-        elif k == "shared":
-            out.append(f'<div class="entry"><div class="label">You · shared output</div><pre class="out">'
-                       f'{html.escape(e["text"])}</pre></div>')
+            continue
+        ended = max(ended, float(e.get("ts") or 0))
+        if k == "shared":
+            turn.append(("shared", f'<div class="entry"><div class="label">You · shared output</div><pre class="out">'
+                       f'{html.escape(e["text"])}</pre></div>'))
         elif k == "assistant":
-            out.append(f'<div class="entry reply">{_md(e["text"])}</div>')
+            turn.append(("reply", f'<div class="entry reply">{_md(e["text"])}</div>'))
         elif k == "bash":
             r = e.get("result") or {}
             command = str(e["args"].get("command") or e["args"].get("_truncated") or "")    # _truncated: unreadable
@@ -388,10 +500,13 @@ def export_html(d: Path) -> str:
             if len(lines) > MAX_OUTPUT_LINES:
                 half = MAX_OUTPUT_LINES // 2
                 lines = lines[:half] + [f"… {len(lines) - MAX_OUTPUT_LINES} lines …"] + lines[-half:]
-            body = (f'<pre class="out"><code>$ {html.escape(command)}</code></pre>'
+            body = (f'<pre class="out"><code>$ {_code(command, "bash")}</code></pre>'
                     + (f'<pre class="out">{html.escape(chr(10).join(lines))}</pre>' if lines else ""))
-            out.append('<div class="entry">' + _tool("" if ok else "bad", "Bash", command.splitlines()[0] if command else "",
-                                                     side, body) + "</div>")
+            said = " ".join(str(e["args"].get("description") or "").split())
+            first = command.splitlines()[0] if command else ""
+            took = f"{r['duration_s']}s" if r.get("duration_s") is not None else ""
+            failed = bool(r) and not ok                      # one that was interrupted did not fail
+            step(not failed, _tool(said or first, took if ok else side, body, failed, code=not said))
         elif k == "apply_patch":
             r = e.get("result") or {}
             patch = str(e["args"].get("patch") or e["args"].get("_truncated") or "")
@@ -401,48 +516,52 @@ def export_html(d: Path) -> str:
             dels = sum(1 for ln in patch.splitlines() if ln.startswith("-"))
             ok = r.get("ok", True) is not False
             body = _diff(patch) + ("" if ok else f'<pre class="out">{html.escape(str(r.get("error", "")))}</pre>')
-            out.append('<div class="entry">' + _tool("" if ok else "bad", "Edit", ", ".join(rel(f) for f in files),
-                                                     f"+{adds} −{dels}",
-                                                     body) + "</div>")
+            step(ok, _tool("Edit " + ", ".join(rel(f) for f in files), f"+{adds} −{dels}", body, not ok))
         elif k == "view_image":
             r = e.get("result") or {}
             path = Path(str(r.get("path") or e["args"].get("path") or ""))
             ok = r.get("ok", True) is not False
-            out.append('<div class="entry">' + _tool("" if ok else "bad", "View", rel(str(path)), "", _img(path) if ok else "")
-                       + "</div>")
+            step(ok, _tool("View " + rel(str(path)), "", _img(path) if ok else "", not ok))
         elif k == "finish":
             cut = '<p class="note">… the rest of this reply was not kept in the log</p>' if e.get("partial") else ""
-            out.append(f'<div class="entry done reply">{_md(e["summary"])}{cut}</div>')
+            turn.append(("reply", f'<div class="entry done reply">{_md(e["summary"])}{cut}</div>'))
         elif k == "edit" and e.get("viewed"):
             from freehand.ui import viewed_note
-            out.append('<div class="entry">' + _tool("", "View", viewed_note(e["viewed"]), "", "") + "</div>")
+            step(True, _tool("View " + viewed_note(e["viewed"]), "", ""))
         elif k == "edit":
             who = "You edited the context" if e["you"] else "The model edited its context"
             from freehand.ui import edit_note
-            out.append(f'<div class="note">✂ {who}: {html.escape(edit_note(e))}</div>')
+            turn.append(("note", f'<div class="note">✂ {who}: {html.escape(edit_note(e))}</div>'))
         elif k in ("compaction", "compaction_failed"):
             from freehand.ui import compaction_note
-            out.append(f'<div class="note">{html.escape(compaction_note(e))}</div>')
+            turn.append(("note", f'<div class="note">{html.escape(compaction_note(e))}</div>'))
         elif k == "interrupt":
-            out.append('<div class="note">Interrupted</div>')
+            turn.append(("note", '<div class="note">Interrupted</div>'))
         elif k == "refusal":
-            out.append('<div class="note">The model declined to continue</div>')
+            turn.append(("note", '<div class="note">The model declined to continue</div>'))
+    out += _folded(turn, ended - began if began else 0)
     stats = []
     if meta:
+        def count(n: Any, word: str) -> str:
+            return f"{int(n or 0):,} {word}{'' if int(n or 0) == 1 else 's'}"
+
         inp = int(meta.get("input_tokens") or 0)
-        cached = f"{100 * int(meta.get('cached_tokens') or 0) / inp:.0f}%" if inp else "–"
-        cost = (("≈" if meta.get("auth") == "chatgpt" else "") + f"${float(meta.get('cost_usd') or 0):.2f}"
-                if meta.get("cost_known", True) else "unknown")
-        stats = [("Model calls", str(meta.get("model_calls", 0))), ("Tool calls", str(meta.get("tool_calls", 0))),
-                 ("Input tokens", f"{inp:,}"), ("Cached", cached), ("Output tokens", f"{int(meta.get('output_tokens') or 0):,}"),
-                 ("Cost at API prices" if meta.get("auth") == "chatgpt" else "Cost", cost),
-                 ("Context edits", str(meta.get("transcript_edits", 0)))]
+        cached = f" ({100 * int(meta.get('cached_tokens') or 0) / inp:.0f}% cached)" if inp else ""
+        plan = meta.get("auth") == "chatgpt"
+        stats = [count(meta.get("model_calls"), "model call"), count(meta.get("tool_calls"), "tool call"),
+                 f"{inp:,} tokens in{cached}", f"{int(meta.get('output_tokens') or 0):,} out"]
+        if meta.get("cost_known", True):
+            cost = f"${float(meta.get('cost_usd') or 0):.2f}"
+            stats.append(f"≈{cost} at API prices" if plan else cost)
+        else:
+            stats.append("cost unknown")
+        if meta.get("transcript_edits"):
+            stats.append(count(meta["transcript_edits"], "context edit"))
     started = str(s.get("created") or "").replace("T", " ")[:16]
-    head = (f'<header><h1>{html.escape(title)}</h1><div class="meta">{html.escape(str(cfg.get("model") or ""))} · '
-            f'{html.escape(str(cfg.get("reasoning_effort") or ""))} · {html.escape(str(s.get("cwd") or ""))} · '
-            f'started {html.escape(str(started))}</div></header>'
-            + '<div class="stats">' + "".join(f'<div class="stat"><b>{html.escape(v)}</b>{html.escape(k)}</div>'
-                                              for k, v in stats) + "</div>")
+    about = [str(cfg.get("model") or ""), str(cfg.get("reasoning_effort") or ""), str(s.get("cwd") or ""), started]
+    facts = [" · ".join(filter(None, line)) for line in (about, stats)]
+    head = (f"<header><h1>{html.escape(title)}</h1>"
+            + "".join(f'<div class="meta">{html.escape(line)}</div>' for line in facts if line) + "</header>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{html.escape(title)} · Freehand</title><style>{CSS}</style></head><body><main>{head}"

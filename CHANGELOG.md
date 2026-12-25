@@ -8,6 +8,7 @@ All notable changes to Freehand are recorded here. The format follows
 
 ### Added
 - Sign in to remote MCP servers with `freehand mcp login NAME`. Freehand renews the sign-in when supported.
+- `freehand -p --json` reports startup errors with an `error_code` and ends interrupted tasks with a result.
 - Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
   search intermediate updates, commands and output too.
 - Prices, context windows and output limits of models newer than your release arrive on their own: the model
@@ -24,6 +25,19 @@ All notable changes to Freehand are recorded here. The format follows
 - Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
+### Changed
+- A conversation exported as a web page now looks as it does in the app: each turn's work folds into one line,
+  steps are named by what they were for, code is coloured, and the totals take one line instead of seven boxes. Links
+  to files on your computer are kept as their words only.
+- The Git panel's views are underlined tabs, an untracked file is marked **U**, and the commit message and its button
+  share a row; the button stands out once something is staged.
+- Settings controls share one height and corner, and rows with only a name are lower, so all shortcuts fit at once.
+- The first page of a new install says what to do instead of repeating the logo, and the Files panel shows the same
+  coloured file icons as replies do.
+- Text sizes and rounded corners across the web and desktop interface follow one scale, and headings in a reply grow
+  with the font size you choose.
+- With one saved connection, the model button and the model list no longer repeat its name.
+
 ### Fixed
 - Stopping a `!` command on macOS or Linux no longer hangs when a child ignores termination and keeps the
   command’s output pipe open after its shell exits.
@@ -32,8 +46,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Use a portable Python runtime in Linux desktop builds so the bundled CLI can start on Debian 12.
 - Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
   the files as they are when you send the message (#998).
-- Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
-  command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
+- Limit the first command's wait for a background file snapshot to two seconds, five on Windows. If it times
+  out, the command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
 - A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
   the higher rate of long requests where the maker has one.
 - Signing in to GitHub Copilot in the desktop app on macOS and Linux uses the Copilot SDK of your installed
@@ -45,6 +59,10 @@ All notable changes to Freehand are recorded here. The format follows
   colour; the folder trust prompt and the `--resume` picker follow a light or dark terminal (#990).
 - `/undo` and a rewind no longer delete a folder, or a file left out of checkpoints, that you put where the agent had
   removed a file. They stop and ask you to move it away first (#1033).
+- Grey text in the web and desktop interface is readable on every background, in both themes.
+- The message box lines up with the conversation above it, and on a phone its model and branch are no longer cut short.
+- In Chinese, the message box's hint and the sidebar's "now" are translated.
+- The terminal shows a link whose text is its own address once, not twice.
 
 ## [0.1.6] - 2026-12-19
 

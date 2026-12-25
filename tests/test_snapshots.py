@@ -733,6 +733,23 @@ def test_new_terminal_session_warms_before_the_first_message(tmp_path):
         drv.quit()
 
 
+@pytest.mark.parametrize("windows, limit", [(True, 5.0), (False, 2.0)])
+def test_a_first_command_waits_longer_for_the_snapshot_on_windows(monkeypatch, windows, limit):
+    from types import SimpleNamespace
+    from freehand import snapshots
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", snapshots.TOOL_WAIT_BY_SYSTEM[windows])
+    now = [100.0]
+    monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    snaps, replies = SimpleNamespace(disabled=""), []
+    gate = snapshots.CheckpointGate(snaps, replies.append)
+    assert gate.wait(0) is False                           # the first command asks: the wait starts here
+    now[0] += limit - 0.1
+    assert gate.wait(0) is False and not gate.expired and not snaps.disabled
+    now[0] += 0.2
+    assert gate.wait(0) is True and gate.expired and replies == [None]
+    assert snaps.disabled == snapshots.SKIPPED
+
+
 def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monkeypatch):
     import threading
     from freehand import snapshots

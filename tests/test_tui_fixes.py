@@ -525,14 +525,17 @@ def test_theme_auto_keeps_the_last_reported_palette_until_a_new_reply(tmp_path, 
 
 # ---- 15. small things ------------------------------------------------------------------------------------------------
 def test_undo_asks_with_keeping_the_files_first(tmp_path):
-    srv, drv = started(tmp_path, [[call("bash", 1, command="echo x > made.txt")], [say("made")]])
+    work = tmp_path / "work"  # Keep the test session and its snapshot repository out of the work tree.
+    work.mkdir()
+    srv, drv = started(work, [[call("bash", 1, command="echo x > made.txt")], [say("made")]])
     try:
         drv.turn("make a file " + "with a long description " * 5)
+        drv.require_checkpoint()
         drv.send("/undo\r")
         asked(drv, "Undo these changes?")
         drv.send("\r")                                                     # Enter by habit keeps them
         said(drv, "Kept.")
-        assert (tmp_path / "made.txt").exists()
+        assert (work / "made.txt").exists()
         assert "…”" in drv.out                                            # the label says it was cut
         drv.quit()
     finally:

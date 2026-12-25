@@ -86,7 +86,7 @@ def test_html_export_has_messages_commands_output_and_images(tmp_path):
     assert "Let me check." in page and "<strong>good</strong>" in page
     assert "echo from-the-command" in page and "from-the-command\n" not in page.split("<code>")[0]
     assert re.search(r"<pre class=\"out\">from-the-command</pre>", page)
-    assert "data:image/png;base64," in page and "Model calls" in page
+    assert "data:image/png;base64," in page and "2 model calls · 1 tool call · " in page
 
 
 def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
@@ -190,3 +190,10 @@ def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
             log.lock.release()
     jump.join(2)
     assert got and not jump.is_alive()
+
+
+def test_a_link_whose_words_are_its_address_is_shown_once():
+    buf = io.StringIO()
+    Console(file=buf, force_terminal=False, width=100).print(
+        ui.Md("In [app/main.py](app/main.py) and [`a b.py`](a%20b.py), see [docs](https://x.dev) or <https://y.dev>."))
+    assert buf.getvalue().strip() == "In app/main.py and a b.py, see docs (https://x.dev) or https://y.dev."
