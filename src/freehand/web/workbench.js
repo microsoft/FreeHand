@@ -532,7 +532,9 @@
             select1(item);
             if (f.directory) { folder = f.path; await load(); } else previewFile(sid, f.path);
           }, f.directory ? "file-name folder" : "file-name");
-          name.replaceChildren(icon(f.directory ? "folder" : "file"), el("span", "", f.name));
+          name.replaceChildren(el("span", "", f.name));
+          // the same coloured mark a file has where a reply or a tab names it
+          if (f.directory) name.prepend(icon("folder")); else name.insertAdjacentHTML("afterbegin", fileIcon(f.name));
           name.title = f.path;
           name.addEventListener("contextmenu", (event) => { event.preventDefault(); rowMenu(name, item, f); });
           const more = el("button", "icon row-more");
@@ -632,7 +634,7 @@
           "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
         return;
       }
-      const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
+      const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
         const result = await post("git", { action, ...extra }, sid);
@@ -703,8 +705,10 @@
             });
             const name = button("", () => show(f, false), "file-name");
             const code = `${f.index}${f.worktree}`.trim() || "M";
-            name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
-              f.path));
+            const fresh = code[0] === "?";           // git's own "??" says nothing to a person; U as editors have it
+            const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
+            if (fresh) state.title = tr("Untracked", "未跟踪");
+            name.replaceChildren(state, el("span", "", f.path));
             const line = row(check, name);
             if (f.unchecked) {
               line.title = tr("A content filter this repository configures was not run, so this file may not have "
@@ -718,6 +722,8 @@
           if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
             tr("Working tree clean", "工作区干净")));
           const message = field("Commit message");
+          message.wrap.classList.add("git-message");
+          message.input.placeholder = "Commit message";
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
           const selectedPaths = () => {
@@ -732,8 +738,8 @@
                 await op("discard", { paths, confirm: true });
             }, "danger"));
           content.replaceChildren(list, selection, detail);
-          if (data.files.length) content.append(message.wrap,
-            button("Commit staged", async () => {
+          if (data.files.length) {
+            const commit = button("Commit staged", async () => {
               if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
                 + "Only the index is committed.", "Commit")) {
                 const said = message.input.value;
@@ -741,7 +747,13 @@
                 try { await op("commit", { message: said }); }
                 catch (err) { commitDrafts.set(data.root, said); throw err; }
               }
-            }));
+            });
+            // the panel's one main action, once there is something for it to act on
+            commit.classList.toggle("ink", data.files.some((f) => f.index !== " " && f.index !== "?"));
+            const line = row(message.wrap, commit);
+            line.classList.add("git-commit");
+            content.append(line);
+          }
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
             content.append(text("Resolve conflicting files in your editor, then stage."));
@@ -1875,7 +1887,17 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
-        let { signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service });
+        let signin;
+        body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
+        try {
+          ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
+        } catch (error) {
+          const notice = el("div", "card signin-notice", "");
+          notice.append(text(error.message, "wb-error"));
+          notice.setAttribute("role", "alert");
+          if (active(body)) body.prepend(notice);
+          return;
+        }
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -1892,7 +1914,7 @@
           return;
         }
         let opened = false;
-        const notice = el("div", "card", tr("Starting sign-in…", "正在启动登录…"));
+        const notice = el("div", "card signin-notice", tr("Starting sign-in…", "正在启动登录…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
         try {
@@ -1907,13 +1929,16 @@
                 ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
                 : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")), link);
             }
-            if (signin?.done) { await then(); return; }
+            if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
             const next = await api(withCwd("/api/settings")).catch(() => null);
             if (next?.signin) signin = next.signin;
           }
           if (active(body)) throw new Error(tr("Sign-in timed out. Try again.", "登录超时，请重试。"));
-        } finally { notice.remove(); }
+        } catch (error) {
+          if (active(body)) notice.replaceChildren(text(error.message, "wb-error"));
+          notice.setAttribute("role", "alert");
+        }
       };
       draw();
     },

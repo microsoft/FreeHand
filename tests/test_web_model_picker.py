@@ -213,9 +213,11 @@ def test_unavailable_discovery_keeps_manual_input_without_advertising_global_his
               f"keep('freehand.favoriteModels', [{json.dumps(CLAUDE)}])")
     expected = {"error": [], "empty": [DEEPSEEK[0]], "listed": DEEPSEEK}
     assert picker(page) == expected[discovery]
+    page.wait_for("Boolean(document.querySelector('.picker-switch:not([hidden])'))")
     page.eval(f"document.querySelector('.models input').value = {json.dumps(CLAUDE)}; "
               "document.querySelector('.models input').dispatchEvent(new Event('input'))")
-    assert page.eval("document.querySelector('.model-list button').textContent") == f"Use “{CLAUDE}”"
+    # A search covers the other connections too, so the typed name says which connection would take it.
+    assert page.eval("document.querySelector('.model-list button').textContent") == f"Use “{CLAUDE}”B"
     assert page.eval(HEADINGS) == []
     assert page.eval("document.querySelectorAll('.model-list .star').length") == 0
     page.eval("document.querySelector('.models input').value = 'private-model'; "

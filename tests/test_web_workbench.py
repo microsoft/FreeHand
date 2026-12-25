@@ -320,6 +320,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it
@@ -463,4 +465,25 @@ def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_noth
     said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
     assert said.startswith("Not a Git repository") and "fatal" not in said
     assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    assert not chrome_page.exceptions
+
+
+def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(
+        client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new.md").write_text("one\n")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .git-st'))")
+    assert chrome_page.eval("(s => [s.textContent, s.title])(document.querySelector('.git-files .git-st'))") == [
+        "U", "Untracked"]
+    commit = "[...document.querySelectorAll('.git-commit .btn')].find(b => b.textContent === 'Commit staged')"
+    assert not chrome_page.eval(f"{commit}.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-message input').placeholder") == "Commit message"
+    git(cwd, "add", ".")
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
     assert not chrome_page.exceptions

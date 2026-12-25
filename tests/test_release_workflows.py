@@ -48,9 +48,12 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
         assert command in quality
     browser = job(source, "browser")
     assert "--suite=browser --require-browser" in browser
-    assert "os: [ubuntu-latest, macos-latest]" in browser
-    assert "shard: [1, 2, 3]" in browser
-    assert "--shard=${{ matrix.shard }}/3" in browser
+    entries = re.findall(r"- \{os: ([\w-]+), shard: (\d+), total: (\d+)\}", browser)
+    expected = [(os, str(index), str(count))
+                for os, count in [('ubuntu-latest', 3), ('macos-latest', 4), ('windows-latest', 1)]
+                for index in range(1, count + 1)]
+    assert sorted(entries) == sorted(expected)
+    assert "--shard=${{ matrix.shard }}/${{ matrix.total }}" in browser
     assert "--python 3.9" in job(source, "runtime-python39")
     assert 'sh install.sh' in job(source, "install-script")
     dependencies = job(source, "desktop-dependencies")
@@ -264,3 +267,12 @@ def test_every_install_guide_distinguishes_the_windows_preview_from_the_existing
         readme = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
         assert "docs/windows.md" in readme and "install.ps1" in readme, suffix
         assert "0.1.6" in readme and "Git for Windows" in readme, suffix
+
+
+def test_linux_bundle_starts_on_debian_12_before_packaging():
+    package = job((WORKFLOWS / "desktop-release.yml").read_text(), "package")
+    # The runner's system libpython may require a newer glibc than Debian 12 ships.
+    assert package.index("UV_MANAGED_PYTHON=1") < package.index("uv sync --locked")
+    assert 'debian:12@sha256:' in package
+    assert package.index("npm run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
+        "npx electron-builder")

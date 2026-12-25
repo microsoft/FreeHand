@@ -79,6 +79,15 @@ connections. Picking a model from another connection makes that connection the d
 here, and uses the model for the new conversation. A connection without a default model gets the picked model
 saved as its default in the same step.
 
+In a conversation, the same picker and the terminal's `/model` offer the other saved connections' models as well.
+The terminal shows one connection's list at a time: ←/→ or Tab move between connections, and typing searches every
+connection at once and names the connection of each match.
+Picking one moves that conversation alone: its next request goes to that connection's endpoint with that
+connection's credential, and the default for new conversations stays as it was. The transcript is converted when
+the two connections speak different API formats, and reasoning that the new service cannot read is left out. A pick
+made while the model works takes effect when the turn is over. A connection without a usable credential is refused
+and the conversation stays where it is.
+
 **Model list** under an open connection keeps the connection's own model list: tick the models to offer (what the
 last connection check found, plus names typed into **Add model ID**) and **Save list**. The list is stored beside
 the profile's `name` and `config` in `config.json` (a `models` key), and the composer's model picker — in a
@@ -102,7 +111,11 @@ Completions only, not a generic parameter surface for every protocol.
 
 Catalog values are suggestions, not a guarantee of your endpoint's allowance. When the same model ID has
 conflicting catalog entries, the snapshot uses the smallest reported limit; adjust it to match your service.
-`freehand models --sync` explicitly refreshes local context windows, output limits, capabilities and pricing.
+Freehand refreshes local context windows, output limits, capabilities and pricing from `model_catalog_url` in the
+background when the terminal or the web interface starts and its copy is more than a day old, so a model newer than
+your release is priced without an update; `freehand models --sync` does it at once. A failed attempt is silent and
+is not repeated for an hour. Where providers list one model name at different prices, the model maker's own
+listing is used, otherwise the price most providers ask; set `pricing_per_token` when your service bills another.
 Saved model overrides still take precedence and are not rewritten by a sync. Context lookup retains its existing
 cache and built-in-table precedence, with the bundled snapshot as an additional offline fallback. This does not
 enable context compaction; that remains a separate setting.
@@ -112,8 +125,9 @@ can update it with `uv run python scripts/model-metadata.py`, or generate it off
 `uv run python scripts/model-metadata.py --source /path/to/api.json`. The same input produces the same file.
 Custom request headers, capability declarations, pricing editors and named parameter variants are not implemented.
 
-Connection changes affect **new conversations only**; an existing conversation retains its connection snapshot,
-including gateway routes and model overrides. Picking a model in an older, different connection does not replace
+Connection changes in Settings affect **new conversations only**; an existing conversation retains its connection
+snapshot, including gateway routes and model overrides, until a model of another connection is picked in
+it. Picking a model in an older, different connection does not replace
 the current new-conversation default. Explicit model/effort selections in a session on the unchanged active
 connection retain the existing CLI behavior of also updating new-session defaults.
 
@@ -374,7 +388,7 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
 | `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `on_session_end`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
-| `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
+| `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog read daily in the background and by `freehand models --sync` for context windows and pricing; `null` disables both |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
 
 The interactive terminal sends `on_session_end` with the `session` ID and `cwd` it is leaving, before the next
