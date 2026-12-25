@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from rich import box
 from rich._loop import loop_first
@@ -359,6 +360,23 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+def _display_link(href: str) -> str:
+    """Show local filenames as Unicode, leaving URLs, query strings and line anchors alone."""
+    if "%" not in href or re.match(r"//|[a-zA-Z][a-zA-Z0-9+.-]*:", href):
+        return href
+
+    def decode(match: re.Match[str]) -> str:
+        try:
+            text = unquote(match[0], errors="strict")
+        except UnicodeDecodeError:
+            return match[0]
+        return text if text.isprintable() else match[0]
+
+    # Only non-ASCII bytes: decoding %2F or %23 would change the path, and %1B could start a terminal command.
+    path = re.split(r"[?#]", href, maxsplit=1)[0]
+    return re.sub(r"(?i)(?:%[89a-f][0-9a-f])+", decode, path) + href[len(path):]
+
+
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
@@ -366,6 +384,10 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        for block in self.parsed:
+            for token in block.children or ():
+                if token.type == "link_open":
+                    token.attrs["href"] = _display_link(str(token.attrs["href"]))
 
 
 class Deferred:
