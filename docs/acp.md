@@ -14,8 +14,12 @@ command -v freehand                # use this absolute path in your client's con
 ```
 
 The agent uses the same credentials, provider settings and sessions as the terminal and browser interfaces. It does
-not require a particular model provider. There is no interactive login over ACP; if credentials are missing, the
-prompt fails with instructions to run `freehand login`.
+not require a particular model provider. Signing in does not happen over the ACP connection itself; if credentials
+are missing, the prompt fails with instructions to run `freehand login`. A client that can run a terminal sign-in
+(it sends `clientCapabilities.auth.terminal: true`, or the older `_meta["terminal-auth"]: true`) is offered one in
+`initialize`: it runs the program it launched Freehand with, plus `login`, in a terminal, then reconnects. Both
+`freehand acp login` and `freehand login` run the same ChatGPT sign-in; for an API key or another provider, run the
+matching `freehand login <service>` from a terminal.
 
 Set defaults through Freehand's normal configuration, or put per-process overrides **before** `acp`:
 
@@ -80,7 +84,8 @@ A host such as Chrome ACP or OpenBot can launch the same command and supply its 
 
 ## Supported protocol surface
 
-- `initialize`: negotiates protocol version 1 and declares only implemented capabilities.
+- `initialize`: negotiates protocol version 1 and declares only implemented capabilities. `authMethods` lists one
+  `terminal` method (`args: ["login"]`) for clients that declare terminal sign-in support, and is empty otherwise.
 - `session/new`: creates a normal Freehand session in an existing absolute `cwd`.
 - `session/prompt`: streams assistant text, reasoning when provided by the model, tool starts, running command output
   and final tool status. The result reports the turn's stop reason. Invalid or unsupported content is rejected.
