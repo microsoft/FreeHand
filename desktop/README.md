@@ -88,7 +88,10 @@ team signature. A click on the card opens its session.
 
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
-build tools on its Ubuntu x64 runner.
+build tools on its Ubuntu x64 runner. It bundles uv-managed Python 3.12 rather than the runner's system Python
+and checks the bundled CLI on Debian 12 (glibc 2.36) before creating installers. This check covers the CLI,
+not Electron or the desktop environment. To reproduce the build locally on Linux, export `UV_MANAGED_PYTHON=1`
+and `UV_PYTHON=3.12` before syncing the environment and building.
 
 ```bash
 npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/

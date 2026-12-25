@@ -562,15 +562,44 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if ok and rc == 0 else 1
 
 
+def startup_select(title: str, rows: list[tuple[str, str]], **options: Any) -> int | None:
+    """A picker shown before the session's own screen exists, in the colours of the terminal it is drawn on."""
+    from freehand import session, style, tui
+    setting = session.load_settings().get("theme")
+    styles = {name: style.pt_style(palette) for name, palette in style.PALETTES.items()}
+    if setting in style.PALETTES or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return tui.select(title, rows, style=styles[style.detect(setting)], **options)
+    from prompt_toolkit.input import create_input
+    from prompt_toolkit.output import create_output
+    from prompt_toolkit.styles import DynamicStyle
+    from freehand.terminal_theme import TerminalTheme
+
+    def changed(name: str) -> None:
+        style.terminal_background = name          # the session that follows starts in this palette
+        tui.redraw_questions()
+
+    # The terminal's answer has to be read by the picker's own input: read ahead of it, a late answer reached the
+    # picker as Escape and cancelled it, and the program left without a word.
+    pt_input, pt_output = create_input(), create_output()
+    theme = TerminalTheme(pt_input, pt_output, changed)
+    try:
+        with pt_input.raw_mode():                 # or the terminal's answer is echoed before the picker reads it
+            theme.set_auto(True)
+            theme.refresh()
+            return tui.select(title, rows, style=DynamicStyle(lambda: styles[style.detect(setting)]),
+                              input=pt_input, output=pt_output, **options)
+    finally:
+        theme.close()
+
+
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
-    from freehand import session, style, tui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
+    from freehand import session
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
-    pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
-                      subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Freehand "
-                               "has no sandbox. Use a container for code you do not trust.")
+    pick = startup_select("Do you trust the files in this folder?", rows, filterable=False,
+                          subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: "
+                                   "Freehand has no sandbox. Use a container for code you do not trust.")
     if pick is None:
         return None
     session.set_trust(cwd, pick == 0)
@@ -578,9 +607,10 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None) -> int:
+              resume: str | None = None, fork: bool = False) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
-    task is the next message of an earlier session; `-` reads the task from standard input."""
+    task is the next message of an earlier session; *fork* goes on in a copy of it; `-` reads the task from
+    standard input."""
     from rich.console import Console
 
     from freehand import session, ui, usercommands
@@ -601,6 +631,10 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             d = found[0]["path"]
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
+    if d is not None and fork:                          # --fork: go on in a copy; the session picked stays as it was
+        before = d.name
+        d = session.fork(d)
+        print(f"Forked {before} into {d.name}.", file=sys.stderr)
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
@@ -688,10 +722,8 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
         return None
     if latest:
         return found[0]["path"]
-    from freehand import style, tui, ui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
-    pick = tui.select("Resume a session", ui.session_rows(found), style=style.pt_style(palette),
-                      subtitle="Esc starts a new session")
+    from freehand import ui
+    pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
     return found[pick]["path"] if pick is not None else None
 
 
@@ -1295,8 +1327,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=["none", "low", "medium", "high", "xhigh", "max"],
-                        help="reasoning effort for this session, among those the model takes (none: thinking off)")
+    parser.add_argument("--effort", dest="session_effort",
+                        choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
+                        help="reasoning effort for this session (none: thinking off; persistent: up to 24h, "
+                             "potentially higher cost, on supported models only)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "
@@ -1449,7 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
             return 2
     if args.task is not None:
-        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
+        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":

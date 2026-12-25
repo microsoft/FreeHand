@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Any, BinaryIO, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -254,7 +255,10 @@ def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]
     name = str(model if model is not None else config.get("model") or "")
     cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
     found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
-    return list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    levels = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
+    if supports_persistent({**config, "model": name}):
+        return [*levels, "persistent"]
+    return levels
 
 
 def fit_effort(effort: Any, efforts: list[str]) -> Any:
@@ -263,7 +267,10 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
         return effort
     levels = modelmetadata.LEVELS
     at = levels.index(effort) if effort in levels else levels.index(DEFAULT_CONFIG["reasoning_effort"])
-    choices = [e for e in efforts if e != "none"] or efforts
+    # A long-running mode is never a nearby level of fixed effort.
+    choices = [e for e in efforts if e not in ("none", "persistent")]
+    if not choices:
+        return "none" if "none" in efforts else effort
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
@@ -285,6 +292,10 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
+    # A deliberate model switch can refit the effort. Reopening the same configuration must not
+    # silently downgrade Persistent if the connection no longer supports it.
+    if effort == "persistent" and model == config.get("model"):
+        return changed
     fitted = fit_effort(effort, model_efforts({**config, **changed}, model))
     if fitted != effort:
         changed["reasoning_effort"] = fitted
@@ -297,8 +308,10 @@ def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> No
     model in use rather than the one the session was saved with."""
     if not overrides:
         return
-    if "model" in overrides:
-        config.update(model_changes({**config, **overrides}, str(overrides["model"])))
+    model = overrides.get("model")
+    # Repeating the saved model is not a model switch; keep the session's saved settings (such as explicit effort).
+    if model and str(model) != config.get("model"):
+        config.update(model_changes({**config, **overrides}, str(model)))
     # Only inherited settings should be fitted to the model, not an explicit --effort.
     config.update(overrides)
 
@@ -466,7 +479,7 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         if not copilot.available():
-            return copilot.INSTALL
+            return copilot.install_hint()
         return None if copilot.ready() else "Not signed in with GitHub Copilot. Run `freehand login copilot`."
     mode = str(cfg.get("auth") or "auto")
     env = str(providers.key_env(cfg, prov) or "")
@@ -526,10 +539,50 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
                                                        "input_modalities") if m.get(k) is not None}}
             known[m["slug"]] = merged
         cache = {"fetched": time.time(), "models": known}
-        if previous.get("efforts"):                  # synced from the catalog, which a service's list does not carry
-            cache["efforts"] = previous["efforts"]
+        for key in ("efforts", "catalog_synced", "catalog_tried"):   # of the catalog, not of a service's list
+            if previous.get(key):
+                cache[key] = previous[key]
         _atomic_write_json(auth.home() / "models.json", cache)
     return models
+
+
+def _catalog_price(cost: Any, tiers: bool = True) -> dict[str, Any] | None:
+    if not (isinstance(cost, dict) and isinstance(cost.get("input"), (int, float))
+            and isinstance(cost.get("output"), (int, float))):
+        return None
+    inp = float(cost["input"]) / 1e6
+    read, write = cost.get("cache_read"), cost.get("cache_write")
+    price: dict[str, Any] = {"input": inp, "cached_input": float(read) / 1e6 if isinstance(read, (int, float)) else 0.0,
+                             "cache_write": float(write) / 1e6 if isinstance(write, (int, float)) else inp,
+                             "output": float(cost["output"]) / 1e6}
+    # A request over a context size is billed at another rate throughout, as the built-in table has it ("long").
+    steps = [t for t in cost.get("tiers") or [] if isinstance(t, dict) and isinstance(t.get("tier"), dict)
+             and t["tier"].get("type") == "context" and isinstance(t["tier"].get("size"), int)]
+    long = _catalog_price(steps[0], tiers=False) if tiers and len(steps) == 1 else None
+    if long:
+        price.update(long=long, long_above=steps[0]["tier"]["size"])
+    return price
+
+
+def catalog_prices(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One price for each model name in the catalog. Hundreds of providers list the same name, resellers at prices
+    of their own, so the last one read is not the answer: the maker's own listing is (the provider that the entry's
+    `canonical_model_id` names), and where the maker lists no such name, the price most providers ask."""
+    offers: dict[str, list[tuple[bool, str]]] = {}
+    for pid, prov in raw.items():
+        models = prov.get("models") if isinstance(prov, dict) else None
+        for slug, info in (models.items() if isinstance(models, dict) else ()):
+            price = _catalog_price(info.get("cost")) if isinstance(info, dict) else None
+            if not price:
+                continue
+            maker = str(info.get("canonical_model_id") or "").partition("/")[0] == str(pid)
+            for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1])):
+                offers.setdefault(key, []).append((maker, json.dumps(price, sort_keys=True)))
+    prices = {}
+    for key, found in offers.items():
+        asked = [price for maker, price in found if maker] or [price for _, price in found]
+        prices[key] = json.loads(max(dict.fromkeys(asked), key=asked.count))   # the first of those asked most
+    return prices
 
 
 def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
@@ -550,22 +603,11 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
         if not isinstance(models, dict):
             continue
         for slug, info in models.items():
-            if not isinstance(info, dict):
-                continue
-            entry: dict[str, Any] = {}
-            if info.get("name"):
-                entry["display_name"] = str(info["name"])
-            cost = info.get("cost") if isinstance(info.get("cost"), dict) else None
-            if cost and isinstance(cost.get("input"), (int, float)) and isinstance(cost.get("output"), (int, float)):
-                inp = float(cost["input"]) / 1e6
-                out = float(cost["output"]) / 1e6
-                cr = float(cost.get("cache_read") if isinstance(cost.get("cache_read"), (int, float)) else 0.0) / 1e6
-                cw_raw = cost.get("cache_write")
-                cw = float(cw_raw) / 1e6 if isinstance(cw_raw, (int, float)) else inp
-                entry["pricing"] = {"input": inp, "cached_input": cr, "cache_write": cw, "output": out}
-            if entry:
+            if isinstance(info, dict) and info.get("name"):
                 for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1])):
-                    updates.setdefault(key, {}).update(entry)
+                    updates.setdefault(key, {})["display_name"] = str(info["name"])
+    for key, price in catalog_prices(raw).items():
+        updates.setdefault(key, {})["pricing"] = price
     if not updates:
         return 0
     with _settings_lock():
@@ -574,10 +616,58 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
             known[slug] = {**prev, **entry}
-        _atomic_write_json(auth.home() / "models.json", {"fetched": time.time(), "catalog_synced": time.time(),
-                                                          "models": known,
+        # "fetched" is when a service last listed its models: the catalog does not stand in for that list.
+        kept = {"fetched": cache["fetched"]} if cache.get("fetched") else {}
+        _atomic_write_json(auth.home() / "models.json", {**kept, "catalog_synced": time.time(), "models": known,
                                                           "efforts": efforts or cache.get("efforts") or {}})
     return len(updates)
+
+
+CATALOG_TTL_S = 24 * 3600                            # prices and windows of new models arrive within a day
+CATALOG_RETRY_S = 3600                               # offline or blocked: not asked again at every start
+CATALOG_AUTO = True                                  # off in tests: nothing there may reach the network
+_catalog_lock = threading.Lock()
+_catalog_job: threading.Thread | None = None
+
+
+def catalog_due() -> bool:
+    """Whether the catalog is to be read again: it is set (`model_catalog_url` null turns it off), the copy is a
+    day old, and the last attempt that failed is an hour ago."""
+    if not load_settings().get("model_catalog_url", DEFAULT_CATALOG_URL):
+        return False
+    cache, now = models_cache(), time.time()
+
+    def since(key: str) -> float:
+        return now - float(cache.get(key) or 0) if isinstance(cache.get(key), (int, float)) else now
+
+    return since("catalog_synced") > CATALOG_TTL_S and since("catalog_tried") > CATALOG_RETRY_S
+
+
+def sync_catalog_later() -> threading.Thread | None:
+    """Sync the catalog in the background where it is due, so that a model newer than this release has its price
+    and context window without `freehand models --sync`. It never holds up a start, and a failure is silent:
+    the built-in table and the last copy stay in use."""
+    global _catalog_job
+    with _catalog_lock:
+        if not CATALOG_AUTO or (_catalog_job and _catalog_job.is_alive()) or not catalog_due():
+            return None
+
+        def work() -> None:
+            try:
+                done = sync_catalog(timeout=10)
+            except Exception:  # noqa: BLE001  (offline, blocked or not JSON)
+                done = 0
+            if not done:
+                try:
+                    with _settings_lock():
+                        _atomic_write_json(auth.home() / "models.json",
+                                           {**models_cache(), "catalog_tried": time.time()})
+                except OSError:
+                    pass
+
+        _catalog_job = threading.Thread(target=work, name="freehand-catalog", daemon=True)
+        _catalog_job.start()
+        return _catalog_job
 
 
 def models_stale() -> bool:
@@ -639,7 +729,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     config.update(model_changes(config, model))
     config.update(overrides or {})
     config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
-    config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if config.get("reasoning_effort") != "persistent":
+        config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
@@ -767,6 +858,23 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def copy_journal(src: Path, new: Path) -> None:
+    """*src*'s journal into *new*, whole lines only and written in one step: another process may be appending to
+    it, and a trailing line caught mid-write would otherwise join the next record written here onto itself."""
+    try:
+        data = (src / "log" / "journal.jsonl").read_bytes()
+    except FileNotFoundError:
+        return
+    end = data.rfind(b"\n") + 1                    # a line without its newline is one still being written
+    if not end:
+        return
+    target = new / "log" / "journal.jsonl"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_bytes(data[:end])
+    os.replace(tmp, target)
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
          rewind_users: int | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
@@ -788,8 +896,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
     (new / "log").mkdir(exist_ok=True)
-    if (d / "log" / "journal.jsonl").exists():
-        shutil.copy2(d / "log" / "journal.jsonl", new / "log" / "journal.jsonl")
+    copy_journal(d, new)
     meta = {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
