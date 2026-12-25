@@ -606,6 +606,13 @@ def ask_trust(cwd: Path) -> bool | None:
     return pick == 0
 
 
+def startup_error(problem: str, code: str, as_json: bool) -> int:
+    print(problem, file=sys.stderr)
+    if as_json:
+        print(json.dumps({"type": "result", "status": "error", "error_code": code, "summary": problem}), flush=True)
+    return 2
+
+
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
               resume: str | None = None, fork: bool = False) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
@@ -617,14 +624,15 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
-        print("No task: give it after -p, or use `-p -` and write it to standard input.", file=sys.stderr)
-        return 2
+        return startup_error("No task: give it after -p, or use `-p -` and write it to standard input.",
+                             "empty_task", as_json)
     d: Path | None = None
     if resume:
-        d = session.find(resume)
-        if d is None:
-            print(f"No single session matches {resume!r} (see `freehand sessions --all`).", file=sys.stderr)
-            return 2
+        matches = session.matching_sessions(resume)
+        if len(matches) != 1:
+            return startup_error(f"No single session matches {resume!r} (see `freehand sessions --all`).",
+                                 "session_not_unique" if matches else "session_not_found", as_json)
+        d = matches[0]
     elif cont or resume is not None:
         found = session.for_cwd(cwd, interactive_only=False)
         if found:
@@ -657,10 +665,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
-            print(problem, file=sys.stderr)
-            if as_json:                              # a script reading the events still gets its result line
-                print(json.dumps({"type": "result", "status": "error", "summary": problem}), flush=True)
-            return 2
+            return startup_error(problem, "credentials", as_json)
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
@@ -1449,6 +1454,7 @@ def main(argv: list[str] | None = None) -> int:
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
     args.first = first
+    json_run = args.task is not None and args.json and not args.command
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
     from freehand import session
@@ -1456,14 +1462,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command != "web":  # The browser's recovery panel must open even with a broken config.
             session.read_settings()
     except session.SettingsError as exc:             # going on would mean the defaults, and writing over the file
-        print(exc, file=sys.stderr)
-        return 2
+        return startup_error(str(exc), "invalid_settings", json_run)
     if sys.platform == "win32":
         utf8_when_redirected()
         problem = windows_problem(args.command)
         if problem:
-            print(problem, file=sys.stderr)
-            return 2
+            return startup_error(problem, "environment", json_run)
     if args.command:
         return int(args.func(args))
     cwd = Path.cwd()
@@ -1471,17 +1475,17 @@ def main(argv: list[str] | None = None) -> int:
                                     ("provider", args.provider), ("api_base", args.api_base),
                                     ("api_key_env", args.api_key_env)) if v}
     if args.provider == "openai-chat" and not (args.api_base and args.session_model):
-        print("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 "
-              "--model <model id> --api-key-env OPENROUTER_API_KEY).", file=sys.stderr)
-        return 2
+        return startup_error("--provider openai-chat needs --api-base and --model (for example --api-base "
+                             "https://openrouter.ai/api/v1 --model <model id> --api-key-env OPENROUTER_API_KEY).",
+                             "invalid_request", json_run)
     if args.session_effort and not (args.cont or args.resume is not None):
         probe = session.new_config(cwd, interactive=False,
                                    overrides={k: v for k, v in overrides.items() if k != "reasoning_effort"})
         offered = session.model_efforts(probe)
         if args.session_effort not in offered:
-            print(f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
-                  f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
-            return 2
+            problem = (f"{probe.get('model')} takes the reasoning effort {', '.join(offered)}." if offered else
+                       f"The reasoning effort of {probe.get('model')} cannot be set.")
+            return startup_error(problem, "invalid_request", json_run)
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
     return run_interactive(cwd, args, overrides)

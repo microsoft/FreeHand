@@ -532,7 +532,9 @@
             select1(item);
             if (f.directory) { folder = f.path; await load(); } else previewFile(sid, f.path);
           }, f.directory ? "file-name folder" : "file-name");
-          name.replaceChildren(icon(f.directory ? "folder" : "file"), el("span", "", f.name));
+          name.replaceChildren(el("span", "", f.name));
+          // the same coloured mark a file has where a reply or a tab names it
+          if (f.directory) name.prepend(icon("folder")); else name.insertAdjacentHTML("afterbegin", fileIcon(f.name));
           name.title = f.path;
           name.addEventListener("contextmenu", (event) => { event.preventDefault(); rowMenu(name, item, f); });
           const more = el("button", "icon row-more");
@@ -632,7 +634,7 @@
           "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
         return;
       }
-      const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
+      const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
         const result = await post("git", { action, ...extra }, sid);
@@ -703,8 +705,10 @@
             });
             const name = button("", () => show(f, false), "file-name");
             const code = `${f.index}${f.worktree}`.trim() || "M";
-            name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
-              f.path));
+            const fresh = code[0] === "?";           // git's own "??" says nothing to a person; U as editors have it
+            const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
+            if (fresh) state.title = tr("Untracked", "未跟踪");
+            name.replaceChildren(state, el("span", "", f.path));
             const line = row(check, name);
             if (f.unchecked) {
               line.title = tr("A content filter this repository configures was not run, so this file may not have "
@@ -718,6 +722,8 @@
           if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
             tr("Working tree clean", "工作区干净")));
           const message = field("Commit message");
+          message.wrap.classList.add("git-message");
+          message.input.placeholder = "Commit message";
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
           const selectedPaths = () => {
@@ -732,8 +738,8 @@
                 await op("discard", { paths, confirm: true });
             }, "danger"));
           content.replaceChildren(list, selection, detail);
-          if (data.files.length) content.append(message.wrap,
-            button("Commit staged", async () => {
+          if (data.files.length) {
+            const commit = button("Commit staged", async () => {
               if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
                 + "Only the index is committed.", "Commit")) {
                 const said = message.input.value;
@@ -741,7 +747,13 @@
                 try { await op("commit", { message: said }); }
                 catch (err) { commitDrafts.set(data.root, said); throw err; }
               }
-            }));
+            });
+            // the panel's one main action, once there is something for it to act on
+            commit.classList.toggle("ink", data.files.some((f) => f.index !== " " && f.index !== "?"));
+            const line = row(message.wrap, commit);
+            line.classList.add("git-commit");
+            content.append(line);
+          }
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
             content.append(text("Resolve conflicting files in your editor, then stage."));
