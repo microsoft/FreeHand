@@ -5,6 +5,7 @@ import io
 import re
 import subprocess
 import sys
+import threading
 
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
@@ -130,3 +131,17 @@ def test_no_image_hint_does_not_suggest_mac_shortcuts_on_windows(monkeypatch):
     monkeypatch.setattr(ui, 'sys', SimpleNamespace(platform='win32'))
     assert ui.Interactive.paste_image(SimpleNamespace(flash=messages.append)) is None
     assert 'Cmd' not in messages[0] and 'image' in messages[0]
+
+
+def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
+    log = tui.ScreenLog()
+    console = tui.LogConsole(Console(file=io.StringIO(), force_terminal=True, width=80), log)
+    jump = threading.Thread(target=log.to_mark, args=(-1,), daemon=True)
+    with console.lock:                   # as print_() and redraw_from() do before writing to the log
+        jump.start()
+        jump.join(0.2)                   # it waits here for the console's lock
+        got = log.lock.acquire(timeout=2)
+        if got:
+            log.lock.release()
+    jump.join(2)
+    assert got and not jump.is_alive()
