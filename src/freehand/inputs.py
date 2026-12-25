@@ -28,23 +28,110 @@ GENERATED = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_ca
 # Unquoted, a path runs to the first space a shell would split it at. No-break spaces are not such a space: macOS
 # names screenshots "Screenshot 2026-11-03 at 11.27.37\u202fAM.png", and a terminal escapes the plain spaces of a
 # dragged-in file but not that one.
-IMAGE_RE = re.compile(r"""'([^']+?\.(?:png|jpe?g|gif|webp))'|"([^"]+?\.(?:png|jpe?g|gif|webp))"|"""
-                      r"""((?:[^\s'"\\]|[\u00a0\u202f]|\\.)+\.(?:png|jpe?g|gif|webp))(?=$|[\s,.;:)!?])""", re.I)
+IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp)", re.I)
+_UNQUOTED_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp)(?=$|[\s,.;:)!?])", re.I)
+_BARRIER_RE = re.compile(r"\n|(?<!\\)(?:['\"]|(?:(?!\u00a0|\u202f)\s))")
+_WS_RE = re.compile(r"[^\S\u00a0\u202f]+")
+_IMAGE_TRAILERS = frozenset(",.;:)!?")
+
+
+def _iter_image_candidates(text: str) -> Iterable[tuple[str, bool]]:
+    """Scan image paths in O(n) while keeping left-to-right quoted and unquoted matching exact."""
+    if not IMAGE_EXT_RE.search(text):
+        return
+    n = len(text)
+    pos = 0
+    next_q = {"'": text.find("'"), '"': text.find('"')}
+    next_ext = _UNQUOTED_EXT_RE.search(text)
+    seg_start = seg_end = 0
+    best: list[int] | None = None
+
+    def advance_q(quote: str, at: int) -> int:
+        q = next_q[quote]
+        if q != -1 and q < at:
+            q = text.find(quote, at)
+            next_q[quote] = q
+        return q
+
+    def next_any_q(at: int, limit: int) -> int:
+        q_pos = limit
+        for quote in ("'", '"'):
+            q = advance_q(quote, at)
+            if q != -1 and q < q_pos:
+                q_pos = q
+        return q_pos
+
+    while pos < n:
+        ch = text[pos]
+        if ch in ("'", '"'):
+            close = advance_q(ch, pos + 1)
+            if close - pos >= 6:
+                ext = IMAGE_EXT_RE.search(text, max(pos + 2, close - 5), close)
+                if ext and ext.end() == close:
+                    yield text[pos + 1:close], False
+                    pos = close + 1
+                    continue
+            pos += 1
+            continue
+        if ch.isspace() and ch not in "\u00a0\u202f":
+            ws = _WS_RE.match(text, pos)
+            pos = ws.end() if ws else pos + 1
+            continue
+        if next_ext is not None and next_ext.start() < pos:
+            next_ext = _UNQUOTED_EXT_RE.search(text, pos)
+        if next_ext is None:
+            pos = next_any_q(pos, n)
+            continue
+        if pos >= seg_end:
+            seg_start = pos
+            barrier = _BARRIER_RE.search(text, pos)
+            seg_end = barrier.start() if barrier else n
+            best = None
+        if next_ext.start() >= seg_end:
+            pos = next_any_q(pos, seg_end)
+            if pos == seg_end and pos < n and text[pos] not in ("'", '"'):
+                pos += 1
+            continue
+        if best is None:
+            # Inside a barrier-free segment, each unquoted step advances by 1 char or 2 chars (\x).
+            # A reverse pass computes the rightmost reachable valid extension from every position once.
+            best = [0] * (seg_end - seg_start + 1)
+            for ext in IMAGE_EXT_RE.finditer(text, seg_start, seg_end):
+                e = ext.end()
+                if e == n or text[e].isspace() or text[e] in _IMAGE_TRAILERS:
+                    best[ext.start() - seg_start] = e
+            for i in range(seg_end - 1, seg_start - 1, -1):
+                c = text[i]
+                if c == "\\":
+                    nxt = i + 2 if i + 1 < seg_end else -1
+                elif c in ("'", '"') or (c.isspace() and c not in "\u00a0\u202f"):
+                    nxt = -1
+                else:
+                    nxt = i + 1
+                if nxt != -1 and best[nxt - seg_start] > best[i - seg_start]:
+                    best[i - seg_start] = best[nxt - seg_start]
+        nxt = (pos + 2 if pos + 1 < seg_end else -1) if ch == "\\" else pos + 1
+        end = best[nxt - seg_start] if nxt != -1 else 0
+        if end:
+            yield text[pos:end], True
+            pos = end
+            continue
+        pos += 1
 
 
 def existing(raw: str, cwd: Path) -> Path | None:
     """The file *raw* names, relative to *cwd* unless absolute; a typed or copied screenshot name with a plain space
     before AM/PM also finds the file macOS wrote with a narrow no-break space there, and the other way round."""
-    path = Path(raw).expanduser()
-    path = path if path.is_absolute() else cwd / path
     try:
+        path = Path(raw).expanduser()
+        path = path if path.is_absolute() else cwd / path
         if path.is_file():
             return path
         for a, b in ((" ", "\u202f"), ("\u202f", " ")):
             other = Path(re.sub(a + r"(?=[AP]M\.\w+$)", b, str(path)))
             if other != path and other.is_file():
                 return other
-    except OSError:         # Windows raises for a share that cannot be reached (a \\\\server\\share path)
+    except (OSError, RuntimeError):  # Windows raises OSError on unreachable shares; expanduser raises RuntimeError
         pass
     return None
 
@@ -224,9 +311,8 @@ def find_images(text: str, cwd: Path, max_bytes: int = attachments.OUTPUT_MAX, *
     images: list[tuple[Path, bytes]] = []
     problems: list[str] = []
     seen: set[Path] = set()
-    for match in IMAGE_RE.finditer(text):
-        raw = match.group(1) or match.group(2) or match.group(3)
-        path = _image_file(raw, cwd, shell_escaped=match.group(3) is not None)
+    for raw, shell_escaped in _iter_image_candidates(text):
+        path = _image_file(raw, cwd, shell_escaped=shell_escaped)
         if path is None or path in seen:
             continue
         seen.add(path)

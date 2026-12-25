@@ -7,11 +7,32 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
+  search intermediate updates, commands and output too.
+- Prices, context windows and output limits of models newer than your release arrive on their own: the model
+  catalog is read in the background once a day when Freehand starts, as `freehand models --sync` does on request.
+  Set `model_catalog_url` to `null` to turn both off.
+- Use native Persistent reasoning for `gpt-6.3-astra` on the OpenAI Responses API with an API key: pick
+  **Persistent** in the reasoning picker, or use `/effort persistent` or `--effort persistent` (#555).
+- Pick a model of another saved connection inside a running conversation, in the browser's model picker and with
+  the terminal's `/model`, instead of changing the default connection and starting over. The conversation moves
+  to that connection's endpoint and credential; the default for new conversations is unchanged (#234).
+- The terminal's `/model` has a list for each saved connection, as the browser's picker does: ←/→ or Tab move
+  between connections, and typing searches all of them at once. In a session that has not started yet, picking
+  another connection's model starts the conversation on that connection (#689).
 - Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
+  the files as they are when you send the message (#998).
+- Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
+  command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
+- A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
+  the higher rate of long requests where the maker has one.
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
+- The terminal no longer exits without a word on a first start when the terminal is slow to report its background
+  colour; the folder trust prompt and the `--resume` picker follow a light or dark terminal (#990).
 
 ## [0.1.6] - 2026-12-19
 
