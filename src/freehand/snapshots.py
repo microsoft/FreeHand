@@ -540,18 +540,22 @@ class Snapshots(_Store):
         # A folder, or a file left out of snapshots, can sit where a file is to come back. The tree does not list it,
         # so the comparison above takes the path for empty; putting the file back would delete it.
         removed = [self.workdir / path for path, _, result, _ in out if result is None]
-        out = [(path, self._in_the_way(self.workdir / path, removed) or how, result, source)
+        out = [(path, self._in_the_way(self.workdir, self.workdir / path, removed) or how, result, source)
                if result is not None and path not in trees[now] else (path, how, result, source)
                for path, how, result, source in out]
         return now, out
 
     @staticmethod
-    def _in_the_way(target: Path, removed: list[Path]) -> str | None:
+    def _in_the_way(root: Path, target: Path, removed: list[Path]) -> str | None:
         """What *target* is to a file coming back there: "conflict" for an empty folder, which an overwrite loses
         nothing by deleting; "blocked" when it is or holds a file not among those being removed anyway, since the
         files put back after an overwrite are those of the tree, and these are not in it under that path."""
         if not os.path.lexists(target):
             return None
+        try:
+            safepath.check_within(root, target)
+        except safepath.OutsideRoot:
+            return "conflict"                   # a link on the way: the restore refuses that itself, and says so
         if target.is_dir() and not osutil.is_link(target):
             found = [Path(folder) / name for folder, dirs, files in os.walk(target)
                      for name in files + [d for d in dirs if osutil.is_link(Path(folder) / d)]]
