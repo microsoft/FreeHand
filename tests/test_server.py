@@ -145,6 +145,81 @@ def test_a_session_is_created_run_and_read_back_through_the_api(tmp_path, client
     assert records[0]["text"] == "make a file" and records[0]["items"] == 0      # what Esc Esc goes back to
 
 
+def test_compact_runs_outside_a_turn_and_reports_the_new_context_to_all_tabs(client):
+    from test_compaction import history
+    srv = FakeResponses([[say("checkpoint")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(client.hub.cwd, True)
+        sid = client.request("/api/sessions", {})[1]["id"]
+        c = client.hub.controller(sid)
+        c.suggestion_turn = "previous"
+        c.agent.cfg.update(compaction={"keep_recent_tokens": 200}, context_window=100000)
+        c.agent.meta["last_context_tokens"] = 30000
+        c.agent.items = history()
+        c.agent.save_transcript()
+        seen = []
+        client.events(sid, seen)
+        at = f"/api/sessions/{sid}"
+        assert client.request(at + "/compact", {"focus": "keep findings"}) == (200, {"result": "started"})
+        wait_until(lambda: seen[-1]["type"] == "idle", what="the summary to finish")
+        assert [e["type"] for e in seen] == ["hello", "compaction_start", "compaction", "idle"]
+        assert seen[1]["state"]["busy"] and not seen[1]["state"]["suggestion_turn"]
+        note = seen[2]["note"]
+        assert note.startswith("Context compacted: ") and " → ~" in note and "original transcript archived" in note
+        assert len(srv.requests) == 1 and "keep findings" in str(srv.requests[0]["input"])
+        state = seen[-1]["state"]
+        assert not state["busy"] and not state["stopping"] and not c.doing
+        assert state["context_tokens"] == c.agent.context_est < 30000
+        assert state["context_share"] == c.agent.context_est / 100000
+        assert client.request(at + "/context")[1]["tokens"] == state["context_tokens"]
+        assert client.request(at)[1]["history"] == [{"type": "compaction", "note": note}]
+    finally:
+        srv.close()
+
+
+def test_compact_reserves_the_command_and_guards_credentials_copilot_and_concurrent_work(client, monkeypatch):
+    from freehand.runtime import providers
+    assert "compact" in server.PAGE_COMMANDS
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    c = client.hub.controller(sid)
+    route = f"/api/sessions/{sid}/compact"
+    assert client.request(route, {"focus": ["oops"]})[0] == 400
+    status, problem = client.request(route, {})
+    assert status == 409 and "Not signed in" in problem["error"]
+    c.agent.provider = providers.get(providers.COPILOT)
+    status, problem = client.request(route, {})
+    assert status == 409 and "Copilot" in problem["error"]
+    monkeypatch.setattr(c, "locked_elsewhere", lambda: True)
+    status, problem = client.request(route, {})
+    assert status == 409 and "other Freehand" in problem["error"]
+    assert not c.busy and c.worker is None
+
+
+def test_compact_interrupt_leaves_a_replayable_note_and_an_idle_session(client):
+    from test_compaction import history
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    c = client.hub.controller(sid)
+    c.agent.cfg["compaction"] = {"keep_recent_tokens": 200}
+    c.agent.items = history()
+    c.agent.save_transcript()
+    c.agent.call_model = lambda: c.agent._sleep(20)
+    at = f"/api/sessions/{sid}"
+    assert client.request(at + "/compact", {})[0] == 200
+    wait_until(lambda: c.agent._compacting)
+    assert c.busy and c.doing["kind"] == "compacting"
+    status, problem = client.request(at + "/compact", {})
+    assert status == 409 and "waits until" in problem["error"]
+    assert client.request(at + "/interrupt", {})[0] == 200
+    c.worker.join(5)
+    assert not c.busy and not c.stopping and c.agent.items == history()
+    assert [e["type"] for e in c.buffer][-3:] == ["stopping", "compaction", "idle"]
+    assert "cancelled" in client.request(at)[1]["history"][-1]["note"]
+
+
 def test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis():
     # the name a session has until it gets one of its own: cut mid-word ("...find out why and fi"), it reads as a fault
     long = "The currency conversion gives wrong numbers for EUR. Can you find out why and fix it for every currency?"

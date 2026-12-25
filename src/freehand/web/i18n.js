@@ -181,6 +181,17 @@
     "Undo those changes": "撤销这些改动",
     "Go back to an earlier message": "回到更早的消息",
     "Look inside the model's context": "查看模型上下文",
+    "compact the conversation context (optional focus)": "压缩对话上下文（可指定重点）",
+    "Compacting context…": "正在压缩上下文…",
+    "Context compaction skipped: cancelled": "已取消上下文压缩",
+    "Context compaction skipped: there is no conversation yet. Send a message first.":
+      "还没有可压缩的对话，请先发送消息。",
+    "Context compaction skipped: a tool call is unfinished. Complete the turn before compacting.":
+      "工具调用尚未结束，请等本轮完成后再压缩上下文。",
+    "Context compaction skipped: nothing older to summarize. Continue the conversation or reduce keep_recent_tokens.":
+      "没有可供摘要的早期消息。请继续对话或调低 keep_recent_tokens。",
+    "GitHub Copilot manages its own context and does not support manual compaction.":
+      "GitHub Copilot 自行管理上下文，不支持手动压缩。",
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
@@ -263,6 +274,8 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [/^Context compacted: ([\d,]+) → ~([\d,]+) tokens; original transcript archived$/,
+     "上下文已压缩：$1 → 约 $2 个 Token，原始记录已归档"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "
@@ -571,7 +584,7 @@
     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .compacting,#log .compaction,#latest";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {

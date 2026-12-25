@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, questions, session, ui
-from freehand.runtime import imagefiles, osutil
+from freehand.runtime import compaction, imagefiles, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -317,6 +317,7 @@ class Controller:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.busy = False
+        self.manual_compaction = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
@@ -451,6 +452,7 @@ class Controller:
             queued, waiting = list(self.queued), list(self.waiting)
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
+                "manual_compaction": self.manual_compaction,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
@@ -463,7 +465,7 @@ class Controller:
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
                 "connection": cfg.get("connection_id") or "current",
                 "account": self.account(), "service": ui.service_text(cfg, str(m.get("auth") or "")),
-                "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
+                "context_tokens": ui.context_tokens(self.agent), "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
                 "model_calls": m.get("model_calls", 0),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
@@ -622,7 +624,7 @@ class Controller:
                 ok = bool(status)
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
-            self.emit({"type": kind})
+            self.emit({"type": kind, "state": self.state()})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
         elif kind == "transcript_edit":
@@ -726,6 +728,41 @@ class Controller:
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
+
+    def compact(self, focus: str = "") -> None:
+        with self.lock:
+            self.idle()
+            if self.elsewhere or self.locked_elsewhere():
+                raise ControlError("Wait for the turn in the other Freehand window or terminal to finish.")
+            if self.agent.provider.name == providers.COPILOT:
+                raise ControlError(compaction.COPILOT_ERROR)
+            problem = session.credentials_problem(self.agent.cfg)
+            if problem:
+                raise ControlError(problem)
+            self.invalidate_suggestion()
+            self.agent.reset_cancel()
+            self.stopping = False
+            self.busy = True
+            self.manual_compaction = True
+            self.asked_at = time.time()
+
+        def work() -> None:
+            try:
+                self.agent.compact(focus, clear_cancel=False)
+            except Cancelled:
+                pass  # The runtime recorded the cancellation while it held the session lock.
+            except (SessionBusy, OSError, ValueError) as exc:
+                if isinstance(exc, SessionBusy):
+                    self.elsewhere = True
+                self.observe("compaction_failed", {"error": str(exc)})
+            finally:
+                with self.lock:
+                    self.manual_compaction = False
+                    self.retry = None
+                    self._finish_work()
+
+        self.worker = threading.Thread(target=work, name="freehand-compact", daemon=True)
+        self.worker.start()
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
         """Delivery and withdrawal must not consume an identical message queued in the other mode."""
@@ -1155,13 +1192,7 @@ class Controller:
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
+        return ui.rewind_cut(self.agent.items, record, text, nth)
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
@@ -1222,11 +1253,8 @@ class Controller:
                 raise ControlError(f"The files could not be restored: {exc}") from None
         if talk and cut is not None:
             with self.lock:
-                self.agent.items = self.agent.items[:cut]
-                self.agent.save_transcript()
+                self.agent.rewind_transcript(cut, users=n)
                 self.questions.clear()
-                self.agent.journal("rewind", users=n)
-                self.agent.save_meta()
                 self.mine()
             self.save_messages(records[:max(n - offset, 0)])
             self.fresh = self.fresh or cut == 0
@@ -1347,7 +1375,7 @@ class Controller:
         """The transcript the model edits, item by item, for looking at: nothing here changes it."""
         rows = [item_summary(item) for item in self.agent.items]
         total = sum(r["chars"] for r in rows) or 1
-        tokens = self.agent.meta.get("last_context_tokens") or 0
+        tokens = ui.context_tokens(self.agent)
         for r in rows:                               # the API counts tokens for the whole; an item gets its share
             r["tokens"] = round(tokens * r["chars"] / total) if tokens else round(r["chars"] / 4)
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
@@ -1366,9 +1394,8 @@ class Controller:
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key == "compaction":
-            from freehand.runtime.compaction import validate
             try:
-                value = validate(value)
+                value = compaction.validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:

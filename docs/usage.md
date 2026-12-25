@@ -95,6 +95,7 @@ sharing.
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
 | `/context` | open the model's editable transcript in `$EDITOR` |
+| `/compact` | summarize older messages now, optionally with a focus, e.g. `/compact keep findings` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
 | `/remove-dir` | remove an additional folder from this project's `@` file completion (optional path argument) |
@@ -417,6 +418,17 @@ When Freehand takes up a local attachment, the image is copied to `image-blobs/`
 keeps a short content reference. Each request sends the saved image, even if the original file later changes or
 is deleted. Add the path again to show a newer screenshot. If a local file cannot be used, a text note replaces
 only that attachment. Keep `image-blobs/` with the transcript when moving a session; forks copy it automatically.
+
+### On-demand context compaction
+
+Between turns, run `/compact [focus]` in the terminal, browser or desktop app to summarize older messages once.
+Add a focus such as `/compact keep the failing tests and next steps` to tell the summarizer what to emphasize.
+This works with automatic compaction off and leaves that setting unchanged. The current model generates the
+summary at its usual cost. Esc cancels the request. You can also use Ctrl-C in the terminal or Stop in the browser.
+
+Freehand keeps recent messages intact and archives the original transcript when the summary reduces the context.
+If there is too little older history, continue the conversation or lower `compaction.keep_recent_tokens`.
+GitHub Copilot manages its own context and does not support manual compaction.
 
 ### Optional fixed-threshold context compaction
 

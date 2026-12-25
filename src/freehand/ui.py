@@ -42,7 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, usercommands)
-from freehand.runtime import auth, osutil, providers
+from freehand.runtime import auth, compaction, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -56,6 +56,7 @@ COMMAND_GROUPS = [
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
+        "/compact": "compact the conversation context (optional focus)",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
     }),
@@ -205,9 +206,13 @@ def status_text(agent: Agent) -> str:
             f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
 
 
+def context_tokens(agent: Agent) -> int:
+    """A summary request measures a different transcript. Show the estimate until the next regular request."""
+    return agent.context_est if agent.context_est is not None else agent.meta.get("last_context_tokens") or 0
+
+
 def context_share(agent: Agent) -> float | None:
-    """The share of the context window the last request used, or None before the first one."""
-    window, used = agent.cfg.get("context_window"), agent.meta.get("last_context_tokens") or 0
+    window, used = agent.cfg.get("context_window"), context_tokens(agent)
     return min(1.0, used / window) if window and used else None
 
 
@@ -296,6 +301,22 @@ def user_item_text(item: Any) -> str:
     if isinstance(content, str):
         return content
     return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+
+
+def rewind_cut(items: list[dict[str, Any]], record: dict[str, Any] | None, text: str, nth: int) -> int | None:
+    """A summary can quote a message verbatim. Neither that quote nor a stale offset can identify the original."""
+    snippet = text.strip()[:200]
+    found = []
+    for i, item in enumerate(items):
+        body = user_item_text(item)
+        if snippet and not body.startswith(compaction.PREFIX) and snippet in body:
+            found.append(i)
+    if record is not None:
+        at = int(record.get("items") or 0)
+        if 0 <= at < len(items) and not user_item_text(items[at]).startswith(compaction.PREFIX):
+            if any(at <= i <= at + 2 for i in found):
+                return at
+    return found[min(nth, len(found) - 1)] if found else None
 
 
 def short_path(p: Path) -> str:
@@ -1387,6 +1408,8 @@ class Interactive:
             self._said += (data.get("data") or {}).get("delta", "")
         elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):
             self._said = ""                               # the call streams the whole reply again
+            if kind == "compaction":
+                self.context_estimate = None
         with self.hold_lock:
             if kind == "transcript_edit" and self.held is None and self.context_edited(data):
                 return
@@ -1402,9 +1425,10 @@ class Interactive:
         context (not its byte size: an image is hundreds of KB of base64 but only a couple thousand tokens). When the
         move is big enough to see it plays on the stage, and the stage's last line goes to the scrollback when it
         closes, with whatever the model printed meanwhile after it (True)."""
-        before, window, t1 = self.context_level(), self.agent.cfg.get("context_window"), data.get("tokens_after_est")
-        if before is None or not window or t1 is None:
+        window, t1 = self.agent.cfg.get("context_window"), data.get("tokens_after_est")
+        if not window or t1 is None or not data.get("tokens_before"):
             return False
+        before = min(1.0, data["tokens_before"] / window)
         after = min(1.0, t1 / window)
         self.context_estimate = (after, self.agent.meta.get("last_context_tokens"))
         if not play or not self.prompt or data.get("viewed") or abs(after - before) <= 0.005:
@@ -2195,13 +2219,13 @@ class Interactive:
         finally:
             self.asking = None
 
-    def wait(self, label: str, work: Any, tail: Any = None) -> tuple[bool, Any]:
+    def wait(self, label: str, work: Any, tail: Any = None, cancel: Any = None) -> tuple[bool, Any]:
         """Run *work* (the network, a browser, a server starting) while the screen says what is being waited for;
         *tail* gives what a command has written so far, shown under it."""
         self.asking = label
         try:
             return tui.wait(label, work, style=self.style, input=self.pt_input, output=self.pt_output, log=self.log,
-                            tail=tail)
+                            tail=tail, cancel=cancel)
         finally:
             self.asking = None
 
@@ -2230,13 +2254,7 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
-                return at
-        return found[min(nth, len(found) - 1)] if found else None
+        return rewind_cut(self.agent.items, record, text, nth)
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2292,11 +2310,8 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.items = self.agent.items[:cut]
-            self.agent.save_transcript()
+            self.agent.rewind_transcript(cut, users=pick)
             self.questions.clear()
-            self.agent.journal("rewind", users=pick)
-            self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
             self.fresh = self.fresh or cut == 0
             self.context_estimate = None
@@ -2468,7 +2483,7 @@ class Interactive:
         grid.add_column(style="dim", no_wrap=True)
         grid.add_column()
         window = cfg.get("context_window")
-        used = m["last_context_tokens"]
+        used = context_tokens(self.agent)
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
@@ -2656,6 +2671,28 @@ class Interactive:
             self.fork()
         elif cmd == "/status":
             self.status()
+        elif cmd == "/compact":
+            if self.agent.provider.name == providers.COPILOT:
+                self.say(compaction.COPILOT_ERROR, "warn")
+            elif session.credentials_problem(self.agent.cfg):
+                self.prefill = text
+                self.login()
+            else:
+                try:
+                    if self.prompt is None:
+                        self.agent.compact(arg)
+                    else:
+                        self.agent.reset_cancel()
+                        self.wait("Compacting context…", lambda: self.agent.compact(arg, clear_cancel=False),
+                                  cancel=self.agent.cancel)
+                except (SessionBusy, OSError, ValueError) as exc:
+                    self.say(str(exc), "warn")
+                except Cancelled:
+                    pass  # The runtime already reported the cancellation through the observer.
+                finally:
+                    self.renderer.close_line()
+                    self.status_cmd.trigger()
+                    self.refresh()
         elif cmd == "/context":
             editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
                 "notepad" if sys.platform == "win32" else "vi")

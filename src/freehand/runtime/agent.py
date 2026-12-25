@@ -1054,6 +1054,8 @@ class Agent:
         if hasattr(self, "provider"):
             self.items = _images.capture(self)
         self.meta["transcript_edit_pending"] = self.edited_pending
+        if not self.edited_pending:
+            self.meta.pop("pending_compaction", None)
         raw = write_json(self.h / "transcript.json", {"items": self.items})
         self.saved_bytes = len(raw)
         self.transcript_sha = sha(raw)
@@ -1062,6 +1064,18 @@ class Agent:
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
+
+    def rewind_transcript(self, cut: int, users: int) -> None:
+        self.items = self.items[:cut]
+        # Neither the pre-summary archive nor last_good may bring back messages the person just withdrew.
+        if self.meta.pop("pending_compaction", None) or not self.items:
+            self.edited_pending = False
+        self.save_transcript()
+        self.context_est = _compaction.context_tokens(self) if self.items else None
+        if not self.items:
+            self.meta["last_context_tokens"] = 0
+        self.journal("rewind", users=users)
+        self.save_meta()
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
@@ -1119,10 +1133,10 @@ class Agent:
         except FileNotFoundError:
             return False
         self.load_state()
-        self.context_est = None
         return True
 
     def save_meta(self) -> None:
+        self.meta["context_est"] = self.context_est
         self.meta["elapsed_s"] = round(now() - self.meta["t0"], 1)
         write_json(self.state_dir / "meta.json", self.meta)
 
@@ -1158,7 +1172,9 @@ class Agent:
         meta = read_json(self.state_dir / "meta.json", None)
         if not isinstance(meta, dict):
             meta = {}
+        self.meta.pop("pending_compaction", None)
         self.meta.update(meta)
+        self.context_est = meta.get("context_est")
         if type(meta.get("turn")) is not int or meta["turn"] < 0:
             self.meta["turn"] = self._recover_turn()
         self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
@@ -1518,7 +1534,31 @@ class Agent:
         self.journal(kind, **fields)
         self.observe(kind, **fields)
 
-    def compact_context(self, *, force: bool = False) -> bool:
+    def compact(self, focus: str = "", *, clear_cancel: bool = True) -> bool:
+        """Summarize between turns. Report skips through the same observer and journal as automatic summaries."""
+        with self._session_lock():
+            self.sync()
+            if clear_cancel:
+                self.reset_cancel()
+            try:
+                self._check_cancel()
+                self.load_transcript_if_edited(when="between turns")
+                frozen = _images.capture(self)
+                if frozen is not self.items:
+                    self.items = frozen
+                    self.save_transcript()
+                return self.compact_context(force=True, reason="manual", focus=focus)
+            except Cancelled:
+                self.compaction_event("compaction_failed", reason="manual", error="cancelled")
+                raise
+
+    def compact_context(self, *, force: bool = False, focus: str = "", reason: str | None = None) -> bool:
+        manual = reason == "manual"
+        if manual:
+            problem = _compaction.COPILOT_ERROR if self.provider.name == _providers.COPILOT else self._budget_stop()
+            if problem:
+                self.compaction_event("compaction_failed", reason=reason, error=problem)
+                return False
         opts = _compaction.settings(self.cfg)
         before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
@@ -1528,12 +1568,20 @@ class Agent:
             return False
         prepared = _compaction.prepare(self.items, opts["keep_recent_tokens"])
         if prepared is None:
+            if manual:
+                if not self.items:
+                    error = "there is no conversation yet. Send a message first."
+                elif self.provider.open_calls(self.items):
+                    error = "a tool call is unfinished. Complete the turn before compacting."
+                else:
+                    error = "nothing older to summarize. Continue the conversation or reduce keep_recent_tokens."
+                self.compaction_event("compaction_failed", reason=reason, error=error)
             return False
         self._check_cancel()
         original, original_cfg = self.items, self.cfg
         last_context, context_est = self.meta["last_context_tokens"], self.context_est
         original_sha = self.transcript_sha
-        reason = "overflow" if force else "threshold" if opts["enabled"] else "fallback"
+        reason = reason or ("overflow" if force else "threshold" if opts["enabled"] else "fallback")
         self.observe("compaction_start", tokens_before=before, reason=reason)
         summary = ""
         try:
@@ -1549,7 +1597,7 @@ class Agent:
                 # A split summary can have spent the budget on its first part.
                 if stop := self._budget_stop():
                     raise ValueError(stop)
-                content = _compaction.prompt(messages, self.provider, previous, split)
+                content = _compaction.prompt(messages, self.provider, previous, split, focus)
                 request.items = [self.provider.user([{"type": "input_text", "text": content}])]
                 cap = int(original_cfg.get("max_output_tokens") or 16384)
                 window = original_cfg.get("context_window")
@@ -1582,7 +1630,7 @@ class Agent:
         except (ModelError, _auth.NeedLogin, ValueError, OSError) as exc:
             # Keep the error out of model context; the person's original history remains authoritative.
             error = self.failure_text(exc) if isinstance(exc, ModelError) else str(exc)
-            self.compaction_event("compaction_failed", error=error)
+            self.compaction_event("compaction_failed", reason=reason, error=error)
             return False
         finally:
             self._compacting = False
@@ -1602,26 +1650,33 @@ class Agent:
             if deadline and deadline not in kept:
                 replacement.insert(1, deadline)
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
-            self.compaction_event("compaction_failed", error="the summary would not reduce the context")
+            self.compaction_event("compaction_failed", reason=reason, error="the summary would not reduce the context")
             return False
         # A concurrent transcript edit must win over the summary of the old version.
         self.load_transcript_if_edited()
         if self.transcript_sha != original_sha:
-            self.compaction_event("compaction_failed", error="the transcript changed while summarizing; kept the edit")
+            self.compaction_event("compaction_failed", reason=reason,
+                                  error="the transcript changed while summarizing; kept the edit")
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
-        write_json(archive, {"items": original})
+        archive_sha = sha(write_json(archive, {"items": original}))
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
         self.context_est = _compaction.context_tokens(self)
+        if manual:
+            # The next turn can start in another process. last_good may predate edits in this archive.
+            self.meta["pending_compaction"] = {
+                "items": len(replacement), "prefix": _compaction.fingerprint(replacement),
+                "archive": archive.name, "sha": archive_sha, "edited": self.edited_pending,
+            }
         self.edited_pending = True
         self.save_transcript()
         self.save_meta()
         self.compaction_event("compaction", tokens_before=before, estimated_tokens_after=self.context_est,
                               old_items=len(original), new_items=len(replacement), archive=str(archive),
-                              reason=reason, fallback=not opts["enabled"])
+                              reason=reason, fallback=not manual and not opts["enabled"])
         return True
 
     # ---- tools ------------------------------------------------------------------------------------------------------ #
@@ -1979,6 +2034,19 @@ class Agent:
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                pending = m.get("pending_compaction")
+                if rollback is None and pending and exc.rejects_transcript_edit():
+                    # Preserve everything appended since /compact, including the new question and queued messages.
+                    count = pending["items"]
+                    try:
+                        raw = _osutil.read_bytes(self.out_dir / Path(pending["archive"]).name)
+                    except OSError:
+                        raw = b""
+                    if sha(raw) != pending["sha"] or _compaction.fingerprint(self.items[:count]) != pending["prefix"]:
+                        return "error", ("The service rejected the compacted conversation. The transcript or archive "
+                                         "changed, so your message and the current transcript were kept.")
+                    rollback = self._transcript_items(raw) + self.items[count:], pending["edited"]
+                    m.pop("pending_compaction")
                 if rollback is not None and exc.rejects_transcript_edit():
                     # Retrying the restored, over-threshold history would pay for the same summary again.
                     self.items, self.edited_pending = rollback

@@ -1102,7 +1102,7 @@ function rollbackCall() {
 function retryState(ev) {
   view.retry = { ...ev, attempt: ev.attempt || 1,
     until: ev.retry_at ? ev.retry_at * 1000 : Date.now() + (ev.wait_s || 0) * 1000 };
-  ensureLive();
+  if (!view.state?.manual_compaction) ensureLive();
   drawRetry();
 }
 
@@ -1784,7 +1784,11 @@ function showEvent(ev) {
       if (!ev.state?.retry) { view.retry = null; drawRetry(); }
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
-      if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
+      if (ev.type === "idle") {
+        log.querySelector(".compacting")?.remove();
+        loadOverview().catch(() => {});
+        refreshChanged();
+      }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
@@ -1938,12 +1942,14 @@ function showEvent(ev) {
       break;
     case "compaction_start":
       closeBlocks();
-      add(el("div", "note", "Compacting context…"));
+      if (ev.state) setState(ev.state);
+      if (!log.querySelector(".compacting")) add(el("div", "note compacting", "Compacting context…"));
       break;
     case "compaction":
       closeBlocks();
       endGroup();
-      add(el("div", "note", ev.note));
+      if (!view.replaying) log.querySelector(".compacting")?.remove();
+      add(el("div", "note compaction", ev.note));
       if (ev.state) setState(ev.state);
       break;
     case "context_edit": {
@@ -4130,8 +4136,10 @@ function restoreFollowups(events, opened = false) {
 
 function drawOpening(data, opened = false) {
   setState(null);
-  drawHistory(data.history, atWork(data.state), data.older, data.previews);
+  // A summary runs between turns. Reopening it must leave the previous answer and its footer complete.
+  drawHistory(data.history, atWork(data.state) && !data.state.manual_compaction, data.older, data.previews);
   setState(data.state);
+  if (data.state.manual_compaction) show({ type: "compaction_start" });
   if (data.returned?.length) restoreFollowups(data.returned, opened);
   if (data.said) {                                    // the reply being written: what there is of it is simply there
     show({ type: "text", delta: data.said });
@@ -4941,6 +4949,7 @@ const COMMANDS = [
   ["/undo", "put the files back as they were before your last message", () => undo()],
   ["/rewind", "go back to before one of your messages", () => pickRewind()],
   ["/context", "look inside the model's context", () => showContext()],
+  ["/compact", "compact the conversation context (optional focus)", (arg) => compactSession(arg)],
   ["/rename", "give this session a title",
    () => (view.session ? renameSession(view.session, view.state.title) : toast("there is no session yet"))],
   ["/export", "save this session as a web page",
@@ -5031,16 +5040,17 @@ async function suggest() {
                      .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
     showPopup(items, (item) => {
       hidePopup();
+      const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
       if (item.message) {                             // a command that is a message: written out, for its words
-        const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
         setInput(`${item.key} ${rest}`, item.key.length + 1);
         grow();
         return;
       }
-      // the command's word goes; what was written after it stays
-      setInput(input.value.slice(input.selectionStart).replace(/^\s+/, ""), 0);
+      // Only /compact consumes the remaining text as its focus. Other commands leave the draft in place.
+      const focus = item.key === "/compact";
+      setInput(focus ? "" : rest, 0);
       grow();
-      item.run();
+      item.run(focus ? rest : undefined);
     });
     return;
   }
@@ -6102,6 +6112,12 @@ function pickRewind() {
 
 const KINDS = { user: ["You", "#3a78ff"], assistant: ["The model", "#7a4dff"], reasoning: ["Thinking", "#d43dd0"],
                 call: ["Commands", "#ff4d8d"], result: ["Output", "#ff8a2a"], note: ["Notes", "#9aa0a8"] };
+
+const compactSession = guard(async (arg = "") => {
+  if (!view.session) { toast("there is no session yet"); return; }
+  if (atWork(view.state)) { toast("this waits until the model is done"); return; }
+  await api(at("compact"), { focus: arg.trim() });
+}, true);
 
 const showContext = guard(async () => {
   if (!view.session) { toast("no session yet"); return; }

@@ -594,7 +594,7 @@ def test_logout_removes_the_one_credential_or_asks_which(tmp_path, monkeypatch):
 def test_every_command_is_in_a_help_group_and_in_the_usage_document(tmp_path):
     names = [name for _, group in ui.COMMAND_GROUPS for name in group]
     assert len(names) == len(set(names)) == len(ui.COMMANDS) and {"/mcp", "/diff", "/copy"} <= set(names)
-    assert "/sandbox" not in names
+    assert "/sandbox" not in names and "/compact" in dict(ui.COMMAND_GROUPS)["Conversation"]
     assert [title for title, _ in ui.COMMAND_GROUPS] == ["Conversation", "Session", "Model", "Setup"]
     assert all(about and about[0].islower() and not about.endswith(".") for about in ui.COMMANDS.values())
     usage = (Path(__file__).resolve().parents[1] / "docs" / "usage.md").read_text(encoding="utf-8")
@@ -630,6 +630,128 @@ def test_status_names_the_credentials_and_counts_mcp_servers_and_skills(tmp_path
     assert "Sandbox" not in out
     assert "Extras         2 MCP servers (/mcp) · 1 skill (/skills)" in out
     assert "sk-ant-saved" not in out and "sk-from-the-environment" not in out
+
+
+def test_compact_handles_empty_and_busy_sessions_then_runs_with_focus(tmp_path):
+    from test_compaction import history
+    srv = FakeResponses([[say("checkpoint")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+        drv.back()
+        drv.send("/compact\r")
+        said(drv, "there is no conversation yet")
+        drv.back()
+        app = drv.app
+        app.busy = True
+        app.handle("/compact keep findings")
+        assert app.prefill == "/compact keep findings" and not srv.requests
+        app.busy, app.prefill = False, ""
+        a = app.agent
+        a.items = history()
+        a.save_transcript()
+        a.cfg.update(compaction={"keep_recent_tokens": 200}, context_window=100000)
+        a.meta["last_context_tokens"] = 30000
+        drv.send("/compact keep findings\r")
+        said(drv, "Context compacted:")
+        drv.back()
+        assert "original transcript archived" in drv.out and "fallback" not in drv.out
+        assert app.footer_parts()[1] == a.context_est / 100000 < 0.3
+        assert len(srv.requests) == 1 and "keep findings" in str(srv.requests[0]["input"])
+        assert app.turns_started == 0
+    finally:
+        drv.quit()
+        srv.close()
+
+
+@pytest.mark.parametrize("key", ["\x1b", "\x03"])
+def test_stopping_compact_releases_the_session_before_returning_to_the_prompt(tmp_path, key):
+    from test_compaction import history
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+    a = drv.app.agent
+    a.items = history()
+    a.save_transcript()
+    a.cfg["compaction"] = {"keep_recent_tokens": 200}
+    a.call_model = lambda: a._sleep(20)
+    try:
+        drv.back()
+        drv.send("/compact\r")
+        drv.asked("Compacting context…")
+        wait_until(lambda: a._compacting, what="the summary request")
+        drv.send(key)
+        drv.back()
+        assert "Context compaction skipped: cancelled" in drv.out
+        with a._session_lock():
+            assert not a._compacting and a.items == history()
+    finally:
+        drv.quit()
+
+
+def test_compact_requires_credentials_and_returns_the_command_to_the_input(tmp_path, monkeypatch):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO()))
+    logins = []
+    monkeypatch.setattr(app, "login", lambda: logins.append(True))
+    app.handle("/compact keep findings")
+    assert logins and app.prefill == "/compact keep findings"
+
+
+def test_compact_reports_a_locked_session_and_a_failed_summary(tmp_path):
+    from test_compaction import history
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=120))
+    a = app.agent
+    a.items = history()
+    a.save_transcript()
+    a.cfg["compaction"] = {"keep_recent_tokens": 200}
+    a.call_model = lambda: {"status": "completed", "output": [say("")]}
+    if ui.osutil.can_lock():
+        with a._session_lock():
+            app.handle("/compact")
+        assert "another Freehand process" in app.c.file.getvalue()
+    app.handle("/compact")
+    assert "Context compaction skipped: the summary was empty" in app.c.file.getvalue()
+    assert a.items == history() and a.meta["model_calls"] == 1
+
+
+def test_compact_warns_on_a_filesystem_error(tmp_path, monkeypatch):
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO()))
+
+    def unavailable():
+        raise OSError("cannot open session lock")
+
+    warnings = []
+    monkeypatch.setattr(app.agent, "_session_lock", unavailable)
+    monkeypatch.setattr(app, "say", lambda text, style: warnings.append((text, style)))
+    app.handle("/compact")
+    assert warnings == [("cannot open session lock", "warn")]
+
+
+def test_rewind_after_compact_updates_the_footer_and_discards_the_previous_rollback(tmp_path, monkeypatch):
+    from test_compaction import history, summarizing
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO()))
+    a = app.agent
+    a.cfg.update(compaction={"keep_recent_tokens": 200}, context_window=100000)
+    a.items = history()
+    a.meta["last_context_tokens"] = 30000
+    a.save_transcript()
+    a.journal("user", text="recent request")
+    summarizing(a)
+    app.handle("/compact")
+    before = a.context_est
+    assert "pending_compaction" in a.meta
+    monkeypatch.setattr(app, "select", lambda *args, **kwargs: 0)
+    app.rewind()
+    assert app.prefill == "recent request" and len(a.items) == 1
+    assert "pending_compaction" not in a.meta
+    assert a.context_est == ui.compaction.context_tokens(a) < before
+    assert app.footer_parts()[1] == a.context_est / 100000
 
 
 def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeypatch):

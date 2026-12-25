@@ -1859,10 +1859,11 @@ TAIL_LINES = 5                                        # of a running command's o
 
 
 def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, output: Any = None,
-         log: ScreenLog | None = None, tail: Callable[[], str] | None = None) -> tuple[bool, Any]:
+         log: ScreenLog | None = None, tail: Callable[[], str] | None = None,
+         cancel: Callable[[], None] | None = None) -> tuple[bool, Any]:
     """Run *work* in a thread while a line says what is being waited for, so the screen stays alive (and on the
     full screen, what work prints to the log is seen). Returns (True, what work returned); an exception in work is
-    raised here. Esc stops waiting and returns (False, None): the work is left to end by itself, unheard.
+    raised here. Esc returns (False, None), leaving the work to end by itself unless *cancel* is supplied.
     *tail* gives the output so far (a command's): its last lines show under the line, all of it with ctrl+o."""
     box: dict[str, Any] = {}
     t0 = time.time()
@@ -1871,7 +1872,7 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
     def body() -> Fragments:
         secs = time.time() - t0
         width = _columns(app)
-        keys = " · esc to stop waiting" + (" · ctrl+o all of it" if tail else "")
+        keys = (" · esc to cancel" if cancel else " · esc to stop waiting") + (" · ctrl+o all of it" if tail else "")
         out: Fragments = [("class:accent", f" {SPIN[int(secs * 8) % len(SPIN)]} "), ("", label),
                           ("class:dim", f"  {duration(secs)}{keys}")]
         lines = (tail() if tail else "").rstrip("\n").splitlines()
@@ -1914,12 +1915,16 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
             except (AttributeError, RuntimeError):           # the question has already closed
                 pass
 
+    worker = threading.Thread(target=run, name="freehand-wait", daemon=True)
     try:
-        done = run_question(app, pre_run=lambda: threading.Thread(target=run, name="freehand-wait",
-                                                                   daemon=True).start())
+        done = run_question(app, pre_run=worker.start)
     except (KeyboardInterrupt, EOFError):
         done = False
     if not done:
+        if cancel and worker.is_alive():
+            # A new turn must not clear the stop flag while the old request still owns the session lock.
+            cancel()
+            worker.join()
         return False, None
     if "error" in box:
         raise box["error"]
