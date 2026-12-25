@@ -129,7 +129,8 @@ class ConPty:
             raise
         # The output pipe does not end when the program does, only when the console is closed; and the console is
         # closed while read() still drains it, as older builds of Windows 10 wait in ClosePseudoConsole for that.
-        threading.Thread(target=self._watch, daemon=True, name="freehand-conpty").start()
+        self._watcher = threading.Thread(target=self._watch, daemon=True, name="freehand-conpty")
+        self._watcher.start()
 
     def _start(self, k32: Any, argv: list[str], cwd: str, env: dict[str, str]) -> tuple[Any, int]:
         needed = ctypes.c_size_t()
@@ -184,8 +185,14 @@ class ConPty:
         with self._lock:
             if self._disposed or self._console is None:
                 raise OSError("the terminal has closed")
-            if not _kernel32().WriteFile(self._in, data, len(data), ctypes.byref(count), None):
-                raise _failed("could not write to the terminal")
+            # A nonblocking write can accept nothing even when a smaller prefix would fit.
+            size = min(len(data), 4096)
+            while size:
+                if not _kernel32().WriteFile(self._in, data, size, ctypes.byref(count), None):
+                    raise _failed("could not write to the terminal")
+                if count.value:
+                    break
+                size //= 2
         return int(count.value)
 
     def resize(self, rows: int, cols: int) -> None:
@@ -229,6 +236,8 @@ class ConPty:
         """Release the handles, once the program has ended and its output was read to the end."""
         self.poll()
         self._close_console()
+        # Observing exit does not mean the watcher's handle wait has returned. It also needs _lock.
+        self._watcher.join()
         with self._lock:
             if self._disposed:
                 return
