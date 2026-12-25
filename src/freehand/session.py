@@ -64,6 +64,8 @@ SERVICES: dict[str, dict[str, Any]] = {
                "model": "gemini-4-neon"},
     "deepseek": {"label": "DeepSeek", "provider": providers.CHAT, "api_key_env": "DEEPSEEK_API_KEY",
                  "api_base": "https://api.deepseek.com/v1", "model": "deepseek-v4-pro"},
+    "deepinfra": {"label": "DeepInfra", "provider": providers.CHAT, "api_key_env": "DEEPINFRA_API_KEY",
+                  "api_base": "https://api.deepinfra.com/v1/openai", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214"},
     "kimi": {"label": "Moonshot Kimi", "provider": providers.CHAT, "api_key_env": "MOONSHOT_API_KEY",
              "api_base": "https://api.moonshot.ai/v1", "model": "kimi-k3.1-pro"},
     "kimi-cn": {"label": "Moonshot Kimi (CN)", "provider": providers.CHAT, "api_key_env": "MOONSHOT_API_KEY",
@@ -544,6 +546,16 @@ def models_cache() -> dict[str, Any]:
         return _models_at(path, stamp) if stamp is not None else {}
 
 
+def model_entry(m: dict[str, Any]) -> dict[str, Any]:
+    """One model of a GET /models list; DeepInfra puts the context window under metadata."""
+    metadata = m.get("metadata")
+    meta: dict[str, Any] = metadata if isinstance(metadata, dict) else {}
+    return {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
+            "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
+                               or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length")
+                               or meta.get("context_length"))}
+
+
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
                    timeout: float = 60) -> list[dict[str, Any]]:
     """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
@@ -553,13 +565,8 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                        "visibility": "list"} for m in client.models.list(limit=1000).data]
     else:
-        data = auth.get_json(f"{api_base.rstrip('/')}/models", token, timeout=timeout)
-        models = data.get("models") or [
-            {"slug": m.get("id"), "display_name": m.get("name") or m.get("display_name"),
-             "context_window": (m.get("context_window") or m.get("context_length") or m.get("max_model_len")
-                                or m.get("input_token_limit") or (m.get("top_provider") or {}).get("context_length"))}
-            for m in data.get("data") or [] if isinstance(m, dict)
-        ]
+        data = auth.get_json(auth.models_url(api_base), token, timeout=timeout)
+        models = data.get("models") or [model_entry(m) for m in data.get("data") or [] if isinstance(m, dict)]
     with _settings_lock():
         previous = _read_models(auth.home() / "models.json")
         known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
