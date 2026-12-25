@@ -1152,6 +1152,38 @@ def test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint(project, monk
     assert not c.dir.exists() and not trace.exists()
 
 
+def test_web_delete_waits_for_its_own_checkpoint_lock_to_be_released(project, monkeypatch):
+    from contextlib import contextmanager
+
+    srv = FakeResponses([[say("Hello.")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    checkpointing = session.checkpointing
+    finishing, release = threading.Event(), threading.Event()
+
+    @contextmanager
+    def slow_unlock(folder):
+        with checkpointing(folder):
+            yield
+            finishing.set()
+            release.wait(10)
+
+    monkeypatch.setattr(session, "checkpointing", slow_unlock)
+    try:
+        c.send("hello")
+        assert finishing.wait(5)
+        c.worker.join(5)
+        assert not c.busy
+        # Deletion waits on this event before taking the exclusive checkpoint lock.
+        assert not c._last_snap.is_set()
+    finally:
+        release.set()
+        srv.close()
+    assert project.request(f"/api/sessions/{c.dir.name}/delete", {}) == (200, {"ok": True})
+    assert not c.dir.exists() and c.closed
+
+
 def test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint(project):
     session.set_trust(project.hub.cwd, True)
     c = project.hub.create(project.hub.cwd)

@@ -37,7 +37,7 @@ function browser(render = false) {
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
-    closeBlocks() {}, endGroup() {}, foldTurn() {}, toBottom() {}, ensureLive() {}, foldLive() {},
+    closeBlocks() {}, endGroup() {}, foldTurn() {}, foldPart() {}, toBottom() {}, ensureLive() {}, foldLive() {},
     nearBottom: () => true, syncLatest() {}, syncOutbox() {}, removeWaiting() {}, pendingAttachments: () => [],
     add(node) { (view.replayRoot?.children || visible).push(node); return node; },
     userNode(event) { return { ...event, dataset: {}, classList }; },

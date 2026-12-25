@@ -445,6 +445,7 @@ def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_
         drv.turn("first message")
         drv.turn("second message")
         assert (work / "made.txt").exists()
+        drv.require_checkpoint()
         for _ in range(2):                              # a lone Esc from a pipe waits for more input: press it
             app = drv.app.prompt.app
             app.loop.call_soon_threadsafe(lambda: (app.key_processor.feed(KeyPress(Keys.Escape)),
