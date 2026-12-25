@@ -2,12 +2,14 @@
 the person, offline, with no model call."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
 
 import pytest
 
+from fakes import FakeResponses, say
 from freehand import gitflow, session
 from repl_driver import wait_until
 from test_server import Client
@@ -138,6 +140,33 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
     listed = {**session.info(session.sessions_dir() / sid), "has_messages": True}
     projects = client.hub.projects(None, found=[listed])
     assert [(p["path"], [r["branch"] for r in p["sessions"]]) for p in projects] == [(str(cwd), ["fh/task"])]
+
+
+def test_a_copy_of_a_worktree_conversation_stays_under_its_project(client):
+    cwd = client.hub.cwd
+    repo(cwd)
+    srv = FakeResponses([[say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        status, made = client.request("/api/sessions", {"cwd": str(cwd),
+                                                        "worktree": {"branch": "fh/task", "base": "main"}})
+        assert status == 200, made
+        c = client.hub.controller(made["id"])
+        assert client.request(f"/api/sessions/{made['id']}/message", {"text": "hello"})[0] == 200
+        wait_until(lambda: srv.requests and not c.busy, what="the first turn")
+        source, saved = session.info(c.dir), json.loads((c.dir / "session.json").read_text(encoding="utf-8"))
+        for copy in (session.fork(c.dir), c.branch(0)):
+            info = session.info(copy)
+            assert [info.get(k) for k in ("cwd", "project", "worktree")] == [source["cwd"], str(cwd),
+                                                                             source["worktree"]]
+        projects = client.hub.projects(None)
+        assert [(p["path"], [r["branch"] for r in p["sessions"]]) for p in projects] == [(str(cwd), ["fh/task"] * 3)]
+        for damaged in ({"worktree": "fh/task"}, {"project": 1}):           # copied all the same, as a plain session
+            session._atomic_write_json(c.dir / "session.json", {**saved, **damaged})
+            for copy in (session.fork(c.dir), c.branch(0)):
+                assert "worktree" not in session.info(copy)
+    finally:
+        srv.close()
 
 
 def test_project_scripts_are_the_persons_and_run_in_a_terminal(client):

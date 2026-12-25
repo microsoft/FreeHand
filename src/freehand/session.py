@@ -775,6 +775,14 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
+def project_of(info: dict[str, Any]) -> dict[str, Any]:
+    """What create() takes to put a copy of this session under the same project, a worktree's branch included."""
+    project, worktree = project_path(info), info.get("worktree")
+    return {"project": project is not None,
+            "worktree": {**worktree, "project": project} if project and isinstance(project, str)
+            and worktree and isinstance(worktree, dict) else None}
+
+
 def info(d: Path) -> dict[str, Any]:
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
@@ -895,7 +903,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         items = _transcript_items(d)
     src = info(d)
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
-                 project=project_path(src) is not None)
+                 **project_of(src))
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
