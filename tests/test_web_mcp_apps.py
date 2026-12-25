@@ -597,7 +597,8 @@ def test_cards_mounted_before_the_folding_still_gather_under_one_scrubber(tmp_pa
         httpd.server_close()
 
 
-# A stub whose charts tool answers with its own mcp-ui marker, so a link naming it has a view to mount.
+# A stub whose charts tool answers plainly, as real servers do: there is no marker in the answer, and the hub's
+# own derivation of the tool's declared resource decides what mounts.
 LINK_APP_SERVER = r'''
 import json, sys
 UI = {"resourceUri": "ui://charts/main", "csp": {"connectDomains": [], "resourceDomains": []}}
@@ -621,8 +622,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
             {"uri": "ui://charts/main", "mimeType": "text/html;profile=mcp-app", "text": HTML, "_meta": {"ui": UI}}]}})
     elif method == "tools/call":
-        answer = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts",
-                                                       "uri": "ui://charts/main"})
+        answer = "chart data"          # servers answer plainly; the hub says which view the call showed
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": answer}]}})
 '''
 

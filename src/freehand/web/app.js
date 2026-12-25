@@ -1641,8 +1641,18 @@ async function followAppLink(url) {
   const data = await api("/api/mcp/call", body);
   const answer = ((data.result || {}).content || []).filter((part) => part.type === "text")
     .map((part) => String(part.text || "")).join("\n");
-  const meta = widgetIn(answer);
-  if (!meta) throw new Error(`${parsed.server}/${parsed.tool} answered no view to show.`);
+  // The hub tells what view the call showed; a server that prints the marker itself works the same way.
+  const declared = data.ui && data.ui.resourceUri
+    ? { server: parsed.server, tool: parsed.tool, uri: data.ui.resourceUri } : null;
+  const meta = declared || widgetIn(answer);
+  if (!meta) {                                             // refusals say what the tool had to say about itself
+    const said = answer.split("\n").map((line) => line.trim()).filter(Boolean)[0] || "";
+    throw new Error(said ? `${parsed.server}/${parsed.tool} answered: ${said.slice(0, 160)}`
+                         : `${parsed.server}/${parsed.tool} answered no view to show.`);
+  }
+  // What the CLI would have printed: the answer plus the marker naming its view, which the card builder reads.
+  const marked = /^mcp-ui: .*$/m.test(answer) ? answer
+    : `${answer}\nmcp-ui: ${JSON.stringify({ server: parsed.server, tool: parsed.tool, uri: meta.uri })}`;
   const result = answer.replace(/^mcp-ui: .*$/m, "").trimEnd();
   if (parsed.preview) {
     if (!await openPreviewTab(meta, parsed.arguments, result)) {
@@ -1654,7 +1664,7 @@ async function followAppLink(url) {
   box.append(el("summary", "", `${parsed.tool} · opened from a link`));
   log.appendChild(box);
   addWidget({ box, command: `freehand mcp call ${parsed.server} ${parsed.tool} '${JSON.stringify(parsed.arguments)}'` },
-             { output: answer });
+             { output: marked });
 }
 
 log.addEventListener("click", (event) => {

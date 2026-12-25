@@ -270,9 +270,14 @@ class Hub:
             raise ApiError(403, f"A widget from {origin} may only call {origin}; allow {name} to let it.")
         try:
             with mcp.open_client(name, spec, timeout=30) as client:
-                return {"result": client.call(tool, arguments)}
+                result = client.call(tool, arguments)
+                # What the CLI prints as its mcp-ui marker, the API carries instead of leaving the page to derive it:
+                # a call shows the very view its tool declared, whenever the result or the listing said so. Asking
+                # costs the call nothing but the attempt — the result stands whether or not a listing answers.
+                ui = mcp.call_ui(client, tool, result)
         except mcp.McpError as exc:
             raise ApiError(502, f"{name}: {exc}") from None
+        return {"result": result, "ui": {"resourceUri": ui["resourceUri"]} if ui.get("resourceUri") else None}
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
         """A value for one GET scope, so an image/PDF/EventSource URL does not have to carry the session token.
