@@ -92,10 +92,10 @@ def _locked() -> Iterator[None]:
         os.close(fd)
 
 
-def _fresh(saved: dict[str, Any]) -> bool:
-    """Whether a saved token is good for use now: no expiry is known, or it is not near."""
+def _valid_for(saved: dict[str, Any], seconds: float = 0) -> bool:
+    """A missing expiry is treated as valid until the server says otherwise."""
     expires = saved.get("expires_at")
-    return not isinstance(expires, (int, float)) or expires - time.time() > SKEW_S
+    return not isinstance(expires, (int, float)) or expires > time.time() + seconds
 
 
 def entry(name: str, url: str) -> dict[str, Any] | None:
@@ -369,13 +369,20 @@ def access_token(name: str, url: str, spec: dict[str, Any] | None = None) -> str
     saved = entry(name, url)
     if saved is None:
         return None
-    if _fresh(saved):
+    if _valid_for(saved, SKEW_S):
         return str(saved["access_token"])
     with _locked():
         saved = entry(name, url)                           # another call may have renewed it while this one waited
         if saved is None:
             return None
-        return str(saved["access_token"]) if _fresh(saved) else refresh(name, url, spec)
+        if not _valid_for(saved, SKEW_S):
+            token = refresh(name, url, spec)
+            if token:
+                return token
+            # A failed refresh may have taken the rest of the token's lifetime.
+            if not _valid_for(saved):
+                return None
+        return str(saved["access_token"])
 
 
 def renew(name: str, url: str, spec: dict[str, Any], stale: str | None, header: str,
@@ -384,7 +391,7 @@ def renew(name: str, url: str, spec: dict[str, Any], stale: str | None, header: 
     new token if there is one, else a renewed one, else, when allowed, a new sign-in. None if nothing works."""
     with _locked():
         saved = entry(name, url)
-        if saved is not None and saved["access_token"] != stale and _fresh(saved):
+        if saved is not None and saved["access_token"] != stale and _valid_for(saved):
             return str(saved["access_token"])
         token = refresh(name, url, spec)
         if token or not signin:

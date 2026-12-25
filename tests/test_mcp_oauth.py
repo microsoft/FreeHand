@@ -262,6 +262,25 @@ def test_a_401_that_is_not_an_oauth_challenge_does_not_open_a_browser(fake, caps
     assert "HTTP 401" in capsys.readouterr().err and not opened and not fake.registered
 
 
+@pytest.mark.parametrize("can_refresh", [False, True])
+def test_proactive_renewal_failure_keeps_the_current_login_until_expiry(fake, can_refresh):
+    assert cli.main(["mcp", "add", "docs", "--url", fake.url]) == 0
+    assert cli.main(["mcp", "tools", "docs", "--timeout", "20"]) == 0
+    path = mcp_oauth.store_path()
+    saved = json.loads(path.read_text())
+    saved["docs"]["expires_at"] = 1030
+    if not can_refresh:
+        saved["docs"].pop("refresh_token")
+    path.write_text(json.dumps(saved))
+    fake.refresh_ok = False
+    with patch.object(mcp_oauth, "time") as clock:
+        clock.time.return_value = 1000
+        assert mcp_oauth.access_token("docs", fake.url) == saved["docs"]["access_token"]
+        assert len(fake.token_forms) == (2 if can_refresh else 1)
+        clock.time.return_value = 1030
+        assert mcp_oauth.access_token("docs", fake.url) is None
+
+
 def test_a_token_another_call_just_saved_is_used_instead_of_a_second_refresh(fake):
     assert cli.main(["mcp", "add", "docs", "--url", fake.url]) == 0
     assert cli.main(["mcp", "tools", "docs", "--timeout", "20"]) == 0
@@ -269,6 +288,12 @@ def test_a_token_another_call_just_saved_is_used_instead_of_a_second_refresh(fak
     token = mcp_oauth.renew("docs", fake.url, spec, stale="an-older-token", header="", say=print, signin=False)
     assert token == "tok-1" and len(fake.token_forms) == 1             # no refresh: it was already newer
     saved = json.loads(mcp_oauth.store_path().read_text())
+    saved["docs"]["expires_at"] = 1030
+    mcp_oauth.store_path().write_text(json.dumps(saved))
+    with patch.object(mcp_oauth, "time") as clock:
+        clock.time.return_value = 1000
+        other = mcp_oauth.renew("docs", fake.url, spec, stale="an-older-token", header="", say=print, signin=False)
+        assert other == token and len(fake.token_forms) == 1
     saved["docs"]["expires_at"] = 1                                    # an expired token is not "newer", whatever it is
     saved["docs"]["refresh_token"] = "refused"
     mcp_oauth.store_path().write_text(json.dumps(saved))
