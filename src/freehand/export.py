@@ -270,8 +270,8 @@ def store_image(d: Path, data: bytes) -> Path:
 # The page reads as the conversation does in the app: its colours (web/app.css, which a test holds these to), its
 # column and its folded work.
 LIGHT = {"bg": "#ffffff", "side": "#f7f7f8", "ink": "#18181b", "soft": "#3f3f46", "muted": "#5c5c65",
-         "faint": "#6e6e77", "hair": "#e4e4e7", "codebg": "#f6f6f7", "red": "#dc2626", "ok": "#16803c", "link": "#007387",
-         "syntax-keyword": "#a33b75", "syntax-string": "#26734d", "syntax-number": "#956218",
+         "faint": "#6e6e77", "hair": "#e4e4e7", "codebg": "#f6f6f7", "red": "#dc2626", "ok": "#16803c",
+         "link": "#007387", "syntax-keyword": "#a33b75", "syntax-string": "#26734d", "syntax-number": "#956218",
          "syntax-function": "#6550ad", "syntax-type": "#28618b"}
 DARK = {"bg": "#0f0f11", "side": "#141417", "ink": "#ededef", "soft": "#c9c9cf", "muted": "#a4a4ad", "faint": "#84848f",
         "hair": "#27272d", "codebg": "#151518", "red": "#f87171", "ok": "#4ade80", "link": "#0096af",
@@ -286,18 +286,18 @@ def _vars(palette: dict[str, str]) -> str:
 CSS = (":root { color-scheme:light dark; " + _vars(LIGHT) + " }\n"
        "@media (prefers-color-scheme: dark) { :root { " + _vars(DARK) + " } }\n" + """
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); overflow-wrap:break-word; font:14.5px/1.65 -apple-system,
+body { margin:0; background:var(--bg); color:var(--ink); overflow-wrap:break-word; font:14px/1.65 -apple-system,
   BlinkMacSystemFont,"Segoe UI","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
 main { max-width:808px; margin:0 auto; padding:48px 24px 64px; }
 a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; text-underline-offset:2px; }
 header { padding-bottom:20px; margin-bottom:32px; border-bottom:1px solid var(--hair); }
-header h1 { font-size:22px; font-weight:600; line-height:1.35; letter-spacing:-.01em; margin:0 0 8px; }
+header h1 { font-size:20px; font-weight:600; line-height:1.35; letter-spacing:-.01em; margin:0 0 8px; }
 .meta { color:var(--muted); font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
 .meta + .meta { color:var(--faint); }
 .entry { margin:16px 0; }
 .mine { display:flex; flex-direction:column; align-items:flex-end; }
 .entry:not(.mine) + .mine { margin-top:40px; }
-.you { max-width:80%; background:color-mix(in srgb, var(--ink) 7%, var(--bg)); border-radius:18px; padding:8px 14px;
+.you { max-width:80%; background:color-mix(in srgb, var(--ink) 7%, var(--bg)); border-radius:16px; padding:8px 14px;
   white-space:pre-wrap; overflow-wrap:anywhere; }
 .you:empty { display:none; }
 .mine img.att { max-width:80%; }
@@ -306,19 +306,19 @@ header h1 { font-size:22px; font-weight:600; line-height:1.35; letter-spacing:-.
 code, pre { font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace; }
 .reply > :first-child { margin-top:0; } .reply > :last-child { margin-bottom:0; }
 .reply :is(h1,h2,h3,h4) { font-weight:600; line-height:1.35; margin:20px 0 8px; }
-.reply h1 { font-size:19px; } .reply h2 { font-size:17px; } .reply h3 { font-size:15.5px; }
-.reply h4 { font-size:14.5px; }
+.reply h1 { font-size:1.4em; } .reply h2 { font-size:1.2em; } .reply h3 { font-size:1.08em; }
+.reply h4 { font-size:1em; }
 .reply p { margin:10px 0; } .reply :is(ul,ol) { margin:10px 0; padding-left:24px; } .reply li { margin:4px 0; }
 .reply blockquote { margin:10px 0; padding-left:14px; border-left:2px solid var(--hair); color:var(--muted); }
 .reply hr { border:0; border-top:1px solid var(--hair); margin:18px 0; }
-.reply :not(pre) > code { font-size:.88em; border-radius:5px; padding:1.5px 5px;
+.reply :not(pre) > code { font-size:.88em; border-radius:6px; padding:1.5px 5px;
   background:color-mix(in srgb, var(--ink) 6.5%, transparent); }
-.reply table { display:block; overflow-x:auto; border-collapse:collapse; font-size:13.5px; margin:12px 0; }
+.reply table { display:block; overflow-x:auto; border-collapse:collapse; font-size:13px; margin:12px 0; }
 .reply :is(th,td) { border-bottom:1px solid var(--hair); padding:6px 16px 6px 0; text-align:left; vertical-align:top; }
-.reply th { font-weight:600; color:var(--muted); font-size:12.5px; white-space:nowrap; }
-.code { margin:12px 0; border:1px solid var(--hair); border-radius:10px; background:var(--codebg); overflow:hidden; }
+.reply th { font-weight:600; color:var(--muted); font-size:12px; white-space:nowrap; }
+.code { margin:12px 0; border:1px solid var(--hair); border-radius:12px; background:var(--codebg); overflow:hidden; }
 .code .lang { padding:7px 14px 0; font-size:12px; color:var(--muted); }
-.code pre { margin:0; padding:10px 14px 12px; overflow-x:auto; font-size:12.5px; line-height:1.6; }
+.code pre { margin:0; padding:10px 14px 12px; overflow-x:auto; font-size:13px; line-height:1.6; }
 .code .lang + pre { padding-top:4px; }
 summary { cursor:pointer; list-style:none; } summary::-webkit-details-marker { display:none; }
 summary::after { content:"›"; color:var(--faint); transition:transform .12s; }
@@ -329,10 +329,9 @@ summary:focus-visible { outline:2px solid var(--link); outline-offset:2px; borde
 .work > summary:hover, .tool > summary:hover { color:var(--ink); }
 .work > .steps { margin:8px 0 24px; padding-left:16px; border-left:1px solid var(--hair); }
 .work > .steps > .entry { margin:12px 0; } .work > .steps > .entry:has(> .tool) { margin:2px 0; }
-.bad { color:var(--red); }
 .tool > summary { display:flex; gap:8px; align-items:baseline; padding:3px 0; font-size:13px; color:var(--soft); }
 .tool .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-.tool .name code { font-size:12.5px; }
+.tool .name code { font-size:12px; }
 .tool .side { color:var(--faint); font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .tool .side.bad { color:var(--red); }
 .tool .body { padding:4px 0 10px; }
@@ -348,9 +347,9 @@ pre.out { margin:8px 0 0; padding:9px 12px; background:var(--codebg); border:1px
 .t-k { color:var(--syntax-keyword); } .t-s { color:var(--syntax-string); } .t-n { color:var(--syntax-number); }
 .t-f { color:var(--syntax-function); } .t-t { color:var(--syntax-type); }
 .t-c { color:var(--muted); font-style:italic; }
-.note { color:var(--faint); font-size:12.5px; margin:16px 0; }
+.note { color:var(--faint); font-size:12px; margin:16px 0; }
 .done { border-left:2px solid var(--ok); padding-left:14px; }
-img.att { max-width:100%; border-radius:10px; border:1px solid var(--hair); margin-top:8px; display:block; }
+img.att { max-width:100%; border-radius:8px; border:1px solid var(--hair); margin-top:8px; display:block; }
 footer { color:var(--faint); font-size:12px; margin-top:56px; padding-top:16px; border-top:1px solid var(--hair); }
 """)
 
@@ -436,7 +435,7 @@ def _folded(turn: list[tuple[str, str]], took: float) -> list[str]:
     open_ = "" if any(kind == "reply" for kind, _ in turn[last + 1:]) else " open"
     label = (f"<span>{'Worked for ' + duration(took) if took >= 1 else 'Worked'}</span>"
              f"<span>{steps} step{'' if steps == 1 else 's'}</span>"
-             + (f'<span class="bad">{failed} failed</span>' if failed else ""))
+             + (f"<span>{failed} failed</span>" if failed else ""))
     inside = "\n".join(text for _, text in turn[:last + 1])
     return [f'<details class="entry work"{open_}><summary>{label}</summary><div class="steps">{inside}</div></details>',
             *(text for _, text in turn[last + 1:])]

@@ -507,3 +507,13 @@ def test_grey_words_can_be_read_on_every_surface_of_both_themes():
             for ground in ("bg", "side", "raised"):
                 dim, bright = sorted((light(colour[words]), light(colour[ground])))
                 assert (bright + .05) / (dim + .05) >= 4.5, (words, ground, colour)
+
+
+def test_type_and_corners_come_from_one_scale():
+    web = Path(__file__).parents[1] / "src/freehand/web"
+    for sheet in sorted(web.glob("*.css")):
+        css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+        assert re.findall(r"font-size: *[\d.]+px|font: (?:[a-z\d]+ )*[\d.]+px", css) == [], sheet.name
+        corners = re.findall(r"border(?:-\w+-\w+)?-radius: ([^;}]+)", css)
+        # up to 3px is the shape of a small mark (a bar, a legend's square), not a corner
+        assert [c for c in corners if any(float(n) > 3 for n in re.findall(r"([\d.]+)px", c))] == [], sheet.name

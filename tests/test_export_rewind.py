@@ -105,7 +105,7 @@ def test_html_folds_a_turns_work_into_a_line_and_leaves_the_reply_out_of_it(tmp_
     journal_turn(Agent(d), description="Read the module")
     page = export.export_html(d)
     line = ('<summary><span>Worked for 1m 05s</span><span>2 steps</span>'
-            '<span class="bad">1 failed</span></summary>')
+            '<span>1 failed</span></summary>')
     assert f'<details class="entry work">{line}' in page
     work, after = page.split('<details class="entry work">')[1].split("<p>Done.</p>")
     assert "Looking first." in work and work.rstrip().endswith('</details>\n<div class="entry reply">')

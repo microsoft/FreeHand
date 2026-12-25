@@ -1022,7 +1022,7 @@ function foldRun(nodes, took, live = false) {
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
   const stopped = box.querySelectorAll('[data-kind="tool"].stopped').length;
   // Failed checks are steps along the way: keep the aggregate quiet until the turn is over.
-  if (failed && !live) head.append(el("span", "n bad", `${failed} failed`));
+  if (failed && !live) head.append(el("span", "n", `${failed} failed`));
   if (stopped) head.append(el("span", "n", `${stopped} stopped`));
   if (live) head.append(el("span", "took", view.turnStart ? duration((Date.now() - view.turnStart) / 1000) : ""));
   if (live) drawRetry();
@@ -3819,9 +3819,10 @@ function welcome(still = false) {
     }
     setup.append(tiles, el("p", "setup-note", "Freehand talks to the service directly, with your own account or key."));
     box.append(setup);
-    // nothing can be sent yet, so the cursor does not wait in the message box; typing still goes there
-    if (!still) setTimeout(() => {
-      if (box.isConnected && document.activeElement === input && !input.value) input.blur();
+    // nothing can be sent yet, so the cursor does not wait in the message box; typing still goes there. A
+    // conversation that was opened keeps it: a draft is written there
+    if (!still && !view.session) setTimeout(() => {
+      if (box.isConnected && !view.session && document.activeElement === input && !input.value) input.blur();
     });
     return box;
   }

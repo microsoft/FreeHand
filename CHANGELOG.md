@@ -32,6 +32,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Settings controls share one height and corner, and rows with only a name are lower, so all shortcuts fit at once.
 - The first page of a new install says what to do instead of repeating the logo, and the Files panel shows the same
   coloured file icons as replies do.
+- Text sizes and rounded corners across the web and desktop interface follow one scale, and headings in a reply grow
+  with the font size you choose.
 - With one saved connection, the model button and the model list no longer repeat its name.
 
 ### Fixed
