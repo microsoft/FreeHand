@@ -26,13 +26,18 @@ All notable changes to Freehand are recorded here. The format follows
 ### Fixed
 - Recover from rejected images and stale reasoning after context compaction without repeatedly paying for
   the same summary (#904).
+- Use a portable Python runtime in Linux desktop builds so the bundled CLI can start on Debian 12.
 - Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
   command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
 - A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
   the higher rate of long requests where the maker has one.
+- Signing in to GitHub Copilot in the desktop app on macOS and Linux uses the Copilot SDK of your installed
+  `freehand` command when both are the same version, and says what to install or update otherwise. Sign-in errors
+  show on the settings page instead of behind it (#565).
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
+- Linux Desktop uses system libraries for Bash commands and the integrated terminal (#599).
 - The terminal no longer exits without a word on a first start when the terminal is slow to report its background
   colour; the folder trust prompt and the `--resume` picker follow a light or dark terminal (#990).
 - `/undo` and a rewind no longer delete a folder, or a file left out of checkpoints, that you put where the agent had

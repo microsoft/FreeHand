@@ -5,6 +5,7 @@ import io
 import re
 import subprocess
 import sys
+import threading
 
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
@@ -175,3 +176,17 @@ def test_picker_body_draws_the_tabs_the_search_and_an_empty_list():
     assert "nothing matches" in text(shown=[])
     small = text(tabs=(["Work", "Home", "Lab"], 1, "All"), subtitle="what it is for", height=6)
     assert "Home (2/3)" in small and "what it is for" not in small
+
+
+def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
+    log = tui.ScreenLog()
+    console = tui.LogConsole(Console(file=io.StringIO(), force_terminal=True, width=80), log)
+    jump = threading.Thread(target=log.to_mark, args=(-1,), daemon=True)
+    with console.lock:                   # as print_() and redraw_from() do before writing to the log
+        jump.start()
+        jump.join(0.2)                   # it waits here for the console's lock
+        got = log.lock.acquire(timeout=2)
+        if got:
+            log.lock.release()
+    jump.join(2)
+    assert got and not jump.is_alive()
