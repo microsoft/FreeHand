@@ -213,9 +213,14 @@ def test_chinese_covers_the_settings_pages_and_the_pickers(page):
 
 
 def test_before_a_model_is_connected_the_cursor_is_not_in_the_message_box_but_typing_goes_there(page):
-    page.eval("$('input').focus(); view.overview.ready = false; drawHistory([]); true")
+    # the page as a new install opens it
     page.wait_for("Boolean(document.querySelector('.setup-tile')) && document.activeElement !== $('input')")
     ui.key(page, "a")
+    assert page.eval("document.activeElement === $('input')")
+    page.eval("setInput(''); input.blur()")
+    ui.click(page, "#new")                                 # asked for, a conversation is there to be written in
+    page.wait_for("document.activeElement === $('input')")
+    page.eval("new Promise(resolve => setTimeout(resolve, 100))")
     assert page.eval("document.activeElement === $('input')")
     assert page.eval("[...document.querySelectorAll('.setup-tile .words span')]"
                      ".every(s => s.scrollWidth <= s.clientWidth)")                 # each said whole, not cut short
