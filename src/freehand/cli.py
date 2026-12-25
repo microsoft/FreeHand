@@ -653,8 +653,9 @@ def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str |
             return argv, None
         if arg.startswith("-"):
             i += 2 if arg in VALUE_OPTIONS else 1
-            if arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands:
-                i += 1                                  # its optional session ID
+            if (arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands
+                    and not any(ch.isspace() for ch in argv[i])):
+                i += 1                                  # its optional session ID (a prefix never has spaces)
             continue
         if arg in commands:
             return argv, None

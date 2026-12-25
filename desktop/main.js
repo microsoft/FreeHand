@@ -93,8 +93,11 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
+    // A .cmd shim (FREEHAND_BIN pointing at one) cannot be started by CreateProcess itself; cmd.exe runs it.
     // windowsHide: the CLI is a console program, and Windows would otherwise open a console window for it.
-    const run = spawn(bin, ["web", "--background"],
+    const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+    const run = spawn(shim ? process.env.ComSpec || "cmd.exe" : bin,
+      shim ? ["/d", "/c", bin, "web", "--background"] : ["web", "--background"],
       { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
