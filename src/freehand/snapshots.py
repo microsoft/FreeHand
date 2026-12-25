@@ -120,6 +120,7 @@ class CheckpointGate:
         self.lock = threading.Lock()
         self.deadline: float | None = None
         self.expired = False
+        self.recorded = False
 
     def wait(self, timeout: float) -> bool:
         # The agent polls so Stop still works. Parallel calls and repeated polls share one deadline.
@@ -132,17 +133,19 @@ class CheckpointGate:
         if time.monotonic() < deadline:
             return False
         with self.lock:
-            if not self.done.is_set():
+            if not self.recorded:
                 self.expired = True
                 self.snapshots.disabled = SKIPPED
                 self.finish(None)
         return True
 
     def finish(self, commit: str | None) -> None:
+        self.recorded = True
         try:
             self.then(commit)
         finally:
-            self.done.set()
+            if self.expired:  # A timed-out command must not wait for the worker to unwind.
+                self.done.set()
 
 
 def warm_async(workdir: Path) -> threading.Thread:
@@ -408,6 +411,8 @@ class Snapshots(_Store):
         gate = CheckpointGate(self, then)
         # Reserve before scheduling: a reply can finish even before the worker gets its first timeslice.
         guard = contextlib.ExitStack()
+        # Deletion needs the exclusive lock. Wake waiters only after the shared lock is released (LIFO).
+        guard.callback(gate.done.set)
         guard.enter_context(session.checkpointing(self.index.parent))
 
         def run() -> None:
@@ -421,7 +426,7 @@ class Snapshots(_Store):
                         commit = self.checkpoint(label)
                 finally:
                     with gate.lock:
-                        if not gate.done.is_set():
+                        if not gate.recorded:
                             gate.finish(commit)
 
         try:
