@@ -14,17 +14,19 @@ quick checks ──┴─► core + browser + runtime/install/dependencies ─�
 | --- | --- |
 | Quick checks | Python/JS/workflow syntax, CI contracts, documentation assets, wheel and sdist builds; runs once |
 | Core | Non-browser tests (backend + Node contracts): Linux/macOS/Windows × Python 3.10/3.14, 3 shards each |
-| Browser | Chrome-required journeys and UI interactions: Linux/macOS × three shards, Windows essentials (3.10) |
+| Browser | Chrome-required journeys and UI interactions: Linux × 3, macOS × 4, Windows essentials (3.10) |
 | Runtime / install / dependencies | Python 3.9 imports, Linux/Windows CLI installs, desktop dependency audit |
 | CI result | Always runs; verifies that every applicable job succeeded and writes a readable summary |
 
 Core and browser are disjoint test sets. The default `pytest -q` still runs their union. CI does not retry failed
 tests automatically, turn errors into warnings, or accept a missing browser. JUnit results and the 20 slowest test
-phases are recorded; a test stalled for two minutes dumps thread stacks. Browser failures also retain screenshots
-and bounded diagnostic state. Artifact names include
-the platform and shard so that results cannot overwrite one another.
+phases are recorded; a test stalled for two minutes dumps thread stacks. Browser failures retain screenshots and bounded
+diagnostic state when the renderer responds. A DevTools timeout reports the method and browser process status
+instead of waiting for another command on the same connection. Artifact names include the platform and shard
+so that results cannot overwrite one another.
 
-A small allowlist of root documentation and files under `docs/` takes the quick path. A source change mixed with
+The quick path covers allowlisted root documentation, documentation under `docs/`, the PR template and the
+four named issue forms/config files in `.github/ISSUE_TEMPLATE/`. A source change mixed with
 docs, an unknown file type, a missing diff base, or any release caller takes the full path. Renaming a source file
 into documentation is still a source change. We do **not** skip the workflow with `paths-ignore`: every PR gets a
 final check, including docs-only PRs.
@@ -37,9 +39,10 @@ suite again on all three packaging runners; native dependency and built-binary s
 
 Configure branch protection/rulesets to require **`CI result`**, rather than individual matrix job names. Do this
 when adopting the workflow: the former `test (...)` and `ui` job names no longer exist, and platform jobs are
-intentionally skipped for documentation-only PRs. Workflow files cannot change the repository's ruleset for you.
+intentionally skipped for documentation or template-only PRs. Workflow files cannot change the repository's ruleset
+for you.
 
-The result gate only accepts skipped platform jobs after a successful documentation-only classification. A failure,
+The result gate only accepts skipped platform jobs after a successful quick-path classification. A failure,
 cancellation, missing scope output or missing job result cannot pass the gate. Releases never use the docs exception.
 
 ## Reproduce locally
@@ -49,7 +52,8 @@ uv sync --locked --extra dev
 uv run pyflakes src tests .github/scripts
 uv run pytest -q                                  # everything, as before
 uv run pytest -q --suite=core --durations=20       # no Chrome needed
-uv run pytest -q --suite=browser --require-browser --shard=2/3 --durations=20
+uv run pytest -q --suite=browser --require-browser --shard=2/3 --durations=20  # Linux
+uv run pytest -q --suite=browser --require-browser --shard=2/4 --durations=20  # macOS
 uv run pytest -q tests/test_ci.py tests/test_release_workflows.py
 ```
 

@@ -15,8 +15,15 @@ CHECKS = ('scope', 'quality', 'core', 'browser', 'runtime-python39', 'install-sc
 def documentation(path):
     p = PurePosixPath(path)
     if len(p.parts) == 1:
-        return p.name in {'LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md'} or (
-            p.name.startswith('README') and p.suffix == '.md')
+        return p.name in {
+            'LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md',
+            'SUPPORT.md', 'THIRD_PARTY_NOTICES.md',
+        } or (p.name.startswith('README') and p.suffix == '.md')
+    # Only contributor-facing forms, never workflows or arbitrary GitHub configuration.
+    if p == PurePosixPath('.github/PULL_REQUEST_TEMPLATE.md'):
+        return True
+    if p.parent == PurePosixPath('.github/ISSUE_TEMPLATE'):
+        return p.name in {'bug.yml', 'config.yml', 'feature.yml', 'question.yml'}
     return p.parts[0] == 'docs' and p.suffix.lower() in {'.md', '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif'}
 
 
@@ -138,7 +145,7 @@ def main():
                            event, changed_files)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'full={str(full).lower()}\n')
-        print('Full checks required' if full else 'Documentation-only: quick checks are sufficient')
+        print('Full checks required' if full else 'Docs or templates only: quick checks are sufficient')
         return 0
     if sys.argv[1:] == ['result']:
         needs = json.loads(os.environ['CI_NEEDS'])

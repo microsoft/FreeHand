@@ -19,6 +19,7 @@ BASE = 'a' * 40
 
 
 @pytest.mark.parametrize('path', [
+    'SUPPORT.md', 'THIRD_PARTY_NOTICES.md', '.github/PULL_REQUEST_TEMPLATE.md',
     'README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'LICENSE',
     'docs/releasing.md', 'docs/images/preview.png', 'docs/中文说明.md',
 ])
@@ -29,7 +30,8 @@ def test_documentation_allowlist(path):
 @pytest.mark.parametrize('path', [
     'src/freehand/ui.py', 'src/freehand/prompt.md', 'desktop/README.md', '.github/workflows/ci.yml',
     'tests/test_ci.py', 'pyproject.toml', 'uv.lock', 'AGENTS.md', 'docs/script.py', 'docs/site.js',
-    'docs/package.json', 'README.py', 'new-file',
+    'docs/package.json', 'README.py', 'new-file', '.github/ISSUE_TEMPLATE/build.py', '.github/CODEOWNERS',
+    '.github/workflows/bug.yml', '.github/ISSUE_TEMPLATE/other.yml', '.github/PULL_REQUEST_TEMPLATE.py',
 ])
 def test_unknown_and_executable_paths_require_full_checks(path):
     assert not ci.documentation(path)
@@ -45,6 +47,10 @@ def test_docs_only_changes_skip_heavy_checks_but_mixed_changes_do_not(event):
     assert not route(['README.md', 'docs/releasing.md'], event_name=event)
     assert route(['README.md', 'src/freehand/ui.py'], event_name=event)
     assert route([], event_name=event)
+    for template in ('bug', 'config', 'feature', 'question'):
+        path = f'.github/ISSUE_TEMPLATE/{template}.yml'
+        assert not route([path, 'SUPPORT.md'], event_name=event)
+        assert route([path, '.github/workflows/ci.yml'], event_name=event)
 
 
 @pytest.mark.parametrize('event,ref,workflow', [
@@ -56,7 +62,7 @@ def test_docs_only_changes_skip_heavy_checks_but_mixed_changes_do_not(event):
     ('workflow_call', 'refs/heads/main', 'CI'),
 ])
 def test_release_and_unknown_callers_always_run_full_checks(event, ref, workflow):
-    assert route(['README.md'], event, ref, workflow)
+    assert route(['README.md', '.github/ISSUE_TEMPLATE/bug.yml'], event, ref, workflow)
 
 
 @pytest.mark.parametrize('base', [None, '', '0' * 40, '--output=somewhere', 'not-a-commit'])
@@ -228,10 +234,11 @@ def test_real_collection_partitions_every_test_once_including_custom_browser_fix
     for module in ('test_web_math_ui', 'test_web_feel', 'test_web_attachments'):
         imported_fixture_tests = {node for node in all_tests if node.startswith(f'tests/{module}.py::')}
         assert imported_fixture_tests and imported_fixture_tests <= browser, module
-    shards = [collect('--suite=browser', f'--shard={index}/3') for index in range(1, 4)]
-    assert all(shards) and set.union(*shards) == browser
-    assert sum(map(len, shards)) == len(browser)
-    assert shards[0] == collect('--suite=browser', '--shard=1/3')
+    for count in (3, 4):
+        shards = [collect('--suite=browser', f'--shard={index}/{count}') for index in range(1, count + 1)]
+        assert all(shards) and set.union(*shards) == browser
+        assert sum(map(len, shards)) == len(browser)
+        assert shards[0] == collect('--suite=browser', f'--shard=1/{count}')
     core_shards = [collect('--suite=core', f'--shard={index}/3') for index in range(1, 4)]
     assert all(core_shards) and set.union(*core_shards) == core
     assert sum(map(len, core_shards)) == len(core)
