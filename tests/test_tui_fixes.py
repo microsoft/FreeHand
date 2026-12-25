@@ -511,8 +511,8 @@ def test_a_drag_takes_the_cell_it_ends_on_and_a_click_takes_nothing():
 
 
 # ---- 14. /theme auto ----------------------------------------------------------------------------------------------- #
-def test_theme_auto_asks_the_terminal_at_every_start(tmp_path, monkeypatch):
-    monkeypatch.setattr(style, "_asked", ["light"])                       # what OSC 11 answered at this start
+def test_theme_auto_keeps_the_last_reported_palette_until_a_new_reply(tmp_path, monkeypatch):
+    monkeypatch.setattr(style, "terminal_background", "light")
     srv, drv = started(tmp_path, [])
     try:
         drv.send("/theme auto\r")

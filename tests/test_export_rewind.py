@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from freehand import export, session
+from freehand import control, export, session
 from freehand.runtime.agent import Agent
 
 
@@ -33,7 +33,7 @@ def test_markdown_rewinds_before_rendering_even_with_unicode_separators(tmp_path
 
 @pytest.mark.parametrize("missing", [False, True])
 @pytest.mark.parametrize("branch", [False, True])
-def test_html_uses_original_image_numbers_even_when_messages_share_a_timestamp(tmp_path, missing, branch):
+def test_html_and_history_use_original_image_numbers_even_when_messages_share_a_timestamp(tmp_path, missing, branch):
     d = session.create(tmp_path, interactive=True)
     images = [b"\x89PNG\r\n\x1a\n" + bytes([i]) * 32 for i in range(4)]
     first = export.store_image(d, images[0])
@@ -51,6 +51,9 @@ def test_html_uses_original_image_numbers_even_when_messages_share_a_timestamp(t
         agent.journal("rewind", users=1)
     export.store_image(d, images[3])
     agent.journal("user", text="Replacement", images=1, ts=1)
+    users = [e for e in control.history(d) if e["type"] == "user"]
+    assert [(e["text"], e["pictures"]) for e in users] == [
+        ("First", [] if missing else ["0001.png"]), ("Replacement", ["0004.png"])]
     page = export.export_html(d)
     embedded = [base64.b64decode(data) for data in re.findall(r'src="data:image/png;base64,([^"]+)"', page)]
     assert "Discarded" not in page and "Replacement" in page

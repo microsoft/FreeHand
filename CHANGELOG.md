@@ -24,6 +24,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Recover from rejected images and stale reasoning after context compaction without repeatedly paying for
+  the same summary (#904).
 - Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
@@ -34,6 +36,8 @@ All notable changes to Freehand are recorded here. The format follows
   `freehand` command when both are the same version, and says what to install or update otherwise. Sign-in errors
   show on the settings page instead of behind it (#565).
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
+- The terminal no longer exits without a word on a first start when the terminal is slow to report its background
+  colour; the folder trust prompt and the `--resume` picker follow a light or dark terminal (#990).
 
 ## [0.1.6] - 2026-12-19
 
