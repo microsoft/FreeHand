@@ -575,3 +575,30 @@ def test_diff_counts_edits_without_hiding_line_endings_only_changes(tmp_path):
     assert result['files'][0]['path'] == 'notes.txt' and '-unchanged' in result['patch']
     snaps.undo()
     assert file.read_bytes() == b'old\r\nunchanged\r\n'
+
+
+@pytest.mark.parametrize("path, ignore", [("foo/notes.txt", ""), ("foo/build.log", "*.log\n"), ("foo", "foo\n")])
+def test_undo_does_not_delete_what_now_sits_where_a_deleted_file_was(tmp_path, path, ignore):
+    work, snaps, turn = turns(tmp_path, {"foo": "original\n"})
+    c1 = turn("turn 1", {"foo": None})
+    if ignore:
+        (work / ".gitignore").write_text(ignore)
+    (work / path).parent.mkdir(exist_ok=True)
+    (work / path).write_text("mine\n")
+    with pytest.raises(SnapshotConflict) as stopped:
+        snaps.restore_to(c1, require_end=True)
+    assert stopped.value.paths == ["foo"]
+    assert (work / path).read_text() == "mine\n"
+    snaps.restore_to(c1, require_end=True, force=True)
+    assert (work / "foo").read_text() == "original\n"
+
+
+def test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"foo": "original\n"})
+    commit = snaps.checkpoint("turn 1")
+    (work / "foo").unlink()
+    (work / "foo").mkdir()
+    (work / "foo" / "a.txt").write_text("agent\n")
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    snaps.restore_to(commit, require_end=True)
+    assert (work / "foo").read_text() == "original\n"

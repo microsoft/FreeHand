@@ -415,7 +415,33 @@ class Snapshots:
                          and result == self._text(trees[now].get(path)))
             if not unchanged:
                 out.append((path, how, result, source))
+        # A folder, or a file left out of snapshots, can sit where a file is to come back. The tree does not list it,
+        # so the comparison above takes the path for empty; putting the file back would delete it.
+        removed = [self.workdir / path for path, _, result, _ in out if result is None]
+        out = [(path, "conflict", result, source)
+               if result is not None and path not in trees[now] and self._holds_more(self.workdir / path, removed)
+               else (path, how, result, source) for path, how, result, source in out]
         return now, out
+
+    @staticmethod
+    def _holds_more(target: Path, removed: list[Path]) -> bool:
+        """Whether *target* is, or is a folder holding, a file that is not among those being removed anyway."""
+        if not os.path.lexists(target):
+            return False
+        if target.is_dir() and not osutil.is_link(target):
+            found = [Path(folder) / name for folder, dirs, files in os.walk(target)
+                     for name in files + [d for d in dirs if osutil.is_link(Path(folder) / d)]]
+        else:
+            found = [target]
+        going = set()
+        for path in removed:
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            going.add((info.st_dev, info.st_ino))
+        # By file identity, so that undoing a rename in case only, where case is ignored, is not a conflict.
+        return any((info.st_dev, info.st_ino) not in going for info in map(os.lstat, found))
 
     def _tree(self, commit: str, paths: list[str]) -> dict[str, tuple[str, str]]:
         """path -> (mode, object id) in *commit*, for those of *paths* it has."""
