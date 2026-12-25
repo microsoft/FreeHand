@@ -28,7 +28,7 @@ from freehand import gitpaths, safepath, session
 from freehand.runtime import osutil
 
 TIMEOUT_S = 30
-TOOL_WAIT_S = 5.0
+TOOL_WAIT_S = 2.0
 SKIPPED = "File snapshot timed out. File changes from this turn cannot be undone."
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
