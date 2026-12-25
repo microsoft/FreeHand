@@ -12,9 +12,11 @@ import time
 import pytest
 
 from freehand import cli, mcp, session
+from repl_driver import wait_until
 
 CRASHABLE_SERVER = r'''
 import json, os, sys, time
+from pathlib import Path
 
 time.sleep(float(os.environ.get("START_DELAY", 0)))
 count = 0
@@ -34,6 +36,7 @@ for line in sys.stdin:
         if name == "crash":
             os._exit(1)
         if name == "slow":
+            Path(__file__).with_suffix(".busy").touch()
             time.sleep(4)
         if name in ("ping_pid", "slow"):
             count += 1
@@ -168,12 +171,12 @@ def _start_call(tool: str) -> subprocess.Popen:
                             stdout=subprocess.PIPE, text=True)
 
 
-def test_a_call_waits_for_a_busy_persistent_server(crashable_server, capsys):
+def test_a_call_waits_for_a_busy_persistent_server(crashable_server, capsys, tmp_path):
     assert cli.main(["mcp", "call", "crashy", "ping_pid", "--timeout", "10"]) == 0
     pid, _ = _parse_pid_count(capsys.readouterr().out)
 
     slow = _start_call("slow")
-    time.sleep(1)
+    wait_until((tmp_path / "crashable_mcp.busy").exists, timeout=10, what="server handling the slow call")
     assert cli.main(["mcp", "call", "crashy", "ping_pid", "--timeout", "10"]) == 0
     assert _parse_pid_count(capsys.readouterr().out) == (pid, 3)
     assert _parse_pid_count(slow.communicate(timeout=10)[0]) == (pid, 2)
