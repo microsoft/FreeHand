@@ -15,6 +15,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
+  the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to half a second. If it times out, the
   command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.

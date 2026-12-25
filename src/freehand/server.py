@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, snapshots, ui,
+                      usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -1229,7 +1229,14 @@ class Handler(BaseHTTPRequestHandler):
             hub.on_shutdown()
             return {"ok": True}
         if parts == ["api", "trust"]:
-            session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
+            folder = hub.folder(data.get("cwd"))
+            session.set_trust(folder, bool(data.get("trusted")))
+            if data.get("trusted"):
+                snapshots.warm_async(folder)
+            return {"ok": True}
+        if parts == ["api", "warm-snapshot"]:
+            if data.get("cwd"):
+                snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}

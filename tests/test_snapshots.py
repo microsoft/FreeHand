@@ -656,3 +656,139 @@ def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monke
     clock[0] += 0.02
     assert gate.wait(0) and gate.wait(0)
     assert gate.expired and replies == [None]
+
+
+def test_warm_index_is_shared_but_only_send_decides_what_undo_restores(tmp_path):
+    from freehand import snapshots
+    work = tmp_path / "work"
+    work.mkdir()
+    git(work, "init", "-q")
+    session.set_trust(work, True)
+    (work / "note").write_text("draft")
+    (work / "local").write_text("before ignore")
+    (work / "gone").write_text("gone")
+    (work / "small").write_bytes(b"x" * 1100000)
+    (work / "large").write_text("temporary")
+    git(work, "add", "note")
+    original = (work / ".git/index").read_bytes()
+    d = tmp_path / "session"
+    d.mkdir()
+    snaps = Snapshots(d, work)
+    first = snapshots.warm_async(work)
+    second = snapshots.warm_async(work)
+    for worker in (first, second):
+        worker.join(10)
+        assert not worker.is_alive()
+    assert (snaps.git_dir / "warm-index").exists()
+    assert not snaps.index.exists() and not (snaps.git_dir / "index").exists()
+    assert not snaps._git("rev-parse", "--verify", "-q", "HEAD", check=False)
+    assert (work / ".git/index").read_bytes() == original
+    (work / "small").write_text("now small")
+    (work / "large").write_bytes(b"x" * 1100000)
+    (work / "note").write_text("typed before sending")
+    (work / "gone").unlink()
+    (work / "extra").write_text("new")
+    (work / ".gitignore").write_text("local\n")
+    commit = snaps.checkpoint("first turn")
+    assert commit and len(snaps.entries()) == 1
+    assert not (snaps.git_dir / "warm-index").exists()
+    paths = snaps._git("ls-tree", "-r", "--name-only", commit).splitlines()
+    assert set(paths) == {"note", "extra", ".gitignore", "small"}
+    (work / "note").write_text("model edit")
+    (work / "local").write_text("ignored")
+    snaps.undo()
+    assert (work / "note").read_text() == "typed before sending"
+    assert (work / "local").read_text() == "ignored" and not (work / "gone").exists()
+    snapshots.warm_async(work).join(10)
+    assert not (snaps.git_dir / "warm-index").exists()
+    assert (work / ".git/index").read_bytes() == original
+
+
+def test_warmup_requires_trust_and_skips_folders_containing_private_state(tmp_path):
+    from freehand import snapshots
+    work = tmp_path / "project"
+    work.mkdir()
+    for folder, trusted in [(work, None), (work, False), (tmp_path, True)]:
+        if trusted is not None:
+            session.set_trust(folder, trusted)
+        snapshots.warm_async(folder).join(10)
+        assert not snapshots.store_for(folder).exists()
+
+
+def test_new_terminal_session_warms_before_the_first_message(tmp_path):
+    work = tmp_path / "project"
+    work.mkdir()
+    session.set_trust(work, True)
+    (work / "draft").write_text("text")
+    session.save_setting("api_base", "http://127.0.0.1:1")
+    d = session.create(work, interactive=True)
+    drv = Driver(d, work)
+    try:
+        wait_until(lambda: (drv.app.snaps.git_dir / "warm-index").is_file(), what="preparing the project")
+        assert not drv.app.snaps.entries() and not drv.app.messages()
+    finally:
+        drv.quit()
+
+
+def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monkeypatch):
+    import threading
+    from freehand import snapshots
+
+    work = tmp_path / "project"
+    work.mkdir()
+    session.set_trust(work, True)
+    snaps = Snapshots(session.create(work, interactive=True), work)
+    started, release, done = threading.Event(), threading.Event(), threading.Event()
+    entered = threading.Event()
+    stage = snapshots._Store._stage
+    checkpoint = snaps.checkpoint
+
+    def pause(self, *, warm=False):
+        if warm:
+            started.set()
+            release.wait(10)
+        stage(self, warm=warm)
+
+    def record(label):
+        entered.set()
+        try:
+            return checkpoint(label)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(snapshots._Store, "_stage", pause)
+    monkeypatch.setattr(snaps, "checkpoint", record)
+    worker = snapshots.warm_async(work)
+    replies = []
+    try:
+        assert started.wait(5)
+        other = snapshots.warm_async(work)
+        other.join(3)
+        assert not other.is_alive()  # A second window never queues another scan behind this one.
+        gate = snaps.checkpoint_async("first", replies.append)
+        assert entered.wait(5)
+        assert gate.wait(2) and gate.expired and replies == [None]
+        (work / "first").write_text("keep")
+    finally:
+        release.set()
+        worker.join(10)
+    assert done.wait(5) and not snaps.entries()
+    assert checkpoint("second")
+    (work / "second").write_text("remove")
+    snaps.undo()
+    assert (work / "first").read_text() == "keep" and not (work / "second").exists()
+
+
+def test_damaged_warm_index_falls_back_to_a_normal_checkpoint(tmp_path):
+    from freehand import snapshots
+    work = tmp_path / "project"
+    work.mkdir()
+    session.set_trust(work, True)
+    snaps = Snapshots(session.create(work, interactive=True), work)
+    snapshots.warm_async(work).join(10)
+    (snaps.git_dir / "warm-index").write_bytes(b"incomplete")
+    (work / "note").write_text("keep")
+    assert snaps.checkpoint("first")
+    (work / "note").write_text("edit")
+    snaps.undo()
+    assert (work / "note").read_text() == "keep"
