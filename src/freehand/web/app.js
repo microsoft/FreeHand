@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  filter: "M3 6h18M6 12h12M9 18h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -48,6 +49,7 @@ const ICONS = {
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+  alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
 };
 const icon = (name) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -235,6 +237,21 @@ function placeToasts() {
   }
   // Keeping the host inside the active dialog also keeps Undo buttons out of the modal's inert subtree.
   if (popover && host.childElementCount && !host.matches(":popover-open")) host.showPopover();
+  clearOfComposer(parent === document.body);
+}
+
+// Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
+// that is at the foot: what the person is typing, and the keys under it, stay in sight. Over a dialog, the foot.
+function clearOfComposer(page) {
+  const host = toastHost, dock = $("dock").getBoundingClientRect();
+  host.style.removeProperty("--toast-x");
+  host.style.removeProperty("--toast-bottom");
+  if (!page || !host.childElementCount || !dock.width) return;
+  host.style.setProperty("--toast-x", `${Math.round(dock.left + dock.width / 2)}px`);
+  const foot = host.getBoundingClientRect();
+  if (dock.bottom <= foot.top - 8) return;            // the welcome page: the composer is mid-window, the foot free
+  const latest = $("latest"), top = latest.hidden ? dock.top : latest.getBoundingClientRect().top;
+  host.style.setProperty("--toast-bottom", `${Math.round(innerHeight - top + 10)}px`);
 }
 
 // *mark* "done": a finished session's notice, led by the same check as its notification
@@ -272,6 +289,10 @@ function toast(text, action = null, mark = null) {
     });
     toastObserver.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ["open"] });
+    // while a notice is up the composer grows as the person types, the window is resized, "Back to latest" comes
+    new ResizeObserver(() => placeToasts()).observe($("dock"));
+    new MutationObserver(() => placeToasts()).observe($("latest"), { attributes: true, attributeFilter: ["hidden"] });
+    addEventListener("resize", () => placeToasts());
   }
   host.append(node);
   placeToasts();
@@ -296,15 +317,18 @@ function notice(text, { copyDiag = false } = {}) {
   const box = $("notice");
   box.replaceChildren();
   if (!text) { box.hidden = true; return; }
-  box.append(el("span", "", text));
-  const close = el("button", "icon close", "✕");
+  const mark = el("span", "mark");                     // drawn before the words; they stay the box's first child
+  mark.setAttribute("aria-hidden", "true");
+  mark.append(icon("alert"));
+  box.append(el("span", "", text), mark);
+  const close = el("button", "icon close");
   close.type = "button";
   close.setAttribute("aria-label", "Dismiss");
+  close.append(icon("close"));
   close.addEventListener("click", () => { notice(""); input.focus(); });
   if (copyDiag && view.diag.length) {
     const btn = el("button", "btn", "Copy diagnostics");
     btn.type = "button";
-    btn.style.marginLeft = "10px";
     btn.addEventListener("click", () => {
       const payload = { version: view.overview?.version, platform: desktop?.platform || "web",
                         session: view.session, errors: view.diag };
@@ -409,7 +433,8 @@ const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 function fitEffort(effort, offered) {
   if (!offered?.length || offered.includes(effort)) return effort;
   const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
-  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
+  const choices = offered.filter((e) => e !== "none" && e !== "persistent");
+  if (!choices.length) return offered.includes("none") ? "none" : effort;
   const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
   return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
     && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
@@ -1048,7 +1073,9 @@ function drawRetry() {
     const title = el("div", "retry-title");
     const label = el("span", "retry-label");
     label.setAttribute("role", "status");
-    title.append(label, el("span", "retry-count"), el("span", "retry-countdown"));
+    const mark = el("span", "mark");
+    mark.append(icon("alert"));
+    title.append(mark, label, el("span", "retry-count"), el("span", "retry-countdown"));
     const stopButton = el("button", "link", "Stop");
     stopButton.type = "button";
     stopButton.addEventListener("click", () => stop());
@@ -2014,9 +2041,15 @@ function showEvent(ev) {
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
-        const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
+        const failed = ev.status !== "interrupted";
+        const receipt = add(el("div", "receipt " + (failed ? "err" : "")));
+        if (failed) {                                   // the mark alone is red: a paragraph of red is hard to read
+          const mark = el("span", "mark");
+          mark.append(icon("alert"));
+          receipt.append(mark, withLinks(el("span", "said"), text));
+        } else withLinks(receipt, text);
         if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
-          const again = el("button", "link again", "Try again");
+          const again = el("button", "again", "Try again");
           again.type = "button";
           again.title = "Rewind the conversation to before your last message and send it again";
           const { n, text: asked } = view.asked;
@@ -3095,12 +3128,23 @@ function drawModel() {
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
   const next = (view.state ? view.state.pending : view.next) || {};
-  const model = next.model || from.model || "", effort = next.reasoning_effort || from.reasoning_effort;
+  const model = next.model || from.model || "", effort = effortNow();
   chip.replaceChildren(modelName(model, modelLabel(model)));
   const source = modelOrigin(model, pickerName(), hasMultipleSources(view.models));
   if (source) chip.append(el("span", "source raw", source));
   const offered = effortsFor(model);
-  if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
+  if (effort && offered.length) {
+    const label = el("span", "effort", effortName(effort, offered));
+    if (view.state && next.reasoning_effort && (model !== from.model || effort !== from.reasoning_effort)) {
+      // A different model can have a different effort scale.
+      if (model === from.model && from.reasoning_effort) {
+        label.prepend(effortName(from.reasoning_effort, offered), " → ");
+      }
+      label.classList.add("pending");
+      label.append(" (next turn)");
+    }
+    chip.append(label);
+  }
   chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
@@ -4932,6 +4976,20 @@ function runCommand(text) {
   return "unknown";
 }
 
+// A scrolling list cut mid-row at its edge looks broken; a fade there says the list goes on that way.
+function fadeEdges(node) {
+  const mark = () => {
+    node.classList.toggle("more-up", node.scrollTop > 1);
+    node.classList.toggle("more-down", node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+  };
+  if (!node._fadeEdges) {
+    node._fadeEdges = true;
+    node.addEventListener("scroll", mark, { passive: true });
+    new ResizeObserver(mark).observe(node);           // a list is measured only once it is on the page
+  }
+  mark();
+}
+
 let fileQuery = 0, fileSuggestPending = false;
 function showPopup(items, pick) {
   if (items.length) window.freehandSuggestions?.cancel();
@@ -4952,6 +5010,7 @@ function showPopup(items, pick) {
     popup.append(button);
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  fadeEdges(popup);
 }
 
 function hidePopup() {
@@ -5043,6 +5102,7 @@ function help() {
       list.append(row);
     }
     box.append(list);
+    fadeEdges(list);
     const row = el("div", "row");
     const ok = el("button", "btn ink", "Close");
     ok.addEventListener("click", () => done(null));
@@ -5166,8 +5226,12 @@ async function setEffort(effort) {
   if (!view.session) chooseNext("reasoning_effort", effort);
   else setState((await api(at("config"), { key: "reasoning_effort", value: effort })).state);
 }
-const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
-  : nextModel().reasoning_effort);
+function effortNow() {
+  if (!view.state) return nextModel().reasoning_effort;
+  // The model may have changed since the effort was picked. Match the level applied when the turn ends.
+  const pending = view.state.pending?.reasoning_effort;
+  return pending ? fitEffort(pending, view.state.efforts) : view.state.reasoning_effort;
+}
 // The efforts a model takes at this service. The server lists them for the open session's model, the default one
 // and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
 function effortsFor(model) {
@@ -5380,6 +5444,10 @@ function pickModelAndEffort() {
       row.append(button);
     }
     efforts.replaceChildren(el("span", "sub", "Reasoning effort"), row);
+    if (offered.includes("persistent")) {
+      row.classList.add("with-persistent");
+      efforts.append(el("span", "sub", "Persistent can run for up to 24 hours and may cost more."));
+    }
   };
   // Do not replace a pointed-at search result mid-click when a slower connection answers.
   let deferred = false;
@@ -5819,7 +5887,7 @@ async function rewindPreview(id, n) {
 function confirmRewind(id, n) {
   return openDialog((box, done) => {
     const form = el("form"), header = el("div", "rewind-header");
-    const title = el("h2", "", "Confirm Undo");
+    const title = el("h2", "", "Confirm undo");
     title.id = "rewind-title";
     box.setAttribute("aria-labelledby", title.id);
     const close = el("button", "icon rewind-close");
@@ -6144,7 +6212,7 @@ function brandTile(names, initial) {
 // people know it by), a mainland endpoint its maker's
 // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
 const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
-  vertex: "vertexai" })[id]
+  vertex: "vertexai", copilot: "githubcopilot" })[id]
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
 function serviceTile(id, initial) {
@@ -6459,12 +6527,15 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
+        // Older servers only distinguish managed skills from project skills by path.
         const mine = pathKey(joinPath(data.home, "skills/"));
-        const project = data.skills.filter((skill) => !pathKey(skill.path).startsWith(mine));
-        if (project.length) {
-          pane.append(el("h3", "", "From this project"));
-          for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
+        const source = (skill) => skill.source || (pathKey(skill.path).startsWith(mine) ? "freehand" : "project");
+        const groups = [["shared", "Shared personal skills (read-only)"], ["project", "From this project"]];
+        for (const [group, title] of groups) {
+          const skills = data.skills.filter((skill) => source(skill) === group);
+          if (!skills.length) continue;
+          pane.append(el("h3", "", title));
+          for (const skill of skills) pane.append(card(skill.name, skill.description || short(skill.path)));
         }
         pane.append(el("h3", "", "Instructions for every conversation"));
         const where = data.instructions || joinPath(data.home, "AGENTS.md");
@@ -7012,9 +7083,11 @@ document.addEventListener("keydown", (event) => {
 // ---- find in the conversation -------------------------------------------------------------------------------------
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
-const finder = { ranges: [], at: -1 };
+const finder = { ranges: [], at: -1, includeWork: false };
 // Search through inline Markdown, but never join separate paragraphs, lines or messages.
-function findTextRanges(query) {
+function findTextRanges(query, scope) {
+  // Probe work only after a conversation miss, and stop at its first hit, even in a long command output.
+  const probe = scope === "work";
   const inline = new Set(["STRONG", "EM", "DEL", "CODE", "A", "SPAN"]);
   const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
   const nodes = [], ranges = [];
@@ -7031,17 +7104,19 @@ function findTextRanges(query) {
       while (offset + nodes[at].length < end) offset += nodes[at++].length;
       range.setEnd(nodes[at], end - offset);
       ranges.push(range);
+      if (probe) break;
     }
     nodes.length = 0;
     text = "";
   }
   function visit(parent) {
     for (const node of parent.childNodes) {
+      if (probe && ranges.length) return;
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
-      } else if (node.classList?.contains("web-icon")) {
-        continue;  // A decorative icon before the first letter of a link is not a word boundary.
+      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar")) {
+        continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);
       } else {
@@ -7051,12 +7126,20 @@ function findTextRanges(query) {
       }
     }
   }
-  visit(log);
-  flush();
+  // Only completed replies and user messages belong to the conversation, regardless of open disclosures.
+  const messages = ".you, .say.final", work = ".turn, .say:not(.final), .work, .ctx, .note.viewed, .note.logline";
+  const selector = probe ? work : scope === "conversation" ? messages : `${messages}, ${work}`;
+  for (const node of log.children) {
+    if (!node.matches(selector)) continue;
+    visit(node);
+    flush();
+    if (probe && ranges.length) break;
+  }
   return ranges;
 }
 async function findMatches() {
   const q = $("findtext").value;
+  $("findwork").hidden = true;
   finder.ranges = [];
   if (q && log.querySelector(".earlier")) {
     // The next conversation may have already finished searching for the very same query.
@@ -7069,7 +7152,10 @@ async function findMatches() {
     }
     if (finder.ranges !== pending || !wanted()) return;
   }
-  if (q) finder.ranges = findTextRanges(q);
+  if (q) {
+    finder.ranges = findTextRanges(q, finder.includeWork ? "all" : "conversation");
+    if (!finder.includeWork && !finder.ranges.length) $("findwork").hidden = !findTextRanges(q, "work").length;
+  }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
 }
@@ -7081,7 +7167,7 @@ function showMatch() {
     if (here) marks.set("find-here", new Highlight(here)); else marks.delete("find-here");
   }
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
-    : "none";
+    : "No matches";
   if (!here) return;
   for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
@@ -7122,6 +7208,7 @@ function openFind() {
 }
 function closeFind() {
   $("findbar").hidden = true;
+  setFindScope(false);
   finder.ranges = [];
   if (window.CSS && CSS.highlights) { CSS.highlights.delete("find"); CSS.highlights.delete("find-here"); }
   input.focus();
@@ -7131,6 +7218,32 @@ $("findtext").addEventListener("keydown", (event) => {
   if (event.key === "Enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }
 });
+function setFindScope(includeWork) {
+  finder.includeWork = includeWork;
+  const button = $("findscope");
+  button.classList.toggle("on", includeWork);
+  button.title = includeWork ? "Search scope: Include agent work" : "Search scope: Conversation";
+  button.setAttribute("aria-label", button.title);
+  if (!$("findbar").hidden) {
+    $("findtext").focus();
+    findAgain();
+  }
+}
+$("findscope").append(icon("filter"));
+$("findscope").addEventListener("click", () => {
+  const pop = popMenu($("findscope"), [
+    ["Conversation", () => setFindScope(false)],
+    ["Include agent work", () => setFindScope(true)],
+  ], "find-scopes");
+  pop?.querySelectorAll("button").forEach((button, i) => {
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", String(i === Number(finder.includeWork)));
+  });
+});
+$("findwork").addEventListener("click", () => setFindScope(true));
+$("findprev").append(icon("up"));
+$("findnext").append(icon("down"));
+$("findclose").append(icon("close"));
 $("findprev").addEventListener("click", () => stepMatch(-1));
 $("findnext").addEventListener("click", () => stepMatch(1));
 $("findclose").addEventListener("click", closeFind);

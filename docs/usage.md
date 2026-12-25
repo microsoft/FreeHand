@@ -146,11 +146,15 @@ description: Cut a release: bump the version, tag, build, publish.
 1. ...
 ```
 
-Freehand looks in `~/.freehand/skills/`, and in a folder you trust also in `.agents/skills/` and
-`.freehand/skills/` of the repository and of the current directory. The model is told each skill's name,
-description and path, and reads the file itself when a task matches; nothing of a skill is in the context until
-then. `freehand skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
-it was. `/NAME` (a skill's name) asks the model to use that skill.
+The default profile looks in `~/.agents/skills/` (shared, read-only in Settings), then `~/.freehand/skills/`.
+If you set `FREEHAND_HOME` to a different directory, only `$FREEHAND_HOME/skills/` supplies personal skills.
+In a trusted folder Freehand also checks `.agents/skills/` and `.freehand/skills/` in the repository root and
+then the current directory. A later skill with the same name wins. Your home directory is not a project override.
+
+`freehand skills` (or `/skills`) lists available skills. `/NAME` asks the model to use one. Normally the model
+sees the name, description and path and reads the file when a task matches. Set `disable-model-invocation: true`
+in the header to keep a skill manual-only. If a header starts with `---` but does not close within 64 KiB,
+Freehand also keeps the skill manual-only.
 
 ### Your own commands
 
@@ -250,8 +254,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   from model configuration.
 - **Finding things.** ⌘K opens a switcher for sessions (including their contents), projects and existing interface
   actions; the shortcut button beside Settings opens it too. In the desktop app ⌘F finds
-  words in the conversation, opening folded work where they are (⌘G for the next). ⇧⌘O starts a new session in a
-  browser, which keeps ⌘N for itself.
+  your messages and final replies (⌘G for the next match). Choose **Include agent work** in the search scope
+  menu to also find intermediate updates, commands and output. If only the work matches, **Search agent work →**
+  switches scopes without retyping. ⇧⌘O starts a new session in a browser, which keeps ⌘N for itself.
 - **Settings.** General (how the model's thinking shows, the editor files open in, a notification when a reply is
   ready while you are elsewhere), Appearance (light or dark, type, density, language), Shortcuts, Models (sign in
   with ChatGPT or save an API key), Context, MCP servers (add, check, remove), Skills, Usage, Workspaces, Trash,
@@ -354,7 +359,7 @@ is off when the working directory is your home directory.
 | `~/.freehand/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.freehand/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.freehand/AGENTS.md` | your own instructions for every session |
-| `~/.freehand/skills/` | your skills |
+| `~/.agents/skills/`, `~/.freehand/skills/` | your skills |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |

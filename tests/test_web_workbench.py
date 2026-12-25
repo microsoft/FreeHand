@@ -225,6 +225,26 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     assert not chrome_page.exceptions
 
 
+def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(default_profile, client, chrome_page):
+    for root, name in [(default_profile, "managed-notes"), (default_profile.parent / ".agents", "shared-notes"),
+                       (client.hub.cwd / ".agents", "project-notes")]:
+        skill = root / "skills" / name / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: {name}\ndescription: Example skill\n---\n", encoding="utf-8")
+    start(chrome_page, client, create(client))
+    chrome_page.eval("void openSettings('skills')")
+    chrome_page.wait_for("document.body.innerText.includes('shared-notes')")
+    groups = chrome_page.eval("""Array.from(document.querySelectorAll('.pane > h3'), h => {
+        const card = h.nextElementSibling;
+        return [h.innerText, card.innerText.split('\\n')[0], card.querySelectorAll('button').length];
+    })""")
+    assert ["Shared personal skills (read-only)", "shared-notes", 0] in groups
+    assert ["From this project", "project-notes", 0] in groups
+    # The workbench fetches managed skills separately after Settings renders the other groups.
+    chrome_page.wait_for("document.querySelector('.pane .settings-more')?.innerText.includes('managed-notes')")
+    assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
+
+
 def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
@@ -433,3 +453,14 @@ def test_drive_paths_are_navigable_and_match_git_in_changed_files(client, chrome
     page.eval("document.querySelectorAll('.files-bar .crumb')[1].click()")
     wait_until(lambda: visited[-1] == root + r'\src', what='native parent path')
     assert not page.exceptions and not client.hub.controller(sid).agent.meta['model_calls']
+
+
+def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer-body .panel-empty'))")
+    said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
+    assert said.startswith("Not a Git repository") and "fatal" not in said
+    assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    assert not chrome_page.exceptions

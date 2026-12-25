@@ -539,6 +539,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         effort = cfg["reasoning_effort"]
     else:
         effort = sess.model_changes(cfg, model).get("reasoning_effort", cfg["reasoning_effort"])
+    # A short connection check needs an explicit opt-in to start a long-running task.
+    if effort == "persistent" and args.session_effort is None:
+        effort = sess.fit_effort(runtime.DEFAULT_CONFIG["reasoning_effort"], sess.model_efforts(cfg, model))
     run_cfg.update(model=model, reasoning_effort=effort, max_turns=6)
 
     print(f"  model for the run: {model} (reasoning effort {effort})")
@@ -1315,8 +1318,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
-    parser.add_argument("--effort", dest="session_effort", choices=modelmetadata.LEVELS,
-                        help="reasoning effort for this session, among those the model takes (none: thinking off)")
+    effort_choices = [*modelmetadata.LEVELS, "persistent"]
+    parser.add_argument("--effort", dest="session_effort", choices=effort_choices,
+                        help="reasoning effort for this session (none: thinking off; persistent: up to 24h, "
+                             "potentially higher cost, on supported models only)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
                         help="the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic "
                              "(ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions "
@@ -1429,8 +1434,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
     p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")
     p.add_argument("--model", help=f"model slug (default: preset model, or {CHECK_MODEL} on ChatGPT)")
-    p.add_argument("--effort", dest="session_effort", default=argparse.SUPPRESS, choices=modelmetadata.LEVELS,
-                   help="reasoning effort for the check")
+    p.add_argument("--effort", dest="session_effort", default=argparse.SUPPRESS, choices=effort_choices,
+                   help="reasoning effort for the check (persistent: up to 24h, potentially higher cost, "
+                        "on supported models only)")
     p.set_defaults(func=cmd_check)
     commands = set(sub.choices)
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)

@@ -7,7 +7,7 @@ import threading
 import pytest
 
 import test_web_e2e as e2e
-from browser_ui import click
+from browser_ui import click, key
 from freehand import server, session
 
 
@@ -292,9 +292,38 @@ def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page)
     assert matches("See release notes today") == ["See release notes today"]
 
 
+def test_find_defaults_to_messages_and_can_include_work_without_retyping(page):
+    draw(page, [{"type": "user", "n": 0, "text": "Check port 8000"},
+                {"type": "assistant", "text": "Checking port 8000"},
+                {"type": "tool", "name": "bash", "args": {"command": "echo 8000"}, "output": "8000", "ok": True},
+                {"type": "assistant", "text": "Use this port:\n\n```sh\nPORT=8000\n```"},
+                {"type": "turn_end", "status": "done"}])
+    page.eval("openFind(); $('findtext').value = '8000'; findMatches()")
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    assert page.eval("$('findwork').hidden && !log.querySelector('.turn').open")
+    page.eval("stepMatch(1)")
+    assert page.eval("finder.ranges[1].startContainer.parentElement.closest('.say pre') !== null")
+    page.eval("$('findscope').click()")
+    page.wait_for("document.activeElement.matches('.find-scopes')")
+    assert page.eval("document.querySelector('.find-scopes [aria-checked=true]').textContent") == "Conversation"
+    key(page, "End")
+    key(page, "Enter")
+    assert page.eval("$('findcount').textContent") == "1 of 5"
+    assert page.eval("document.activeElement === $('findtext') && $('findtext').value === '8000'")
+    page.eval("stepMatch(1)")
+    assert page.eval("log.querySelector('.turn').open")
+    page.eval("$('findscope').click(); document.querySelector('.pop button:first-child').click()")
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    assert page.eval("log.querySelector('.turn').open && $('findwork').hidden")
+    page.eval("$('findtext').value = 'absent'; findMatches()")
+    assert page.eval("$('findwork').hidden")
+
+
 def test_find_reveals_matches_inside_both_scroll_areas(page):
     draw(page, work_history())
     page.eval("openFind(); $('findtext').value = 'output line 149'; findMatches()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden && !log.querySelector('.turn').open")
+    page.eval("$('findwork').click()")
     page.wait_for("finder.ranges.length === 24")
     assert page.eval("""(() => {
       const range = finder.ranges[finder.at], r = range.getBoundingClientRect();
@@ -303,6 +332,8 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
       const outer = log.getBoundingClientRect();
       return [output, work, outer].every(b => r.top >= b.top && r.bottom <= b.bottom);
     })()""")
+    page.eval("closeFind(); openFind()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden")
 
 
 def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
@@ -316,11 +347,11 @@ def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
     page.eval("openFind(); $('findtext').value = 'needle'; findMatches()")
     count("1 of 1")
     draw(page, said("nothing to see"))
-    count("none")
+    count("No matches")
     draw(page, said("needle one", "needle two"))
     count("1 of 2")
     page.eval("clearSession()")
-    count("none")
+    count("No matches")
 
 
 def test_history_replay_scrolls_only_once(page):
@@ -373,6 +404,8 @@ def test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session(page):
     sid = long_session()
     page.eval(f'openSession("{sid}")')
     page.eval("openFind(); $('findtext').value = 'example-0'; findMatches()")
+    assert page.eval("!finder.ranges.length && !$('findwork').hidden")
+    page.eval("$('findwork').click()")
     assert page.eval("finder.ranges.length === 1 && log.querySelector('.step').open")
     page.eval('closeFind()')
     page.eval(f'openSession("{sid}")')

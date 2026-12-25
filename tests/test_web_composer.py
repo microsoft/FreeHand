@@ -269,6 +269,36 @@ def say(controller, text):
     controller.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
 
 
+def test_model_chip_distinguishes_pending_effort_from_the_current_turn(page, queued_session):
+    effort = "document.querySelector('#model .effort').textContent"
+    current = page.eval(effort)
+    page.set_viewport(375, 812)
+    page.eval("setEffort('xhigh')")
+    assert page.eval(effort) == f"{current} → Extra high (next turn)"
+    assert page.eval("effortNow()") == "xhigh"
+    assert page.eval("$('model').scrollWidth <= $('model').clientWidth")
+    assert page.eval("document.querySelector('#model .name').clientWidth > 0")
+
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy")
+    assert page.eval(effort) == "Extra high"
+
+
+def test_pending_effort_shows_the_level_the_new_model_will_use(page, queued_session, monkeypatch):
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts", lambda: {"api.openai.com": {"limited": "low high"}})
+    effort = "document.querySelector('#model .effort').textContent"
+    page.eval("setEffort('xhigh')")
+    page.eval("chooseModel('limited')")
+    assert page.eval(effort) == "High (next turn)"
+    assert page.eval("effortNow()") == "high"
+
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy")
+    assert page.eval(effort) == "High"
+
+
 def test_reopening_a_conversation_shows_the_reply_from_its_start(page, queued_session):
     controller = queued_session
     sid = json.dumps(controller.dir.name)
