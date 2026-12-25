@@ -1302,6 +1302,52 @@ function widgetRail(turn) {
   return rail;
 }
 
+// Replay mounts cards while the boxes still lie loose beside the log — folding into turns comes afterwards — so
+// each falls back to a rail of its own, and pages can swap those rails away underneath. Settling makes the
+// document authoritative: every rail's list follows the slots it holds, in order, and any card whose slot went
+// missing (a swapped page took it away) is found through the register and put back on the turn's rail. Slots and
+// dots move as nodes, so listeners, selection and open frames survive the trip.
+const settled = new Set();
+
+function settleWidgets() {
+  for (const entry of [...settled]) {
+    const box = entry.box;
+    if (!box || !box.isConnected) continue;               // nothing to aim at yet: a later pass will catch it
+    const slot = entry.card.parentElement;
+    if (!slot) continue;
+    const target = widgetRail(box.closest(".turn") || log);
+    const body = target.querySelector(":scope > .widget-body");
+    if (slot.parentElement !== body) {                    // stray on the log, or swept away with an old page
+      body.appendChild(slot);
+      target.querySelector(":scope > .widget-strip").appendChild(entry.chip);
+    }
+  }
+  for (const rail of document.querySelectorAll(".widget-rail")) {
+    rail.widgets = [...rail.querySelectorAll(":scope > .widget-body > .widget-slot")]
+      .map((slot) => slot.widgetEntry).filter(Boolean);   // the list follows the document, never lags behind it
+    const strip = rail.querySelector(":scope > .widget-strip");
+    if (!rail.widgets.length && !rail.querySelector(".widget-slot")) { rail.remove(); continue; }
+    if (strip) strip.hidden = rail.widgets.length < 2;    // a gathered strip is a choice again: show it
+    const shown = rail.widgets.filter((w) => !w.card.hidden);
+    if (shown.length > 1) selectWidget(rail, shown.at(-1)); // several cards arrived showing: keep the newest answer's
+  }
+}
+
+// Cards can land beside the folding that groups them — pages arrive in waves, fragments swap underneath — so the
+// log watches for new widget homes and lets settling catch up, one coalesced pass per quiet tick.
+new MutationObserver((records) => {
+  for (const rec of records) {
+    for (const node of rec.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(".widget-rail, .widget-slot") || node.querySelector(".widget-rail")) {
+        clearTimeout(view.settleTimer);
+        view.settleTimer = setTimeout(settleWidgets, 0);
+        return;
+      }
+    }
+  }
+}).observe(log, { childList: true, subtree: true });
+
 // A frame that goes away has to stop answering, or it can still post a message into the composer from nowhere.
 function unmountWidget(entry) {
   const widget = entry.host.widget;
@@ -1469,9 +1515,14 @@ function addWidget(tool, data) {
   chip.type = "button";
   rail.querySelector(".widget-strip").appendChild(chip);
 
-  const entry = { meta, arguments: arguments_, result, host, card, chip, actions, caption: null };
+  const entry = { meta, arguments: arguments_, result, host, card, chip, actions, box: tool.box,
+    caption: null };
   entry.caption = captionFrom(result, meta);
   rail.widgets.push(entry);
+  slot.widgetEntry = entry;                               // whatever rail ends up holding this names it by
+  settled.add(entry);                                       // the register settles knows every card by, rail or no rail
+  // Settling can carry this card onto another turn's rail: the rail is resolved when asked, never kept from mount.
+  const railNow = () => entry.chip.closest(".widget-rail") || rail;
   labelScrub(entry);
   chip.addEventListener("mouseenter", () => showScrubTip(chip, entry));
   chip.addEventListener("focus", () => showScrubTip(chip, entry));
@@ -1479,9 +1530,10 @@ function addWidget(tool, data) {
   chip.addEventListener("blur", hideScrubTip);
   chip.addEventListener("click", () => {
     hideScrubTip();
-    selectWidget(rail, entry);
+    const home = railNow();
+    selectWidget(home, entry);
     // The dot answers a click by taking the person to its card: the rail scrolls itself into sight.
-    rail.scrollIntoView({ block: "nearest",
+    home.scrollIntoView({ block: "nearest",
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   });
   void improveCaption(entry);                 // the server's own word for the card, when it keeps one
@@ -1491,8 +1543,9 @@ function addWidget(tool, data) {
   const pointer = el("button", "widget-pointer", "View this turn's widget");
   pointer.type = "button";
   pointer.addEventListener("click", () => {
-    selectWidget(rail, entry);
-    rail.scrollIntoView({ block: "nearest" });
+    const home = railNow();
+    selectWidget(home, entry);
+    home.scrollIntoView({ block: "nearest" });
   });
   tool.box.after(pointer);
   selectWidget(rail, entry);                     // the one that just answered is the one worth showing
@@ -1619,6 +1672,7 @@ function foldLive() {
   }
   const stick = nearBottom();
   foldRun(nodes, 0, true);
+  settleWidgets();
   if (stick) toBottom();
 }
 
@@ -2722,6 +2776,7 @@ function replay(history, busy, root) {
     closeBlocks();
     if (running) view.tool = addTool(last.name, last.args);
     if (!busy) { endGroup(); foldTurn(); }
+    settleWidgets();                       // cards mounted before the folding go home to the turns holding them
   } finally {
     view.replaying = false;
     view.replayRoot = null;
@@ -2748,6 +2803,7 @@ function earlierButton(cursor, previews) {
       if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
       const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
       button.replaceWith(fragment);
+      settleWidgets();                     // the splice brings its own boxes: give their cards the turns that hold them
       const shift = anchor.getBoundingClientRect().top - top;
       log.scrollTop += shift;
       lastScrollTop = log.scrollTop;
@@ -2804,6 +2860,7 @@ function drawHistory(history, busy = false, older = null, previews = []) {
   replay(history, busy, fragment);
   if (older) fragment.prepend(earlierButton(older, previews));
   log.replaceChildren(fragment);
+  settleWidgets();                     // the cards mounted while this fragment hung off nothing: send them home
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();

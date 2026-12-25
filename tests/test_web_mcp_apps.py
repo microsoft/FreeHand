@@ -555,6 +555,45 @@ def test_a_turn_shows_one_widget_at_a_time_under_a_scrubber_of_them(tmp_path, is
         httpd.server_close()
 
 
+def test_cards_mounted_before_the_folding_still_gather_under_one_scrubber(tmp_path, isolated_home, page):
+    """Replaying history mounts every card while its tool box hangs off nothing — the folding into turns comes
+    afterwards — so each widget briefly falls back to a rail of its own beside the log. The settling pass that
+    follows gives them home: one rail for the turn, its dots in order, one card showing. Needs a browser; no model
+    is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("""window.__replayLike = () => {
+          const outputs = [%s, %s, %s];
+          const frag = document.createDocumentFragment();
+          const boxes = outputs.map(() => { const b = el("details", "step tool"); frag.appendChild(b); return b; });
+          outputs.forEach((output, i) =>
+            addWidget({ box: boxes[i], command: "freehand mcp call widget charts '{}'" }, { output }));
+          log.replaceChildren(frag);                       // the replayed page lands, still unfolded
+          const turn = el("details", "turn");              // what the folding makes of it
+          turn.append(el("summary"));
+          const body = el("div", "body");
+          turn.append(body);
+          log.append(turn);
+          boxes.forEach((b) => body.append(b));
+          settleWidgets();                                 // and the pass that sends cards home
+        }""" % (json.dumps(WIDGET_OUTPUT), json.dumps(WIDGET_OUTPUT), json.dumps(WIDGET_OUTPUT)))
+        page.eval("window.__replayLike()")
+        assert page.eval("document.querySelectorAll('.widget-rail').length") == 1
+        assert page.eval("Boolean(document.querySelector('.widget-rail').closest('.turn'))")
+        assert page.eval("document.querySelectorAll('.widget-scrub').length") == 3
+        assert page.eval("!document.querySelector('.widget-strip').hidden")
+        # One card shows — the newest answer's — the rest wait behind their dots.
+        assert page.eval("[...document.querySelectorAll('.widget-card')].filter((c) => !c.hidden).length") == 1
+        # And the dots still choose: a click on the first gathers selection to its card.
+        page.eval("document.querySelectorAll('.widget-scrub')[0].click()")
+        page.wait_for("document.querySelectorAll('.widget-scrub')[0].getAttribute('aria-selected') === 'true'")
+        assert page.eval("[...document.querySelectorAll('.widget-card')].filter((c) => !c.hidden).length") == 1
+        assert page.eval("!document.querySelector('.widget-card').hidden")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_each_dot_names_its_card_with_the_apps_name_at_the_end(tmp_path, isolated_home, page):
     """A hover on a dot lifts a tip over it saying what that card holds — the answer's own words when no better
     naming exists — with the app's name in brackets at the end. The dot carries the same words for assistive tech.
