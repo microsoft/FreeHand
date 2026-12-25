@@ -186,7 +186,8 @@ def serve(cwd: Path) -> int:
     threading.Thread(target=watch, name="freehand-idle", daemon=True).start()
     hub.on_shutdown = lambda: threading.Thread(target=httpd.shutdown, daemon=True).start()
     import signal
-    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    for sig in [signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else []):
+        signal.signal(sig, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     try:
         httpd.serve_forever()
     finally:

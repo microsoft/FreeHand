@@ -51,6 +51,12 @@ def _coerce(raw: str, like: Any) -> Any:
     return raw
 
 
+def _lf_scripts(root: Path) -> None:
+    """A Windows checkout may hold run.sh with CRLF; Linux bash reads the \r\n as part of $H and fails."""
+    for script in root.rglob("*.sh"):
+        script.write_bytes(script.read_bytes().replace(b"\r\n", b"\n"))
+
+
 class FreehandAgent(BaseAgent):
     SUPPORTS_ATIF = False
 
@@ -172,6 +178,7 @@ class FreehandAgent(BaseAgent):
             src = tmp / "harness"
             shutil.copytree(RUNTIME, src, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             src.chmod(0o755)  # copytree preserves a checkout's private root mode; non-root task users must read it.
+            _lf_scripts(src)
             shutil.copy2(PROMPT, tmp / "prompt.md")
             for f in src.rglob("*"):
                 f.chmod(0o755 if (f.is_dir() or f.suffix == ".sh" or f.name == "agent.py") else 0o644)

@@ -723,3 +723,14 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+def test_windows_config_defaults_workdir_to_cwd(tmp_path, monkeypatch):
+    import os
+    from freehand.runtime import agent as runtime_agent, osutil
+    monkeypatch.setattr(osutil, "WINDOWS", True)
+    session = tmp_path / "session"
+    session.mkdir()
+    a = runtime_agent.Agent(session)
+    a.load_config()
+    assert a.cfg["workdir"] == os.getcwd()

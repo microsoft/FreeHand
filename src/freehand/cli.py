@@ -528,7 +528,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         sdir.mkdir()
         work.mkdir()
         (work / "check_token.txt").write_text("ok\n", encoding="utf-8")
-        shutil.copyfile(PROMPT, sdir / "prompt.md")
+        # A Windows checkout may hold prompt.md with CRLF; keep the copy LF like the session's own.
+        (sdir / "prompt.md").write_bytes(PROMPT.read_bytes().replace(b"\r\n", b"\n"))
         (sdir / "task.md").write_text(sess.context_block(work, project=False) + CHECK_TASK + "\n", encoding="utf-8")
         (sdir / "config.json").write_text(json.dumps({**run_cfg, "workdir": str(work)}), encoding="utf-8")
         agent = runtime.Agent(sdir)
@@ -691,8 +692,9 @@ def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str |
             return argv, None
         if arg.startswith("-"):
             i += 2 if arg in VALUE_OPTIONS else 1
-            if arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands:
-                i += 1                                  # its optional session ID
+            if (arg == "--resume" and i < len(argv) and not argv[i].startswith("-") and argv[i] not in commands
+                    and not any(ch.isspace() for ch in argv[i])):
+                i += 1                                  # its optional session ID (a prefix never has spaces)
             continue
         if arg in commands:
             return argv, None
@@ -897,7 +899,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION") and sys.platform != "win32":
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -1013,6 +1015,12 @@ def cmd_web(args: argparse.Namespace) -> int:
         print(f"Could not listen on 127.0.0.1:{args.port} ({exc}).", file=sys.stderr)
         return 1
     url = server.address(httpd, hub)
+    if sys.platform == "win32":                      # Ctrl-Break is how a console or a test stops a Windows process
+        import signal
+        try:
+            signal.signal(signal.SIGBREAK, _stop_on_break)
+        except (AttributeError, OSError, ValueError):
+            pass
     if args.json:                                    # one line for the program that started us
         print(json.dumps({"url": url, "version": __version__}), flush=True)
     else:
@@ -1033,6 +1041,10 @@ def cmd_web(args: argparse.Namespace) -> int:
                 c.worker.join(15)
         httpd.server_close()
     return 0
+
+
+def _stop_on_break(*_args: object) -> None:
+    raise KeyboardInterrupt
 
 
 def _dir_bytes(path: Path) -> int:

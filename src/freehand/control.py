@@ -1321,7 +1321,9 @@ class Controller:
         workdir = Path(self.agent.cfg.get("workdir") or self.cwd).expanduser().resolve()
         path = Path(raw.removeprefix("file://")).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
-        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve()}
+        if not osutil.WINDOWS:                   # on Windows Path("/tmp") is <current drive>:	mp
+            roots.add(Path("/tmp").resolve())
         if (not path.is_file() or (not any(path == r or r in path.parents for r in roots)
                                   and not workbench.in_related_worktree(workdir, path))):
             raise ApiError(404, "No such image here.")
