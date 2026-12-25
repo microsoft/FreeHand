@@ -15,6 +15,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Limit the first command's wait for a background file snapshot to half a second. If it times out, the
+  command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
 
 ## [0.1.6] - 2026-12-19

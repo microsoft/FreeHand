@@ -28,6 +28,8 @@ from freehand import gitpaths, safepath, session
 from freehand.runtime import osutil
 
 TIMEOUT_S = 30
+TOOL_WAIT_S = 0.5
+SKIPPED = "File snapshot timed out. File changes from this turn cannot be undone."
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
 # can be made again. A file once left out stays out for the session, so undo never mistakes it for a new file.
@@ -95,6 +97,41 @@ def _at_root(folder: PurePath) -> bool:
     return folder.is_absolute() and folder.parent == folder
 
 
+class CheckpointGate:
+    """The worker starts with the model. Only the first command starts the extra wait budget."""
+
+    def __init__(self, snapshots: Snapshots, then: Any) -> None:
+        self.snapshots = snapshots
+        self.then = then
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.deadline: float | None = None
+        self.expired = False
+
+    def wait(self, timeout: float) -> bool:
+        # The agent polls so Stop still works. Parallel calls and repeated polls share one deadline.
+        with self.lock:
+            if self.deadline is None:
+                self.deadline = time.monotonic() + TOOL_WAIT_S
+            deadline = self.deadline
+        if self.done.wait(min(timeout, max(0, deadline - time.monotonic()))):
+            return True
+        if time.monotonic() < deadline:
+            return False
+        with self.lock:
+            if not self.done.is_set():
+                self.expired = True
+                self.snapshots.disabled = SKIPPED
+                self.finish(None)
+        return True
+
+    def finish(self, commit: str | None) -> None:
+        try:
+            self.then(commit)
+        finally:
+            self.done.set()
+
+
 class Snapshots:
     def __init__(self, session_dir: Path, workdir: Path) -> None:
         own = session_dir / "snapshots.git"          # a session from before the shared store keeps its own
@@ -105,6 +142,7 @@ class Snapshots:
         self._permanent_disabled = False
         self._consecutive_timeouts = 0
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
+        self._worker = threading.local()
         self.lock = threading.RLock()                # a diff asked for from another thread while a turn checkpoints
         self._held = 0                               # how deep this process is inside the file lock
         self._flocked = False
@@ -176,9 +214,15 @@ class Snapshots:
             plan.extend(self._batches(["checkout", source, "--"], [f":(literal){p}" for p in paths]))
         return plan
 
+    def _check_expired(self) -> None:
+        gate = getattr(self._worker, "gate", None)
+        if gate and gate.expired:
+            raise SnapshotTimeout(SKIPPED)
+
     def _git(self, *args: str, check: bool = True) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         with self._locked():
+            self._check_expired()
             try:
                 out = subprocess.run(
                     self._command(*args),
@@ -270,6 +314,7 @@ class Snapshots:
         Returns the nested git repositories not in the snapshots yet (listed as "name/")."""
         big, nested = [], []
         for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            self._check_expired()
             if path.endswith("/"):
                 nested.append(path)
                 continue
@@ -278,68 +323,70 @@ class Snapshots:
                     big.append(path)
             except OSError:
                 continue
+        self._check_expired()
         if big:
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("".join("/" + _literal(p) + "\n" for p in big))
         self.left_out = getattr(self, "left_out", 0) + len(big)
         return nested
 
-    def checkpoint_async(self, label: str, then: Any, lock: Any = None, *,
-                         after: threading.Event | None = None) -> threading.Event:
-        """checkpoint() in a thread of its own, so a turn's first model call does not wait for it; *then* gets the
-        commit. The event is set once both are done: the agent runs no command before (Agent.tools_gate)."""
-        done = threading.Event()
+    def checkpoint_async(self, label: str, then: Any, *, after: threading.Event | None = None) -> CheckpointGate:
+        gate = CheckpointGate(self, then)
         # Reserve before scheduling: a reply can finish even before the worker gets its first timeslice.
         guard = contextlib.ExitStack()
         guard.enter_context(session.checkpointing(self.index.parent))
 
         def run() -> None:
-            try:
-                with guard:
-                    commit = None
-                    try:
-                        if after is not None:
-                            after.wait()
-                        with lock if lock is not None else contextlib.nullcontext():
-                            commit = self.checkpoint(label)
-                    finally:
-                        then(commit)
-            finally:
-                done.set()
+            with guard:
+                self._worker.gate = gate
+                commit = None
+                try:
+                    if after is not None:
+                        after.wait()
+                    if not gate.expired:
+                        commit = self.checkpoint(label)
+                finally:
+                    with gate.lock:
+                        if not gate.done.is_set():
+                            gate.finish(commit)
 
         try:
             threading.Thread(target=run, name="freehand-snapshot", daemon=True).start()
         except BaseException:
             guard.close()
             raise
-        return done
+        return gate
 
     def checkpoint(self, label: str) -> str | None:
         """Record the files as they are before a turn. Returns the commit, or None when undo is unavailable."""
         if self._permanent_disabled:
             return None
+        gate = getattr(self._worker, "gate", None)
         try:
             commit = self._commit(f"before: {label[:200]}")
-        except SnapshotTimeout as exc:
-            self._consecutive_timeouts += 1
-            if self._consecutive_timeouts >= 2:
-                self._permanent_disabled = True
-                self.disabled = f"undo is off for this session: {exc}"
-            else:
-                self.disabled = f"undo is off until the next checkpoint succeeds: {exc}"
-            return None
         except SnapshotError as exc:
-            self._consecutive_timeouts = 0
-            reason = "for this session" if self._permanent_disabled else "until the next checkpoint succeeds"
-            self.disabled = f"undo is off {reason}: {exc}"
+            with gate.lock if gate else contextlib.nullcontext():
+                if gate and gate.expired:
+                    return None
+                self._consecutive_timeouts = self._consecutive_timeouts + 1 if isinstance(exc, SnapshotTimeout) else 0
+                if self._consecutive_timeouts >= 2:
+                    self._permanent_disabled = True
+                reason = "for this session" if self._permanent_disabled else "until the next checkpoint succeeds"
+                self.disabled = f"undo is off {reason}: {exc}"
             return None
-        self._consecutive_timeouts = 0
-        self.disabled = None
-        with self._locked():                          # read, append and write as one step across processes
+        with self._locked():
             entries = self.entries()
-            entries.append({"commit": commit, "label": label[:200], "time": time.time(),
-                            "owner": self.index.parent.name})
-            self._save(entries)
+            # Do not race a cancelled turn into the undo history. Never take this lock during the file scan.
+            with gate.lock if gate else contextlib.nullcontext():
+                if gate and gate.expired:
+                    return None
+                entries.append({"commit": commit, "label": label[:200], "time": time.time(),
+                                "owner": self.index.parent.name})
+                self._save(entries)
+                self._consecutive_timeouts = 0
+                self.disabled = None
+                if gate:
+                    gate.finish(commit)
         return commit
 
     def drop(self, commit: str) -> bool:

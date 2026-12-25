@@ -234,6 +234,7 @@ def test_a_nested_repository_with_no_commit_yet_is_left_out_and_undo_stays_on(tm
 
 def test_the_first_model_call_does_not_wait_for_the_snapshot_but_commands_do(tmp_path, monkeypatch):
     from freehand import control, snapshots
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 10)
     real = snapshots.Snapshots.checkpoint
     taken = {}
 
@@ -575,3 +576,83 @@ def test_diff_counts_edits_without_hiding_line_endings_only_changes(tmp_path):
     assert result['files'][0]['path'] == 'notes.txt' and '-unchanged' in result['patch']
     snaps.undo()
     assert file.read_bytes() == b'old\r\nunchanged\r\n'
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout(tmp_path, monkeypatch, terminal):
+    import threading
+    from freehand import control
+
+    work = tmp_path / "project"
+    work.mkdir()
+    blocked, release, returned = threading.Event(), threading.Event(), threading.Event()
+    srv = FakeResponses([[call("bash", 1, command="echo first > first.txt")], [say("done")],
+                         [call("bash", 2, command="echo second > second.txt")], [say("done")]])
+    drv = None
+    try:
+        session.save_setting("api_base", srv.url)
+        d = session.create(work, interactive=True)
+        if terminal:
+            drv = Driver(d, work)
+        app = drv.app if drv else control.Controller(d, work)
+        real = app.snaps._commit
+        workers = []
+
+        def slow(message):
+            if message.startswith("before: first"):
+                workers.append(threading.current_thread())
+                blocked.set()
+                release.wait(15)
+                returned.set()
+            return real(message)
+
+        monkeypatch.setattr(app.snaps, "_commit", slow)
+        try:
+            if drv:
+                drv.send("first task\r")
+            else:
+                app.send("first task")
+            assert blocked.wait(5)
+            wait_until(lambda: (work / "first.txt").exists(), timeout=3, what="Bash before the slow scan ends")
+            wait_until(lambda: not app.busy, timeout=3, what="the turn to end without the scan")
+            assert not returned.is_set()
+            assert app.messages()[-1]["commit"] is None
+            assert "cannot be undone" in (drv.out if drv else app.state()["undo_off"])
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(5)
+        assert not app.snaps.entries()
+        assert app.snaps.disabled
+        if drv:
+            drv.turn("second task")
+        else:
+            app.send("second task")
+            app.worker.join(10)
+        assert app.snaps.disabled is None
+        assert len(app.snaps.entries()) == 1
+        assert [r["text"] for r in app.messages()] == ["first task", "second task"]
+        assert app.messages()[0]["commit"] is None
+        app.snaps.undo(require_end=True)
+        assert (work / "first.txt").exists() and not (work / "second.txt").exists()
+    finally:
+        if drv:
+            drv.quit()
+        srv.close()
+
+
+def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monkeypatch):
+    from types import SimpleNamespace
+    from freehand import snapshots
+
+    clock = [0.0]
+    replies = []
+    gate = snapshots.CheckpointGate(SimpleNamespace(), replies.append)
+    monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    clock[0] = 30.0  # A long model call does not spend the command's wait budget.
+    assert not gate.wait(0)
+    clock[0] += 0.49
+    assert not gate.wait(0)
+    clock[0] += 0.02
+    assert gate.wait(0) and gate.wait(0)
+    assert gate.expired and replies == [None]

@@ -1,0 +1,37 @@
+"""A slow working tree must not hold a command, or silently give up file undo."""
+import threading
+
+from browser_ui import review_screenshots
+from fakes import FakeResponses, call, say
+from freehand import snapshots
+import test_web_e2e as e2e
+
+chrome_page = e2e.chrome_page
+
+
+def test_show_skipped_snapshot_for_a_completed_command(tmp_path, isolated_home, chrome_page, monkeypatch):
+    release = threading.Event()
+    real = snapshots.Snapshots._commit
+
+    def blocked(self, message):
+        release.wait(30)
+        return real(self, message)
+
+    monkeypatch.setattr(snapshots.Snapshots, "_commit", blocked)
+    srv = FakeResponses([[call("bash", 1, command="echo Draft > notes.txt", description="Create notes.txt")],
+                         [say("Created notes.txt with the first draft.")]])
+    httpd = None
+    try:
+        httpd = e2e._serve_page(tmp_path, srv, chrome_page)
+        e2e._type(chrome_page, "Create notes.txt with a first draft.")
+        e2e._press(chrome_page, "Enter", 13)
+        chrome_page.wait_for("view.state && !view.state.busy && document.body.innerText.includes('cannot be undone')")
+        assert (tmp_path / "notes.txt").is_file()
+        chrome_page.wait_for("document.body.innerText.includes('Created notes.txt')")
+        review_screenshots(chrome_page, "snapshot-timeout")
+    finally:
+        release.set()
+        if httpd:
+            httpd.shutdown()
+            httpd.server_close()
+        srv.close()

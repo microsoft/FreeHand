@@ -2082,10 +2082,10 @@ class Interactive:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+        gate = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
+                                           after=self._last_snap)
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
         parts = []
         for _, data in images or []:
             export.store_image(self.dir, data)
@@ -2135,7 +2135,7 @@ class Interactive:
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()
-        if self.snaps.disabled and not self.snap_warned:
+        if self.snaps.disabled and (gate.expired or not self.snap_warned):
             self.renderer.notice(self.snaps.disabled, "warn")
             self.snap_warned = True
         self.wait_stage()                                 # a context edit just before the end plays out first

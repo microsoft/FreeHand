@@ -905,9 +905,9 @@ class Controller:
 
         # Consecutive replies may finish before their checkpoints. Keep the records in message order without
         # delaying the next model call; commands still wait for their own checkpoint.
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+        gate = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
         parts = []
         for _, data in images:
             export.store_image(self.dir, data)
@@ -981,7 +981,7 @@ class Controller:
             finish_text()
         elapsed_s = round(time.time() - t0, 1)
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
-                   "elapsed_s": elapsed_s})
+                   "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
         if status in ("replied", "done") and not self.titling and session.auto_titles():
