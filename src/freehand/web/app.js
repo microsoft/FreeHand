@@ -1276,12 +1276,18 @@ class WidgetBridge {
 // A turn's widgets share one card: a horizontal scrubber of dots along the top, the one selected below. Only the
 // selected widget's frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes,
 // and the thing a second copy under its own tool call would break.
+const railHomes = new WeakMap();                    // each home keeps its rail right after it, in the thread itself
+
 function widgetRail(turn) {
-  // The turn's body, not the turn itself: a rail appended to the <details> sits outside the part foldRun manages
-  // and, worse, is hidden whenever that disclosure is shut — which is most of the time.
-  const body = turn.querySelector(":scope > .body") || turn;
-  const found = body.querySelector(":scope > .widget-rail");
-  if (found) return found;
+  // A card hidden inside a shut disclosure is no widget on screen, so the rail is a sibling of the turn's fold in
+  // the conversation itself — placed directly under it, or gathered at the foot of the log when the work stands
+  // alone. Folding never sweeps a rail away: foldRun leaves them out of what it folds.
+  const existing = railHomes.get(turn);
+  if (existing && existing.isConnected) {
+    // The fold moved: the rail follows it — but only a real element in a real place can be followed like that.
+    if (turn.nodeType === 1 && turn.parentElement && existing.previousElementSibling !== turn) turn.after(existing);
+    return existing;
+  }
   const rail = el("div", "widget-rail");
   const strip = el("div", "widget-strip scrubber");
   strip.setAttribute("aria-label", "Widgets from this turn");
@@ -1298,7 +1304,9 @@ function widgetRail(turn) {
   });
   rail.append(strip, el("div", "widget-body"));
   rail.widgets = [];
-  body.appendChild(rail);
+  railHomes.set(turn, rail);
+  if (turn !== log && turn.isConnected && turn.parentElement) turn.after(rail);
+  else log.appendChild(rail);                       // a detached home takes its rail to the log for now
   return rail;
 }
 
@@ -1312,8 +1320,10 @@ const settled = new Set();
 function settleWidgets() {
   for (const entry of [...settled]) {
     const box = entry.box;
-    if (!box || !box.isConnected) continue;               // nothing to aim at yet: a later pass will catch it
     const slot = entry.card.parentElement;
+    if (!box?.isConnected && !(slot && slot.isConnected)) { settled.delete(entry); continue; }
+                                                             // drawn twice, first drawing swept away: forget the dead one
+    if (!box || !box.isConnected) continue;               // nothing to aim at yet: a later pass will catch it
     if (!slot) continue;
     const target = widgetRail(box.closest(".turn") || log);
     const body = target.querySelector(":scope > .widget-body");
@@ -1325,11 +1335,18 @@ function settleWidgets() {
   for (const rail of document.querySelectorAll(".widget-rail")) {
     rail.widgets = [...rail.querySelectorAll(":scope > .widget-body > .widget-slot")]
       .map((slot) => slot.widgetEntry).filter(Boolean);   // the list follows the document, never lags behind it
-    const strip = rail.querySelector(":scope > .widget-strip");
     if (!rail.widgets.length && !rail.querySelector(".widget-slot")) { rail.remove(); continue; }
-    if (strip) strip.hidden = rail.widgets.length < 2;    // a gathered strip is a choice again: show it
+    const strip = rail.querySelector(":scope > .widget-strip");
+    if (strip) {                                          // the dots answer to the slots: no orphans on either side
+      for (const w of rail.widgets) if (w.chip.parentElement !== strip) strip.appendChild(w.chip);
+      for (const chip of [...strip.children]) {
+        if (!rail.widgets.some((w) => w.chip === chip)) chip.remove();
+      }
+      strip.hidden = rail.widgets.length < 2;             // a gathered strip is a choice again: show it
+    }
     const shown = rail.widgets.filter((w) => !w.card.hidden);
-    if (shown.length > 1) selectWidget(rail, shown.at(-1)); // several cards arrived showing: keep the newest answer's
+    if (shown.length !== 1) selectWidget(rail, shown.at(-1) || rail.widgets.at(-1));
+                                                             // one card shows, always: the newest answer's, or the last
   }
 }
 
@@ -1476,8 +1493,7 @@ function addWidget(tool, data) {
   const arguments_ = recovered || {};
   const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
   const turn = tool.box.closest(".turn") || tool.box.closest(".work")?.parentNode || log;
-  const rail = widgetRail(turn);
-  if (turn.open === false) turn.open = true;      // a widget nobody can see is not a widget on screen
+  const rail = widgetRail(turn);                 // the rail sits beside the fold, in sight whatever its state
   // What drew the widget, and the way to its preview, behind one button. Two rows repeating the same words above
   // every widget is noise: the widget is the thing worth the room, so the words wait to be asked for.
   const card = el("div", "widget-card");
@@ -1627,7 +1643,7 @@ function foldRun(nodes, took, live = false) {
   const answer = lastOf(".say:not(.think)");
   const inside = live ? all.filter((n) => n.matches(WORK))
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
+      .filter((n) => !n.matches(".widget-rail") && !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
     box = el("details", "turn");

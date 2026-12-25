@@ -579,7 +579,10 @@ def test_cards_mounted_before_the_folding_still_gather_under_one_scrubber(tmp_pa
         }""" % (json.dumps(WIDGET_OUTPUT), json.dumps(WIDGET_OUTPUT), json.dumps(WIDGET_OUTPUT)))
         page.eval("window.__replayLike()")
         assert page.eval("document.querySelectorAll('.widget-rail').length") == 1
-        assert page.eval("Boolean(document.querySelector('.widget-rail').closest('.turn'))")
+        # The scrubber rides in the conversation itself, directly under its fold — not tucked inside it.
+        assert page.eval("!document.querySelector('.widget-rail').closest('.turn')")
+        assert page.eval("Boolean(document.querySelector('.widget-rail').previousElementSibling"
+                          " && document.querySelector('.widget-rail').previousElementSibling.matches('.turn'))")
         assert page.eval("document.querySelectorAll('.widget-scrub').length") == 3
         assert page.eval("!document.querySelector('.widget-strip').hidden")
         # One card shows — the newest answer's — the rest wait behind their dots.
@@ -656,9 +659,9 @@ def test_a_describe_tool_gives_the_card_its_own_words(tmp_path, isolated_home, p
 
 
 def test_a_widget_is_on_screen_with_its_turn_and_its_call_shut(tmp_path, isolated_home, page):
-    """The turn is a disclosure and the call inside it is another, and both can be shut. A rail appended to the
-    <details> rather than to the part foldRun manages is hidden by the first and unreachable by the second: the
-    person sees nothing at all. Needs a browser; no model is called."""
+    """The turn is a disclosure and the call inside it is another, and both can be shut. The rail rides in the
+    conversation itself, directly under its fold, so it stays on screen whatever state those disclosures are in —
+    a card tucked inside one is a widget nobody sees. Needs a browser; no model is called."""
     httpd = _card_page(tmp_path, page)
     try:
         page.eval("""
@@ -670,9 +673,11 @@ def test_a_widget_is_on_screen_with_its_turn_and_its_call_shut(tmp_path, isolate
         page.eval("addWidget({ box: window.__box, command: %s }, { output: %s })"
                   % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
         page.wait_for("Boolean(document.querySelector('.widget-rail .widget-frame'))")
-        assert page.eval("document.querySelector('.widget-rail').parentElement.matches('.turn > .body')")
-        assert page.eval("document.querySelector('.widget-rail').closest('.turn').open") is True
-        assert page.eval("document.querySelector('.widget-rail').getClientRects().length > 0")
+        assert page.eval("!document.querySelector('.widget-rail').closest('.turn')")
+        assert page.eval("Boolean(document.querySelector('.widget-rail').previousElementSibling"
+                          " && document.querySelector('.widget-rail').previousElementSibling.matches('.turn'))")
+        assert page.eval("document.querySelector('.turn').open") is False   # the fold stays shut...
+        assert page.eval("document.querySelector('.widget-rail').getClientRects().length > 0")  # ...and yet seen
         assert page.eval("window.__box.open") is False              # the call that drew it was never opened
     finally:
         httpd.shutdown()
