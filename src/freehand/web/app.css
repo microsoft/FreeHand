@@ -334,8 +334,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 main:has(#log > .welcome) #log { flex: 0 1 auto; margin-top: auto; padding-bottom: 24px; }
 main:has(#log > .welcome) #dock { margin-bottom: auto; }
 /* a new person's first page: the services in two columns, each with its brand, a line above and one below */
-.setup { margin: 28px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
-.setup .setup-lede { margin: 0 0 14px; text-align: center; font-size: 14px; color: var(--soft); }
+.setup { margin: 8px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
+.setup .setup-lede { margin: 0 0 20px; text-align: center; font-size: 14px; color: var(--muted); }
 .setup .setup-note { margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--faint); }
 .setup-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .setup-tile { display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left;
@@ -1377,14 +1377,16 @@ dialog.settings .fine-print { font-size: 12.5px; color: var(--faint); }
 
 /* a row; a run of them is one card */
 dialog.settings :is(.card, .wb-field, .appearance-row) { display: flex; align-items: center; gap: 20px;
-  min-height: 64px;
-  margin: 0; padding: 14px 20px; background: var(--set-card); border: 1px solid var(--set-line);
+  min-height: 52px;
+  margin: 0; padding: 9px 20px; background: var(--set-card); border: 1px solid var(--set-line);
   border-top-width: 0; border-radius: 0; font-size: 14px; color: var(--ink); flex-wrap: nowrap; text-align: left;
   width: 100%; }
 dialog.settings :is(.card, .wb-field, .appearance-row):not(:is(.card, .wb-field, .appearance-row) + *) {
   border-top-width: 1px; border-top-left-radius: 16px; border-top-right-radius: 16px; }
 dialog.settings :is(.card, .wb-field, .appearance-row):not(:has(+ :is(.card, .wb-field, .appearance-row))) {
   border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+/* a name with a line under it needs more room around it than a name alone */
+dialog.settings :is(.card:has(> .what > span), .wb-field:has(> span > small)) { min-height: 64px; padding-block: 14px; }
 dialog.settings .card .what { flex: 1; min-width: 0; }
 dialog.settings .card .what b { display: block; font-weight: 500; font-size: 14px; line-height: 1.4;
   color: var(--ink); }
@@ -1419,7 +1421,7 @@ dialog.settings .wb-field > span small { display: block; margin-top: 3px; font-s
 dialog.settings .wb-field:has(textarea) { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 20px; }
 dialog.settings .appearance-row > span { flex: 1; font-weight: 500; }
 
-/* controls in a row: pills of one height */
+/* controls in a row: one height and one corner, whether a list, a box, a button or a choice of two */
 dialog.settings select { height: var(--set-h); min-width: 160px; max-width: 280px; padding: 0 34px 0 12px;
   border: 0; border-radius: 10px; background-color: var(--fill); background-position: right 14px center;
   color: var(--ink); font-size: 13.5px; flex: none; cursor: pointer; transition: background-color .12s ease; }
@@ -1440,7 +1442,7 @@ dialog.settings :is(input, textarea):focus { outline: none; border-color: var(--
   box-shadow: var(--ring); }
 dialog.settings .unit { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--muted);
   font-size: 13px; }
-dialog.settings .btn { height: var(--set-h); padding: 0 16px; border: 0; border-radius: 999px; background: var(--fill);
+dialog.settings .btn { height: var(--set-h); padding: 0 16px; border: 0; border-radius: 10px; background: var(--fill);
   color: var(--ink); font-size: 13.5px; font-weight: 500; flex: none;
   transition: background-color .12s ease, opacity .12s ease; }
 dialog.settings .btn:hover { background: var(--fill-strong); }
@@ -1450,10 +1452,10 @@ dialog.settings .btn.danger { background: none; color: var(--red); }
 dialog.settings .btn.danger:hover { background: color-mix(in srgb, var(--red) 10%, transparent); }
 dialog.settings .btn.quiet-btn { background: none; color: var(--muted); }
 dialog.settings .btn.quiet-btn:hover { background: var(--fill); color: var(--ink); }
-dialog.settings .seg { flex: none; gap: 2px; padding: 3px; border: 1px solid var(--hair); border-radius: 999px;
+dialog.settings .seg { flex: none; gap: 2px; padding: 3px; border: 1px solid var(--hair); border-radius: 10px;
   background: var(--fill); }
 dialog.settings .seg button { display: inline-flex; align-items: center; justify-content: center;
-  height: calc(var(--set-h) - 8px); padding: 0 14px; border-radius: 999px;
+  height: calc(var(--set-h) - 8px); padding: 0 14px; border-radius: 7px;
   font-size: 13.5px; color: var(--muted); transition: background-color .15s ease, color .15s ease; }
 dialog.settings .seg button:hover:not(.on) { color: var(--ink); }
 dialog.settings .seg button.on { background: var(--thumb); color: var(--ink); font-weight: 500;

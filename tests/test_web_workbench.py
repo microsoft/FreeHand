@@ -320,6 +320,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it

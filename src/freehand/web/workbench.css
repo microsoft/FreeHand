@@ -43,8 +43,8 @@
 /* a file is a name with its kind beside it, read from the left, as a file browser has it */
 .file-row .file-name.btn { justify-content: flex-start; gap: 9px; padding: 5px 6px; font: 400 13px/1.4 var(--sans);
   color: var(--ink); }
-.file-row .file-name .i { width: 15px; height: 15px; color: var(--muted); }
-.file-row .file-name.folder .i { color: var(--violet); }
+.file-row .file-name .i { width: 15px; height: 15px; flex: none; }
+.file-row .file-name.folder .i { color: var(--muted); }
 .file-row .file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-row .sub { color: var(--faint); font-variant-numeric: tabular-nums; }
 .file-row .row-more { width: 26px; height: 26px; visibility: hidden; }

@@ -29,6 +29,9 @@ All notable changes to Freehand are recorded here. The format follows
   to files on your computer are kept as their words only.
 - The Git panel's views are underlined tabs, an untracked file is marked **U**, and the commit message and its button
   share a row; the button stands out once something is staged.
+- Settings controls share one height and corner, and rows with only a name are lower, so all shortcuts fit at once.
+- The first page of a new install says what to do instead of repeating the logo, and the Files panel shows the same
+  coloured file icons as replies do.
 - With one saved connection, the model button and the model list no longer repeat its name.
 
 ### Fixed
