@@ -1591,8 +1591,9 @@ class Agent:
             self.save_meta()
         self._check_cancel()
         kept = prepared["kept"]
-        if self.provider.name == _providers.ANTHROPIC:
-            # Thinking is bound to the old prefix. Strip it only on copies: the archive and rollback need the original.
+        if self.provider.name in (_providers.ANTHROPIC, _providers.RESPONSES):
+            # The summary replaces the prefix that signed thinking and encrypted reasoning depend on.
+            # Strip only the continuation: the archive and rollback need the original.
             kept = [item.copy() for item in kept]
             self.provider.strip_reasoning(kept)
         replacement = [self.provider.user([{"type": "input_text", "text":

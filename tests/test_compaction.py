@@ -74,6 +74,30 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         server.close()
 
 
+def test_responses_compaction_replays_tool_history_without_old_prefix_reasoning(tmp_path):
+    server = FakeResponses([[say("history")], [say("checkpoint")], [call("bash", 2, command="true")], [say("done")]])
+    try:
+        a, _ = agent(tmp_path, server.url)
+        tool = call("bash", 1, command="echo progress")
+        progress = dict(say("Checking progress"), phase="commentary")
+        result = a.provider.tool_result(tool["call_id"], "output" * 200)
+        a.items.extend([
+            {"type": "reasoning", "id": "rs_old", "summary": [], "encrypted_content": "old"},
+            progress, tool, result,
+        ])
+        a.save_transcript()
+        original = copy.deepcopy(a.items)
+        assert a.run_turn(interactive=True) == ("replied", "done")
+        first, second = [r["input"] for r in server.requests if r.get("tools")]
+        assert not any(it["type"] == "reasoning" for it in first)
+        assert [it["encrypted_content"] for it in second if it["type"] == "reasoning"] == ["enc2"]
+        assert transcript(a.h)[1:4] == [progress, tool, result]
+        archive, = a.out_dir.glob("compaction-*.json")
+        assert json.loads(archive.read_text())["items"] == original
+    finally:
+        server.close()
+
+
 def test_anthropic_continues_after_compaction_without_stale_thinking(tmp_path):
     def respond(body):
         if not body.get("tools"):
@@ -107,6 +131,8 @@ def test_anthropic_continues_after_compaction_without_stale_thinking(tmp_path):
 @pytest.mark.parametrize("mode", ["threshold", "fallback", "overflow"])
 def test_rejected_compaction_restores_history_and_stops_before_paying_again(tmp_path, mode):
     a, mod = agent(tmp_path, max_turns=4, compaction={"enabled": mode == "threshold"})
+    a.items.append({"type": "reasoning", "id": "rs_old", "summary": [], "encrypted_content": "old"})
+    a.save_transcript()
     if mode == "fallback":
         a.cfg["context_window"] = c.context_tokens(a) + 1000
     original = copy.deepcopy(a.items)
