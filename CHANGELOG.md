@@ -7,12 +7,17 @@ All notable changes to Freehand are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Prices, context windows and output limits of models newer than your release arrive on their own: the model
+  catalog is read in the background once a day when Freehand starts, as `freehand models --sync` does on request.
+  Set `model_catalog_url` to `null` to turn both off.
 - Use native Persistent reasoning for `gpt-6.3-astra` on the OpenAI Responses API with an API key: pick
   **Persistent** in the reasoning picker, or use `/effort persistent` or `--effort persistent` (#555).
 - Complete multiple skills with `/` while composing a terminal message, without sending it early (#772).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
+  the higher rate of long requests where the maker has one.
 - Web and desktop timeline jumps now reach the selected message even when images load during the scroll.
 
 ## [0.1.6] - 2026-12-19

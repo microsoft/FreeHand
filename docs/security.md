@@ -50,8 +50,9 @@ boundary around Freehand, and inside it every decision is the model's.
   - in the web and desktop interfaces, public web links in replies load site favicons from Google's favicon service
     (`https://www.google.com/s2/favicons`, sent with `no-referrer`; private/internal hosts, IP addresses and major code
     hosts are never sent, and model brand icons are bundled locally);
-  - `freehand models --sync`, when you run it, reads `model_catalog_url` (default `https://models.dev/api.json`; set it
-    to `null` in `config.json` to disable);
+  - at most once a day when it starts, and when you run `freehand models --sync`, Freehand reads `model_catalog_url`
+    (default `https://models.dev/api.json`) for model prices and limits: a plain GET that carries nothing about you
+    or your sessions beyond the `freehand/<version>` user agent (set it to `null` in `config.json` to disable);
   - installed desktop releases check GitHub Releases for updates (disabled in development builds).
 - **Safety refusals stop the turn.** When a provider's safety classifier stops a response, nothing from that response
   is kept or run, and the request is not retried on another model.

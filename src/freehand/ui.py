@@ -1717,6 +1717,7 @@ class Interactive:
             sys.stdout.flush()
         self.banner()
         self.refresh_models_later()
+        session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
