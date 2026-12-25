@@ -436,7 +436,7 @@ def test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_sess
                sent(20, "And be brief", queued=True), say(21, "Now the tests."), tool(22, "pytest -q")]
     ending = [say(30, "All good."), {"type": "turn_end", "at": at + 31, "status": "done"}]
     # the row of the conversation, with the commands inside each line; a command outside a line shows as "loose"
-    order = ("[...log.children].map(n => n.matches('.turn') ? 'line:' + [...n.querySelectorAll('[data-kind=tool]')].length"
+    order = ("[...log.children].map(n => n.matches('.turn') ? 'line:' + n.querySelectorAll('[data-kind=tool]').length"
              " : n.matches('.you') ? 'you' : n.matches('.say') ? 'say' : n.matches('.work') ? 'loose' : n.className)")
 
     def show(events):
@@ -450,8 +450,8 @@ def test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_sess
     show(working[:5])
     assert page.eval(order) == ["you", "line:2", "you", "line:0"]
     # opened, the line has what was said and the commands in the order they came
-    assert page.eval("[...log.querySelector('.turn > .body').children].map(n => n.matches('.say') ? 'say' : 'work')") == [
-        "say", "work"]
+    inside = "[...log.querySelector('.turn > .body').children].map(n => n.matches('.say') ? 'say' : 'work')"
+    assert page.eval(inside) == ["say", "work"]
     show(working[5:])
     assert page.eval(order) == live
     assert page.eval("[...log.querySelectorAll('.turn')].map(n => n.matches('.live'))") == [False, False, True]
