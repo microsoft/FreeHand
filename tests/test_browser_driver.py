@@ -107,3 +107,38 @@ def test_navigation_error_is_reported_before_waiting_for_the_app():
     with pytest.raises(AssertionError, match='net::ERR_ABORTED'):
         page.navigate('http://127.0.0.1/')
     page.wait_for.assert_not_called()
+
+
+def test_noisy_chrome_cannot_block_before_publishing_its_port(monkeypatch):
+    import subprocess
+    import sys
+
+    launch = subprocess.Popen
+
+    def noisy_process(args, **kwargs):
+        return launch([sys.executable, '-c', 'import sys; sys.stderr.write("x" * 1048576)'], **kwargs)
+
+    def wait_for_exit(page):
+        # A pipe with no reader will fill before this child can exit.
+        assert page.proc.wait(timeout=5) == 0
+        raise RuntimeError('exited before publishing port')
+
+    monkeypatch.setattr(e2e.subprocess, 'Popen', noisy_process)
+    monkeypatch.setattr(e2e.CDPPage, '_wait_ws_url', wait_for_exit)
+    with pytest.raises(RuntimeError, match='exited before publishing port'):
+        object.__new__(e2e.CDPPage).__init__('fake')
+
+
+def test_cdp_timeout_names_method_without_retrying_or_capturing_on_broken_connection(tmp_path):
+    page = object.__new__(e2e.CDPPage)
+    page.seq = 0
+    page.proc = Mock()
+    page.proc.poll.return_value = None
+    page.ws = Mock()
+    page.ws.recv_json.side_effect = TimeoutError('timed out')
+    with pytest.raises(TimeoutError, match='CDP Runtime.enable.*running') as error:
+        page.call('Runtime.enable', {'value': 'private payload'})
+    assert 'private payload' not in str(error.value)
+    page.capture_failure(tmp_path, 'failure')
+    page.ws.send_json.assert_called_once()
+    assert not list(tmp_path.iterdir())
