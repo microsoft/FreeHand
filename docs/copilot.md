@@ -52,8 +52,9 @@ The desktop app does not include the SDK. Install it yourself, with the same Fre
 uv tool install --python 3.12 "freehand-ai[copilot]"
 ```
 
-The app looks for the `freehand` command on `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`,
-and runs the Copilot adapter with that installation's Python. It does not find a `pip install --user` installation,
+The app checks `freehand` launchers in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` only, not other
+`PATH` entries such as project environments. The Python checks share a five-second time budget. The app runs the
+adapter with that installation's Python. It does not find a `pip install --user` installation,
 because that Python runs isolated (`-I`). For that, on Windows, or for an installation elsewhere, use
 `FREEHAND_COPILOT_PYTHON`.
 

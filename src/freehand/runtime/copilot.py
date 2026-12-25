@@ -32,8 +32,9 @@ class CopilotError(Exception):
         self.status = status
 
 
-# A packaged app cannot hold a package the person installs, and one started from the Finder has a short PATH.
+# PATH may include a project virtualenv. Only discover launchers in the standard installation directories.
 INSTALL_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
+DISCOVERY_SECONDS = 5
 RECHECK_SECONDS = 30             # the SDK may be installed while the app's server keeps running
 _checked: dict[str, tuple[float, str]] = {}
 
@@ -52,6 +53,8 @@ def child_env() -> dict[str, str]:
 
 def launcher_python(launcher: str) -> str | None:
     """The interpreter a `freehand` script installed by uv, pipx or pip runs on."""
+    if not os.path.isfile(launcher):
+        return None
     try:
         with open(launcher, "rb") as f:
             if f.read(2) != b"#!":
@@ -62,7 +65,9 @@ def launcher_python(launcher: str) -> str | None:
                 first = words[1] if len(words) > 1 and words[0] == "exec" else ""
     except (OSError, ValueError):
         return None
-    return first if os.path.basename(first).startswith("python") and os.path.isfile(first) else None
+    if not os.path.isabs(first) or not re.fullmatch(r"python(?:[0-9]+(?:\.[0-9]+)?t?)?", os.path.basename(first)):
+        return None
+    return first if os.path.isfile(first) else None
 
 
 def app_version() -> str:
@@ -73,34 +78,41 @@ def app_version() -> str:
     return VERSION
 
 
-def sdk_version(python: str) -> str:
+def sdk_version(python: str, *, deadline: float | None = None) -> str:
     """The Freehand version that interpreter has along with the SDK, or "" when it cannot run the adapter at all."""
     checked = _checked.get(python)
     # Every answer expires: the person may install, upgrade or remove it while the app's server keeps running.
     if checked and time.monotonic() - checked[0] < RECHECK_SECONDS:
         return checked[1]
+    # Explaining a failed lookup must not launch a second set of probes.
+    if deadline is None:
+        return ""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return ""
     try:
         run = subprocess.run([python, "-I", "-c", "import copilot, freehand; print(freehand.__version__)"],
-                             capture_output=True, text=True, timeout=20, env=child_env())
+                             capture_output=True, text=True, timeout=remaining, env=child_env())
         version = run.stdout.strip() if run.returncode == 0 else ""
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         version = ""
     _checked[python] = (time.monotonic(), version)
     return version
 
 
 def installed_pythons() -> Iterator[str]:
-    dirs = os.environ.get("PATH", "").split(os.pathsep) + [os.path.expanduser(d) for d in INSTALL_DIRS]
-    for directory in dict.fromkeys(dirs):
-        if os.path.isabs(directory):     # never a launcher from whichever project folder the app is working in
-            python = launcher_python(os.path.join(directory, "freehand"))
+    for directory in INSTALL_DIRS:
+        path = os.path.expanduser(directory)
+        if os.path.isabs(path):
+            python = launcher_python(os.path.join(path, "freehand"))
             if python:
                 yield python
 
 
 def installed_python() -> str | None:
     """An installation the adapter can run on. Its protocol needs this same version of Freehand."""
-    return next((p for p in installed_pythons() if sdk_version(p) == app_version()), None)
+    deadline = time.monotonic() + DISCOVERY_SECONDS
+    return next((p for p in installed_pythons() if sdk_version(p, deadline=deadline) == app_version()), None)
 
 
 def install_hint() -> str:
