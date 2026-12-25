@@ -86,7 +86,7 @@ def test_html_export_has_messages_commands_output_and_images(tmp_path):
     assert "Let me check." in page and "<strong>good</strong>" in page
     assert "echo from-the-command" in page and "from-the-command\n" not in page.split("<code>")[0]
     assert re.search(r"<pre class=\"out\">from-the-command</pre>", page)
-    assert "data:image/png;base64," in page and "Model calls" in page
+    assert "data:image/png;base64," in page and "2 model calls · 1 tool call · " in page
 
 
 def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):

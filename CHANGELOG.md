@@ -24,6 +24,9 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Changed
+- A conversation exported as a web page now looks as it does in the app: each turn's work folds into one line,
+  steps are named by what they were for, code is coloured, and the totals take one line instead of seven boxes. Links
+  to files on your computer are kept as their words only.
 - The Git panel's views are underlined tabs, an untracked file is marked **U**, and the commit message and its button
   share a row; the button stands out once something is staged.
 - With one saved connection, the model button and the model list no longer repeat its name.
