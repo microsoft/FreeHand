@@ -689,6 +689,29 @@ def test_a_preview_link_takes_the_view_to_the_drawer_instead(tmp_path, isolated_
         httpd.server_close()
 
 
+def test_a_view_asking_for_an_mcp_app_signs_with_its_own_server(tmp_path, isolated_home, page):
+    """The routes a view takes through ui/open-link carry who asked: the call endpoint signs such an ask with the
+    server the view came from, so the hub holds it to the one-server rule like any other view ask, while a person
+    pressing the link in their own transcript asks for themselves. Needs a browser; no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        seen = page.eval("""(async () => {
+            const asked = [];
+            const real = api;
+            window.api = (path, body) => { asked.push({ path, from: body.from, server: body.server });
+                                           return Promise.resolve({ result: { content: [] }, ui: null }); };
+            await followAppLink('mcp-app://widget/charts').catch(() => {});   // the answer holds no view; the ask is what counts
+            await followAppLink('mcp-app-preview://widget/charts?where=drawer', 'rich-media-markdown').catch(() => {});
+            window.api = real;
+            return asked;
+        })()""")
+        assert seen[0] == {"path": "/api/mcp/call", "from": "widget", "server": "widget"}          # a press asks for itself
+        assert seen[1] == {"path": "/api/mcp/call", "from": "rich-media-markdown", "server": "widget"}  # a view signs its origin
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_a_link_naming_no_registered_server_leaves_the_conversation_alone(tmp_path, isolated_home, page):
     """A link whose server is not registered is refused where every refusal lives: a toast, and nothing mounted.
     Needs a browser; no model is called."""

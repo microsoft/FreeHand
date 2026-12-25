@@ -1132,7 +1132,7 @@ class WidgetBridge {
     const url = String((message.params || {}).url || "");
     if (APP_LINK_SCHEME.test(url)) {                      // a view may name an mcp-app too: same routes, no DOM
       try {
-        await followAppLink(url);
+        await followAppLink(url, this.meta.server);       // signed by the server it came from, like any view ask
         this.reply(message.id, {});
       } catch (err) {
         this.reply(message.id, null, -32603, err.message);
@@ -1633,10 +1633,13 @@ async function openPreviewTab(meta, arguments_, result) {
   return true;
 }
 
-async function followAppLink(url) {
+// *caller* is where an ask arrived from: a view asking through ui/open-link signs with the server it came from,
+// so the hub applies the same one-server rule it applies to every other view ask; a person pressing a link in
+// their own transcript signs for themselves and the configured servers are the whole of the boundary.
+async function followAppLink(url, caller) {
   const parsed = parseAppLink(url);
   if (!parsed) throw new Error(`"${url}" names no mcp-app tool.`);
-  const body = { session: view.session, from: parsed.server, server: parsed.server, tool: parsed.tool,
+  const body = { session: view.session, from: caller || parsed.server, server: parsed.server, tool: parsed.tool,
                  arguments: parsed.arguments };
   const data = await api("/api/mcp/call", body);
   const answer = ((data.result || {}).content || []).filter((part) => part.type === "text")
