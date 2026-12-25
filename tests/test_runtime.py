@@ -723,3 +723,18 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+@pytest.mark.parametrize("second_edit", [slice(1, None), slice(None)])
+def test_a_second_edit_before_a_save_does_not_repeat_or_drop_items(tmp_path, second_edit):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    agent = load_runtime(h).Agent(h)
+    agent.items = [{"role": "user", "content": "u1"}, {"role": "assistant", "content": "a1"}]
+    agent.save_transcript()
+    grown = agent.items + [{"role": "user", "content": "u2"}, {"role": "assistant", "content": "a2"}]
+    (h / "transcript.json").write_text(json.dumps({"items": grown}))
+    agent.load_transcript_if_edited()
+    agent.items.append({"role": "user", "content": "u3"})   # output of the current turn, not saved yet
+    (h / "transcript.json").write_text(json.dumps({"items": grown[second_edit]}, indent=1))
+    agent.load_transcript_if_edited(when="mid-turn")
+    assert [item["content"] for item in agent.items] == [item["content"] for item in grown[second_edit]] + ["u3"]

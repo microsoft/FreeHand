@@ -1064,7 +1064,7 @@ class Agent:
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
-        before = self.saved_len
+        before, bytes_before = self.saved_len, self.saved_bytes
         old = self.items[:before]
         viewed = viewed_images(old, items) if when != "between turns" else None
         extra = items[before:]
@@ -1073,6 +1073,9 @@ class Agent:
         self.trace.edit(self.meta["turn"], when, old, items)
         self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
+        if not append_view:
+            # What the file now holds, so that a second edit before the next save takes only the items added after it.
+            self.saved_len, self.saved_bytes = len(items), len(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
         kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
@@ -1083,9 +1086,9 @@ class Agent:
         t1, i0, i1 = estimate_tokens(t0, old, items)
         self.context_est = t1
         self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
-                     bytes_before=self.saved_bytes, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
+                     bytes_before=bytes_before, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
                      images_before=i0, images_after=i1, viewed=viewed)
-        self.observe("transcript_edit", when=when, before=before, after=len(items), bytes_before=self.saved_bytes,
+        self.observe("transcript_edit", when=when, before=before, after=len(items), bytes_before=bytes_before,
                      bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1, images_before=i0,
                      images_after=i1, viewed=viewed)
 
