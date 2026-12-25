@@ -70,9 +70,22 @@ def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(found, dict) else {}
 
 
-def describe(spec: dict[str, Any]) -> str:
+def _uses_oauth(spec: dict[str, Any]) -> bool:
+    # Headers from an ACP client are literal and private to that session, even for a URL we know.
+    headers = spec.get("headers") or {}
+    if spec.get("_literal") or not isinstance(headers, dict):
+        return False
+    return not any(str(k).lower() == "authorization" and expand(v).strip() for k, v in headers.items())
+
+
+def describe(spec: dict[str, Any], *, show_login: bool = False) -> str:
     if spec.get("url"):
-        return str(spec["url"])
+        url = str(spec["url"])
+        if show_login and _uses_oauth(spec):
+            from freehand import mcp_oauth
+            if mcp_oauth.has_token(url):
+                return url + " (signed in)"
+        return url
     return " ".join([str(spec["command"]), *map(str, spec.get("args") or [])])
 
 
@@ -160,14 +173,39 @@ class Stdio:
 class Http:
     """A server at a URL: each message is a POST; its answer is one JSON message, or an event stream of them."""
 
-    def __init__(self, spec: dict[str, Any]) -> None:
+    def __init__(self, spec: dict[str, Any], name: str = "") -> None:
+        self.name, self.spec = name, spec
+        self.oauth = _uses_oauth(spec)
         self.url = str(spec["url"])
+        if not isinstance(spec.get("headers") or {}, dict):
+            raise McpError("HTTP headers must be a mapping of names to values")
         value = str if spec.get("_literal") else expand
         self.headers = {str(k): value(v) for k, v in (spec.get("headers") or {}).items()}
         self.session: str | None = None
         self.version: str | None = None
         self.inbox: deque[dict[str, Any]] = deque()
         self.timeout = TIMEOUT_S
+
+    def _open(self, req: urllib.request.Request) -> Any:
+        if not self.oauth:
+            return _OPENER.open(req, timeout=self.timeout)
+        from freehand import mcp_oauth
+        problem = "the OAuth sign-in has expired"
+        try:
+            timeout = min(self.timeout, mcp_oauth.DEFAULT_TIMEOUT_S)
+            for token in mcp_oauth.access_tokens(self.url, spec=self.spec, timeout=timeout):
+                if token:
+                    req.add_header("Authorization", f"Bearer {token}")
+                try:
+                    return _OPENER.open(req, timeout=self.timeout)
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 401:
+                        raise
+                    exc.close()
+                    problem = "the server answered HTTP 401 (unauthorized)"
+        except mcp_oauth.OAuthError as exc:
+            raise McpError(str(exc)) from None
+        raise McpError(f"{problem}; run `freehand mcp login {self.name or '<name>'}` to sign in")
 
     def send(self, message: dict[str, Any]) -> None:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
@@ -178,7 +216,7 @@ class Http:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with _OPENER.open(req, timeout=self.timeout) as resp:
+            with self._open(req) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
@@ -203,10 +241,14 @@ class Http:
         except urllib.error.HTTPError as exc:
             if exc.code in (301, 302, 303, 307, 308):
                 where = exc.headers.get("Location") or "another address"
+                exc.close()
                 raise McpError(f"the server redirected (HTTP {exc.code}) to {where}; redirects are not followed, "
                                "because the configured headers are for this address only. Check the complete "
                                "endpoint with the service provider before changing the server's url") from None
-            detail = exc.read().decode("utf-8", "replace")[:500].strip()
+            with exc:
+                # Some servers include a rejected bearer credential in the error body.
+                private = self.oauth and req.has_header("Authorization")
+                detail = "" if private else exc.read(500).decode("utf-8", "replace").strip()
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"could not reach {self.url} ({getattr(exc, 'reason', exc)})") from None
@@ -231,7 +273,7 @@ class Http:
 class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
-        self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
+        self.transport: Any = Http(spec, name=name) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
 
