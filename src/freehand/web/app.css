@@ -300,14 +300,20 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
           box-shadow: var(--shadow); z-index: 2; }
 
 /* ---- find in the conversation (the desktop app's ⌘F: Electron has none of its own) ---- */
-#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 4px;
+#findbar { position: absolute; top: 52px; right: 16px; z-index: 5; display: grid; align-items: center;
+           grid-template-columns: minmax(0, 220px) auto repeat(4, 28px); gap: 4px;
            padding: 4px 6px; background: var(--raised); border: 1px solid var(--hair);
            border-radius: 10px; box-shadow: var(--shadow); max-width: calc(100% - 32px); }
 #findbar[hidden] { display: none; }
-#findtext { width: 220px; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
+#findtext { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit;
             font-size: 13px; padding: 4px 6px; }
 #findcount { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 44px;
-             text-align: right; }
+             text-align: right; white-space: nowrap; }
+#findscope.on { background: var(--press); color: var(--link); }
+#findwork { grid-column: 1 / -1; justify-self: start; font-size: 12px; color: var(--link); padding: 2px 6px 4px; }
+#findwork:hover { text-decoration: underline; }
+.find-scopes button::after { content: ""; width: 1em; margin-left: auto; }
+.find-scopes [aria-checked="true"]::after { content: "✓"; }
 /* one ✕ in the bar, and it closes: a second beside it that clears reads as the same button twice */
 #findtext::-webkit-search-cancel-button { display: none; }
 ::highlight(find) { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
