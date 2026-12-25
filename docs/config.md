@@ -128,8 +128,10 @@ Custom request headers, capability declarations, pricing editors and named param
 Connection changes in Settings affect **new conversations only**; an existing conversation retains its connection
 snapshot, including gateway routes and model overrides, until a model of another connection is picked in
 it. Picking a model in an older, different connection does not replace
-the current new-conversation default. Explicit model/effort selections in a session on the unchanged active
-connection retain the existing CLI behavior of also updating new-session defaults.
+the current new-conversation default. In the terminal, `/model` and `/effort` keep their existing behavior of also
+updating the new-conversation defaults. In the web and desktop apps, a model or effort picked inside a conversation
+stays with that conversation once it is underway; while it has not sent its first message yet, the pick still
+updates the new-conversation defaults, so a fresh chat's choice carries over the way the terminal's does.
 
 Credentials are stored in `auth.json`, not profile configuration. Custom connections without an explicit key
 variable receive a separate generated variable. Environment variables take precedence over saved keys; the UI

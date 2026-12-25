@@ -1360,9 +1360,11 @@ class Controller:
         self.mine()                                  # the move is journaled
 
     def configure(self, key: str, value: Any, connection: Any = None) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
-        *connection* moves this conversation there; the default for new conversations stays what it was."""
+        """The model or the reasoning effort of this session. Chosen while the model works, it is set when the turn is
+        over: a turn does not change model halfway. A model of another saved *connection* moves this conversation
+        there; the default for new conversations stays what it was. Before the conversation has sent its first
+        message, a pick here still updates that default, as /model does in the terminal; after it, the pick stays
+        with the conversation."""
         if key != "model" or connection == (self.agent.cfg.get("connection_id") or "current"):
             connection = None
         if key == "reasoning_effort":
@@ -1413,6 +1415,9 @@ class Controller:
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
+            if self.asked_at or self.agent.items:    # underway: the pick stays with this conversation
+                pass
+            else:                                    # nothing sent yet: still the person choosing their default
+                session.save_session_setting(self.agent.cfg, key, value)
         else:
             session.save_setting(key, value)
