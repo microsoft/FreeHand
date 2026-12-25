@@ -28,7 +28,10 @@ from freehand import gitpaths, safepath, session
 from freehand.runtime import osutil
 
 TIMEOUT_S = 30
-TOOL_WAIT_S = 2.0
+# How long a first command waits for the files' snapshot before it runs without one. Starting git and walking a
+# folder take longer on Windows: with two seconds a folder of a few files sometimes got no snapshot there.
+TOOL_WAIT_BY_SYSTEM = {True: 5.0, False: 2.0}            # keyed by "is this Windows"
+TOOL_WAIT_S = TOOL_WAIT_BY_SYSTEM[osutil.WINDOWS]
 SKIPPED = "File snapshot timed out. File changes from this turn cannot be undone."
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
