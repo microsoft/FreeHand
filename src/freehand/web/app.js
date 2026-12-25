@@ -243,11 +243,11 @@ function placeToasts() {
 // Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
 // that is at the foot: what the person is typing, and the keys under it, stay in sight. Over a dialog, the foot.
 function clearOfComposer(page) {
-  const host = toastHost, dock = $("dock").getBoundingClientRect();
+  const host = toastHost, dock = $("dock").getBoundingClientRect(), field = $("composer").getBoundingClientRect();
   host.style.removeProperty("--toast-x");
   host.style.removeProperty("--toast-bottom");
   if (!page || !host.childElementCount || !dock.width) return;
-  host.style.setProperty("--toast-x", `${Math.round(dock.left + dock.width / 2)}px`);
+  host.style.setProperty("--toast-x", `${Math.round(field.left + field.width / 2)}px`);
   const foot = host.getBoundingClientRect();
   if (dock.bottom <= foot.top - 8) return;            // the welcome page: the composer is mid-window, the foot free
   const latest = $("latest"), top = latest.hidden ? dock.top : latest.getBoundingClientRect().top;
@@ -1022,7 +1022,7 @@ function foldRun(nodes, took, live = false) {
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
   const stopped = box.querySelectorAll('[data-kind="tool"].stopped').length;
   // Failed checks are steps along the way: keep the aggregate quiet until the turn is over.
-  if (failed && !live) head.append(el("span", "n", `${failed} failed`));
+  if (failed && !live) head.append(el("span", "n bad", `${failed} failed`));
   if (stopped) head.append(el("span", "n", `${stopped} stopped`));
   if (live) head.append(el("span", "took", view.turnStart ? duration((Date.now() - view.turnStart) / 1000) : ""));
   if (live) drawRetry();
@@ -3132,7 +3132,10 @@ function drawModel() {
   const model = next.model || from.model || "", effort = effortNow();
   chip.replaceChildren(modelName(model, modelLabel(model)));
   const source = modelOrigin(model, pickerName(modelConnection()), hasMultipleSources(view.models));
-  if (source) chip.append(el("span", "source raw", source));
+  // with one connection saved, its name tells nothing apart; the tooltip still has it
+  const shown = severalConnections() ? source
+    : hasMultipleSources(view.models) ? modelSource(model) : "";
+  if (shown) chip.append(el("span", "source raw", shown));
   const offered = effortsFor(model);
   if (effort && offered.length) {
     const label = el("span", "effort", effortName(effort, offered));
@@ -5180,6 +5183,7 @@ const modelNow = () => (view.state ? view.state.pending?.model || view.state.mod
 const pickerConnection = () => (view.state ? view.state.connection : view.overview?.connection) || "current";
 // A model of another connection chosen while the model works belongs to that connection until the turn ends.
 const modelConnection = () => view.state?.pending?.connection || pickerConnection();
+const severalConnections = () => Object.keys(view.overview?.connection_names || {}).length > 1;
 const pickerName = (id = pickerConnection()) => view.overview?.connection_names?.[id]
   || (view.state || view.overview)?.service || "";
 // Fall back to the original shared favorites until a connection first writes its own list.
@@ -5384,9 +5388,9 @@ function pickModelAndEffort() {
     button.append(listed ? modelName(name, modelLabel(name)) : el("span", "name", `Use “${name}”`));
     if (current) button.append(icon("check"));
     // The switcher already names the connection. Keep distinguishing gateway prefixes even when not searching.
-    const label = switcher.hidden || query() ? source.name : "";
+    const label = !switcher.hidden && query() ? source.name : "";
     const origin = listed ? modelOrigin(name, label, hasMultipleSources(source.models))
-      : (switcher.hidden ? "" : label);
+      : label;
     if (origin) {
       const tag = el("span", "source raw", origin);
       tag.title = origin;

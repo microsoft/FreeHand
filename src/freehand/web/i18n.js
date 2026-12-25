@@ -538,7 +538,7 @@
     "Preview a local site": "预览本地网站", "Open a terminal": "打开终端",
     "Load again": "重新加载", "Open in your browser": "在浏览器中打开", "As wide as the panel": "与面板同宽",
     "As wide as a phone": "手机宽度", "Development server URL": "开发服务器地址",
-    "Nothing to commit": "没有可提交的内容", "Git actions": "Git 操作",
+    "Nothing to commit": "没有可提交的内容", "now": "刚刚", "Git actions": "Git 操作",
     "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
     "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
   });

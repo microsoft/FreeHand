@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from rich import box
 from rich._loop import loop_first
@@ -367,6 +368,22 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        for token in self.parsed:
+            self._say_once(token.children or [])
+
+    inlines = Markdown.inlines | {"link"}
+
+    @staticmethod
+    def _say_once(tokens: list[Any]) -> None:
+        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
+        for i, token in enumerate(tokens):
+            if token.type != "link_open":
+                continue
+            end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            words = "".join(t.content for t in tokens[i + 1:end])
+            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
+                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
 
 
 class Deferred:

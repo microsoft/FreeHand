@@ -411,3 +411,15 @@ def test_clicking_suggestion_area_only_focuses_editor_on_desktop_and_mobile(page
     assert page.eval("$('input').value") == "Add a regression test"
     assert page.eval("$('input').getAttribute('aria-describedby')") is None
     assert page.eval("suggestionCalls.length") == 1
+
+
+def test_a_suggestion_leaves_the_placeholder_in_the_language_of_the_page(page):
+    page.eval("$('input').placeholder = '问个问题'")          # as the page sets it once it knows the language
+    setup(page)
+    page.wait_for(GHOST)
+    hidden = "getComputedStyle($('input'), '::placeholder').color === 'rgba(0, 0, 0, 0)'"
+    assert page.eval(hidden)                               # the suggestion stands in its place
+    page.eval("setInput('mine'); grow()")
+    page.wait_for(f"!({GHOST})")
+    page.eval("setInput(''); setState({...view.state, next_question: false}); grow()")
+    assert page.eval("$('input').placeholder") == "问个问题" and not page.eval(hidden)

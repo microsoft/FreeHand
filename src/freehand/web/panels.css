@@ -16,6 +16,12 @@
 #composer .bar .chip.branch.worktree { color: var(--violet);
   border-color: color-mix(in srgb, var(--violet) 40%, transparent); }
 #composer .bar .chip.branch .i { width: 13px; height: 13px; flex: none; }
+/* a phone's width: the model is named in full, the branch gives way, and where the model comes from is in the picker */
+@container (max-width: 420px) {
+  #composer .bar .chip.branch { flex: 0 1 auto; max-width: 34%; }
+  #composer .bar .chip.branch .i:last-child, #composer .bar #model .source { display: none; }
+  #composer .bar #model { flex: 0 0 auto; max-width: 66%; }
+}
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
@@ -202,7 +208,7 @@ dialog.stacked { z-index: 2; }
 #drawer .file-row { border-bottom: 0; border-radius: 7px; padding: 0 2px; }
 #drawer .file-row .file-name.btn { padding: 6px; }
 
-/* Git: the branch as a chip, the views as a segmented control */
+/* Git: the branch as a chip, the views underlined: the panel's own tabs above them are segmented already */
 .git-heading { flex-wrap: nowrap; }
 .git-branch { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; }
 .git-branch .i { width: 15px; height: 15px; color: var(--muted); }
@@ -215,6 +221,12 @@ dialog.stacked { z-index: 2; }
   font-size: 12px; font-weight: 400; }
 .workbench .wb-tabs .btn.on { background: var(--thumb); color: var(--ink); font-weight: 500;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 0 0 .5px rgba(0, 0, 0, .05); }
+
+.workbench .git-tabs { align-self: stretch; gap: 18px; padding: 0; border-radius: 0; background: none;
+  border-bottom: 1px solid var(--hair); }
+.workbench .git-tabs .btn { padding: 4px 0 8px; border-radius: 0; font-size: 13px; color: var(--muted); }
+.workbench .git-tabs .btn:hover { background: none; color: var(--ink); }
+.workbench .git-tabs .btn.on { background: none; box-shadow: inset 0 -2px 0 var(--ink); }
 
 /* Preview: a browser's bar, then the page, edge to edge */
 #drawer-body:has(> .workbench[data-section="preview"]) { padding: 0; display: flex; flex-direction: column; }

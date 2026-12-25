@@ -190,3 +190,10 @@ def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
             log.lock.release()
     jump.join(2)
     assert got and not jump.is_alive()
+
+
+def test_a_link_whose_words_are_its_address_is_shown_once():
+    buf = io.StringIO()
+    Console(file=buf, force_terminal=False, width=100).print(
+        ui.Md("In [app/main.py](app/main.py) and [`a b.py`](a%20b.py), see [docs](https://x.dev) or <https://y.dev>."))
+    assert buf.getvalue().strip() == "In app/main.py and a b.py, see docs (https://x.dev) or https://y.dev."
