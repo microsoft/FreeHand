@@ -1273,9 +1273,9 @@ class WidgetBridge {
   }
 }
 
-// A turn's widgets share one card: a strip of them along the top, the one selected below. Only the selected widget's
-// frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes, and the thing a
-// second copy under its own tool call would break.
+// A turn's widgets share one card: a horizontal scrubber of dots along the top, the one selected below. Only the
+// selected widget's frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes,
+// and the thing a second copy under its own tool call would break.
 function widgetRail(turn) {
   // The turn's body, not the turn itself: a rail appended to the <details> sits outside the part foldRun manages
   // and, worse, is hidden whenever that disclosure is shut — which is most of the time.
@@ -1283,9 +1283,19 @@ function widgetRail(turn) {
   const found = body.querySelector(":scope > .widget-rail");
   if (found) return found;
   const rail = el("div", "widget-rail");
-  const strip = el("div", "widget-strip");
+  const strip = el("div", "widget-strip scrubber");
   strip.setAttribute("aria-label", "Widgets from this turn");
   strip.setAttribute("role", "tablist");
+  // The dots are walked as one control: arrows move between cards, the way the conversation timeline walks its marks.
+  strip.addEventListener("keydown", (event) => {
+    const dots = [...strip.children], index = dots.indexOf(document.activeElement);
+    let next;
+    if (event.key === "ArrowRight") next = Math.min(dots.length - 1, index + 1);
+    if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = dots.length - 1;
+    if (next !== undefined) { event.preventDefault(); event.stopPropagation(); dots[next]?.focus(); }
+  });
   rail.append(strip, el("div", "widget-body"));
   rail.widgets = [];
   body.appendChild(rail);
@@ -1320,6 +1330,97 @@ function showWidget(entry) {
   entry.host.dataset.mounted = "1";
   entry.host.hidden = false;                      // the widget is on screen from the start: only the words wait
   void mountWidget(entry.meta, entry.host, entry.arguments, entry.result);
+}
+
+// ---- What a card is called ---------------------------------------------------------------------------------------
+// Several cards of one turn are told apart by dots along the rail, and each dot names its card on hover: what the
+// card holds, with the app's name in brackets at the end. The naming comes from the server where the server keeps
+// one — the `describe` convention, which any MCP app may answer with a { title, summary } — and otherwise from the
+// answer's own words, because a card is never left without a name.
+
+/** What the answer says about itself: the first heading outside a code fence, then its first prose line. */
+function captionFrom(text, meta) {
+  let fence = false, title = "", summary = "";
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue; }
+    if (fence) continue;
+    const bare = line.trim();
+    if (!bare || /^(?:[-=*_||]|>|<!--)/.test(bare)) continue;
+    const head = /^#{1,6}\s+(.+?)\s*#*$/.exec(bare);
+    if (head) { title = title || head[1]; continue; }
+    if (!summary) summary = bare.replace(/^[>#\-*+]\s+/, "").replace(/(\*\*|__|\*|_|`|~~)/g, "").slice(0, 160);
+  }
+  return { title, summary, tool: String(meta.tool || "") };
+}
+
+/** The dot's own words for assistive tech: the same caption the tip shows, minus the layout around it. */
+function labelScrub(entry) {
+  const held = entry.caption || {};
+  const words = [held.title, held.summary].filter(Boolean).join(" — ") || held.tool || "a card";
+  entry.chip.setAttribute("aria-label", `${words} [${entry.meta.server || ""}]`);
+}
+
+let scrubTip = null, scrubTipFor = null;
+function showScrubTip(chip, entry) {
+  if (!scrubTip) {
+    scrubTip = el("div", "widget-scrub-tip");
+    scrubTip.setAttribute("role", "tooltip");
+    document.body.appendChild(scrubTip);
+    // Its place is measured against the viewport, so a scroll or an Escape leaves it hanging over nothing: away.
+    document.addEventListener("scroll", hideScrubTip, true);
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideScrubTip(); }, true);
+  }
+  scrubTipFor = chip;
+  const held = entry.caption || {};
+  scrubTip.replaceChildren(el("div", "tip-title", held.title || held.summary || held.tool || "a card"));
+  const tail = held.title && held.summary ? `${held.summary} ` : "";
+  scrubTip.appendChild(el("div", "tip-rest", `${tail}[${entry.meta.server || ""}]`.trim()));
+  scrubTip.hidden = false;
+  const mark = chip.getBoundingClientRect(), box = scrubTip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(mark.left + mark.width / 2 - box.width / 2, window.innerWidth - box.width - 8));
+  let top = mark.top - box.height - 8;
+  if (top < 8) top = mark.bottom + 8;                    // no room above the dot: the tip hangs below it
+  scrubTip.style.left = `${Math.round(left)}px`;
+  scrubTip.style.top = `${Math.round(top)}px`;
+}
+function hideScrubTip() {
+  scrubTipFor = null;
+  if (scrubTip) scrubTip.hidden = true;
+}
+
+/**
+ * The server's own caption, when its server keeps one. The convention is a tool named `describe` answering
+ * `{ title, summary }`; the arguments the original call carried are offered to it, and an empty call follows if
+ * the server refuses those. Anything else — no such tool, a refused call, a silent answer — leaves the words
+ * derived from the answer standing.
+ */
+async function improveCaption(entry) {
+  let found;
+  try {
+    found = await api(`/api/mcp/${encodeURIComponent(entry.meta.server)}/tools`);
+  } catch {
+    return;                                              // the server cannot be asked; the answer's words stand
+  }
+  const named = (found.tools || []).find((tool) => tool && /^describe$/i.test(String(tool.name || "")));
+  if (!named) return;
+  const carried = entry.arguments && typeof entry.arguments === "object" ? entry.arguments : {};
+  let result = null;
+  for (const offered of [carried, {}]) {
+    try {
+      result = (await api("/api/mcp/call", { server: entry.meta.server, tool: named.name,
+                                             arguments: offered })).result;
+      break;
+    } catch {
+      result = null;
+    }
+  }
+  const held = result && result.structuredContent;
+  if (!held || (!held.title && !held.summary)) return;
+  entry.caption = { title: String(held.title || ""), summary: String(held.summary || ""),
+                    tool: (entry.caption || {}).tool || "" };
+  labelScrub(entry);
+  if (scrubTip && !scrubTip.hidden && scrubTipFor === entry.chip) showScrubTip(entry.chip, entry);
 }
 
 function addWidget(tool, data) {
@@ -1364,14 +1465,26 @@ function addWidget(tool, data) {
   const slot = el("div", "widget-slot");
   slot.append(card);
   rail.querySelector(".widget-body").appendChild(slot);
-  const chip = el("button", "widget-chip");
+  const chip = el("button", "widget-scrub");
   chip.type = "button";
-  chip.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", String(meta.server)));
   rail.querySelector(".widget-strip").appendChild(chip);
 
-  const entry = { meta, arguments: arguments_, result, host, card, chip, actions };
-  chip.addEventListener("click", () => selectWidget(rail, entry));
+  const entry = { meta, arguments: arguments_, result, host, card, chip, actions, caption: null };
+  entry.caption = captionFrom(result, meta);
   rail.widgets.push(entry);
+  labelScrub(entry);
+  chip.addEventListener("mouseenter", () => showScrubTip(chip, entry));
+  chip.addEventListener("focus", () => showScrubTip(chip, entry));
+  chip.addEventListener("mouseleave", hideScrubTip);
+  chip.addEventListener("blur", hideScrubTip);
+  chip.addEventListener("click", () => {
+    hideScrubTip();
+    selectWidget(rail, entry);
+    // The dot answers a click by taking the person to its card: the rail scrolls itself into sight.
+    rail.scrollIntoView({ block: "nearest",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  });
+  void improveCaption(entry);                 // the server's own word for the card, when it keeps one
   // A strip of one is a second row of the words the banner already holds, with nothing to choose between.
   rail.querySelector(".widget-strip").hidden = rail.widgets.length < 2;
   // The tool call keeps its place in the story: a line to the turn's widget, which is where it lives now.

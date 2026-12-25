@@ -514,9 +514,9 @@ def _answers_here(tmp_path, monkeypatch):
 WIDGET_OUTPUT = "chart data\nmcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI})
 
 
-def test_a_turn_shows_one_widget_at_a_time_under_a_strip_of_them(tmp_path, isolated_home, page):
-    """Several calls in one turn draw several widgets: one card, a strip of them along the top, and the selected
-    widget's frame below. Only the selected one is mounted, so a widget still owns one live frame.
+def test_a_turn_shows_one_widget_at_a_time_under_a_scrubber_of_them(tmp_path, isolated_home, page):
+    """Several calls in one turn draw several widgets: one card, a horizontal scrubber of dots along the top, and
+    the selected widget's frame below. Only the selected one is mounted, so a widget still owns one live frame.
     Needs a browser; no model is called."""
     httpd = _card_page(tmp_path, page)
     try:
@@ -531,23 +531,86 @@ def test_a_turn_shows_one_widget_at_a_time_under_a_strip_of_them(tmp_path, isola
         page.wait_for("Boolean(document.querySelector('.widget-rail'))")
         page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
         page.eval("window.__t('second', %s)" % json.dumps(WIDGET_OUTPUT))
-        page.wait_for("document.querySelectorAll('.widget-chip').length === 2")
+        page.wait_for("document.querySelectorAll('.widget-scrub').length === 2")
         # One card for the turn, and one frame: the newest is selected, the first is unmounted. The swap is a wait,
         # because the frame that replaces it is fetched before it lands.
         assert page.eval("document.querySelectorAll('.widget-rail').length") == 1
         assert page.eval("document.querySelectorAll('.widget-card').length") == 2
         page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
-        # Back to the first by its chip: its frame is mounted, and the other's is gone.
-        page.eval("document.querySelectorAll('.widget-chip')[0].click()")
-        page.wait_for("document.querySelectorAll('.widget-chip')[0].classList.contains('on')")
+        # Back to the first by its dot: its frame is mounted, and the other's is gone.
+        page.eval("document.querySelectorAll('.widget-scrub')[0].click()")
+        page.wait_for("document.querySelectorAll('.widget-scrub')[0].classList.contains('on')")
         page.wait_for("document.querySelectorAll('.widget-frame').length === 1")
-        assert page.eval("Boolean(document.querySelector('.widget-strip .widget-chip').closest('.widget-strip'))")
+        assert page.eval("Boolean(document.querySelector('.widget-strip .widget-scrub').closest('.widget-strip'))")
+        # The click takes the person to the card: the rail brings itself into sight rather than staying off-screen.
+        assert page.eval("[...document.querySelectorAll('.widget-scrub')].every((d) => d.offsetHeight > 0)")
         # Each tool call keeps a line to the turn's widget rather than a second copy of it.
         assert page.eval("document.querySelectorAll('.widget-pointer').length") == 2
         assert page.eval("Boolean(document.querySelector('.widget-pointer').closest('.turn'))")
         # The point of the rail: the widget is on screen with the calls that drew it left shut.
         assert page.eval("[...document.querySelectorAll('.step.tool')].every((b) => !b.open)")
         assert page.eval("Boolean(document.querySelector('.widget-rail .widget-frame'))")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_each_dot_names_its_card_with_the_apps_name_at_the_end(tmp_path, isolated_home, page):
+    """A hover on a dot lifts a tip over it saying what that card holds — the answer's own words when no better
+    naming exists — with the app's name in brackets at the end. The dot carries the same words for assistive tech.
+    Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("""window.__one = (output) => {
+          const turn = el("div", "turn"); document.body.appendChild(turn);
+          const box = el("details", "step tool"); turn.appendChild(box);
+          addWidget({ box, command: "freehand mcp call widget charts '{}'" }, { output });
+        }""")
+        output = ("# Lean 4 101\n\nA gentle introduction to theorem proving.\n"
+                  "mcp-ui: " + json.dumps({"server": "widget", "tool": "charts", "uri": URI}))
+        page.eval("window.__one(%s)" % json.dumps(output))
+        page.wait_for("Boolean(document.querySelector('.widget-scrub'))")
+        label = page.eval("document.querySelector('.widget-scrub').getAttribute('aria-label') || ''")
+        assert "Lean 4 101" in label and "[widget]" in label
+        page.eval("document.querySelector('.widget-scrub').dispatchEvent(new Event('mouseenter'))")
+        page.wait_for("Boolean(document.querySelector('.widget-scrub-tip:not([hidden])'))")
+        tip = page.eval("document.querySelector('.widget-scrub-tip').textContent || ''")
+        assert "Lean 4 101" in tip and "[widget]" in tip
+        page.eval("document.querySelector('.widget-scrub').dispatchEvent(new Event('mouseleave'))")
+        page.wait_for("document.querySelector('.widget-scrub-tip').hidden")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_describe_tool_gives_the_card_its_own_words(tmp_path, isolated_home, page):
+    """The caption convention: a server whose tools include `describe` is asked for the card's title and brief
+    description, offered the arguments the original call carried, and the dot speaks them once they arrive. With
+    no such tool the words derived from the answer stand. Needs a browser; no model is called."""
+    httpd = _card_page(tmp_path, page)
+    try:
+        page.eval("""window.__asks = [];
+          api = async (path, body) => {
+            window.__asks.push([path, body]);
+            if (String(path).endsWith("/tools")) return { tools: [{ name: "describe", description: "" }] };
+            return { result: { structuredContent: { title: "Tuned Title", summary: "Server's own words." } } };
+          };""")
+        page.eval("""(() => {
+          const turn = el("div", "turn"); document.body.appendChild(turn);
+          const box = el("details", "step tool"); turn.appendChild(box);
+          addWidget({ box, command: %s }, { output: %s });
+        })()""" % (json.dumps("freehand mcp call widget charts '{\"path\": \"notes/x.md\"}'"),
+                   json.dumps("plain words, no heading\nmcp-ui: " + json.dumps(
+                       {"server": "widget", "tool": "charts", "uri": URI}))))
+        # The dot ends up speaking the server's words, not the ones derived from the answer.
+        page.wait_for("(document.querySelector('.widget-scrub').getAttribute('aria-label') || '').includes('Tuned Title')")
+        label = page.eval("document.querySelector('.widget-scrub').getAttribute('aria-label') || ''")
+        assert "[widget]" in label and "plain words" not in label
+        # The call went to the server's own describe tool, carrying the arguments the original call had.
+        asks = page.eval("JSON.stringify(window.__asks)")
+        assert "/api/mcp/widget/tools" in asks
+        assert '"tool": "describe"' in asks or '"tool":"describe"' in asks
+        assert "notes/x.md" in asks
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -907,7 +970,7 @@ def test_a_widgets_card_is_quiet_until_it_is_asked_what_it_is(tmp_path, isolated
         # A second widget in the turn: now the strip has something to choose between, so it comes back.
         page.eval("addWidget({ box: document.body, command: %s }, { output: %s })"
                   % (json.dumps("freehand mcp call widget charts '{}'"), json.dumps(WIDGET_OUTPUT)))
-        page.wait_for("document.querySelectorAll('.widget-chip').length === 2")
+        page.wait_for("document.querySelectorAll('.widget-scrub').length === 2")
         assert page.eval("document.querySelector('.widget-strip').hidden") is False
     finally:
         httpd.shutdown()

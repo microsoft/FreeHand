@@ -2028,12 +2028,27 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
 .widget-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none;
                 padding: 6px; }
 .widget-strip::-webkit-scrollbar { display: none; }
-.widget-chip { display: flex; gap: 6px; align-items: baseline; flex: 0 0 auto; padding: 5px 10px; border-radius: 8px;
-               border: 1px solid var(--hair); background: transparent; color: var(--muted); font-size: 12px;
-               cursor: pointer; white-space: nowrap; }
-.widget-chip:hover, .widget-chip:focus-visible { background: var(--hover); color: var(--ink); }
-.widget-chip.on { border-color: var(--soft); background: var(--hover); color: var(--ink); }
-.widget-chip .widget-name { font-size: 12px; }
+/* The turn's cards are told apart by a horizontal scrubber rather than tabs: a dot per card on a pitch the
+   conversation timeline counts with, the selected one lit. Hovering or focusing a dot lifts a tip over it with
+   what that card holds — its title, a brief description, the app's name in brackets at the end. */
+.widget-strip.scrubber { display: flex; align-items: center; gap: 2px; padding: 7px 10px; overflow-x: auto;
+                overscroll-behavior: contain; scrollbar-width: none; }
+.widget-strip.scrubber::-webkit-scrollbar { display: none; }
+.widget-scrub { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 20px; height: 14px;
+                border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.widget-scrub::before { content: ""; width: 5px; height: 5px; border-radius: 3px;
+                        background: var(--faint); opacity: .6; transition: background .12s, opacity .12s; }
+.widget-scrub:hover::before, .widget-scrub:focus-visible::before { opacity: 1; background: var(--soft); }
+.widget-scrub.on::before { opacity: 1; background: var(--ink); width: 7px; height: 7px; border-radius: 4px; }
+.widget-scrub:focus-visible { outline-offset: -2px; }
+.widget-scrub-tip { position: fixed; z-index: 40; max-width: min(340px, calc(100vw - 32px)); padding: 9px 12px;
+                    background: var(--raised); border: 1px solid var(--hair); border-radius: 12px;
+                    box-shadow: var(--shadow); color: var(--ink); font-size: 13px; pointer-events: none; }
+.widget-scrub-tip .tip-title { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.widget-scrub-tip .tip-rest { margin-top: 3px; color: var(--muted); font-size: 12px; overflow: hidden;
+                    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .widget-scrub::before { transition: none; } }
 .widget-body { padding: 0 6px 6px; }
 .widget-slot > .widget-card { margin: 0; }
 .widget-pointer { display: inline-block; margin: 2px 0 6px; padding: 2px 8px; border: 1px solid var(--hair);
