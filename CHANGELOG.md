@@ -9,6 +9,9 @@ All notable changes to Freehand are recorded here. The format follows
 ### Added
 - Desktop Find now searches your messages and final replies by default. Choose **Include agent work** to
   search intermediate updates, commands and output too.
+- Prices, context windows and output limits of models newer than your release arrive on their own: the model
+  catalog is read in the background once a day when Freehand starts, as `freehand models --sync` does on request.
+  Set `model_catalog_url` to `null` to turn both off.
 - Use native Persistent reasoning for `gpt-6.3-astra` on the OpenAI Responses API with an API key: pick
   **Persistent** in the reasoning picker, or use `/effort persistent` or `--effort persistent` (#555).
 - Pick a model of another saved connection inside a running conversation, in the browser's model picker and with
@@ -25,6 +28,8 @@ All notable changes to Freehand are recorded here. The format follows
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
   command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
+- A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
+  the higher rate of long requests where the maker has one.
 - Signing in to GitHub Copilot in the desktop app on macOS and Linux uses the Copilot SDK of your installed
   `freehand` command when both are the same version, and says what to install or update otherwise. Sign-in errors
   show on the settings page instead of behind it (#565).
