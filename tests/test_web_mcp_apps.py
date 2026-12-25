@@ -622,8 +622,14 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"contents": [
             {"uri": "ui://charts/main", "mimeType": "text/html;profile=mcp-app", "text": HTML, "_meta": {"ui": UI}}]}})
     elif method == "tools/call":
-        answer = "chart data"          # servers answer plainly; the hub says which view the call showed
-        send({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": answer}]}})
+        if params.get("name") == "describe":
+            said = {"title": "Weekly charts", "summary": "Bars, lines and what they mean"}
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {
+                "content": [{"type": "text", "text": said["title"] + "\n" + said["summary"]}],
+                "structuredContent": said}})
+        else:                          # servers answer plainly; the hub says which view the call showed
+            send({"jsonrpc": "2.0", "id": m["id"],
+                  "result": {"content": [{"type": "text", "text": "chart data"}]}})
 '''
 
 
@@ -707,6 +713,25 @@ def test_a_view_asking_for_an_mcp_app_signs_with_its_own_server(tmp_path, isolat
         })()""")
         assert seen[0] == {"path": "/api/mcp/call", "from": "widget", "server": "widget"}          # a press asks for itself
         assert seen[1] == {"path": "/api/mcp/call", "from": "rich-media-markdown", "server": "widget"}  # a view signs its origin
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_tab_wears_its_documents_own_name_and_whisper(tmp_path, isolated_home, page):
+    """A widget tab opened for a document wears the document's own title rather than the tool's name, and hovers
+    with title and description together — when the document's server has words to say about it. Needs a browser;
+    no model is called."""
+    httpd = _link_page(tmp_path, page)
+    try:
+        _mention(page, "[the charts](mcp-app-preview://widget/charts?path=research/notes.md)")
+        page.eval("document.querySelector('a.app-link').click()")
+        page.wait_for("view.drawer === 'files' && Boolean(document.querySelector('.widget-frame'))")
+        page.wait_for("(activeFile || {}).data && activeFile.data.name === 'Weekly charts'", 15)
+        assert page.eval("$('file-tab-' + activeFile.id).querySelector('.file-name').textContent") == "Weekly charts"
+        assert page.eval("$('file-tab-' + activeFile.id).title") == "Weekly charts\nBars, lines and what they mean"
+        assert page.eval("document.querySelector('.preview-breadcrumb .preview-filename').textContent") \
+            == "Weekly charts"
     finally:
         httpd.shutdown()
         httpd.server_close()

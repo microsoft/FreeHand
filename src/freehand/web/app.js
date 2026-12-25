@@ -1642,6 +1642,46 @@ function parseAppLink(url) {
   return { preview: String(kind).toLowerCase() === "-preview", server, tool, arguments: arguments_ };
 }
 
+// What a document calls itself, when its own server will say: a document server answers { title, summary } for
+// any document, so a tab can wear the document's name rather than the tool's. Every absence is silent: no path,
+// no such tool, no words in it — the default naming stays, unchanged and unwaiting.
+async function documentLabel(server, path) {
+  if (typeof path !== "string" || path.length === 0 || !server) return null;
+  try {
+    const data = await api("/api/mcp/call", { session: view.session, from: server, server, tool: "describe",
+                                              arguments: { path } });
+    const said = (data.result || {}).structuredContent;
+    const title = typeof said?.title === "string" ? said.title.trim() : "";
+    const summary = typeof said?.summary === "string" ? said.summary.trim() : "";
+    if (!title && !summary) return null;
+    return { label: title || summary, tip: [title, summary].filter(Boolean).join("\n") };
+  } catch {
+    return null;
+  }
+}
+
+// The upgrade lands on the drawn pieces themselves: a second drawing of the drawer would move the live frame, and
+// a moved frame is a fresh document. Names for later drawings travel beside it, in the tab's own record.
+function upgradeTabLabel(tab, said) {
+  tab.data.name = said.label;
+  tab.data.tip = said.tip;
+  if (activeFile === tab) {
+    const holder = $(`file-tab-${tab.id}`);
+    if (holder) {
+      const name = holder.querySelector(".file-name");
+      if (name) name.textContent = said.label;
+      holder.title = said.tip;
+    }
+    const crumb = $("drawer-body").querySelector(".preview-breadcrumb .preview-filename");
+    if (crumb) crumb.textContent = said.label;
+  }
+}
+
+async function nameAfterItsDocument(tab, server, arguments_) {
+  const said = await documentLabel(server, arguments_ && arguments_.path);
+  if (said) upgradeTabLabel(tab, said);
+}
+
 async function openPreviewTab(meta, arguments_, result) {
   const host = el("div", "widget-host");                 // a frame with nowhere to sit yet: the drawer is home
   await mountWidget(meta, host, arguments_, result);
@@ -1651,6 +1691,7 @@ async function openPreviewTab(meta, arguments_, result) {
   activeFile = fileTabs.at(-1);
   host.widget = null;                                    // the frame lives in the drawer now, once and only once
   drawFilePreview();
+  void nameAfterItsDocument(activeFile, meta.server, arguments_);
   return true;
 }
 
@@ -1708,6 +1749,7 @@ log.addEventListener("click", (event) => {
 // set of authority. Reparenting a frame reloads its document, and the bridge meets it again.
 function clipWidget(meta, host, clip, card) {
   if (!host.widget) return;
+  const askedFor = host.widget.bridge?.arguments;        // what the mounting call wanted travels with the frame
   fileTabs.push({ sid: view.session, path: meta.uri, id: ++fileTabSequence, loading: false, panel: null,
                   data: { kind: "widget", name: `${meta.tool} — ${meta.server}` },
                   widget: host.widget, host, clip });
@@ -1715,6 +1757,7 @@ function clipWidget(meta, host, clip, card) {
   host.widget = null;
   clip.textContent = "Shown in preview";        // and it stays a way back to the tab, not a dead end
   drawFilePreview();
+  void nameAfterItsDocument(activeFile, meta.server, askedFor);
 }
 
 // Closing a widget's tab gives its frame back to the card: the frame is moved, never made twice, so a widget keeps
@@ -3164,7 +3207,7 @@ function drawFilePreview() {
     select.innerHTML = t.data?.kind === "widget" ? "" : fileIcon(t.path);
     select.append(el("span", "file-name", t.data?.name || baseName(t.path)));
     select.type = "button";
-    select.title = t.data?.name || t.path;
+    select.title = t.data?.tip || t.data?.name || t.path;
     select.setAttribute("role", "tab");
     select.id = `file-tab-${t.id}`;
     select.setAttribute("aria-controls", `file-preview-panel-${t.id}`);
@@ -3208,7 +3251,8 @@ function drawFilePreview() {
   const parent = baseName(fullPath.replaceAll("\\", "/").split("/").slice(0, -1).join("/"));
   if (parent && parent !== "/") breadcrumb.append(el("span", "preview-parent file-name", parent),
     el("span", "preview-separator", "›"));
-  const filename = el("span", "preview-filename file-name", baseName(tab.path));
+  const filename = el("span", "preview-filename file-name",
+                         tab.data?.kind === "widget" && tab.data.name ? tab.data.name : baseName(tab.path));
   breadcrumb.append(filename);
   breadcrumb.addEventListener("contextmenu", (event) => {
     event.preventDefault(); void fileMenu(breadcrumb, tab.sid, tab.path);
