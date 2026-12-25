@@ -425,12 +425,14 @@ class Snapshots:
 
     @staticmethod
     def _holds_more(target: Path, removed: list[Path]) -> bool:
-        """Whether *target* is, or is a folder holding, a file that is not among those being removed anyway."""
+        """Whether *target* is an empty folder, or is or holds a file not among those being removed anyway."""
         if not os.path.lexists(target):
             return False
         if target.is_dir() and not osutil.is_link(target):
             found = [Path(folder) / name for folder, dirs, files in os.walk(target)
                      for name in files + [d for d in dirs if osutil.is_link(Path(folder) / d)]]
+            if not found:
+                return True  # an empty folder would be deleted too
         else:
             found = [target]
         going = set()
