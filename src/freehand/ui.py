@@ -3586,6 +3586,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                        "version": __version__, "resumed": message is not None})
     tidied: list[bool] = []
 
+    def startup_error(problem: str, code: str) -> tuple[int, str]:
+        console.print(Text(problem), soft_wrap=True)
+        if json_out is not None:
+            renderer.emit({"type": "result", "status": "error", "summary": problem, "session": str(session_dir),
+                           "error_code": code})
+        return 2, ""
+
     def stopped() -> None:
         # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
         # another process started on this session after the lock was let go.
@@ -3604,23 +3611,24 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             session.apply_run_overrides(agent.cfg, overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
-                console.print(Text(problem))
-                if json_out is not None:
-                    renderer.emit({"type": "result", "status": "error", "summary": problem,
-                                   "session": str(session_dir)})
-                return 2, ""
+                return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+    except SessionBusy as exc:
+        return startup_error(str(exc), "session_busy")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
-        return 130, ""
-    renderer.settle()
-    renderer.close_line()
+        if json_out is None:
+            return 130, ""
+        rc, status, summary = 130, "interrupted", agent.meta["finish_summary"]
+    else:
+        renderer.settle()
+        renderer.close_line()
     meta = agent.meta
     if json_out is not None:
         renderer.emit({"type": "result", "status": status, "summary": summary,

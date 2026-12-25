@@ -315,6 +315,12 @@ With `--json`, stdout carries one JSON object per line instead:
 | `retry` | `reason`, `status`, `wait_s`, `attempt` | a failed model call is tried again (its streamed text is sent again) |
 | `result` | `status`, `summary`, `session`, `model`, `usage` | last |
 
+An interrupted run ends with `status: interrupted` and exit code 130. For a startup failure after argument
+parsing, `result` has `status: error`, `summary` and `error_code` instead of model and usage fields. It includes
+`session` only if the stream started with a `session` event. Otherwise `result` is the only event. For example,
+`session_not_found` means no session matched, `session_not_unique` means several did, and `session_busy` means
+another process is using the session.
+
 `schema` is 1. It goes up when an event changes its meaning or loses a field; new events and new fields do not
 change it, so ignore what you do not know.
 
