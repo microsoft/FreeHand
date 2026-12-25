@@ -613,7 +613,7 @@ def test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout(tmp_path, m
             else:
                 app.send("first task")
             assert blocked.wait(5)
-            wait_until(lambda: (work / "first.txt").exists(), timeout=3, what="Bash before the slow scan ends")
+            wait_until(lambda: (work / "first.txt").exists(), timeout=6, what="Bash before the slow scan ends")
             wait_until(lambda: not app.busy, timeout=3, what="the turn to end without the scan")
             assert not returned.is_set()
             assert app.messages()[-1]["commit"] is None
@@ -651,7 +651,7 @@ def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monke
     monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     clock[0] = 30.0  # A long model call does not spend the command's wait budget.
     assert not gate.wait(0)
-    clock[0] += 0.49
+    clock[0] += 1.99
     assert not gate.wait(0)
     clock[0] += 0.02
     assert gate.wait(0) and gate.wait(0)
@@ -767,7 +767,7 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
         assert not other.is_alive()  # A second window never queues another scan behind this one.
         gate = snaps.checkpoint_async("first", replies.append)
         assert entered.wait(5)
-        assert gate.wait(2) and gate.expired and replies == [None]
+        assert gate.wait(5) and gate.expired and replies == [None]
         (work / "first").write_text("keep")
     finally:
         release.set()
@@ -792,3 +792,29 @@ def test_damaged_warm_index_falls_back_to_a_normal_checkpoint(tmp_path):
     (work / "note").write_text("edit")
     snaps.undo()
     assert (work / "note").read_text() == "keep"
+
+
+def test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan(tmp_path, monkeypatch):
+    from freehand import snapshots
+    work = tmp_path / "project"
+    work.mkdir()
+    session.set_trust(work, True)
+    snaps = Snapshots(session.create(work, interactive=True), work)
+    (work / "draft").write_text("old")
+    snapshots.warm_async(work).join(10)
+    assert (snaps.git_dir / "warm-index").is_file()
+    (work / "draft").write_text("edited before sending")
+    (work / "new").write_text("added before sending")
+    calls = []
+    run = snaps._git
+
+    def track(*args, **kwargs):
+        calls.append(args[0])
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(snaps, "_git", track)
+    commit = snaps.checkpoint("first")
+    assert commit and run("show", f"{commit}:draft") == "edited before sending"
+    assert run("show", f"{commit}:new") == "added before sending"
+    assert calls.count("ls-files") <= 2  # One scan for new and changed files, one for newly ignored paths.
+    assert "update-index" not in calls

@@ -28,7 +28,7 @@ from freehand import gitpaths, safepath, session
 from freehand.runtime import osutil
 
 TIMEOUT_S = 30
-TOOL_WAIT_S = 0.5
+TOOL_WAIT_S = 2.0
 SKIPPED = "File snapshot timed out. File changes from this turn cannot be undone."
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -271,26 +271,27 @@ class _Store:
                 f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
             (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
             self._borrow_objects()
+        pending = None
         if not warm and (self.git_dir / "warm-index").is_file():
-            self._reuse_index()
-        skip = self._skipped_paths(warm)
+            pending = self._reuse_index()
+        skip = self._skipped_paths(warm, pending)
         self._git("add", "-A", "--", ".", *(f":(exclude,literal){p.rstrip('/')}" for p in skip), warm=warm)
 
-    def _reuse_index(self) -> None:
-        # Files edited while composing might now be ignored or too large. Treat them as new paths.
-        # A broken cache must not disable undo or replace a session's real index.
+    def _reuse_index(self) -> str | None:
+        # Git add refreshes edited files itself. Only newly ignored or oversized files must leave the index.
         cached = self.git_dir / "warm-index"
         try:
-            modified = self._git("ls-files", "--modified", "-z", warm=True)
+            pending = self._git("ls-files", "--modified", "--others", "--exclude-standard", "-z", warm=True)
             ignored = self._git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z", warm=True)
-            changed = (modified + ignored).split("\0")[:-1]
-            if changed:
-                for batch in self._batches(["update-index", "--force-remove", "--"], changed):
+            if ignored:
+                for batch in self._batches(["update-index", "--force-remove", "--"], ignored.split("\0")[:-1]):
                     self._git(*batch, warm=True)
             cached.replace(self.git_dir / "index")
+            return pending
         except (SnapshotError, OSError):
             cached.unlink(missing_ok=True)
             self._check_expired()
+            return None
 
     def _borrow_objects(self) -> None:
         """In a git repository: read the project's objects instead of storing a copy (never written to)."""
@@ -316,10 +317,11 @@ class _Store:
         except (OSError, subprocess.SubprocessError):
             return False
 
-    def _skipped_paths(self, warm: bool) -> list[str]:
+    def _skipped_paths(self, warm: bool, pending: str | None) -> list[str]:
         """Only a real turn may permanently exclude a large file; it might shrink before the first send."""
         big, nested = [], []
-        for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+        files = pending if pending is not None else self._git("ls-files", "--others", "--exclude-standard", "-z")
+        for path in files.split("\0"):
             self._check_expired()
             if path.endswith("/"):
                 nested.append(path)
@@ -335,6 +337,10 @@ class _Store:
         if warm:
             return unborn + big
         if big:
+            if pending is not None:
+                # A file staged during warm-up may have grown past the limit while the user was typing.
+                for batch in self._batches(["update-index", "--force-remove", "--"], big):
+                    self._git(*batch)
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("".join("/" + _literal(p) + "\n" for p in big))
         self.left_out = getattr(self, "left_out", 0) + len(big)
