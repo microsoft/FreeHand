@@ -84,8 +84,6 @@ def test_windows_with_git_bash_is_not_turned_away_and_acp_says_why_it_cannot_run
     assert cli.windows_problem(None) is None and cli.windows_problem("check") is None
     assert cli.main(["acp"]) == 2
     assert "Unix sockets" in capsys.readouterr().err
-
-
 def test_trace_finds_headless_session_in_cwd_and_check_keeps_toplevel_flags(tmp_path, isolated_home, monkeypatch,
                                                                             capsys):
     from freehand import cli

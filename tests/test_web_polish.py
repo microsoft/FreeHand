@@ -242,6 +242,12 @@ def test_the_theme_is_chosen_with_the_rest_of_the_appearance(page):
     page.wait_for(f"{rows}.some(r => r.textContent.startsWith('Font size'))")
     sizes = page.eval(f"{rows}.find(r => r.textContent.startsWith('Font size')).querySelector('select').options.length")
     assert sizes >= 9
+    # OpenMono is bundled with the page and is a font choice, not a system install
+    page.eval("(() => { const s = [...document.querySelectorAll('#dialog .card select')][0];"
+              " s.value = 'openmono'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    page.wait_for("document.documentElement.dataset.font === 'openmono'")
+    assert "OpenMono" in page.eval("getComputedStyle(document.getElementById('input')).fontFamily")
+    page.wait_for("document.fonts.check('14px OpenMono')")
 
 
 def test_the_switchers_enter_mark_is_on_the_row_enter_would_open(page):

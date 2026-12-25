@@ -781,6 +781,9 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     src = info(d)
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
                  project=project_path(src) is not None)
+    record = json.loads((new / "session.json").read_text(encoding="utf-8"))
+    record["forked_from"] = d.name
+    _atomic_write_json(new / "session.json", record)
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
@@ -878,7 +881,49 @@ def _move_to_trash(d: Path) -> Path:
         target = target.with_name(f"{d.name}-{int(time.time())}")
     # Write the timestamp before the session becomes visible to gc.
     (d / TRASHED_AT).touch()
-    shutil.move(str(d), str(target))
+    try:
+        shutil.move(str(d), str(target))
+    except (shutil.Error, PermissionError, OSError):
+        # Windows can keep an open locked file from moving. Move everything else; the lock file is
+        # re-creatable and the source dir becomes invisible once session.json is gone.
+        if os.name != "nt":
+            raise
+        target.mkdir(parents=True, exist_ok=True)
+        for entry in list(d.iterdir()):
+            dest = target / entry.name
+            try:
+                shutil.move(str(entry), str(dest))
+            except (shutil.Error, PermissionError, OSError):
+                if entry.name == ".state" and entry.is_dir():
+                    dest.mkdir(parents=True, exist_ok=True)
+                    for child in list(entry.iterdir()):
+                        try:
+                            shutil.move(str(child), str(dest / child.name))
+                        except (shutil.Error, PermissionError, OSError):
+                            if child.name != "session.lock":
+                                raise
+                elif entry.name == "session.json":
+                    # Must be gone from source for the session to disappear from listings.
+                    shutil.copy2(str(entry), str(dest))
+                    with contextlib.suppress(OSError):
+                        os.unlink(entry)
+                else:
+                    raise
+        # Leave behind only an empty shell (no session.json) so it is not listed; the lock handle
+        # may still be open on Windows and prevents removing session.lock.
+        for p in sorted(d.rglob("*"), reverse=True):
+            if p.is_dir():
+                with contextlib.suppress(OSError):
+                    p.rmdir()
+            elif p.name == "session.lock":
+                pass
+            else:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+        with contextlib.suppress(OSError):
+            (d / ".state").rmdir()
+        with contextlib.suppress(OSError):
+            d.rmdir()
     return target
 
 
@@ -1040,7 +1085,7 @@ def git_root(cwd: Path) -> Path | None:
     try:
         # Git writes paths as UTF-8 whatever the Windows code page is, so that is how they are read.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             encoding="utf-8", timeout=5)
+                             encoding="utf-8", timeout=5, **osutil.no_window())
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
@@ -1051,12 +1096,17 @@ def project_key(cwd: Path) -> str:
     return str(git_root(cwd.resolve()) or cwd.resolve())
 
 
-def trust(cwd: Path) -> bool | None:
-    """True or False once the person has said whether they trust this folder (`projects` in config.json), else None."""
+def trust_key(key: str | None) -> bool | None:
+    """The trust decision recorded for *key* (see project_key), or None when the person has not made one."""
     projects = load_settings().get("projects")
-    level = projects.get(project_key(cwd)) if isinstance(projects, dict) else None
+    level = projects.get(key) if isinstance(projects, dict) and key else None
     # a value edited by hand into something else is asked about again, rather than stopping every session
     return {"trusted": True, "untrusted": False}.get(level) if isinstance(level, str) else None
+
+
+def trust(cwd: Path) -> bool | None:
+    """True or False once the person has said whether they trust this folder (`projects` in config.json)."""
+    return trust_key(project_key(cwd))
 
 
 def set_trust(cwd: Path, trusted: bool) -> None:
@@ -1204,6 +1254,38 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     return list(found.values())
 
 
+def agent_dirs(cwd: Path, project: bool = True) -> list[Path]:
+    """Where agent files are looked for: the same layout as skills, and the same trust rule."""
+    dirs = [auth.home() / "agents"]
+    if project:
+        cwd = cwd.resolve()
+        for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
+            dirs += [base / ".agents" / "agents", base / ".freehand" / "agents"]
+    return dirs
+
+
+def agents(cwd: Path, project: bool = True) -> list[dict[str, str]]:
+    """Named subagents: `NAME.md` files whose front matter has `name` and `description` and whose body is the
+    instructions. One entry per name; a later directory (the project's) replaces an earlier one."""
+    found: dict[str, dict[str, str]] = {}
+    for root in agent_dirs(cwd, project):
+        for f in sorted(root.glob("*.md")) if root.is_dir() else []:
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            meta = front_matter(text[:8000])
+            body = text
+            lines = text.splitlines()
+            if lines and lines[0].strip() == "---":
+                end = next((i for i, ln in enumerate(lines[1:], 1) if ln.strip() == "---"), None)
+                body = "\n".join(lines[end + 1:]) if end else text
+            name = meta.get("name") or f.stem
+            found[name] = {"name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                           "path": str(f), "body": body.strip()}
+    return list(found.values())
+
+
 def _model_invocation(value: str | None) -> bool:
     """Whether a skill may be offered to the model. `disable-model-invocation: true` (or yes) in a SKILL.md's
     frontmatter keeps it out of the model's context while leaving it available to the person as a slash command."""
@@ -1229,6 +1311,12 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
+    named = agents(cwd, project)
+    if named:
+        rows = "\n".join(f"- {a['name']}: {a['description']}" for a in named)
+        parts.append("<agents>\nNamed subagents the person keeps. To run one, use bash: "
+                     f"`{own_command()} agent run NAME \"TASK\"` (it prints the agent's final answer; start several "
+                     f"in the background to run them in parallel).\n{rows}\n</agents>")
     from freehand import mcp
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:

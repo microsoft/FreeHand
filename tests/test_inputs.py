@@ -364,6 +364,51 @@ def test_an_image_path_in_a_message_is_attached(tmp_path):
     assert "shot.png·40bytes" in re.sub(r"\s", "", drv.out)              # long paths wrap; under 1 KB in bytes
 
 
+def test_stop_shell_ends_the_command_tree_and_marks_it_stopped(monkeypatch):
+    # Windows has no SIGTERM and its exit code says nothing: the tree is ended, waited for, and marked as stopped.
+    import signal
+    calls = []
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+    monkeypatch.setattr(inputs.osutil, "kill_tree", lambda proc, sig=None: calls.append(("kill_tree", sig)))
+    proc = Proc()
+    inputs.stop_shell(proc)
+    assert proc.stopped_by_person
+    assert calls == [("kill_tree", signal.SIGTERM), ("wait", 2), ("wait", None)]
+
+
+def test_stop_shell_ends_the_tree_forcibly_when_the_wait_times_out(monkeypatch):
+    import signal
+    import subprocess
+    calls = []
+
+    class Proc:
+        pid = 4242
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("command", timeout)
+            return 0
+
+    monkeypatch.setattr(inputs.osutil, "kill_tree", lambda proc, sig=None: calls.append(("kill_tree", sig)))
+    inputs.stop_shell(Proc())
+    assert calls == [("kill_tree", signal.SIGTERM), ("wait", 2), ("kill_tree", None), ("wait", None)]
+
+
+def test_run_shell_without_a_shell_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(inputs.osutil, "find_bash", lambda: None)
+    monkeypatch.setattr(inputs.osutil, "WINDOWS", True)
+    rc, output = inputs.run_shell("echo hi", tmp_path)
+    assert rc == 127 and "no bash" in output
+
+
 def test_menu_in_the_middle_of_a_message_offers_skills_only(tmp_path):
     from freehand import tui
     area = tui.InputArea.__new__(tui.InputArea)

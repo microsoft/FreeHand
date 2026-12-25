@@ -1491,8 +1491,9 @@ class Anthropic:
         model = cfg["model"]
         old = claude_name(model).startswith(NO_ADAPTIVE_THINKING)
         max_tokens = int(cfg.get("max_output_tokens") or (64000 if old else MAX_TOKENS))
+        workdir = cfg.get("workdir") or (os.getcwd() if os.name == "nt" else "/app")
         messages = self.materialize_images(self.joined_results(self.sendable(imagefiles.outgoing(agent, self.name))),
-                                           cfg.get("workdir") or "/app")
+                                           workdir)
         system = takes_system(model)
         # A system message must precede an assistant message or end the list. One that does not (the person's next
         # message, or an item the model appended to its transcript, follows it), and every one on a model that takes

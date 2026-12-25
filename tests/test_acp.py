@@ -451,7 +451,6 @@ def test_a_client_that_does_not_read_stdout_cannot_hold_the_agent_open():
 
 
 def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
-    import fcntl
     from freehand import acp, control
     srv = FakeResponses([[say("sent the second time")]])
     configure(srv)
@@ -475,8 +474,9 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         def taken_first(*args):
             # another Freehand process takes the session after send() found it free and before the turn locks it
             ctl.work = work
-            with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
-                fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            from freehand import filelock
+            with open(ctl.dir / ".state" / "session.lock", "a+b") as elsewhere:
+                assert filelock.try_lock(elsewhere)
                 work(*args)
 
         ctl.work = taken_first

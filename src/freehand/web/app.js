@@ -85,12 +85,16 @@ const activityGlyph = () => {
 };
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+const sidechatEmbed = new URLSearchParams(location.search).has("sidechat");
+if (sidechatEmbed) document.documentElement.classList.add("sidechat-embed");
 const view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
-  userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
+  sidechat: { id: "", n: null, parent: "" },
+  userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
+  sidebar: null,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
   assetTimer: null,
 };
@@ -439,8 +443,11 @@ function fitEffort(effort, offered) {
 }
 
 function applyTheme(theme = "dark") {
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  const choice = theme === "light" || theme === "dark" ? theme : "system";
+  if (choice === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
+  // Electron draws select lists, menus and scrollbars with the native theme, not the page's CSS; keep them in step.
+  window.freehandDesktop?.setTheme?.(choice);
 }
 
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
@@ -1695,7 +1702,7 @@ function clockTime(ms) {
     : d.toLocaleString([], { month: "short", day: "numeric", ...options });
 }
 
-// Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
+// Under a turn's answer: copy it, branch it into a new chat, open a side chat, and show when the turn ended.
 function answerFoot(node, n, ended) {
   node.classList.add("final");
   const foot = el("div", "foot");
@@ -1709,7 +1716,11 @@ function answerFoot(node, n, ended) {
     foot.append(b);
   };
   button("copy", "Copy", (e) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
-  if (Number.isInteger(n) && n >= 0) button("branch", "Branch in new chat", () => branch(n));
+  if (Number.isInteger(n) && n >= 0) {
+    node.dataset.n = String(n);
+    button("branch", "Branch in new chat", () => branch(n));
+    if (!sidechatEmbed) button("side", "Side chat", () => sideChat(n));
+  }
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
@@ -3305,6 +3316,18 @@ function sessionRow(s, meta) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   const name = el("span", "name", s.title || "(no title)");
+  if (s.agent || s.parent_session || s.forked_from) { // worker/fork lineage, visible where it runs
+    const label = s.agent || (s.forked_from ? "fork" : "child");
+    const badge = el("span", "agent", label);
+    const parts = [];
+    if (s.agent) parts.push(`worker ${s.agent}`);
+    else if (s.forked_from) parts.push("forked session");
+    else parts.push("child session");
+    if (s.parent_session) parts.push(`parent ${s.parent_session}`);
+    if (s.forked_from) parts.push(`fork of ${s.forked_from}`);
+    badge.title = parts.join(" · ");
+    name.append(badge);
+  }
   if (s.pinned) {
     const pin = icon("pin");
     pin.setAttribute("aria-label", "pinned");
@@ -4087,6 +4110,7 @@ function clearSession(loading = false) {
   bringDraft();
   setWorking(false);
   closeDrawer();
+  clearSideChat();
   if (location.hash) history.pushState(null, "", location.pathname);
   log.replaceChildren(welcome());
   toBottom();
@@ -4160,6 +4184,7 @@ async function openSession(id, carry = false, onOpen) {
   const switching = view.session !== id;
   if (switching) {
     closeDrawer();
+    clearSideChat();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -6089,6 +6114,72 @@ const branch = guard(async (n) => {
   toast("branched into a new chat");
 });
 
+// A side chat is a second, independent session in the same window. The panel embeds the page in an iframe, so it
+// has its own view, EventSource, queue and busy state without sharing the main conversation's event stream.
+function sideChatURL(id) {
+  const url = new URL(location.href);
+  url.searchParams.set("sidechat", "1");
+  url.hash = `#${encodeURIComponent(String(id))}`;
+  return url.href;
+}
+
+function sideChatOpen() {
+  return !$("sidechat").hidden;
+}
+
+function showSideChat() {
+  if (sidechatEmbed) return;
+  $("sidechat").hidden = false;
+  $("side-chat-toggle")?.setAttribute("aria-pressed", "true");
+  $("sidechat-frame")?.focus();
+}
+
+function closeSideChat() {
+  if (sidechatEmbed) return;
+  $("sidechat").hidden = true;
+  $("side-chat-toggle")?.setAttribute("aria-pressed", "false");
+}
+
+function clearSideChat() {
+  if (sidechatEmbed) return;
+  const frame = $("sidechat-frame");
+  if (frame) frame.src = "about:blank";
+  view.sidechat = { id: "", n: null, parent: "" };
+  closeSideChat();
+}
+
+function latestReplyNumber() {
+  const answers = [...log.querySelectorAll(".say.final[data-n]")];
+  const n = Number(answers.at(-1)?.dataset.n);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+const sideChat = guard(async (n = latestReplyNumber()) => {
+  if (sidechatEmbed) return;
+  if (!Number.isInteger(n) || n < 0) n = null;
+  if (view.sidechat.id && view.sidechat.parent === view.session && view.sidechat.n === n) {
+    showSideChat();
+    return;
+  }
+  if (n !== null && view.state?.busy) { toast("this waits until the model is done"); return; }
+  closeDrawer();
+  const done = n !== null ? await api(at("branch"), { n }) : await api("/api/sessions", locationBody());
+  view.sidechat = { id: done.id, n, parent: view.session || "" };
+  $("sidechat-frame").src = sideChatURL(done.id);
+  showSideChat();
+  loadOverview();
+  toast("side chat opened");
+});
+
+function toggleSideChat() {
+  if (sidechatEmbed) return;
+  if (!view.sidechat.id) {
+    void sideChat(view.state?.busy ? null : latestReplyNumber());
+    return;
+  }
+  if (sideChatOpen()) closeSideChat(); else showSideChat();
+}
+
 function pickRewind() {
   const mine = [...log.querySelectorAll(".you .back")];
   if (!mine.length) { toast("nothing to go back to yet"); return; }
@@ -6558,6 +6649,42 @@ async function openSettings(tab = null, adding = null) {
           row.querySelector(".what span")?.classList.add("mono");
           pane.append(row);
         }
+        if (window.freehandDesktop?.dataFolder) {
+          const change = el("button", "btn", "Change…");
+          change.type = "button";
+          change.addEventListener("click", async () => {
+            change.disabled = true;
+            try {
+              const result = await window.freehandDesktop.chooseDataFolder();
+              if (result?.error) toast(result.error);
+            } catch (error) { toast(error?.message || String(error)); }
+            finally { change.disabled = false; }
+          });
+          const open = el("button", "btn", "Open folder");
+          open.type = "button";
+          open.addEventListener("click", () => window.freehandDesktop.openDataFolder()
+            .catch((error) => toast(error?.message || String(error))));
+          const row = card("Data folder", short(data.home), change, open);
+          row.querySelector(".what span")?.classList.add("mono");
+          pane.append(row);
+          window.freehandDesktop.dataFolder().then((info) => {
+            if (!row.isConnected) return;
+            const span = row.querySelector(".what span");
+            if (info?.path && span) span.textContent = short(info.path);
+            if (!info?.custom) return;
+            const reset = el("button", "btn", "Use default");
+            reset.type = "button";
+            reset.addEventListener("click", async () => {
+              reset.disabled = true;
+              try {
+                const result = await window.freehandDesktop.resetDataFolder();
+                if (result?.error) toast(result.error);
+              } catch (error) { toast(error?.message || String(error)); }
+              finally { reset.disabled = false; }
+            });
+            row.append(reset);
+          }).catch(() => {});
+        }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "
           + "here, freehand --resume picks one."));
       },
@@ -6640,6 +6767,11 @@ function connect(which) {
 // ---- wiring -------------------------------------------------------------------------------------------------------
 $("menu").append(icon("menu"));
 $("more").append(icon("moreVertical"));
+$("side-chat-toggle").title = `Side chat (${MOD}Shift+S)`;
+$("side-chat-toggle").prepend(icon("side"));
+$("sidechat-close").append(icon("close"));
+$("side-chat-toggle").addEventListener("click", toggleSideChat);
+$("sidechat-close").addEventListener("click", closeSideChat);
 $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
 $("add-project").append(icon("plus"));
@@ -7047,6 +7179,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector(".pop")) leaveMenu();
     else if (!$("findbar").hidden) closeFind();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
+    else if (sideChatOpen()) closeSideChat();
     else if (view.drawer) closeDrawer();
     else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
     else if (view.state && view.state.busy) stop();
@@ -7056,6 +7189,9 @@ document.addEventListener("keydown", (event) => {
                      || (event.key.toLowerCase() === "o" && event.shiftKey))) {   // ⇧⌘O, as ChatGPT: browsers keep ⌘N
     event.preventDefault();
     clearSession();
+  } else if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    toggleSideChat();
   } else if (mod && event.key.toLowerCase() === "k") {
     event.preventDefault();
     commandPalette();

@@ -34,7 +34,8 @@
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",
-      "updates.js"
+      "updates.js",
+      "build/icon.ico"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
@@ -47,6 +48,29 @@
       "notarize": true,
       "entitlements": "build/entitlements.mac.plist"
     },
+    "win": {
+      "publish": null,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Freehand-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "Freehand-Beta-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Freehand",
+      "include": "build/installer.nsh"
+    },
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
@@ -56,22 +80,6 @@
         "deb",
         "rpm"
       ]
-    },
-    "win": {
-      "publish": null,
-      "icon": "build/icon.png",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "artifactName": "Freehand-Beta-Setup-${version}.${ext}",
-      "perMachine": false
     },
     "extraResources": [
       {

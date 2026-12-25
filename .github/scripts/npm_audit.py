@@ -6,6 +6,7 @@ and expires so that it is looked at again. Standard library only.
 """
 import datetime
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -61,9 +62,12 @@ def problems(report, lock, today, level='moderate'):
 
 
 def main(cwd='.'):
-    # npm is npm.cmd on Windows, which is found only by its full name
-    run = subprocess.run([shutil.which('npm') or 'npm', 'audit', '--json'], cwd=cwd, capture_output=True, text=True,
-                         encoding='utf-8')
+    if os.name == 'nt':                       # CreateProcess cannot start npm.cmd itself
+        npm = shutil.which('npm') or 'npm.cmd'
+        command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', npm, 'audit', '--json']
+    else:
+        command = ['npm', 'audit', '--json']
+    run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding='utf-8')
     try:
         report = json.loads(run.stdout)
     except ValueError:

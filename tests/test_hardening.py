@@ -414,7 +414,7 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
 
     monkeypatch.setattr(shutil, "move", move)
     assert session.trash(folder).is_dir()
-    assert held == [True]
+    assert held and all(held)
 
 
 @pytest.mark.parametrize("kind", ["title", "messages"])

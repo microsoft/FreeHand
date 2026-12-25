@@ -30,7 +30,7 @@ These actions use the shared local server API, so they also work in `freehand we
 Desktop release builds target **macOS (Apple Silicon and Intel)** and **Linux x64** (AppImage, deb and rpm).
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
 **Windows x64 Preview** is available from source. The desktop release matrix does not build it yet. From a local
-checkout on Windows run `npm ci` and `npm run dist` in `desktop/` to build an unsigned installer for local use.
+checkout on Windows run `npm ci` and `npm run dist` in `desktop/` to build an unsigned NSIS installer for local use.
 Sessions on Windows need [Git for Windows](https://git-scm.com/download/win); see [docs/windows.md](../docs/windows.md).
 The CLI and web interface support macOS, Linux (including under WSL2) and Windows; WSL2 desktop GUI builds are not a
 release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
@@ -88,13 +88,15 @@ team signature. A click on the card opens its session.
 
 Build on the target OS/architecture so the bundled CLI matches Electron. Linux builds also need `rpmbuild` and xz:
 install `rpm xz-utils` with apt on Ubuntu, or `rpm-build xz` with dnf on Fedora. The release workflow installs these
-build tools on its Ubuntu x64 runner.
+build tools on its Ubuntu x64 runner. Windows builds need uv, Node and Git for Windows on the machine; no extra
+packaging tools are needed. The NSIS installer grants `ALL APPLICATION PACKAGES` read access to its
+folder, so installing to a custom location such as `E:\apps\Freehand` works with Electron's sandbox.
 
 ```bash
 npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
 
-`build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
+`build/icon.png` is the logo's square icon, edge to edge, for Linux; `build/icon.ico` is generated from it for Windows. `build/icon-mac.png` is the same
 icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
 larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
@@ -157,7 +159,7 @@ opt into installation on ordinary app quit.
 
 Publishing is an explicit workflow input and creates **one draft** after the shared CI checks and all three native
 builds succeed. The publishing job checks file hashes/sizes, combines both macOS architectures into `latest-mac.yml`,
-keeps AppImage, deb and RPM entries in `latest-linux.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
+keeps AppImage, deb and RPM entries in `latest-linux.yml`, writes the Windows `latest.yml`, and uploads installers, ZIPs, blockmaps, metadata and desktop
 checksums together. It refuses to overwrite an existing release or a tag on another commit. Review the draft, keep its
 prerelease flag consistent with `channel`, and test it before publishing. See [releasing](../docs/releasing.md).
 The official repository is fixed in `updates.js` and `scripts/release-updates.js`; forks must change these as well as
@@ -174,6 +176,8 @@ startup; development windows do not check.
 - Ad-hoc signed Mac previews offer the matching official DMG download instead of promising an in-place update.
   Missing/unsupported packages link to the release page, never a package for another architecture.
 - Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
+- Installed Windows x64 NSIS builds use the `latest.yml` feed and install in place; an unsigned build may be held by
+  SmartScreen until it has reputation.
 - RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
 - Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
   another check during the current app session, without another download. Across app restarts, electron-updater's
@@ -191,6 +195,9 @@ The app offers startup retry, a development CLI picker, data-folder access, and 
 The server stores drafts/preferences independently of the HTTP port. Desktop changes also have a private local
 write-ahead backup until the service acknowledges them. Service restart preserves saved conversations and drafts,
 refuses to interrupt model turns, and closes integrated terminals. The recovery copy is in Electron's user-data
-folder; ordinary session/credential data remains under `FREEHAND_HOME` (normally `~/.freehand`).
+folder; ordinary session/credential data lives under `FREEHAND_HOME` (normally `~/.freehand`), or the folder chosen
+under **Settings → About → Data folder** (`Change…` restarts the local service and can copy conversations, settings and
+credentials into an empty folder; running terminals, git worktrees and the old folder stay behind). That choice
+belongs to the desktop app; the CLI in a terminal still reads `FREEHAND_HOME`.
 
 See [the workbench guide](../docs/workbench.md) for all panels and their safety/compatibility boundaries.

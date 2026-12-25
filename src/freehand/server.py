@@ -43,7 +43,7 @@ from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 # every file of the page, by the address it is asked for at, read once: the page a server hands out is the one it
 # was started with, so an update on disk does not pair a new page with the old API until the server restarts
 STATIC = {"/" + ("" if p.name == "index.html" else p.name): (p.read_bytes(), TYPES[p.suffix])
@@ -58,6 +58,17 @@ def themed(page: bytes) -> bytes:
     if theme not in ("light", "dark"):
         return page
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
+
+
+def whole(value: Any, default: int | None = None, least: int | None = None) -> int | None:
+    """A whole number from a query string or a body. A malformed one is the caller's error, not the server's:
+    it falls back to *default* (or None) instead of raising inside a request handler. A number below *least* is
+    refused the same way, since a negative count is no more a request the page makes than a word is."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return default if least is not None and number < least else number
 
 
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
@@ -122,7 +133,9 @@ def linked_file(c: Controller, raw: str) -> Path:
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve()}
+    if os.name != "nt":                          # on Windows Path("/tmp") is <current drive>:\tmp
+        roots.add(Path("/tmp").resolve())
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
@@ -230,7 +243,7 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
             return
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=10)
+                                stderr=subprocess.DEVNULL, timeout=10, **osutil.no_window())
         # Explorer hands the request to the running shell and exits with 1 whether or not the window opened.
         if result.returncode and not (sys.platform == "win32" and action == "reveal"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
@@ -385,7 +398,9 @@ class Hub:
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
-                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
+                "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
+                "agent": s.get("agent") or "", "parent_session": s.get("parent_session") or "",
+                "forked_from": s.get("forked_from") or ""}
 
     def flag(self, sid: str, name: str, on: bool) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
@@ -493,6 +508,9 @@ class Hub:
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
+        # one git call answers trust, project and git for this request; the page polls this endpoint
+        root = session.git_root(cwd.resolve()) if cwd else None
+        key = str(root or cwd.resolve()) if cwd else None
         return {"version": __version__, "message_modes": ["steer", "queue"],
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
@@ -504,13 +522,13 @@ class Hub:
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
                 "projects": projects, "projects_total": total, "pinned": pinned,
-                "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
+                "trust": session.trust_key(key), "project": key,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
                 # not set, the page shows thoughts as text (the terminal, short of room, shows their titles); the
                 # work of a turn is folded into one line either way
                 "show_thinking": settings.get("show_thinking") or "full",
-                "ready": self.ready(settings), "git": bool(cwd and session.git_root(cwd) is not None)}
+                "ready": self.ready(settings), "git": root is not None}
 
     def ready(self, settings: dict[str, Any]) -> bool:
         """Whether a new session would have something to sign its requests with."""
@@ -728,7 +746,8 @@ class Hub:
         try:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                                 cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+                                 cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=10,
+                                 **osutil.no_window())
             names = [n for n in out.stdout.split("\0") if n] if out.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             names = None
@@ -920,7 +939,8 @@ class Handler(BaseHTTPRequestHandler):
                                            # site icons of web links in replies (md.js `webIcon`)
                                            "https://www.google.com https://*.gstatic.com; "
                                            "frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; "
-                                           "frame-ancestors 'none'"})
+                                           # the side-chat panel embeds the same page; other origins still cannot
+                                           "frame-ancestors 'self'"})
             return
         if not self.allowed(changing=False, query=query, path=url.path):
             self.reply(403, b"Open Freehand with the address `freehand web` printed; this one carries no sign-in.\n",
@@ -968,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"build": hub.build, "version": __version__,
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
         elif parts == ["api", "state"]:
-            limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
+            limit = whole(query["projects"], MAX_LISTED, least=0) if "projects" in query else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
@@ -1082,7 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(c.changes(query.get("commit"), query.get("to")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "rewind-preview":
             c = hub.controller(parts[2])
-            preview = c.rewind_preview(int(query.get("n", -1)))
+            preview = c.rewind_preview(whole(query.get("n"), -1))
             try:
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
             except (ControlError, workbench.WorkbenchError):
@@ -1115,7 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, message, code="discovery_" + code) from None
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "events":
             raw_after = self.headers.get("Last-Event-ID") or query.get("after")
-            after = int(raw_after) if raw_after and raw_after.isdigit() else None
+            after = whole(raw_after)
             self.events(hub.controller(parts[2]), after=after)
         else:
             raise ApiError(404, "Not found.")
@@ -1345,7 +1365,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(409, "Another conversation is working in this folder. "
                                        "Uncheck ‘Revert file changes’ to undo the conversation only, "
                                        "or stop that conversation first.", code="folder_busy") from None
-                n = int(data.get("n", -1))
+                n = whole(data.get("n"), -1)
                 asked = [e for e in history(c.dir) if e["type"] == "user" and e.get("n") == n]
                 done = c.rewind(n, str(data.get("what")), force=data.get("force") is True)
                 # the message's images, for the input (or to send again): they stay in the session's folder
@@ -1358,7 +1378,7 @@ class Handler(BaseHTTPRequestHandler):
                 hub.flag(parts[2], name, bool(data.get("on")))
                 return {"state": c.state()}
             if action == "branch":
-                return {"id": c.branch(int(data.get("n", -1))).name}
+                return {"id": c.branch(whole(data.get("n"), -1)).name}
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}

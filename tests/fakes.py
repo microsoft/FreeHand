@@ -136,7 +136,7 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
     shutil.copytree(RUNTIME, h / "src", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copyfile(PROMPT, h / "prompt.md")
+    (h / "prompt.md").write_bytes(PROMPT.read_bytes().replace(b"\r\n", b"\n"))   # as session.create writes it
     (h / "task.md").write_text("Create hello.txt containing hello.\n")
     cfg = {"api_base": url, "model": "fake", "workdir": str(work), "bash_timeout_s": 20,
            "api_key_env": None, "pricing_per_token": TEST_PRICING}
@@ -147,6 +147,7 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
 
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
     env = {**os.environ, "FREEHAND_SESSION": str(h)}
+    # encoding: the runner writes UTF-8, while a Windows pipe would decode with the ANSI code page
     if os.name == "nt":
         # run.sh is for Linux containers (there is no python3 on Windows, and `bash` may be the WSL launcher); do what
         # it does, so that the runtime is still run as a script here
@@ -154,11 +155,13 @@ def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
             (h / name).mkdir(exist_ok=True)
         with open(h / "log" / "stderr.log", "ab") as err:
             return subprocess.run([sys.executable, "src/agent.py"], cwd=h, env=env, stdout=subprocess.PIPE, stderr=err,
-                                  text=True, timeout=timeout)
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env=env, capture_output=True, text=True, timeout=timeout)
+                                  text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return subprocess.run(["bash", str(h / "src" / "run.sh")], env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
+    # The session's prompt.md is written with LF on every platform, so text mode's newline folding is right.
     return PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json")).replace("{image_part}", image_part)
 
 

@@ -43,6 +43,20 @@ def test_undo_keeps_a_file_renamed_only_in_case_where_the_work_tree_ignores_case
     assert [p.read_text() for p in work.iterdir()] == ["keep me"]
 
 
+def test_undo_keeps_lf_line_endings_when_git_would_convert_them(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.txt").write_bytes(b"one\ntwo\n")
+    (tmp_path / "session").mkdir()
+    snaps = Snapshots(tmp_path / "session", work)
+    assert snaps.checkpoint("start")
+    # Git for Windows defaults to core.autocrlf=true, which would restore an LF file as CRLF
+    git(work, f"--git-dir={snaps.git_dir}", "config", "core.autocrlf", "true")
+    (work / "a.txt").unlink()
+    snaps.undo()
+    assert (work / "a.txt").read_bytes() == b"one\ntwo\n"
+
+
 def test_undo_restores_modified_deleted_and_removes_added_files(tmp_path):
     work = tmp_path / "work"
     work.mkdir()

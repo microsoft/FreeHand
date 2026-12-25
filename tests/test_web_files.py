@@ -425,3 +425,22 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+    assert "frame-ancestors 'self'" in policy and "frame-ancestors 'none'" not in policy
+
+
+def test_openmono_is_served_as_woff2(tmp_path):
+    names = ["OpenMono-Regular.woff2", "OpenMono-Italic.woff2", "OpenMono-Medium.woff2",
+             "OpenMono-MediumItalic.woff2", "OpenMono-SemiBold.woff2", "OpenMono-SemiBoldItalic.woff2",
+             "OpenMono-Bold.woff2", "OpenMono-BoldItalic.woff2"]
+    c = Client(tmp_path / "project")
+    try:
+        for name in names:
+            headers, body = c.raw("/" + name)
+            assert headers["Content-Type"] == "font/woff2"
+            assert body[:4] == b"wOF2" and len(body) > 100_000
+        css = c.raw("/app.css")[1].decode("utf-8")
+        assert '@font-face' in css and 'font-family: "OpenMono"' in css
+        assert 'url("/OpenMono-Regular.woff2")' in css
+        assert (server.WEB / "OpenMono.LICENSE").is_file()
+    finally:
+        c.close()

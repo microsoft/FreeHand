@@ -152,6 +152,12 @@ def test_preview_reports_missing_unfinished_and_busy_checkpoints(project):
     assert 'No saved file checkpoint' in preview(project, c)['off']
 
 
+def test_a_malformed_checkpoint_number_is_refused_not_a_server_error(project):
+    c = conversation(project)
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind-preview?n=abc')
+    assert status == 409, data
+
+
 def test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind(project):
     c = conversation(project)
     commit = message(c, 'Change a file')

@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("freehandDesktop", {
   platform: process.platform,
+  setTheme: (theme) => ipcRenderer.invoke("set-theme", String(theme)),
   pickFolder: () => ipcRenderer.invoke("pick-folder"),
   setShortcuts: (keys) => ipcRenderer.invoke("set-shortcuts", keys),
   saveAs: (name) => ipcRenderer.invoke("save-as", String(name)),
@@ -13,6 +14,10 @@ contextBridge.exposeInMainWorld("freehandDesktop", {
   saveUIState: (changes) => ipcRenderer.invoke("save-ui-state", changes),
   ackUIState: (changes) => ipcRenderer.invoke("ack-ui-state", changes),
   lastFolder: () => ipcRenderer.invoke("last-folder"),
+  dataFolder: () => ipcRenderer.invoke("data-folder"),
+  chooseDataFolder: () => ipcRenderer.invoke("choose-data-folder"),
+  resetDataFolder: () => ipcRenderer.invoke("reset-data-folder"),
+  openDataFolder: () => ipcRenderer.invoke("open-data-folder"),
   rememberFolder: (folder) => ipcRenderer.send("folder", folder === null ? null : String(folder)),
   attention: () => ipcRenderer.send("attention"),
   focus: () => ipcRenderer.send("focus"),

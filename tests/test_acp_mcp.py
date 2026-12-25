@@ -12,7 +12,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freehand import acp_mcp, mcp, session
+pytest.importorskip("fcntl")                 # acp_mcp's persistent MCP client is POSIX-only
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="ACP requires POSIX sockets and process groups")
+
+from freehand import acp_mcp, mcp, session  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="ACP needs Unix sockets; not available on Windows yet")
 

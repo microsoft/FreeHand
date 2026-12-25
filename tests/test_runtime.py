@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -399,6 +400,47 @@ def test_bash_timeout_kills_process_group(tmp_path):
         srv.close()
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert "[killed after 1s timeout]" in outs[0]
+
+
+def test_cancelling_a_turn_ends_the_running_command(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="(sleep 2; echo late > late.txt) & wait")], [say("stopped")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        runtime = load_runtime(h)
+        agent = runtime.Agent(h)
+        def run():
+            try:
+                agent.run()
+            except Exception:     # Cancelled is how the turn ends here
+                pass
+        thread = threading.Thread(target=run)
+        thread.start()
+        end = time.time() + 20
+        while time.time() < end and agent._proc is None:
+            time.sleep(0.02)
+        assert agent._proc is not None, "the command never started"
+        started = time.time()
+        agent.cancel()
+        thread.join(20)
+        assert not thread.is_alive() and time.time() - started < 10
+    finally:
+        srv.close()
+    time.sleep(3)
+    assert not (tmp_path / "work" / "late.txt").exists(), "the command's child was left running"
+
+
+def test_the_bash_tool_says_where_to_get_bash_when_windows_has_none(tmp_path, monkeypatch):
+    srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        runtime = load_runtime(h)
+        monkeypatch.setattr(runtime._osutil, "WINDOWS", True)
+        monkeypatch.setattr(runtime._osutil, "find_bash", lambda: None)
+        assert runtime.Agent(h).run() == 0
+    finally:
+        srv.close()
+    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    assert "Git for Windows" in outs[0] and "was not run" in outs[0]
 
 
 def test_the_model_views_an_image_by_adding_it_to_the_transcript(tmp_path):

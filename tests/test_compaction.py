@@ -324,7 +324,7 @@ def test_concurrent_transcript_edit_wins(tmp_path):
 def test_runtime_stays_python39_compatible():
     for name in ("agent.py", "compaction.py"):
         path = Path(__file__).parents[1] / "src" / "freehand" / "runtime" / name
-        ast.parse(path.read_text(), feature_version=(3, 9))
+        ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 9))
 
 
 @pytest.mark.parametrize("error", ["maximum context length exceeded", "prompt is too long",

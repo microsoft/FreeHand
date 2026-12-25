@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from freehand import server, session
@@ -110,7 +111,7 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
     # Exercise the actual terminal input API and the browser's output renderer.
     wait_until(lambda: client.hub.workbench.terminals, what="a terminal")
     term = next(iter(client.hub.workbench.terminals.values()))
-    term.write("printf 'browser-%s\\n' terminal\n")
+    term.write("echo browser-terminal\r\n" if os.name == "nt" else "printf 'browser-%s\\n' terminal\n")
     chrome_page.wait_for("document.querySelector('.terminal-screen').textContent.includes('browser-terminal')")
     # appearance is a page of the one settings window
     chrome_page.eval("freehandWorkbench.open('appearance')")

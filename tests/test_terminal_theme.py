@@ -8,6 +8,8 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+
+termios = pytest.importorskip("termios")       # the theme probe reads the terminal through a POSIX pty
 from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.input.vt100_parser import Vt100Parser

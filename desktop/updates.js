@@ -31,6 +31,7 @@ function installerNames(version, platform, arch, packageType) {
   if (platform === "win32" && arch === "x64") return [`Freehand-Setup-${version}.exe`];
   if (platform === "darwin" && arch === "arm64") return [`Freehand-${version}-arm64.dmg`];
   if (platform === "darwin" && arch === "x64") return [`Freehand-${version}.dmg`];
+  if (platform === "win32" && arch === "x64") return [`Freehand-${version}-win-x64.exe`];
   if (platform === "linux" && arch === "x64") {
     if (packageType === "deb") return [`freehand-desktop_${version}_amd64.deb`];
     if (packageType === "rpm") return [`freehand-desktop-${version}.x86_64.rpm`];

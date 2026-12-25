@@ -7,6 +7,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 
 - New installations open in **Dark**. **Settings → Appearance → Theme** still offers Light and System;
   an explicit choice is preserved, including on the first frame of the opening animation.
+- **Settings → Appearance → Font** offers System, Serif, Monospace and OpenMono. OpenMono is bundled with the
+  page, so it needs no system installation; code blocks and the terminal prefer it. OpenMono covers Latin, Greek,
+  Cyrillic and several other scripts, but not CJK; Chinese text falls back to the system font.
 - **Enter** sends a message; while working it steers the current task (live where the service supports it,
   otherwise at the next model step). **Cmd-Enter** on macOS, **Ctrl-Enter** elsewhere queues a separate follow-up
   until the current turn finishes. When idle, either sends immediately. **Shift-Enter** inserts a new line.
@@ -61,6 +64,11 @@ add model tools, change messages, or introduce automatic agent workflows.
   Terminal also opens with Cmd/Ctrl-J.
 - The start page keeps the project picker, suggestions and composer together; the picker lists every project, the
   one in use ticked. During a conversation the composer returns to the bottom.
+- Under a finished reply, **Branch in new chat** copies the conversation into a new chat in this window;
+  **Side chat** opens the copied conversation in a panel beside the page, with its own stream, queue and input.
+  Both wait for the turn to finish. The header's **Side chat** button (or `Ctrl/Cmd+Shift+S`) opens the panel,
+  branching the latest reply or starting a new chat when there is none. Close it with its close button or the header
+  toggle. Side chats share the folder, so use a worktree when two conversations edit code at the same time.
 - The side panel's tabs (Changes, Files, Git, Preview) are a segmented control in its header; Activity opens from the
   sidebar. Opened from the header, the panel shows the tab last chosen while it has something to show (Preview only
   where a site was opened), else the conversation's changes, else its files. Empty tabs say what would be there.

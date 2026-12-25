@@ -112,7 +112,7 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
     real_run = subprocess.run
 
     def run(args, **kwargs):
-        if args[0] in ('code', 'cursor', 'windsurf', 'zed'):
+        if args[0] in ('code', 'cursor', 'windsurf', 'zed') or str(args[0]).lower().endswith('cmd.exe'):
             seen.append(args)
             return subprocess.CompletedProcess(args, 0)
         return real_run(args, **kwargs)
@@ -125,6 +125,12 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
     for editor in ('code', 'cursor', 'windsurf', 'zed'):
         assert client.request(at, {'path': path, 'action': 'editor', 'editor': editor})[0] == 200
         assert seen[-1] == [editor, str(folder / data['name'])]
+    monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(server.workbench, 'windows_editor_command',
+                        lambda editor, p: ['cmd.exe', '/d', '/c', editor, str(p)])
+    assert client.request(at, {'path': path, 'action': 'editor', 'editor': 'code'})[0] == 200
+    assert seen[-1] == ['cmd.exe', '/d', '/c', 'code', str(folder / data['name'])]
+    monkeypatch.setattr(server, 'sys', SimpleNamespace(platform='linux'))
     assert client.request(at, {'path': path, 'action': 'editor', 'editor': 'sh'})[0] == 415
     for name in ('file.py', 'run.sh', 'archive.zip', 'binary.bin', 'macro.docm', 'report.pdf'):
         (folder / name).write_bytes(b'test')
@@ -132,7 +138,7 @@ def test_native_browser_and_editor_actions_are_explicit_and_type_checked(client,
         assert client.request(at, body)[0] == 415
         body['action'] = 'editor'
         assert client.request(at, body)[0] == (200 if name in ('file.py', 'run.sh') else 415)
-    assert len(launches) == 6 and len(seen) == 6
+    assert len(launches) == 6 and len(seen) == 7
 
 
 def test_preview_service_starts_lazily_and_closes_with_app(client, document):

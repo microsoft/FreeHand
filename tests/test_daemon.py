@@ -15,7 +15,7 @@ from freehand import daemon
 def stop(state):
     try:
         os.kill(state["pid"], 15)
-    except (ProcessLookupError, TypeError, KeyError):
+    except (OSError, TypeError, KeyError):       # Windows os.kill is TerminateProcess and raises OSError when gone
         pass
 
 
@@ -37,9 +37,8 @@ def test_a_background_server_is_started_reused_and_replaced_by_a_newer_build(
     state = daemon.read_state()
     try:
         assert first["reused"] is False and state["build"] == "build-a"
-        if os.name != "nt":            # there it is private through the user profile's access list, not a mode
-            if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
-                assert oct(daemon.state_path().stat().st_mode)[-3:] == "600"       # it holds the token
+        if os.name != "nt":                                                    # NTFS has no POSIX mode bits
+            assert oct(daemon.state_path().stat().st_mode)[-3:] == "600"       # it holds the token
         assert daemon.ensure(tmp_path) == {**first, "reused": True}             # the app opened again: same server
         assert daemon.ping(state)["busy"] is False
         monkeypatch.setenv("FREEHAND_WEB_BUILD", "build-b")                     # an update, while it is idle

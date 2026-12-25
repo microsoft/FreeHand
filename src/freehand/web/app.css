@@ -1,4 +1,21 @@
 /* Neutral surfaces and a consistent reading column keep attention on the conversation. */
+/* OpenMono, bundled at the page's root: the code and terminal face, also selectable for the conversation. */
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-Regular.woff2") format("woff2");
+             font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-Italic.woff2") format("woff2");
+             font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-Medium.woff2") format("woff2");
+             font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-MediumItalic.woff2") format("woff2");
+             font-weight: 500; font-style: italic; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-SemiBold.woff2") format("woff2");
+             font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-SemiBoldItalic.woff2") format("woff2");
+             font-weight: 600; font-style: italic; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-Bold.woff2") format("woff2");
+             font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("/OpenMono-BoldItalic.woff2") format("woff2");
+             font-weight: 700; font-style: italic; font-display: swap; }
 :root {
   --bg: #ffffff; --side: #f7f7f8; --raised: #ffffff; --ink: #18181b; --soft: #3f3f46; --muted: #71717a;
   --faint: #a1a1aa; --hair: #e4e4e7; --hover: rgba(24, 24, 27, .05); --press: rgba(24, 24, 27, .09);
@@ -13,7 +30,7 @@
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Helvetica Neue", "PingFang SC",
           "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", sans-serif;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --mono: "OpenMono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -60,6 +77,8 @@ stroke='%239b9ba4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='ro
 }
 select { -webkit-appearance: none; appearance: none; cursor: pointer; background-repeat: no-repeat;
          background-position: right 9px center; background-size: 12px 12px; background-image: var(--chevron); }
+/* the list a select opens is drawn outside the page's surface, so paint its rows to match the theme */
+select :is(option, optgroup) { background-color: var(--raised); color: var(--ink); }
 select:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
@@ -211,6 +230,8 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row.current .name { color: var(--ink); font-weight: 500; }
 #sessions .row .meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                        color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+#sessions .row .name .agent { margin-left: 6px; padding: 0 4px; border: 1px solid var(--hair); border-radius: 4px;
+                              color: var(--faint); font-size: 9px; line-height: 15px; vertical-align: 1px; }
 #sessions .row .x { position: absolute; right: 3px; top: 3px; width: 24px; height: 24px; display: none; }
 #sessions .row:hover .x, #sessions .row:focus-within .x, #sessions .row .x.open { display: inline-flex; }
 @media (hover: none) {                                 /* a phone: the menu of a session not open is in reach */
@@ -626,7 +647,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #next-question[hidden] { display: none; }
 #next-question-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #next-question kbd { flex: none; font-size: 10px; padding: 0 4px; border: 1px solid var(--hair); border-radius: 4px; }
-:root[data-font="mono"] #next-question { font-family: ui-monospace, monospace; }
+:root[data-font="mono"] #next-question { font-family: var(--mono); }
+:root[data-font="openmono"] #next-question { font-family: var(--mono); }
 :root[data-font="serif"] #next-question { font-family: Georgia, "Songti SC", serif; }
 @media (pointer: coarse) { #next-question kbd { display: none; } }
 #input:focus { outline: none; }
@@ -894,6 +916,24 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 #app.noside #side { display: none; }
 #app.noside #menu { display: inline-flex; }
 .desktop.mac #app.noside #head { padding-left: 84px; }   /* clear of the window's buttons */
+/* same-window side chat: an independent conversation in a panel beside the page */
+#sidechat { position: fixed; inset: 0 0 0 auto; width: min(560px, 48vw); z-index: 16; display: flex;
+            flex-direction: column; min-width: 0; border-left: 1px solid var(--hair); background: var(--bg);
+            box-shadow: var(--shadow); }
+#sidechat[hidden] { display: none; }
+#sidechat > header { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 12px 8px 16px;
+                     border-bottom: 1px solid var(--hair); flex: none; }
+#sidechat h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis;
+               white-space: nowrap; }
+#sidechat-frame { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--bg); }
+#side-chat-toggle .i { width: 15px; height: 15px; }
+#side-chat-toggle[aria-pressed="true"] { background: var(--press); color: var(--ink); border-color: var(--muted); }
+@media (max-width: 760px) { #sidechat { width: 100vw; } }
+/* the conversation embedded in the side panel keeps the page, not the shell around it */
+html.sidechat-embed #app { grid-template-columns: minmax(0, 1fr); }
+html.sidechat-embed #side, html.sidechat-embed #head, html.sidechat-embed #sidechat { display: none; }
+html.sidechat-embed #log { padding: 12px 14px 20px; }
+html.sidechat-embed #dock { padding-left: 12px; padding-right: 12px; }
 #scrim { display: none; position: fixed; inset: 0; z-index: 11; background: rgba(10, 10, 14, .4); }
 /* the sidebar over the page, on a phone and beside the drawer below */
 @media (max-width: 1320px) and (min-width: 761px) {

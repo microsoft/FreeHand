@@ -28,6 +28,17 @@ NO_BASH = ("no bash was found. Install Git for Windows (https://gitforwindows.or
            f"{BASH_ENV} to the full path of bash.exe")
 
 _CREATE_NO_WINDOW = 0x08000000
+
+
+def no_window() -> dict[str, Any]:
+    """The subprocess keyword arguments that stop a new console window from opening on Windows.
+
+    A console program (git, npm, a hook's shell) started by a GUI or detached process -- the desktop app's local
+    service, a windowed build, a test runner -- gets a console of its own unless CreateProcess is told otherwise,
+    and that console flashes for every call. POSIX needs nothing.
+    """
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if WINDOWS else 0
+    return {"creationflags": flags} if flags else {}
 _CREATE_SUSPENDED = 0x00000004
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 _LOCKFILE_FAIL_IMMEDIATELY = 0x1

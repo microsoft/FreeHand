@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import queue
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -166,8 +164,7 @@ class Slot:
             proc, self.proc = self.proc, None
             if proc:
                 # Killing the whole group also closes any browser/MCP descendants started by the server.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                osutil.kill_tree(proc)
                 proc.wait()
                 proc.stdin.close()
                 proc.stdout.close()
@@ -186,9 +183,9 @@ class Slot:
                     # a frozen desktop CLI has no -m: its entry point (desktop/bundle_entry.py) runs the worker
                     command = ([sys.executable, "__acp_mcp__"] if getattr(sys, "frozen", False)
                                else pylaunch.module_command("freehand.acp_mcp"))
-                    self.proc = subprocess.Popen(command, env=pylaunch.child_env(),
-                                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                    self.proc = osutil.popen(command, env=pylaunch.child_env(),
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL)
                     proc, replies = self.proc, self.replies
                     proc.stdin.write((json.dumps({"name": self.name, "spec": self.spec}) + "\n").encode())
 
@@ -229,7 +226,7 @@ class Broker:
             osutil.lock(self.lease, blocking=False)
         except OSError:
             self.lease.close()
-            raise ValueError("This session is already connected to another ACP client.") from None
+            raise ValueError("This session is already connected to another ACP client.")
         self.closed = threading.Event()
         self.epoch = 0
         self.capacity = threading.BoundedSemaphore(32)
