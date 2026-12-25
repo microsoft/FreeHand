@@ -1,10 +1,16 @@
 """Release plumbing: one version everywhere, and `freehand update` picks the tool that installed Freehand."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import importlib.util
 import json
 import os
+import plistlib
 import runpy
 import shlex
+import ssl
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,7 +50,6 @@ DEBIAN_CA = "/etc/ssl/certs/ca-certificates.crt"
     ("win32", {"/etc/ssl/cert.pem"}, False, {}, None),
 ])
 def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, overrides, expected_file):
-    import ssl
     entry = Path(__file__).resolve().parents[1] / "desktop" / "bundle_entry.py"
     isfile = os.path.isfile
     known = {"/etc/ssl/cert.pem", DEBIAN_CA}
@@ -53,6 +58,8 @@ def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, o
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: ssl.DefaultVerifyPaths(
         found, found and "/usr/lib/ssl/certs", "SSL_CERT_FILE", "/usr/lib/ssl/cert.pem", "SSL_CERT_DIR",
         "/usr/lib/ssl/certs"))
+    # Keep the platform fallback table offline even on macOS hosts that have custom Keychain CAs installed.
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, "", ""))
     monkeypatch.setattr(os, "environ", dict(overrides))
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sys, "argv", ["freehand", "models"])
@@ -66,6 +73,283 @@ def test_desktop_cli_ca_bundle(monkeypatch, platform, present, defaults_exist, o
     with pytest.raises(SystemExit) as exit_info:
         runpy.run_path(str(entry), run_name="__main__")
     assert exit_info.value.code == 0
+
+
+def _der_tlv(tag: int, value: bytes) -> bytes:
+    n = len(value)
+    length = bytes([n]) if n < 0x80 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes(
+        (n.bit_length() + 7) // 8, "big")
+    return bytes([tag]) + length + value
+
+
+def _test_ca_pem(cn: str) -> tuple[str, str]:
+    """Build a minimal valid X.509 v3 CA certificate (PEM, uppercase SHA-1) accepted by OpenSSL."""
+    raw_serial = bytearray(hashlib.sha256(cn.encode("utf-8")).digest()[:8])
+    raw_serial[0] = (raw_serial[0] & 0x7F) or 1
+    serial = _der_tlv(0x02, bytes(raw_serial))
+    alg = _der_tlv(0x30, _der_tlv(0x06, b"\x2a\x86\x48\xce\x3d\x04\x03\x02"))
+    name = _der_tlv(0x30, _der_tlv(0x31, _der_tlv(0x30, _der_tlv(0x06, b"\x55\x04\x03")
+                                                  + _der_tlv(0x0C, cn.encode("utf-8")))))
+    validity = _der_tlv(0x30, _der_tlv(0x17, b"250101000000Z") + _der_tlv(0x17, b"450101000000Z"))
+    ec_alg = _der_tlv(0x30, _der_tlv(0x06, b"\x2a\x86\x48\xce\x3d\x02\x01")
+                      + _der_tlv(0x06, b"\x2a\x86\x48\xce\x3d\x03\x01\x07"))
+    pub_g = bytes.fromhex(
+        "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+    spki = _der_tlv(0x30, ec_alg + _der_tlv(0x03, b"\x00" + pub_g))
+    basic_ca = _der_tlv(0x30, _der_tlv(0x06, b"\x55\x1d\x13") + _der_tlv(0x01, b"\xff")
+                        + _der_tlv(0x04, _der_tlv(0x30, _der_tlv(0x01, b"\xff"))))
+    exts = _der_tlv(0xA3, _der_tlv(0x30, basic_ca))
+    tbs = _der_tlv(0x30, _der_tlv(0xA0, _der_tlv(0x02, b"\x02")) + serial + alg + name + validity + name + spki + exts)
+    sig = _der_tlv(0x03, b"\x00" + _der_tlv(0x30, _der_tlv(0x02, b"\x01") + _der_tlv(0x02, b"\x01")))
+    der = _der_tlv(0x30, tbs + alg + sig)
+    body = base64.encodebytes(der).decode("ascii").strip()
+    return f"-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----", hashlib.sha1(der).hexdigest().upper()
+
+
+def _load_bundle_entry(monkeypatch, tmp_path, base_pems, *, admin_trust=None, user_trust=None,
+                       system_pems=(), login_pems=(), env_overrides=None, security_hook=None):
+    entry = Path(__file__).resolve().parents[1] / "desktop" / "bundle_entry.py"
+    base_ca = tmp_path / "cert.pem"
+    base_ca.write_text("\n".join(base_pems) + "\n", encoding="utf-8")
+    home = tmp_path / "freehand-home"
+    env = {"FREEHAND_HOME": str(home), **(env_overrides or {})}
+    monkeypatch.setattr(os, "environ", env)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        if security_hook is not None:
+            result = security_hook(args, **kwargs)
+            if result is not None:
+                return result
+        if args[1] == "trust-settings-export":
+            if "-d" in args:
+                trust = admin_trust
+            else:
+                trust = user_trust
+            if trust is None:
+                return subprocess.CompletedProcess(args, 1, b"", b"No Trust Settings were found.")
+            with open(args[-1], "wb") as handle:
+                plistlib.dump({"trustVersion": 1, "trustList": trust}, handle)
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        if args[1] == "find-certificate":
+            pems = system_pems if "/Library/Keychains/System.keychain" in args else login_pems
+            return subprocess.CompletedProcess(args, 0, "\n".join(pems) + ("\n" if pems else ""), "")
+        raise AssertionError(f"unexpected subprocess command: {args}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    spec = importlib.util.spec_from_file_location("_test_bundle_entry", entry)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "MACOS_CA_FILE", str(base_ca))
+    return mod, base_ca, home, calls
+
+
+@pytest.mark.parametrize("overrides", [{"SSL_CERT_FILE": "/custom/ca.pem"}, {"SSL_CERT_DIR": "/custom/certs"}])
+def test_macos_keychain_ca_respects_ssl_env_overrides(monkeypatch, tmp_path, overrides):
+    base_pem, _ = _test_ca_pem("Apple Builtin Root")
+    corp_pem, corp_sha1 = _test_ca_pem("Corp Root")
+    mod, _, home, calls = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_pem], admin_trust={corp_sha1: {}}, system_pems=[corp_pem], env_overrides=overrides)
+    assert mod.system_ca_file() is None
+    assert calls == []
+    assert not (home / "macos-ca-bundle.pem").exists()
+
+
+def test_macos_keychain_ca_without_extra_certs_uses_system_file(monkeypatch, tmp_path):
+    base_pem, base_sha1 = _test_ca_pem("Apple Builtin Root")
+    # Case 1: neither admin nor user domain has trust settings.
+    mod, base_ca, home, calls = _load_bundle_entry(monkeypatch, tmp_path, [base_pem])
+    assert mod.system_ca_file() == str(base_ca)
+    assert [c[1] for c in calls] == ["trust-settings-export", "trust-settings-export"]
+    assert not (home / "macos-ca-bundle.pem").exists()
+
+    # Case 2: trusted hash is already inside /etc/ssl/cert.pem, so no bundle file is needed.
+    mod, base_ca, home, calls = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_pem], admin_trust={base_sha1: {"trustSettings": []}}, system_pems=[base_pem])
+    assert mod.system_ca_file() == str(base_ca)
+    assert [c[1] for c in calls] == ["trust-settings-export", "trust-settings-export"]
+    assert not (home / "macos-ca-bundle.pem").exists()
+
+
+def test_macos_keychain_ca_includes_trusted_admin_and_user_roots(monkeypatch, tmp_path):
+    ssl_oid = b"\x2a\x86\x48\x86\xf7\x63\x64\x01\x03"
+    base_pem, _ = _test_ca_pem("Apple Builtin Root")
+    admin_omitted_pem, admin_omitted_sha1 = _test_ca_pem("Admin Omitted TrustSettings Root")
+    admin_empty_pem, admin_empty_sha1 = _test_ca_pem("Admin Empty TrustSettings Root")
+    user_root_pem, user_root_sha1 = _test_ca_pem("User TrustRoot CA")
+    user_as_root_pem, user_as_root_sha1 = _test_ca_pem("User SSL TrustAsRoot CA")
+    default_res_pem, default_res_sha1 = _test_ca_pem("SSL Default Result CA")
+
+    admin_trust = {
+        admin_omitted_sha1: {"serialNumber": b"\x01"},               # real macOS admin export omits trustSettings
+        admin_empty_sha1: {"trustSettings": []},                     # explicit empty list also means Always Trust
+    }
+    user_trust = {
+        user_root_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 1}]},
+        user_as_root_sha1: {"trustSettings": [{
+            "kSecTrustSettingsPolicy": ssl_oid, "kSecTrustSettingsPolicyName": "sslServer",
+            "kSecTrustSettingsResult": 2,
+        }]},
+        default_res_sha1: {"trustSettings": [{"kSecTrustSettingsPolicy": ssl_oid}]},  # omitted result -> TrustRoot (1)
+    }
+    mod, _, home, _ = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_pem], admin_trust=admin_trust, user_trust=user_trust,
+        system_pems=[admin_omitted_pem, admin_empty_pem],
+        login_pems=[user_root_pem, user_as_root_pem, default_res_pem])
+
+    bundle = mod.system_ca_file()
+    expected = home / "macos-ca-bundle.pem"
+    assert bundle == str(expected)
+    text = expected.read_text(encoding="utf-8")
+    for pem in (base_pem, admin_omitted_pem, admin_empty_pem, user_root_pem, user_as_root_pem, default_res_pem):
+        assert pem in text
+    ctx = ssl.create_default_context(cafile=bundle)
+    assert ctx.cert_store_stats()["x509_ca"] == 6
+
+    # Re-running with identical Keychain state skips rewriting the bundle file.
+    first_stat = expected.stat()
+    assert mod.system_ca_file() == str(expected)
+    second_stat = expected.stat()
+    assert (second_stat.st_ino, second_stat.st_mtime_ns) == (first_stat.st_ino, first_stat.st_mtime_ns)
+
+    # Once the custom trust settings are removed, fall back directly to the system file (never reuse a stale bundle).
+    mod2, base_ca2, _, _ = _load_bundle_entry(monkeypatch, tmp_path, [base_pem])
+    assert mod2.system_ca_file() == str(base_ca2)
+
+
+def test_macos_keychain_ca_excludes_untrusted_denied_and_non_ssl_certs(monkeypatch, tmp_path):
+    ssl_oid = b"\x2a\x86\x48\x86\xf7\x63\x64\x01\x03"
+    smime_oid = b"\x2a\x86\x48\x86\xf7\x63\x64\x01\x08"
+    eap_oid = b"\x2a\x86\x48\x86\xf7\x63\x64\x01\x09"
+    basic_oid = b"\x2a\x86\x48\x86\xf7\x63\x64\x01\x02"
+
+    base_keep_pem, _ = _test_ca_pem("Apple Kept Root")
+    base_deny_pem, base_deny_sha1 = _test_ca_pem("Apple Denied Root")
+    untrusted_pem, _ = _test_ca_pem("Untrusted Keychain Cert")
+    user_denies_admin_pem, user_denies_admin_sha1 = _test_ca_pem("User Denies Admin CA")
+    user_overrides_admin_deny_pem, user_overrides_admin_deny_sha1 = _test_ca_pem("User Trusts Admin Denied CA")
+    fallthrough_pem, fallthrough_sha1 = _test_ca_pem("User Unspecified Falls Through To Admin CA")
+    unspecified_only_pem, unspecified_only_sha1 = _test_ca_pem("Unspecified Only CA")
+    mixed_deny_pem, mixed_deny_sha1 = _test_ca_pem("Same Domain Trust And Deny CA")
+    smime_pem, smime_sha1 = _test_ca_pem("SMIME Only CA")
+    eap_basic_pem, eap_basic_sha1 = _test_ca_pem("EAP And Basic Only Cert")
+    ssl_client_pem, ssl_client_sha1 = _test_ca_pem("SSL Client Only CA")
+    host_pinned_pem, host_pinned_sha1 = _test_ca_pem("Host Pinned SSL Cert")
+    app_pinned_pem, app_pinned_sha1 = _test_ca_pem("App Pinned SSL Cert")
+    bad_usage_pem, bad_usage_sha1 = _test_ca_pem("Encrypt Only KeyUsage CA")
+    corrupt_der = b"not-valid-x509-asn1"
+    corrupt_pem = ("-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(corrupt_der).decode("ascii").strip()
+                   + "\n-----END CERTIFICATE-----")
+    corrupt_sha1 = hashlib.sha1(corrupt_der).hexdigest().upper()
+
+    admin_trust = {
+        user_denies_admin_sha1: {"trustSettings": []},
+        user_overrides_admin_deny_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 3}]},
+        fallthrough_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 1}]},
+        corrupt_sha1: {"trustSettings": []},
+    }
+    user_trust = {
+        base_deny_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 3}]},
+        user_denies_admin_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 3}]},
+        user_overrides_admin_deny_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 1}]},
+        fallthrough_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 4}]},
+        unspecified_only_sha1: {"trustSettings": [{"kSecTrustSettingsResult": 4}]},
+        mixed_deny_sha1: {"trustSettings": [
+            {"kSecTrustSettingsResult": 1},
+            {"kSecTrustSettingsPolicy": ssl_oid, "kSecTrustSettingsResult": 3},
+        ]},
+        smime_sha1: {"trustSettings": [
+            {"kSecTrustSettingsPolicy": smime_oid, "kSecTrustSettingsPolicyName": "smime",
+             "kSecTrustSettingsResult": 1},
+        ]},
+        eap_basic_sha1: {"trustSettings": [
+            {"kSecTrustSettingsPolicy": eap_oid, "kSecTrustSettingsPolicyName": "eapServer",
+             "kSecTrustSettingsResult": 2},
+            {"kSecTrustSettingsPolicy": basic_oid, "kSecTrustSettingsPolicyName": "basicX509",
+             "kSecTrustSettingsResult": 2},
+        ]},
+        ssl_client_sha1: {"trustSettings": [
+            {"kSecTrustSettingsPolicy": ssl_oid, "kSecTrustSettingsPolicyName": "sslClient",
+             "kSecTrustSettingsResult": 1},
+        ]},
+        host_pinned_sha1: {"trustSettings": [
+            {"kSecTrustSettingsPolicy": ssl_oid, "kSecTrustSettingsPolicyString": "internal.corp",
+             "kSecTrustSettingsResult": 2},
+        ]},
+        app_pinned_sha1: {"trustSettings": [
+            {"kSecTrustSettingsApplication": b"app-ref", "kSecTrustSettingsResult": 1},
+        ]},
+        bad_usage_sha1: {"trustSettings": [
+            {"kSecTrustSettingsKeyUsage": 2, "kSecTrustSettingsResult": 1},
+        ]},
+    }
+    all_kc_pems = [
+        untrusted_pem, user_denies_admin_pem, user_overrides_admin_deny_pem, fallthrough_pem,
+        unspecified_only_pem, mixed_deny_pem, smime_pem, eap_basic_pem, ssl_client_pem,
+        host_pinned_pem, app_pinned_pem, bad_usage_pem, corrupt_pem,
+    ]
+    mod, _, home, _ = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_keep_pem, base_deny_pem],
+        admin_trust=admin_trust, user_trust=user_trust, system_pems=all_kc_pems)
+
+    bundle = mod.system_ca_file()
+    assert bundle == str(home / "macos-ca-bundle.pem")
+    text = Path(bundle).read_text(encoding="utf-8")
+    for expected_pem in (base_keep_pem, user_overrides_admin_deny_pem, fallthrough_pem):
+        assert expected_pem in text
+    for excluded_pem in (base_deny_pem, untrusted_pem, user_denies_admin_pem, unspecified_only_pem, mixed_deny_pem,
+                         smime_pem, eap_basic_pem, ssl_client_pem, host_pinned_pem, app_pinned_pem, bad_usage_pem,
+                         corrupt_pem):
+        assert excluded_pem not in text
+    ctx = ssl.create_default_context(cafile=bundle)
+    assert ctx.cert_store_stats()["x509_ca"] == 3
+
+
+def test_macos_keychain_ca_skips_login_keychain_when_system_keychain_has_all_certs(monkeypatch, tmp_path):
+    base_pem, _ = _test_ca_pem("Apple Builtin Root")
+    corp_pem, corp_sha1 = _test_ca_pem("System Keychain Corp Root")
+    mod, _, home, calls = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_pem], admin_trust={corp_sha1: {}}, system_pems=[corp_pem], login_pems=[corp_pem])
+    assert mod.system_ca_file() == str(home / "macos-ca-bundle.pem")
+    find_calls = [c for c in calls if c[1] == "find-certificate"]
+    assert find_calls == [["/usr/bin/security", "find-certificate", "-a", "-p", "/Library/Keychains/System.keychain"]]
+
+
+def test_macos_keychain_ca_falls_back_on_security_or_write_errors(monkeypatch, tmp_path):
+    base_pem, _ = _test_ca_pem("Apple Builtin Root")
+    corp_pem, corp_sha1 = _test_ca_pem("Corp Root")
+
+    def raise_timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, 10)
+
+    mod, base_ca, _, _ = _load_bundle_entry(monkeypatch, tmp_path, [base_pem], security_hook=raise_timeout)
+    assert mod.system_ca_file() == str(base_ca)
+
+    def raise_missing(args, **kwargs):
+        raise FileNotFoundError(args[0])
+
+    mod, base_ca, _, _ = _load_bundle_entry(monkeypatch, tmp_path, [base_pem], security_hook=raise_missing)
+    assert mod.system_ca_file() == str(base_ca)
+
+    def write_corrupt_plist(args, **kwargs):
+        if args[1] == "trust-settings-export":
+            Path(args[-1]).write_bytes(b"<?xml version='1.0'?><plist><broken")
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        return None
+
+    mod, base_ca, _, _ = _load_bundle_entry(monkeypatch, tmp_path, [base_pem], security_hook=write_corrupt_plist)
+    assert mod.system_ca_file() == str(base_ca)
+
+    # Unwritable FREEHAND_HOME (blocked by a regular file at that path) falls back cleanly to /etc/ssl/cert.pem.
+    blocker = tmp_path / "blocked-home"
+    blocker.write_text("not a directory", encoding="utf-8")
+    mod, base_ca, _, _ = _load_bundle_entry(
+        monkeypatch, tmp_path, [base_pem], admin_trust={corp_sha1: {}}, system_pems=[corp_pem],
+        env_overrides={"FREEHAND_HOME": str(blocker)})
+    assert mod.system_ca_file() == str(base_ca)
 
 
 @pytest.fixture
