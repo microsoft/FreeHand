@@ -24,6 +24,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Stopping a `!` command on macOS or Linux no longer hangs when a child ignores termination and keeps the
+  command’s output pipe open after its shell exits.
 - Recover from rejected images and stale reasoning after context compaction without repeatedly paying for
   the same summary (#904).
 - Use a portable Python runtime in Linux desktop builds so the bundled CLI can start on Debian 12.
