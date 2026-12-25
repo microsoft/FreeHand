@@ -148,3 +148,12 @@ def test_the_same_api_format_keeps_the_transcript_as_it_is(tmp_path, services):
         if c:
             c.closed = True
         other.close()
+
+
+def test_an_effort_the_other_connection_does_not_take_is_not_carried_over(tmp_path, services):
+    home, work, cid = services
+    changes, _ = connections.session_route(cid, "work-model", tmp_path, "persistent")
+    assert changes["reasoning_effort"] in session.model_efforts(changes, "work-model")
+    assert changes["reasoning_effort"] != "persistent"
+    kept, _ = connections.session_route(cid, "work-model", tmp_path, "low")
+    assert kept["reasoning_effort"] == "low"
