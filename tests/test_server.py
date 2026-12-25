@@ -1516,6 +1516,54 @@ def test_queue_waits_for_the_turn_but_steer_reaches_its_next_step(project, monke
         srv.close()
 
 
+def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypatch):
+    srv = FakeResponses([[say("First.")], [say("Second.")], [say("Third.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("model", "gpt-6-astra")
+        session.save_setting("reasoning_effort", "medium")
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        original = c.agent.call_model
+
+        def call_model():
+            if not srv.requests:
+                c.configure("model", "gpt-6.3-astra")
+                c.configure("reasoning_effort", "high")
+                c.send("second", mode="queue")
+                c.send("third", mode="queue")
+            return original()
+
+        monkeypatch.setattr(c.agent, "call_model", call_model)
+        c.send("first")
+        c.worker.join(10)
+        assert [(r["model"], r["reasoning"]["effort"]) for r in srv.requests] == [
+            ("gpt-6-astra", "medium"), ("gpt-6.3-astra", "high"), ("gpt-6.3-astra", "high")]
+        assert [e["type"] for e in c.buffer if e["type"] in ("user", "idle")] == ["user", "user", "user", "idle"]
+        state = [e["state"] for e in c.buffer if e["type"] == "queue_changed"][-1]
+        assert state["busy"] and not state["pending"] and state["reasoning_effort"] == "high"
+    finally:
+        srv.close()
+
+
+def test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    c.agent.cfg["gateway"] = {"api_base": "http://localhost"}
+
+    def reject_switch(*args, **kwargs):
+        raise ValueError("cannot switch providers")
+
+    monkeypatch.setattr(c.agent, "switch_api", reject_switch)
+    monkeypatch.setattr(c, "turn", lambda text, images: True)
+    c.busy = True
+    c.configure("model", "claude-opus-5-5")
+    c.send("follow-up", mode="queue")
+    c.work("start", [])
+    assert [e["texts"] for e in c.buffer if e["type"] == "returned"] == [["follow-up"]]
+    assert [e["problem"] for e in c.buffer if e["type"] == "idle"] == ["cannot switch providers"]
+
+
 def test_overview_advertises_supported_message_modes(client):
     status, state = client.request("/api/state")
     assert status == 200

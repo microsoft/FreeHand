@@ -21,6 +21,7 @@ All notable changes to Freehand are recorded here. The format follows
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 
 ### Fixed
+- Use the selected connection, model and reasoning effort for the next queued message (#996).
 - Prepare the first file snapshot in the background when opening a trusted project. Undo still uses
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds. If it times out, the
