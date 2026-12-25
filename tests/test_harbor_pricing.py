@@ -61,3 +61,18 @@ def test_unpriced_model_distinguishes_unknown_from_reported_zero(harbor_agent, t
     ctx = report(harbor_agent(tmp_path, "unpriced-test-model"), usage)
     assert ctx.cost_usd == ctx.metadata["cost_usd"] == cost
     assert ctx.n_input_tokens == 1000
+
+
+def test_staged_scripts_come_out_lf(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "harbor.agents.base", SimpleNamespace(BaseAgent=object))
+    monkeypatch.setitem(sys.modules, "harbor.environments.base", SimpleNamespace(BaseEnvironment=object))
+    monkeypatch.setitem(sys.modules, "harbor.models.agent.context", SimpleNamespace(AgentContext=object))
+    mod = runpy.run_path(str(PKG / "integrations" / "harbor.py"))
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "run.sh").write_bytes(b"#!/bin/sh\r\necho hi\r\n")
+    (tmp_path / "sub" / "a.sh").write_bytes(b"x\r\n")
+    (tmp_path / "run.py").write_bytes(b"keep\r\n")
+    mod["_lf_scripts"](tmp_path)
+    assert (tmp_path / "run.sh").read_bytes() == b"#!/bin/sh\necho hi\n"
+    assert (tmp_path / "sub" / "a.sh").read_bytes() == b"x\n"
+    assert (tmp_path / "run.py").read_bytes() == b"keep\r\n"

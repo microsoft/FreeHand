@@ -941,6 +941,8 @@ class Agent:
             return
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(data)
+        if _osutil.WINDOWS and str(cfg.get("workdir") or "") in ("", "/app"):
+            cfg["workdir"] = os.getcwd()     # DEFAULT_CONFIG's /app is a container path, not a Windows one
         if not data.get("api_key_env"):
             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
             cfg["api_key_env"] = None
@@ -1616,7 +1618,7 @@ class Agent:
             return f"bash: timeout_s must be a number of seconds, got {json.dumps(raw_timeout)[:200]}; the command was not run"
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
-        cwd = self.cfg.get("workdir") or "/app"
+        cwd = self.cfg.get("workdir") or (os.getcwd() if _osutil.WINDOWS else "/app")
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
