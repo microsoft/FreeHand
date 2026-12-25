@@ -974,6 +974,12 @@ dialog.picture::backdrop { background: rgba(10, 10, 14, .78); }
                  min-height: 0; overflow: hidden; touch-action: none; user-select: none; overscroll-behavior: contain; }
 .picture-stage img { display: block; flex: none; max-width: 100%; max-height: 100%;
                      object-fit: contain; border-radius: 8px; cursor: default; }
+.picture-source { grid-area: 2 / 1; overflow: auto; min-height: 0; padding: 16px; margin: 0; cursor: text;
+                  user-select: text; background: var(--bg); color: var(--ink); border-radius: 8px;
+                  font: 13px/1.6 var(--mono); }
+.picture-stage img[data-svg], .say img.md-img[data-svg] { background: var(--bg); }
+.say img.md-img[data-svg]:not([src]) { min-height: 24px; }
+.md-img-error[data-file] { cursor: pointer; text-decoration: underline; }
 /* Stepping lies over the stage rather than in it, where a press would start a pan and capture the pointer. */
 .picture-control.picture-step { grid-area: 2 / 1; z-index: 1; align-self: center; width: 40px; height: 40px;
                                 padding: 0; border-radius: 50%; background: rgba(10, 10, 14, .6); }
