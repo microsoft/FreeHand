@@ -16,7 +16,7 @@ from typing import Any
 
 from freehand import __version__, safepath
 from freehand.runtime import agent as runtime
-from freehand.runtime import auth, osutil, procs, providers
+from freehand.runtime import auth, osutil, providers
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
@@ -1190,7 +1190,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     git_bin = shutil.which("git")
     if git_bin:
         ver = subprocess.run([git_bin, "--version"], capture_output=True, text=True, timeout=5,
-                             **procs.no_window()).stdout.strip()
+                             **osutil.no_window()).stdout.strip()
         row(True, "git", ver)
     else:
         row(None, "git", "not found (/undo snapshots disabled)")
@@ -1313,7 +1313,7 @@ def cmd_gc(args: argparse.Namespace) -> int:
                     continue
             if not dry and shutil.which("git") and (repo / "HEAD").exists():
                 subprocess.run(["git", f"--git-dir={repo}", "gc", "--auto", "--quiet"],
-                               capture_output=True, timeout=60, **procs.no_window())
+                               capture_output=True, timeout=60, **osutil.no_window())
     # 5. Rotated web.log.*
     for old_log in sorted(home.glob("web.log.*")):
         remove(old_log, old_log.name)

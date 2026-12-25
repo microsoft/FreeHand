@@ -434,8 +434,8 @@ def test_the_bash_tool_says_where_to_get_bash_when_windows_has_none(tmp_path, mo
     try:
         h = make_session(tmp_path, srv.url)
         runtime = load_runtime(h)
-        monkeypatch.setattr(runtime._procs, "windows", lambda: True)
-        monkeypatch.setattr(runtime._procs, "find_bash", lambda: None)
+        monkeypatch.setattr(runtime._osutil, "WINDOWS", True)
+        monkeypatch.setattr(runtime._osutil, "find_bash", lambda: None)
         assert runtime.Agent(h).run() == 0
     finally:
         srv.close()

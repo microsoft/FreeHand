@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterator
 
 from freehand import modelmetadata, safepath
-from freehand.runtime import auth, imagefiles, osutil, procs, providers
+from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
@@ -1085,7 +1085,7 @@ def git_root(cwd: Path) -> Path | None:
     try:
         # Git writes paths as UTF-8 whatever the Windows code page is, so that is how they are read.
         out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
-                             encoding="utf-8", timeout=5, **procs.no_window())
+                             encoding="utf-8", timeout=5, **osutil.no_window())
     except (OSError, subprocess.SubprocessError):
         return None
     return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
