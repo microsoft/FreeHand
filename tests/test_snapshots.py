@@ -581,7 +581,9 @@ def test_diff_counts_edits_without_hiding_line_endings_only_changes(tmp_path):
 @pytest.mark.parametrize("terminal", [False, True])
 def test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout(tmp_path, monkeypatch, terminal):
     import threading
-    from freehand import control
+    from freehand import control, snapshots
+
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
 
     work = tmp_path / "project"
     work.mkdir()
@@ -647,6 +649,7 @@ def test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed(monke
 
     clock = [0.0]
     replies = []
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
     gate = snapshots.CheckpointGate(SimpleNamespace(), replies.append)
     monkeypatch.setattr(snapshots, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     clock[0] = 30.0  # A long model call does not spend the command's wait budget.
@@ -734,6 +737,7 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
     import threading
     from freehand import snapshots
 
+    monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)
     work = tmp_path / "project"
     work.mkdir()
     session.set_trust(work, True)
@@ -767,7 +771,9 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
         assert not other.is_alive()  # A second window never queues another scan behind this one.
         gate = snaps.checkpoint_async("first", replies.append)
         assert entered.wait(5)
-        assert gate.wait(5) and gate.expired and replies == [None]
+        # polled as the agent does: one wait can end a moment before the deadline, which only means "not yet"
+        wait_until(lambda: gate.wait(0.2), timeout=5, what="the gate to give up on the snapshot")
+        assert gate.expired and replies == [None]
         (work / "first").write_text("keep")
     finally:
         release.set()
