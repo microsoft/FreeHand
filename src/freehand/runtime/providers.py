@@ -220,6 +220,20 @@ def _text(parts: Any) -> str:
     return "".join(p.get("text", "") for p in parts or [] if isinstance(p, dict) and p.get("type") in ("text", "output_text"))
 
 
+def _session_uuid(value: Any) -> str:
+    """Canonical hyphenated UUID for the session affinity header and prompt_cache_key.
+
+    Relays that forward these fields as one conversation identity (for example sub2API, which sets both an upstream
+    session_id and conversation_id from them) treat a raw hex key and a hyphenated header as two different sessions,
+    which splits the prompt cache across domains. Sending both in the same canonical form keeps one identity per
+    session. Non-UUID values pass through unchanged."""
+    text = str(value or "")
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text
+
+
 IMAGE_REMOVED = "[harness] an attached image was removed because the API rejected it as invalid image data]"
 
 
@@ -373,7 +387,7 @@ class Responses:
         if cfg.get("reasoning_summary") and "reasoning" in body:
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
         if cfg.get("prompt_cache_key", True):
-            body["prompt_cache_key"] = agent.meta["session_id"]
+            body["prompt_cache_key"] = _session_uuid(agent.meta["session_id"])
         if cfg.get("max_output_tokens") and not plan:            # rejected with a ChatGPT sign-in
             body["max_output_tokens"] = int(cfg["max_output_tokens"])
         return body
@@ -387,7 +401,7 @@ class Responses:
         if cfg.get("prompt_cache_key", True):
             # Session affinity. Without this header the ChatGPT sign-in route sent each call to a different cache:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
-            headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
+            headers["session_id"] = _session_uuid(agent.meta["session_id"])
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
         if self.steerable(agent):
