@@ -431,6 +431,8 @@ class Hub:
         working are left where they are and named in the answer, so the page can say what stayed."""
         if not raw:
             raise ApiError(400, "Which folder?")
+        if not source:
+            raise ApiError(400, "Which project?")       # an empty one would resolve to this server's own folder
         target = self.folder(raw)
         moved: list[str] = []
         skipped: list[dict[str, str]] = []

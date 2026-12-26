@@ -182,3 +182,20 @@ def test_a_moved_conversation_takes_the_destination_folders_trust(tmp_path, isol
         assert _read(sid, "config.json")["project_instructions"] is True                # trusted again on the way back
     finally:
         client.close()
+
+def test_a_project_move_needs_which_project(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        _seen(sid)
+        status, data = client.request("/api/projects/move", {"path": str(dst)})
+        assert status == 400 and "project" in data["error"]          # without a from, nothing is guessed…
+        status, data = client.request("/api/projects/move", {"from": "", "path": str(dst)})
+        assert status == 400 and "project" in data["error"]          # …not even the server's own working folder
+        assert _read(sid, "session.json")["cwd"] == str(src)         # and no conversation moved by accident
+        assert _listed(client)[str(src)] == [sid]
+    finally:
+        client.close()
