@@ -3,13 +3,18 @@
 Hooks let the person wire notifications, audit logs or policy checks without changing the model's tools or prompt:
 
     {"hooks": {
+        "pre_turn":  ["~/.freehand/hooks/budget.sh"],
         "pre_bash":  [{"command": "~/.freehand/hooks/check.sh", "timeout_s": 10}],
         "post_bash": ["~/.freehand/hooks/log.sh"],
+        "pre_reply": ["~/.freehand/hooks/review.sh"],
         "post_turn": ["~/.freehand/hooks/notify.sh"]
     }}
 
 Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash` blocks the command and returns its
-stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
+stderr (or stdout) to the model as the refusal reason. A non-zero exit from `pre_turn` refuses the person's message
+before it is sent, and shows them the reason. A non-zero exit from `pre_reply` keeps the turn going: the reason goes to
+the model as a harness note, at most `max_reply_refusals` times a turn. Other hooks are observational and never fail a
+turn.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
 
 The status-line command (`status_line` or `footer_command` in the same file) prints one line shown above the
@@ -29,10 +34,12 @@ from typing import Any, Callable
 from freehand import session
 from freehand.runtime import osutil
 
-EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "on_session_end", "pre_turn", "pre_bash", "post_bash", "pre_reply", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
+DEFAULT_REPLY_REFUSALS = 2
+MAX_REPLY_REFUSALS = 10
 
 
 def _clamp_timeout(raw: Any, default: float = DEFAULT_TIMEOUT_S, *, minimum: float = 1.0) -> float:
@@ -61,6 +68,22 @@ def configured(event: str) -> list[dict[str, Any]]:
             t = _clamp_timeout(item.get("timeout_s", DEFAULT_TIMEOUT_S), DEFAULT_TIMEOUT_S)
             out.append({"command": item["command"].strip(), "timeout_s": t})
     return out
+
+
+def reply_policy() -> tuple[int, bool]:
+    raw = session.load_settings().get("hooks")
+    if not isinstance(raw, dict):
+        return DEFAULT_REPLY_REFUSALS, False
+    value = raw.get("max_reply_refusals", DEFAULT_REPLY_REFUSALS)
+    if type(value) is not int:          # bool is an int too, and not a count
+        value = DEFAULT_REPLY_REFUSALS
+    return max(1, min(value, MAX_REPLY_REFUSALS)), raw.get("strict_pre_reply") is True
+
+
+def refuse_turn(session_dir: Path, cwd: Path, message: str) -> str | None:
+    """`pre_turn`: the reason a hook refuses the person's message, or None to send it."""
+    return run_event("pre_turn", {"session": session_dir.name, "cwd": str(cwd), "message": message}, cwd=cwd,
+                     blocking=True)
 
 
 def _command_spec(raw: Any) -> dict[str, Any] | None:
@@ -293,6 +316,12 @@ def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
         run_event("post_bash", {"session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,
                                 "duration_s": round(duration_s, 3)}, cwd=cwd, blocking=False)
 
+    def pre_reply(reply: str, refusals: int) -> str | None:
+        agent.max_reply_refusals, agent.strict_pre_reply = reply_policy()
+        return run_event("pre_reply", {"session": sid, "cwd": str(cwd), "reply": reply, "refusals": refusals},
+                         cwd=cwd, blocking=True)
+
     agent.pre_bash_hook = pre_bash
     agent.post_bash_hook = post_bash
+    agent.pre_reply_hook = pre_reply
     run_event("on_session_start", {"session": sid, "cwd": str(cwd)}, cwd=cwd, blocking=False)

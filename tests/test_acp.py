@@ -515,6 +515,43 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         srv.close()
 
 
+def test_a_prompt_a_pre_turn_hook_refuses_is_reported_with_the_hooks_reason(tmp_path):
+    from freehand import acp, control
+    script = tmp_path / "budget.py"
+    script.write_text("import json, sys\nif 'expensive' in json.load(sys.stdin)['message']:\n"
+                      "    print('over budget', file=sys.stderr)\n    sys.exit(3)\n")
+    srv = FakeResponses([[say("cheap answer")]])
+    configure(srv)
+    session.save_setting("hooks", {"pre_turn": [f"{sys.executable} {script}"]})
+    out = []
+    server = acp.Server(out.append)
+
+    def ask(rid, method, params):
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode())
+        deadline = time.monotonic() + 10
+        while not any(m.get("id") == rid for m in out):
+            assert time.monotonic() < deadline, "ACP response did not arrive"
+            time.sleep(.01)
+        return next(m for m in out if m.get("id") == rid)
+
+    try:
+        ask(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        sid = ask(2, "session/new", {"cwd": str(tmp_path), "mcpServers": []})["result"]["sessionId"]
+        ctl = server.sessions[sid].ctl
+        error = ask(3, "session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "expensive"}]})["error"]
+        assert error == {"code": -32000, "message": "A pre_turn hook refused this message: over budget "
+                                                    "The prompt was not sent."}
+        assert not srv.requests
+        assert [e for e in control.history(ctl.dir) if e["type"] == "user"] == []
+        ctl.worker.join(5)
+        cheap = {"sessionId": sid, "prompt": [{"type": "text", "text": "cheap"}]}
+        assert ask(4, "session/prompt", cheap)["result"] == {"stopReason": "end_turn"}
+        assert len(srv.requests) == 1
+    finally:
+        server.close()
+        srv.close()
+
+
 def test_a_sender_waiting_for_room_is_released_when_the_client_stops_reading(monkeypatch):
     from freehand import acp
     read_end, write_end = os.pipe()                    # a client that never reads: the pipe fills, then nothing moves

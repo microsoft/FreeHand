@@ -871,6 +871,20 @@ class Controller:
         return None
 
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+        refused = hooks.refuse_turn(self.dir, self.cwd, text)
+        if refused:
+            # Before anything is recorded: the message goes back to the input with its images. So do the follow-ups
+            # sent while the hook ran: left in the agent's inbox, they would go out with the next message instead.
+            pending = self.agent.take_pending()
+            back = [text] + [queued for queued, _ in pending]
+            returned_images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                                "url": (image_part(data) or {}).get("image_url")} for name, data in images]
+            returned_images += [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
+                                for _, parts in pending for p in parts]
+            self.emit({"type": "turn_end", "status": "error", "refused": refused, "not_sent": back, "give_back": back,
+                       "returned_images": returned_images,
+                       "summary": f"A pre_turn hook refused this message: {refused}"})
+            return False
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
