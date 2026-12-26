@@ -322,6 +322,19 @@ def test_prompt_rejects_bad_content_and_load_rejects_traversal(peers, tmp_path):
     assert peer.response(peer.prompt(sid, "no credentials"))["error"]["code"] == -32000
 
 
+def test_loading_a_session_another_acp_connection_holds_is_busy_not_invalid(peers, tmp_path):
+    first = peers()
+    first.initialize()
+    sid = first.new(tmp_path)
+    second = peers()
+    second.initialize()
+    load = {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}
+    error = second.response(second.send("session/load", load))["error"]
+    assert error["code"] == -32000 and "another ACP client" in error["message"]
+    first.close()                                  # once the other connection is gone, the same request works
+    assert second.request("session/load", load) == {}
+
+
 def test_cancel_model_wait_and_stream_then_continue(peers, tmp_path, monkeypatch):
     import fakes
     original = fakes.stream_events
