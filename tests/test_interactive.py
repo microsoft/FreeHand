@@ -8,6 +8,8 @@ import signal
 import subprocess
 import threading
 import time
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from prompt_toolkit.key_binding import KeyPress
@@ -104,19 +106,42 @@ def test_an_interrupt_closes_open_tool_calls_and_tells_the_model(tmp_path):
 
 
 def test_ctrl_c_during_a_command_kills_its_process_group(tmp_path):
-    srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
+    windows = os.name == "nt"       # there a signal sent with os.kill ends the process, and $$ is not a Windows pid
+    command = "cat /proc/$$/winpid > pid; sleep 30" if windows else "echo $$ > pid; sleep 30"
+    srv = FakeResponses([[call("bash", 1, command=command)]])
     try:
         h = make_session(tmp_path, srv.url)
         agent = load_runtime(h).Agent(h)
         agent.start()
-        threading.Timer(1.5, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
-        with pytest.raises(KeyboardInterrupt):
-            agent.submit("sleep")
+        interrupt = (lambda: signal.raise_signal(signal.SIGINT)) if windows else (
+            lambda: os.kill(os.getpid(), signal.SIGINT))
+        # Do not interrupt a cold Windows shell before the process under test even exists.
+        done = threading.Event()
+        def interrupt_running_command():
+            deadline = time.monotonic() + 10
+            while not done.wait(0.05):
+                pid_file = tmp_path / "work" / "pid"
+                if time.monotonic() >= deadline or (pid_file.exists() and pid_file.stat().st_size):
+                    interrupt()
+                    return
+
+        thread = threading.Thread(target=interrupt_running_command)
+        thread.start()
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                agent.submit("sleep")
+        finally:
+            done.set()
+            thread.join()
     finally:
         srv.close()
     pid = int((tmp_path / "work" / "pid").read_text())
     time.sleep(0.2)
-    alive = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+    if windows:
+        listed = subprocess.run(["tasklist", "/NH", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+        alive = str(pid) in listed
+    else:
+        alive = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
     assert not alive
 
 
@@ -420,6 +445,7 @@ def test_esc_esc_rewinds_the_conversation_and_the_files_to_before_a_message(tmp_
         drv.turn("first message")
         drv.turn("second message")
         assert (work / "made.txt").exists()
+        drv.require_checkpoint()
         for _ in range(2):                              # a lone Esc from a pipe waits for more input: press it
             app = drv.app.prompt.app
             app.loop.call_soon_threadsafe(lambda: (app.key_processor.feed(KeyPress(Keys.Escape)),
@@ -459,6 +485,51 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     assert len(srv.requests) == 2
 
 
+def test_terminal_session_end_follows_the_session_being_left(tmp_path, monkeypatch):
+    events = []
+
+    def record(event, payload, cwd, **kw):
+        if event in ("on_session_start", "on_session_end"):
+            events.append((event, payload["session"], payload["cwd"], cwd))
+
+    monkeypatch.setattr(ui.hooks, "run_event", record)
+    srv = FakeResponses([[say("Hello.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        first = session.create(tmp_path, interactive=True)
+        drv = Driver(first, tmp_path)
+        drv.turn("hello")
+        drv.send("/new\r")
+        wait_until(lambda: drv.app.dir != first, what="the new session")
+        second = drv.app.dir
+        monkeypatch.setattr(drv.app, "select", lambda *a, **kw: 0)  # resume the only other session
+        drv.send("/resume\r")
+        wait_until(lambda: drv.app.dir == first, what="the original session")
+        drv.quit()
+    finally:
+        srv.close()
+    assert events == [(event, d.name, str(tmp_path), tmp_path) for d in (first, second, first)
+                      for event in ("on_session_start", "on_session_end")]
+
+
+def test_resume_across_folders_pairs_hooks_with_each_directory(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    first = session.create(tmp_path, interactive=True)
+    second = session.create(other, interactive=True)
+    with patch.object(ui.hooks, "run_event", autospec=True) as events:
+        app = ui.Interactive(first, tmp_path, console=Console(file=io.StringIO()))
+        with patch.object(session, "all_sessions", return_value=[session.info(second)]), \
+                patch.object(app, "select", side_effect=[("all", None), 0]):
+            app.resume()
+        app.end_session()
+    assert [(call.args[0], call.args[1], call.kwargs["cwd"]) for call in events.call_args_list] == [
+        (event, {"session": directory.name, "cwd": str(folder)}, folder)
+        for directory, folder in ((first, tmp_path), (second, other))
+        for event in ("on_session_start", "on_session_end")
+    ]
+
+
 def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("claude rules")
     assert [f.name for f in session.project_files(tmp_path)] == ["CLAUDE.md"]
@@ -469,6 +540,28 @@ def test_instruction_fallbacks_setting_turns_claude_md_off(tmp_path):
     assert [f.name for f in session.project_files(tmp_path)] == ["RULES.md"]
     (tmp_path / "AGENTS.md").write_text("a")
     assert [f.name for f in session.project_files(tmp_path)] == ["AGENTS.md"]
+
+
+@pytest.mark.parametrize("with_agents", [False, True])
+def test_a_config_file_broken_mid_session_still_sends_the_first_message(tmp_path, with_agents):
+    srv = FakeResponses([[say("Hello back.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        session.save_setting("instruction_fallbacks", [])
+        if with_agents:
+            (tmp_path / "AGENTS.md").write_text("project rules")
+        (tmp_path / "CLAUDE.md").write_text("claude rules")
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        session.settings_path().write_text('{"model": ', encoding="utf-8")     # being edited by hand
+        drv.turn("hello there")
+        drv.quit()
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1 and "Hello back." in drv.out
+    first = srv.requests[0]["input"][0]["content"][0]["text"]
+    assert "claude rules" not in first and first.endswith("hello there")
+    assert ("project rules" in first) == with_agents
 
 
 def test_instruction_fallbacks_ignores_paths_hidden_names_and_duplicates(tmp_path):

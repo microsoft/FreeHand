@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shlex
 import subprocess
@@ -21,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from rich import box
 from rich._loop import loop_first
@@ -40,11 +42,11 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
-from freehand.runtime import auth, providers
+from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
+                      session, style, tui, usercommands)
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -76,6 +78,8 @@ COMMAND_GROUPS = [
         "/logout": "remove the ChatGPT sign-in or a saved API key",
         "/mcp": "your MCP servers and their tools",
         "/skills": "the skills a new session here is told about",
+        "/add-dir": "add a folder to @ file completion",
+        "/remove-dir": "remove an additional folder from @ file completion",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
         "/mouse": "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)",
@@ -364,6 +368,22 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        for token in self.parsed:
+            self._say_once(token.children or [])
+
+    inlines = Markdown.inlines | {"link"}
+
+    @staticmethod
+    def _say_once(tokens: list[Any]) -> None:
+        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
+        for i, token in enumerate(tokens):
+            if token.type != "link_open":
+                continue
+            end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            words = "".join(t.content for t in tokens[i + 1:end])
+            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
+                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
 
 
 class Deferred:
@@ -653,6 +673,8 @@ class Renderer:
         """What the model is doing right now, for the activity line: the reasoning step under way by its title,
         else writing, running a command, or thinking. A call tried again counts down to its next attempt and says
         why; a call nothing has come back for yet says it waits for the server (no model thinks without a byte)."""
+        if self.tool and self.tool[0] == "request_user_input":
+            return "Asking a question"
         if self.tool and self.tool[0] == "bash":
             return "Running"
         if self.retrying:
@@ -1026,6 +1048,9 @@ class Renderer:
     def tool_start(self, name: str, args: dict[str, Any]) -> None:
         self.close_line()
         self.tool, self.phase, self.phase_t0 = (name, args), "tool", time.time()
+        if name == "request_user_input":
+            self.end_group()
+            return
         if self.live and name == "bash":
             g = self.group
             if g is None:
@@ -1049,6 +1074,11 @@ class Renderer:
         self.spinner.stop()
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
+        if name == "request_user_input":
+            status, detail = questions.receipt(result)
+            if status != "Asked":
+                self.notice(detail, "dim" if status else "err")
+            return
         if name == "bash" and self.live and self.group:
             g = self.group
             running = [c for c in g.calls if c["result"] is None]
@@ -1236,6 +1266,8 @@ class Renderer:
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
             self.close_turn(Text(f"{entry['status']}: {entry.get('summary') or ''}".rstrip(": "), style="err"))
+        elif k == "request_user_input" and entry.get("result"):
+            self.tool_end(k, entry["args"], entry["result"]["result"])
         elif k == "bash" and entry.get("stopped") and not entry.get("result") and "_truncated" not in entry["args"]:
             self.tool_start("bash", entry["args"])          # stopped with Esc: "Ran … · stopped", as it read live
             self.tool_end("bash", entry["args"], STOPPED)
@@ -1310,6 +1342,7 @@ class Interactive:
         self.turn_t0 = 0.0
         self.queued: list[str] = []
         self.queue_lock = threading.RLock()
+        self.question_boxes: dict[Path, questions.Questions] = {}
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
@@ -1333,9 +1366,20 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
-    def open(self, session_dir: Path) -> None:
+    def end_session(self) -> None:
+        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
+
+    def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
+        if hasattr(self, "dir"):
+            self.end_session()
+        if cwd is not None:
+            self.cwd = cwd
         self.dir = session_dir
         self.agent = Agent(session_dir)
+        if session_dir not in self.question_boxes:
+            self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
+        self.questions = self.question_boxes[session_dir]
+        self.agent.user_input = self.questions
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
@@ -1346,6 +1390,8 @@ class Interactive:
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
+        if self.fresh and self.trusted():
+            warm_async(self.snaps.workdir)
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self.status_cmd.trigger()
@@ -1425,7 +1471,7 @@ class Interactive:
 
     def terminal_appearance(self, name: str) -> None:
         if self.theme_setting not in style.PALETTES:
-            style._asked[:] = [name]
+            style.terminal_background = name
             self.apply_theme(name)
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
@@ -1511,8 +1557,9 @@ class Interactive:
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
-            self.refresh()
             self.agent.cancel()
+            self.questions.clear()
+            self.refresh()
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
@@ -1545,7 +1592,8 @@ class Interactive:
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
         if not data:
-            self.flash("No image on the clipboard (Cmd+V pastes text)")
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
+            self.flash("No image on the clipboard" + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
@@ -1584,10 +1632,14 @@ class Interactive:
             self.prompt.flash(text)
 
     # ---- loop ------------------------------------------------------------------------------------------------------- #
+    def file_project(self) -> Path | None:
+        project = session.project_path(session.info(self.dir))
+        return Path(project) if project else None
+
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
-        area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
+        area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
@@ -1685,6 +1737,7 @@ class Interactive:
             sys.stdout.flush()
         self.banner()
         self.refresh_models_later()
+        session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
@@ -1695,7 +1748,10 @@ class Interactive:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
-                    self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    if self.theme_setting not in style.PALETTES:
+                        self.terminal_theme.set_auto(True)
+                        # A late OSC 11 reply must go through the parser, where it cannot cancel a picker.
+                        self.terminal_theme.refresh()
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()
@@ -1711,6 +1767,7 @@ class Interactive:
                     sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
+            self.end_session()
 
     def goodbye(self) -> str:
         """The line left in the terminal: what the session used, and how to come back to it."""
@@ -1928,6 +1985,15 @@ class Interactive:
                 for c in commands}
         return {**COMMANDS, **mine}
 
+    def send_answer(self, text: str) -> None:
+        # The answer is literal user text, not a slash command, shell command or file mention.
+        if self.busy:
+            self.queued.append(text)
+            self.agent.queue_message(text)
+        else:
+            self.renderer.user(text)
+            self.start_turn(text)
+
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
@@ -1935,7 +2001,14 @@ class Interactive:
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
 
+        def finish() -> None:
+            self.return_pending()
+            self.stopping = False
+            self.renderer.close_line()
+            self.busy = False
+
         def work() -> None:
+            finished = False
             try:
                 message: str | None = text
                 attached = images or []
@@ -1945,17 +2018,17 @@ class Interactive:
                     attached = []
                     with self.queue_lock:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if leftovers:
-                            self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
-                    if message:
-                        self.renderer.user(message)
+                        if not leftovers:
+                            finished = True
+                            finish()
+                            return
+                        self.queued.clear()
+                    message = "\n\n".join(leftovers)
+                    self.renderer.user(message)
             finally:
-                with self.queue_lock:
-                    self.return_pending()
-                    self.stopping = False
-                    self.renderer.close_line()
-                    self.busy = False
+                if not finished:
+                    with self.queue_lock:
+                        finish()
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
@@ -2033,10 +2106,10 @@ class Interactive:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+        gate = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
+                                           after=self._last_snap)
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
         parts = []
         for _, data in images or []:
             export.store_image(self.dir, data)
@@ -2086,7 +2159,7 @@ class Interactive:
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()
-        if self.snaps.disabled and not self.snap_warned:
+        if self.snaps.disabled and (gate.expired or not self.snap_warned):
             self.renderer.notice(self.snaps.disabled, "warn")
             self.snap_warned = True
         self.wait_stage()                                 # a context edit just before the end plays out first
@@ -2118,7 +2191,7 @@ class Interactive:
     def set_session_config(self, key: str, value: Any) -> None:
         self.agent.cfg[key] = value
         path = self.dir / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text(path))
         cfg[key] = value
         session._atomic_write_json(path, cfg)
 
@@ -2171,7 +2244,7 @@ class Interactive:
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -2210,7 +2283,8 @@ class Interactive:
         text = shown[pick]["text"]
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
-        if record and record.get("commit") and not self.snaps.disabled:
+        if (record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.changes_since(record["commit"])
             except SnapshotError:
@@ -2233,17 +2307,18 @@ class Interactive:
         if "code" in what and record:
             try:
                 try:
-                    self.snaps.restore_to(record["commit"])
+                    self.snaps.restore_to(record["commit"], require_end=True)
                 except SnapshotConflict as exc:
                     if not self.overwrite_ok(exc):
                         return
-                    self.snaps.restore_to(record["commit"], force=True)
+                    self.snaps.restore_to(record["commit"], require_end=True, force=True)
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
             self.agent.items = self.agent.items[:cut]
             self.agent.save_transcript()
+            self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
@@ -2434,6 +2509,33 @@ class Interactive:
         grid.add_row("Session", short_path(self.dir))
         self.renderer.info(grid)
 
+    def additional_directory(self, arg: str, *, remove: bool) -> None:
+        project = self.file_project()
+        if project is None:
+            self.say("Open a project to manage additional folders.", "dim")
+            return
+        if not arg:
+            paths = session.additional_directories(project)
+            if remove:
+                if not paths:
+                    self.say("No additional folders.", "dim")
+                    return
+                pick = self.select("Remove a folder from @ completion", [(str(p), "") for p in paths])
+                if not isinstance(pick, int):
+                    return
+                arg = str(paths[pick])
+            else:
+                arg = self.ask("Add a folder to @ completion", default=str(self.cwd)) or ""
+                if not arg:
+                    return
+        try:
+            paths = session.set_additional_directory(project, self.cwd, arg, remove=remove)
+        except ValueError as exc:
+            self.say(str(exc), "err")
+            return
+        self.say("Additional folders for @ completion:\n" + "\n".join(map(str, paths)) if paths
+                 else "No additional folders.", "dim")
+
     def command(self, text: str) -> str | None:
         cmd, _, arg = text.partition(" ")
         arg = arg.strip()
@@ -2443,16 +2545,44 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
+        elif cmd in ("/add-dir", "/remove-dir"):
+            self.additional_directory(arg, remove=cmd == "/remove-dir")
         elif cmd == "/model":
             if not arg:
                 models = self.models()
+                others = self.other_connection_models()
                 current = str(self.agent.cfg["model"])
-                if models:
-                    rows = [(m, "current" if m == current else "") for m in models]
+                if models or others:
+                    profiles = session.load_settings().get("connections") or {}
+                    own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
+                    rows = [(m, "current" if m == current else "") for m in models] + [(m, "") for _, _, m in others]
+                    # One list a connection, as the browser's picker has them: ←/→ move between them and a
+                    # search covers them all, so no model is a long way down a merged list.
+                    cids = list(dict.fromkeys(cid for cid, _, _ in others))
+                    tabs = [own or "This connection"] + [next(n for c, n, _ in others if c == cid) for cid in cids]
+                    here = "Used for this session and new ones · type a name the list does not have to use it"
+                    # A conversation that moves to another connection leaves the default for new sessions alone.
+                    there = ("Continues this conversation on {} · new sessions keep their default"
+                             if self.agent.items else "Starts this session on {} · the default for new ones too")
+                    found = ("A model of another connection continues this conversation there" if self.agent.items
+                             else "A model of another connection starts this session there")
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle="Used for this session and new ones · type a name the list "
-                                                "does not have to use it",
-                                       typed=("Use “{}”", "a name the service did not list"))
+                                       subtitle=[here, *(there.format(name) for name in tabs[1:]), found],
+                                       typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
+                                       tab_of=[0] * len(models) + [1 + cids.index(cid) for cid, _, _ in others],
+                                       across="All connections", keys="←→ connection" if others else "",
+                                       empty="no models listed here · type a name to use it" if others else "")
+                    if isinstance(pick, tuple):          # a name typed while another connection was in view
+                        pick = pick[0] if not pick[1] else (cids[pick[1] - 1], tabs[pick[1]], pick[0])
+                    elif isinstance(pick, int) and pick >= len(models):
+                        pick = others[pick - len(models)]
+                    if isinstance(pick, tuple):
+                        cid, name, model = pick
+                        if self.agent.items:             # a conversation moves; an unused session starts over there
+                            self.move_connection(cid, name, model)
+                        else:
+                            self.switch_connection(cid, model)
+                        return None
                     # a typed name was asked for as it is: not asked about again
                     arg = pick if isinstance(pick, str) else models[pick] if pick is not None else ""
                     if isinstance(pick, str):
@@ -2577,10 +2707,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
+                "notepad" if sys.platform == "win32" else "vi")
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(osutil.resolve_command(osutil.split_command(editor) + [str(path)]))
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2811,7 +2942,7 @@ class Interactive:
             return False
         before = self.dir
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
         if usable:
@@ -2981,6 +3112,8 @@ class Interactive:
         and, when it has one, its conversation. Inline (no full screen) the terminal keeps what it printed, so a
         rule sets the new one apart."""
         r = self.renderer
+        if self.prompt is not None:
+            self.prompt.files = inputs.FileIndex(self.cwd, project=self.file_project())
         r.close_line()
         r.end_group()
         r.in_turn = r.in_reply = False
@@ -3050,14 +3183,12 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
-            self.open(chosen["path"])
-            self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
+            self.open(chosen["path"], cwd=where if moved else self.cwd)
+            self.forget_inputs()
             if moved:                                        # its folder: commands and @ files are there
-                self.cwd = where
                 if self.prompt is not None:
-                    self.prompt.files = inputs.FileIndex(where)
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
@@ -3090,6 +3221,104 @@ class Interactive:
             return []
         self.model_cache[key] = list(got)
         return list(got)
+
+    def other_connection_models(self) -> list[tuple[str, str, str]]:
+        """Discover saved connections independently: one unavailable service must not hide the others."""
+        data = connections.materialize(session.read_settings())
+        profiles = [(cid, p) for cid, p in data["connections"].items()
+                    if cid != self.agent.cfg.get("connection_id")]
+        if not profiles:
+            return []
+
+        def fetch(entry: tuple[str, dict]) -> list[tuple[str, str, str]]:
+            cid, profile = entry
+            try:
+                config = profile["config"]
+                if config.get("provider") != providers.CHAT and not connections.credential(config)["ready"]:
+                    return []
+                cfg = connections.picker_config(cid, self.cwd)
+                return [(cid, profile["name"], m) for m in offered_models(cfg)]
+            except Exception:  # noqa: BLE001 -- third-party errors can contain credentials
+                return []
+
+        def fetch_all() -> list[tuple[str, str, str]]:
+            pending: queue.Queue = queue.Queue()
+            for i, profile in enumerate(profiles):
+                pending.put((i, profile))
+            rows: list[list[tuple[str, str, str]]] = [[] for _ in profiles]
+
+            def work() -> None:
+                while True:
+                    try:
+                        i, profile = pending.get_nowait()
+                    except queue.Empty:
+                        return
+                    rows[i] = fetch(profile)
+
+            # Esc leaves discovery to finish in the background, as tui.wait does; it must not delay quitting.
+            threads = [threading.Thread(target=work, name="freehand-models", daemon=True)
+                       for _ in range(min(8, len(profiles)))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            return [row for group in rows for row in group]
+
+        done, rows = self.wait("Listing other connections' models", fetch_all)
+        return rows if done else []
+
+    def move_connection(self, cid: str, name: str, model: str) -> None:
+        """Continue this conversation on a model of another saved connection; new sessions keep their default."""
+        if self.busy:
+            return
+        had, effort = self.agent.provider.name, self.agent.cfg.get("reasoning_effort")
+        try:
+            changes, removed = connections.session_route(cid, model, self.cwd, effort)
+            with self.agent._session_lock():
+                converted = connections.move_session(self.agent, changes, removed)
+                connections.write_session_route(self.dir / "config.json", changes, removed)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.model_cache.clear()
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        if converted:
+            now = changes["provider"]
+            self.say(f"Switched from the {providers.FORMAT_NAMES.get(had, had)} to the "
+                     f"{providers.FORMAT_NAMES.get(now, now)} API; the transcript was converted and earlier "
+                     "reasoning left out.", "dim")
+        self.say(f"Model: {model} · {name}")
+        self.status_cmd.trigger()
+
+    def switch_connection(self, cid: str, model: str) -> None:
+        # A connection owns its transcript format and credentials; only an unused session can give way to it.
+        if self.agent.items or self.busy:
+            return
+        try:
+            with self.agent._session_lock():
+                before = self.dir
+                # Another terminal or the browser may have used the session while the picker was open.
+                try:
+                    transcript = json.loads((before / "transcript.json").read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    transcript = {}
+                items = transcript.get("items", transcript) if isinstance(transcript, dict) else transcript
+                if items:
+                    self.say("This session has been used in another Freehand. /new starts a fresh session.", "err")
+                    return
+                connections.mutate({"operation": "activate", "id": cid, "model": model})
+                overrides = {k: v for k, v in self.overrides.items() if k not in session.CONNECTION_SETTINGS}
+                d = session.create(self.cwd, interactive=True, overrides={**overrides, **self.permissions()})
+                self.open(d)
+                self.overrides = overrides
+                self.model_cache.clear()
+                discard(before)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.forget_inputs()
+        self.start_over()
+        self.say(f"Model: {self.agent.cfg['model']}")
 
 
 def label_text(entry: dict[str, Any]) -> str:
@@ -3360,7 +3589,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:
-        saved_cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+        saved_cfg = json.loads(osutil.read_text((session_dir / "config.json")))
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
@@ -3373,6 +3602,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         renderer.emit({"type": "session", "schema": JSON_SCHEMA, "id": session_dir.name, "path": str(session_dir),
                        "version": __version__, "resumed": message is not None})
     tidied: list[bool] = []
+
+    def startup_error(problem: str, code: str) -> tuple[int, str]:
+        console.print(Text(problem), soft_wrap=True)
+        if json_out is not None:
+            renderer.emit({"type": "result", "status": "error", "summary": problem, "session": str(session_dir),
+                           "error_code": code})
+        return 2, ""
 
     def stopped() -> None:
         # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
@@ -3389,26 +3625,27 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
-            agent.cfg.update(overrides or {})
+            session.apply_run_overrides(agent.cfg, overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
-                console.print(Text(problem))
-                if json_out is not None:
-                    renderer.emit({"type": "result", "status": "error", "summary": problem,
-                                   "session": str(session_dir)})
-                return 2, ""
+                return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+    except SessionBusy as exc:
+        return startup_error(str(exc), "session_busy")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
-        return 130, ""
-    renderer.settle()
-    renderer.close_line()
+        if json_out is None:
+            return 130, ""
+        rc, status, summary = 130, "interrupted", agent.meta["finish_summary"]
+    else:
+        renderer.settle()
+        renderer.close_line()
     meta = agent.meta
     if json_out is not None:
         renderer.emit({"type": "result", "status": status, "summary": summary,
