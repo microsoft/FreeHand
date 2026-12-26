@@ -170,8 +170,20 @@ def meta(h: Path):
     return json.loads((h / ".state" / "meta.json").read_text())
 
 
+def is_harness_note(item):
+    if item.get("role") == "developer":
+        return True
+    if item.get("role") == "user":
+        content = item.get("content")
+        if isinstance(content, str):
+            return content.startswith("[harness]")
+        if isinstance(content, list):
+            return any(isinstance(c, dict) and str(c.get("text", "")).startswith("[harness]") for c in content)
+    return False
+
+
 def developer_texts(items):
-    return [c.get("text", "") for i in items if i.get("role") == "developer" for c in i["content"]]
+    return [c.get("text", "") for i in items if is_harness_note(i) for c in i["content"]]
 
 
 def fake_jwt(claims):
