@@ -60,6 +60,17 @@ def themed(page: bytes) -> bytes:
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
 
 
+def whole(value: Any, default: int | None = None, least: int | None = None) -> int | None:
+    """A whole number from a query string or a body. A malformed one is the caller's error, not the server's:
+    it falls back to *default* (or None) instead of raising inside a request handler. A number below *least* is
+    refused the same way, since a negative count is no more a request the page makes than a word is."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return default if least is not None and number < least else number
+
+
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
@@ -969,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"build": hub.build, "version": __version__,
                        "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
         elif parts == ["api", "state"]:
-            limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
+            limit = whole(query["projects"], MAX_LISTED, least=0) if "projects" in query else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
@@ -1083,7 +1094,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(c.changes(query.get("commit"), query.get("to")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "rewind-preview":
             c = hub.controller(parts[2])
-            preview = c.rewind_preview(int(query.get("n", -1)))
+            preview = c.rewind_preview(whole(query.get("n"), -1))
             try:
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
             except (ControlError, workbench.WorkbenchError):
@@ -1116,7 +1127,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, message, code="discovery_" + code) from None
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "events":
             raw_after = self.headers.get("Last-Event-ID") or query.get("after")
-            after = int(raw_after) if raw_after and raw_after.isdigit() else None
+            after = whole(raw_after)
             self.events(hub.controller(parts[2]), after=after)
         else:
             raise ApiError(404, "Not found.")
@@ -1353,7 +1364,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(409, "Another conversation is working in this folder. "
                                        "Uncheck ‘Revert file changes’ to undo the conversation only, "
                                        "or stop that conversation first.", code="folder_busy") from None
-                n = int(data.get("n", -1))
+                n = whole(data.get("n"), -1)
                 asked = [e for e in history(c.dir) if e["type"] == "user" and e.get("n") == n]
                 done = c.rewind(n, str(data.get("what")), force=data.get("force") is True)
                 # the message's images, for the input (or to send again): they stay in the session's folder
@@ -1366,7 +1377,7 @@ class Handler(BaseHTTPRequestHandler):
                 hub.flag(parts[2], name, bool(data.get("on")))
                 return {"state": c.state()}
             if action == "branch":
-                return {"id": c.branch(int(data.get("n", -1))).name}
+                return {"id": c.branch(whole(data.get("n"), -1)).name}
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}
