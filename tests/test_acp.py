@@ -314,7 +314,7 @@ def test_prompt_rejects_bad_content_and_load_rejects_traversal(peers, tmp_path):
                    [{"type": "text", "text": 1}], [{"type": "resource", "resource": {}}]):
         reply = peer.response(peer.send("session/prompt", {"sessionId": sid, "prompt": blocks}))
         assert reply["error"]["code"] == -32602
-    for bad in ("../elsewhere", "..", "/tmp", "not-found"):
+    for bad in ("../elsewhere", "..", "/tmp"):
         reply = peer.response(peer.send("session/load", {"sessionId": bad, "cwd": str(tmp_path), "mcpServers": []}))
         assert reply["error"]["code"] == -32602
     reply = peer.response(peer.send("session/load", {"sessionId": sid, "cwd": "/tmp", "mcpServers": []}))
@@ -549,3 +549,35 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     text = "".join(m["params"]["update"]["content"]["text"] for m in messages)
     assert "retry" in text.lower() and "private-provider-credential" not in text
     assert text.startswith("partial") and text.endswith("replacement")
+
+
+def test_unknown_sessions_are_resource_not_found_with_their_id(peers, tmp_path):
+    peer = peers()
+    peer.initialize()
+    sid = "20260101-000000-abcdef"
+    prompt = peer.response(peer.prompt(sid, "hi"))["error"]
+    load = peer.response(peer.send("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []}))
+    for error in (prompt, load["error"]):
+        assert error["code"] == -32002 and error["data"] == {"sessionId": sid}
+
+
+def test_a_failed_command_says_how_it_ended_live_and_on_reload(peers, tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="printf 'some output\\n'; exit 3")], [say("Done")]])
+    configure(srv)
+    try:
+        peer = peers()
+        peer.initialize()
+        sid = peer.new(tmp_path)
+        peer.response(peer.prompt(sid, "run it"))
+        live = updates(peer, "tool_call_update")[-1]
+        text = live["content"][0]["content"]["text"]
+        assert live["status"] == "failed" and text.startswith("some output\n[exit 3 · ") and text.endswith("s]")
+        peer.close()
+        resumed = peers()
+        resumed.initialize()
+        resumed.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        again = updates(resumed, "tool_call_update")[-1]
+        again = again["content"][0]["content"]["text"], again["status"]
+        assert again[1] == "failed" and again[0].startswith("some output\n[exit 3 · ")
+    finally:
+        srv.close()
