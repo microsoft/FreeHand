@@ -80,6 +80,8 @@ COMMAND_GROUPS = [
         "/skills": "the skills a new session here is told about",
         "/add-dir": "add a folder to @ file completion",
         "/remove-dir": "remove an additional folder from @ file completion",
+        "/allow-dir": "allow or revoke file access for an additional folder",
+        "/revoke-dir": "revoke file access for a folder in this conversation",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
         "/mouse": "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)",
@@ -2513,10 +2515,52 @@ class Interactive:
         grid.add_row("Session", short_path(self.dir))
         self.renderer.info(grid)
 
-    def additional_directory(self, arg: str, *, remove: bool) -> None:
+    def additional_directory(self, arg: str, *, remove: bool, access: bool | None = None) -> None:
         project = self.file_project()
         if project is None:
-            self.say("Open a project to manage additional folders.", "dim")
+            if access is None:
+                self.say("Open a project to manage additional folders.", "dim")
+                return
+            if not arg and not access:
+                roots = session.saved_session_file_access(self.dir)
+                if not roots:
+                    self.say("No file access grants for this conversation.", "dim")
+                    return
+                pick = self.select("Revoke file access", [(str(path), "allowed") for path in roots])
+                if not isinstance(pick, int):
+                    return
+                arg = str(roots[pick])
+            raw = arg or self.ask("Allow file access for this conversation", default=str(self.cwd)) or ""
+            if not raw:
+                return
+            try:
+                roots = session.set_session_file_access(self.dir, raw, access)
+            except ValueError as exc:
+                self.say(str(exc), "err")
+                return
+            self.say("File access for this conversation:\n" + "\n".join(map(str, roots)) if roots
+                     else "No file access grants for this conversation.", "dim")
+            return
+        if access is not None:
+            entries = session.additional_folder_entries(project)
+            if not arg:
+                if not entries:
+                    self.say("No additional folders.", "dim")
+                    return
+                pick = self.select("Allow file access", [(entry["path"],
+                                    "allowed" if entry["file_access"] else "not allowed") for entry in entries])
+                if not isinstance(pick, int):
+                    return
+                arg = entries[pick]["path"]
+                if access:
+                    access = not entries[pick]["file_access"]
+            try:
+                entries = session.set_additional_directory_access(project, arg, access)
+            except ValueError as exc:
+                self.say(str(exc), "err")
+                return
+            self.say("File access:\n" + "\n".join(f"{entry['path']} — "
+                     f"{'allowed' if entry['file_access'] else 'not allowed'}" for entry in entries), "dim")
             return
         if not arg:
             paths = session.additional_directories(project)
@@ -2549,8 +2593,10 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
-        elif cmd in ("/add-dir", "/remove-dir"):
-            self.additional_directory(arg, remove=cmd == "/remove-dir")
+        elif cmd in ("/add-dir", "/remove-dir", "/allow-dir", "/revoke-dir"):
+            self.additional_directory(arg, remove=cmd == "/remove-dir",
+                                      access=False if cmd == "/revoke-dir" else
+                                      True if cmd == "/allow-dir" else None)
         elif cmd == "/model":
             if not arg:
                 models = self.models()
