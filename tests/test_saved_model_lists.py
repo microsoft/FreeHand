@@ -267,3 +267,29 @@ def test_the_terminal_model_command_uses_the_saved_list_without_fetching(tmp_pat
         assert calls == []
     finally:
         drv.quit()
+
+def test_a_relisted_model_set_clears_a_stored_model_the_list_no_longer_has(client):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "a",
+                                   "api_base": "http://localhost:9000/v1"})
+    assert models(client, cid, ["a", "b"])["ok"] is True
+    assert session.read_settings()["connections"][cid]["config"]["model"] == "a"
+    models(client, cid, ["b", "c"])
+    profile = session.read_settings()["connections"][cid]
+    assert profile["models"] == ["b", "c"]
+    assert "model" not in profile["config"]
+
+
+def test_relisting_the_active_connection_drops_its_flat_model_and_does_not_copy_it_back(client):
+    cid = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "a",
+                                   "api_base": "http://localhost:9000/v1"}, default=True)
+    models(client, cid, ["a", "b"])
+    assert session.read_settings()["model"] == "a"
+    models(client, cid, ["b", "c"])
+    data = session.read_settings()
+    assert data["connections"][cid]["models"] == ["b", "c"]
+    assert "model" not in data["connections"][cid]["config"]
+    assert "model" not in data
+    other = conn.add(client, config={"provider": "openai-chat", "auth": "none", "model": "z",
+                                     "api_base": "http://localhost:9000/v1"})
+    assert conn.post(client, operation="activate", id=other)[0] == 200
+    assert "model" not in session.read_settings()["connections"][cid]["config"]
