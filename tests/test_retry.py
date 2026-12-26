@@ -272,6 +272,7 @@ def test_retry_settings_validate_and_apply_to_new_sessions_only(tmp_path):
 
 @pytest.mark.parametrize("message", [
     "input_image image_url normalization error: must be a base64 data URL",
+    "input_image image_url unsupported image format: unknown",
     "The image data you provided does not represent a valid image.",
     "invalid_image_url",
 ])

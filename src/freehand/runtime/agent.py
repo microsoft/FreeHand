@@ -595,7 +595,8 @@ def image_input_error(body: str) -> bool:
     if _auth.error_code(body) == "invalid_request_error" and re.fullmatch(
             r"could not process (?:the )?image[.!]?", error_detail(body), re.I):
         return True
-    return bool(re.search(r"input_image image_url normalization error|\binvalid_image(?:_[a-z]+)?\b|"
+    return bool(re.search(r"input_image image_url (?:normalization error|unsupported image format)|"
+                          r"\binvalid_image(?:_[a-z]+)?\b|"
                           r"\binvalid image\b|\bimage data\b.*\b(?:invalid|valid image|decode)\b", body, re.I))
 
 
