@@ -291,3 +291,14 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_reasoning_summary_setting_reaches_new_sessions(client):
+    cwd = client.hub.cwd
+    assert session.new_config(cwd, interactive=False).get("reasoning_summary") is None
+    assert session.new_config(cwd, interactive=True)["reasoning_summary"] == "auto"
+    session.save_setting("reasoning_summary", "detailed")
+    assert session.new_config(cwd, interactive=False)["reasoning_summary"] == "detailed"
+    assert session.new_config(cwd, interactive=True)["reasoning_summary"] == "detailed"
+    session.save_setting("reasoning_summary", None)
+    assert session.new_config(cwd, interactive=True)["reasoning_summary"] is None

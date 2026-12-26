@@ -30,6 +30,7 @@ replaced by defaults and never written over.
 | `provider` | `openai-responses`, `anthropic`, `openai-chat` | `openai-responses` | the API of new sessions; `--provider` overrides it for one |
 | `model` | a model name | `gpt-6.1-sol`, or `claude-opus-5-5` with `anthropic` | written by `/model`; `--model` overrides it |
 | `reasoning_effort` | `low`, `medium`, `high`, `xhigh`, `max`, `persistent` | `high` | `/effort`, `--effort` |
+| `reasoning_summary` | `auto`, `concise`, `detailed`, `null` | `auto` in interactive sessions, none in headless runs | asks for reasoning summaries: `openai-responses` sends the value as `reasoning.summary`, `anthropic` asks for summarized thinking for any value; `null` asks for none. `openai-chat` shows the reasoning a service sends either way |
 | `service_tier` | a tier name or `null` | none | `openai-responses` only: explicit processing tier; unset omits it |
 | `api_base` | a URL | the provider's own | final API URL (no redirects); OpenAI URLs include `/v1` |
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |

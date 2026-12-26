@@ -1569,8 +1569,9 @@ class Agent:
                             "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
                             "response_format", "text"):
                     extra.pop(key, None)
+                # Nothing shows reasoning streamed while compacting (_on_stream drops it), so none is asked for.
                 request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
-                               "parallel_tool_calls": True, "request_extra": extra}
+                               "parallel_tool_calls": True, "request_extra": extra, "reasoning_summary": None}
                 resp = self.call_model()
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est

@@ -558,7 +558,7 @@ def test_headless_events_and_main_request_baseline_follow_compaction(tmp_path):
     from freehand.ui import JsonEvents
     server = FakeResponses([[say("checkpoint")], [say("finished")]])
     try:
-        a, _ = agent(tmp_path, server.url)
+        a, _ = agent(tmp_path, server.url, reasoning_summary="auto")
         output = io.StringIO()
         observer = JsonEvents(output)
         starts = []
@@ -573,6 +573,8 @@ def test_headless_events_and_main_request_baseline_follow_compaction(tmp_path):
         assert kinds.index("compaction_start") < kinds.index("compaction") < kinds.index("model_call")
         assert len(starts) == 1 and c.text(starts[0][0]["content"]).startswith(c.PREFIX)
         assert "checkpoint" not in str([e for e in events if e["type"] in ("text", "reasoning")])
+        assert "summary" not in server.requests[0]["reasoning"]
+        assert server.requests[1]["reasoning"]["summary"] == "auto"
     finally:
         server.close()
 
