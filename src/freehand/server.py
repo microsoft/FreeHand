@@ -409,6 +409,7 @@ class Hub:
         needle = q.strip().lower()
         if not needle:
             return []
+        stored = json.dumps(needle, ensure_ascii=False)[1:-1]       # as the journal has it: `"` and `\` are escaped
         hits: list[dict[str, Any]] = []
         for s in session.all_sessions():
             if not (s.get("interactive") and s.get("cwd")):
@@ -422,7 +423,7 @@ class Hub:
                     raw = (d / "log" / "journal.jsonl").read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
-                if needle not in raw.lower():                   # most sessions are passed over without parsing
+                if stored not in raw.lower():                   # most sessions are passed over without parsing
                     continue
                 said = (e.get("text") or "" for e in export.timeline(d) if e["kind"] in ("user", "assistant"))
                 line = next((ln.strip() for text in said for ln in text.splitlines() if needle in ln.lower()), "")
