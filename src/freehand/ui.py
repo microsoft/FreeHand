@@ -3478,6 +3478,13 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
+    if cfg.get("auth") == "oauth":                   # a gateway's sign-in: its own list, asked with its token
+        try:
+            token = auth.Store().oauth_token(str(cfg.get("api_base") or ""))
+        except auth.NeedLogin as exc:
+            raise connections.DiscoveryGuidance(str(exc)) from None
+        return [m["slug"] for m in session.refresh_models(token, cfg["api_base"], provider, timeout=5, bearer=True)
+                if m.get("visibility", "list") == "list" and m.get("slug")]
     official = str(cfg.get("api_base") or "").rstrip("/") == providers.get(providers.RESPONSES).api_base
     if provider == "openai-responses" and official and plan_signs(cfg):
         # Not shortened: the server rotates the refresh token before it answers, so a refresh cut off at 5 s leaves a

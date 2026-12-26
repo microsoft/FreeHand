@@ -485,6 +485,13 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
     env = str(providers.key_env(cfg, prov) or "")
     if mode == "google":
         return auth.google_problem()
+    if mode == "oauth":
+        base = str(cfg.get("api_base") or "")
+        try:
+            issuer = auth.oauth_issuer(base)
+        except auth.AuthError as exc:
+            return str(exc)
+        return None if auth.Store().oauth(base) else auth.OAUTH_LOGIN.format(issuer=issuer, api_base=base)
     if mode == "none" or name == providers.CHAT:
         return None
     if str(cfg.get("api_base") or prov.api_base).rstrip("/") != prov.api_base.rstrip("/"):
@@ -516,10 +523,12 @@ def models_cache() -> dict[str, Any]:
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
-                   timeout: float = 60) -> list[dict[str, Any]]:
-    """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
+                   timeout: float = 60, bearer: bool = False) -> list[dict[str, Any]]:
+    """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json.
+    *bearer*: *token* is a gateway's OAuth access token (only the Anthropic client would otherwise send x-api-key)."""
     if provider == providers.ANTHROPIC:
-        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout) as client:
+        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout,
+                                        **({"bearer": True} if bearer else {})) as client:
             # One page is enough for discovery; iterating the SDK pager can issue unbounded requests.
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                        "visibility": "list"} for m in client.models.list(limit=1000).data]

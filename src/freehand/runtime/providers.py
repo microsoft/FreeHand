@@ -1234,14 +1234,17 @@ VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/lo
 
 
 def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
-                     google: bool = False) -> Any:
+                     google: bool = False, bearer: bool = False) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
 
     *google*: *api_key* is a Google access token and *base_url* a Vertex AI location
     (https://aiplatform.googleapis.com/v1/projects/<project>/locations/<location>); the SDK's Vertex client puts
-    the model in the path and the API version in the body."""
+    the model in the path and the API version in the body.
+
+    *bearer*: *api_key* is a gateway's OAuth access token, sent as `Authorization: Bearer` and not as x-api-key. An
+    explicit auth_token keeps the SDK from also reading ANTHROPIC_API_KEY, so that key is not sent to the gateway."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
     vertex = VERTEX.fullmatch(base_url) if google else None
@@ -1256,6 +1259,8 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     if vertex:
         return anthropic.AnthropicVertex(access_token=api_key, project_id=vertex["project"],
                                          region=vertex["location"], **{**kwargs, "base_url": vertex["root"]})
+    if bearer:
+        return anthropic.Anthropic(auth_token=api_key, **kwargs)
     return anthropic.Anthropic(api_key=api_key, **kwargs)
 
 
@@ -1539,7 +1544,8 @@ class Anthropic:
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google",
+                                  bearer=agent.cfg.get("auth") == "oauth")
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
@@ -1619,8 +1625,9 @@ class Anthropic:
     def keepalive(self, agent: Any, token: str, wire: dict[str, Any], tracker: _SocketTracker) -> dict[str, Any]:
         # The zero-output Messages API is non-streaming. Never fall back to generating a reply.
         url = str(agent.cfg.get("api_base") or self.api_base)
-        google = agent.cfg.get("auth") == "google"
-        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google) as client:
+        google, bearer = agent.cfg.get("auth") == "google", agent.cfg.get("auth") == "oauth"
+        with anthropic_client(token, url, timeout=min(response_timeout(agent), 30), google=google,
+                              bearer=bearer) as client:
             _hook_httpx_sockets(client, tracker)
             msg = client.beta.messages.create(**{**wire, "max_tokens": 0})
             return self.usage(msg.to_dict())

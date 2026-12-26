@@ -221,6 +221,42 @@ def remote_sign_in(port: int = auth.DEFAULT_PORT) -> str | None:
     return None
 
 
+OAUTH_APIS = (providers.ANTHROPIC, providers.CHAT, providers.RESPONSES)
+
+
+def login_oauth(args: argparse.Namespace) -> int:
+    """Sign in to an organisation's gateway with its own identity provider (the OAuth device flow), and with --default
+    point new sessions at it. The sign-in is kept for the gateway's address, the only place its token is sent."""
+    from freehand import session
+    api_base = args.login_api_base or args.api_base
+    if not api_base:
+        print("Name the gateway: freehand login oauth --api-base https://gateway.example.com", file=sys.stderr)
+        return 1
+    # nothing comes back to this machine in the device flow, so it works over SSH and in a container: only the
+    # browser that would open here is of no use there
+    quiet = args.no_browser or remote_sign_in() is not None
+    try:
+        rec = auth.oauth_login(auth.Store(), api_base, open_browser=(lambda url: None) if quiet else None)
+    except auth.AuthError as exc:
+        print(f"Sign-in failed: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print()
+        return 1
+    issuer = auth.oauth_issuer(api_base)
+    print(f"Signed in to {issuer}" + (f" as {rec['email']}." if rec.get("email") else "."))
+    provider = args.login_provider or providers.ANTHROPIC
+    if args.default:
+        dropped = session.set_default_provider(provider, {"api_base": api_base, "auth": "oauth",
+                                                          "model": args.login_model})
+        print(f"New sessions use {provider} at {api_base}" + (
+            f" (removed the previous provider's {', '.join(dropped)} from {session.settings_path()})."
+            if dropped else "."))
+    else:
+        print(f"Run it again with --default to make new sessions use {provider} at {api_base}.")
+    return 0
+
+
 def login_copilot(args: argparse.Namespace) -> int:
     from freehand.runtime import copilot
     if not getattr(args, "allow_plaintext", False):
@@ -269,6 +305,8 @@ def cmd_login(args: argparse.Namespace) -> int:
         return login_copilot(args)
     if args.service in GOOGLE_SERVICES and not args.key_env:
         return login_google(args)
+    if args.service == "oauth" and not args.key_env:
+        return login_oauth(args)
     target = key_target(args)
     if target:
         return login_key(args, *target)
@@ -312,6 +350,19 @@ def cmd_logout(args: argparse.Namespace) -> int:
         print("To revoke authorization, use GitHub Settings > Applications > Authorized OAuth Apps.")
         return 0
     store = auth.Store()
+    if args.service == "oauth" and not args.key_env:
+        api_base = args.login_api_base or args.api_base
+        if not api_base:
+            print("Name the gateway: freehand logout oauth --api-base https://gateway.example.com", file=sys.stderr)
+            return 1
+        try:
+            removed = auth.oauth_logout(store, api_base)
+        except auth.AuthError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        issuer = auth.oauth_issuer(api_base)
+        print(f"Removed the sign-in to {issuer}." if removed else f"Not signed in to {issuer}.")
+        return 0
     target = key_target(args)
     if target:
         print(f"Removed the saved {target[0]} API key." if store.set_api_key(target[2], None)
@@ -353,6 +404,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"API key {name}: {where}")
     if not found:
         print("No API keys (`freehand login openai`, `freehand login anthropic`, or the environment).")
+    signins = store.load().get("oauth")
+    signins = {k: v for k, v in signins.items() if isinstance(v, dict)} if isinstance(signins, dict) else {}
+    for issuer, rec in sorted(signins.items()):
+        left = float(rec.get("expires_at") or 0) - time.time()
+        print(f"Signed in to {issuer}" + (f" as {rec['email']}" if rec.get("email") else "") + ": access token "
+              + (f"valid for {int(left // 60)} min" if left > 0 else "expired") + " (refreshed automatically)")
     from freehand.runtime import copilot
     copilot_ready = copilot.ready()
     if copilot_ready:
@@ -361,7 +418,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Provider of new sessions: {settings.get('provider') or providers.RESPONSES}"
           + (" (through the gateway in config.json)" if session.gateway() else ""))
     print(f"Credentials: {store.path}")
-    return 0 if signed_in or found or copilot_ready else 1
+    return 0 if signed_in or found or copilot_ready or signins else 1
 
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -1368,10 +1425,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,
+    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", "oauth", *KEY_SERVICES,
                                                                      *GOOGLE_SERVICES],
                    help="chatgpt (the default) signs in through the browser; openai and anthropic ask for an API key; "
-                        "vertex and vertex-claude use the Google Cloud sign-in")
+                        "vertex and vertex-claude use the Google Cloud sign-in; oauth signs in to the gateway at "
+                        "--api-base with its own sign-in")
     p.add_argument("--key-env", metavar="NAME", help="save a key under this variable's name instead, for a gateway "
                    'or another service that config.json names with "api_key_env"')
     p.add_argument("--default", action="store_true", help="make this the provider of new sessions")
@@ -1379,6 +1437,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--resource", help="the resource name in an Azure service's address (azure, azure-claude)")
     p.add_argument("--deployment", help="the deployment name an Azure service calls the model by")
     p.add_argument("--project", help="the Google Cloud project of a Vertex AI service (default GOOGLE_CLOUD_PROJECT)")
+    p.add_argument("--api-base", dest="login_api_base", metavar="URL", help="oauth: the gateway's address")
+    p.add_argument("--provider", dest="login_provider", choices=OAUTH_APIS,
+                   help="oauth: the API the gateway serves (default anthropic)")
+    p.add_argument("--model", dest="login_model", help="oauth: with --default, the model of new sessions")
     p.add_argument("--new-account", action="store_true", help="register another ChatGPT account")
     p.add_argument("--port", type=int, default=auth.DEFAULT_PORT, help="local callback port (default 1455)")
     p.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
@@ -1386,8 +1448,9 @@ def main(argv: list[str] | None = None) -> int:
                    "GitHub sign-in is kept in a file under Freehand's home instead of the system keychain")
     p.set_defaults(func=cmd_login)
     p = sub.add_parser("logout", help="revoke and remove the ChatGPT sign-in, or remove a saved API key")
-    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES])
+    p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", "oauth", *KEY_SERVICES])
     p.add_argument("--key-env", metavar="NAME", help="remove the key saved under this variable's name")
+    p.add_argument("--api-base", dest="login_api_base", metavar="URL", help="oauth: the gateway's address")
     p.set_defaults(func=cmd_logout)
     sub.add_parser("status", help="show the sign-in and which API keys are there").set_defaults(func=cmd_status)
     p = sub.add_parser("models", help="list the models you can use, or sync pricing/context windows")
