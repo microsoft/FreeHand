@@ -751,6 +751,7 @@ const toBottom = () => {
   if (view.replaying) return;                       // measuring every appended step forces layout of the growing log
   view.stuck = true;
   view.unseenContent = false;
+  if (view.replaying) return;  // drawHistory scrolls at the end; reading scrollHeight per event forces layout.
   log.scrollTop = log.scrollHeight;
   lastScrollTop = log.scrollTop;
   syncLatest();

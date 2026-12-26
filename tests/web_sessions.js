@@ -211,6 +211,25 @@ const cases = {
     next.emit({ ...message, seq: 10 });
     assert.equal(b.users().length, 1, "message identities belong to their own session");
   },
+  async history_scroll() {
+    const b = browser(true);
+    const { log } = b.context;
+    log.appendChild = log.append;
+    // Count the different log sizes measured, not elapsed time: each read after an append can force layout.
+    const measured = new Set();
+    Object.defineProperty(log, "scrollHeight", { get() {
+      const height = b.visible().length;
+      measured.add(height);
+      return height;
+    } });
+    vm.runInContext(app.slice(app.indexOf("const fromBottom ="), app.indexOf("function clipTitle(")), b.context);
+    const history = Array.from({ length: 32 }, (_, n) => ({ type: "user", n, text: `Message ${n}` }));
+    b.context.drawHistory(history);
+    assert.deepEqual([...measured], [history.length], "only measure the completed history");
+    assert.equal(log.scrollTop, history.length);
+    b.context.show({ type: "user", n: history.length, text: "Live message" });
+    assert.equal(log.scrollTop, history.length + 1, "new messages still scroll into view");
+  },
   async history_race() {
     const b = browser();
     const first = b.context.openSession("A");
