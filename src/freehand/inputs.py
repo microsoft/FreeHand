@@ -17,7 +17,7 @@ from prompt_toolkit.history import FileHistory
 from freehand import attachments, session
 from freehand.runtime import osutil
 from freehand.runtime.agent import truncate_middle
-from freehand.session import GIT
+from freehand.session import git_file_names
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build",
              ".tox", ".next", "target"}
@@ -203,14 +203,9 @@ class FileIndex:
 
     @staticmethod
     def _scan(root: Path) -> list[str]:
-        try:
-            # NUL delimiters preserve names that Git otherwise quotes, including tabs, quotes and backslashes.
-            out = subprocess.run([*GIT, "ls-files", "-z", "-co", "--exclude-standard"],
-                                 cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=5)
-            if out.returncode == 0:
-                return [f for f in out.stdout.split("\0") if f and not GENERATED.search(f)][:MAX_FILES]
-        except (OSError, subprocess.SubprocessError):
-            pass
+        names = git_file_names(root, timeout=5)
+        if names is not None:
+            return [f for f in names if not GENERATED.search(f)][:MAX_FILES]
         found: list[str] = []
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
