@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import subprocess
 
-from freehand import session, snapshots
+from fakes import FakeResponses, say
+from freehand import control, session, snapshots
+from repl_driver import wait_until
 from test_server import Client
 
 
@@ -228,3 +230,56 @@ def test_a_legacy_own_store_does_not_restore_into_the_new_folder(tmp_path, isola
         assert fresh and fresh != old and [e["commit"] for e in c.snaps.entries()] == [fresh]
     finally:
         client.close()
+
+def test_a_moved_conversation_speaks_for_its_new_folder_from_the_next_turn(tmp_path, isolated_home, monkeypatch):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    for folder, rule in ((src, "rule of the source"), (dst, "rule of the destination")):
+        folder.mkdir()
+        (folder / "AGENTS.md").write_text(rule)
+    srv = FakeResponses([[say("one")], [say("two")], [say("three")]])
+    monkeypatch.setenv("MOVE_KEY", "fake-move-key")
+    session.write_settings({"provider": "openai-responses", "api_base": srv.url, "auth": "api_key",
+                            "api_key_env": "MOVE_KEY", "model": "move-model"})
+    session.set_trust(src, True)                     # after the settings write above, which replaces the whole file
+    session.set_trust(dst, True)
+    try:
+        d = session.create(src, interactive=True)
+        c = control.Controller(d, src)
+        try:
+            c.send("first question")
+            wait_until(lambda: not c.busy, what="the first turn to end")
+            first = _said(srv, "first question")
+            assert first.count("<environment>") == 1 and "rule of the source" in first   # built in the source folder
+            client = Client(tmp_path)
+            try:
+                client.hub.controllers[d.name] = c                    # held open in the hub, as a tab would
+                assert client.request(f"/api/sessions/{d.name}/move", {"path": str(dst)})[0] == 200
+            finally:
+                client.close()
+            c.send("second question")
+            wait_until(lambda: not c.busy, what="the second turn to end")
+            second = _said(srv, "second question")
+            assert second.count("<environment>") == 2                 # rebuilt once, now for the destination…
+            assert "rule of the destination" in second                # …with its rules, the transcript kept whole
+            assert "context_refresh" not in _read(d.name, "config.json")     # consumed on disk, not just in memory
+            resumed = control.Controller(d, dst)
+            try:
+                resumed.send("third question")
+                wait_until(lambda: not resumed.busy, what="the third turn to end")
+            finally:
+                resumed.closed = True
+            third = _said(srv, "third question")
+            assert third.count("<environment>") == 2                  # a later resume rebuilds nothing again
+        finally:
+            c.closed = True
+    finally:
+        srv.close()
+
+
+def _said(srv, marker: str) -> str:
+    """The last model call that carries *marker* among its user turns, as one JSON text."""
+    for request in reversed(srv.requests):
+        said = json.dumps(request.get("messages") or request.get("input"))
+        if marker in said and "<environment>" in said:
+            return said
+    raise AssertionError(f"no model call carries {marker!r} with a context block")

@@ -421,6 +421,7 @@ class Hub:
             c.cwd = target
             c.agent.cfg["workdir"] = str(target)
             c.agent.cfg["project_instructions"] = session.trust(target) is True   # the saved flag's own decision
+            c.agent.cfg["context_refresh"] = True                 # its next turn speaks for the new folder
             c.snaps = snapshots.Snapshots(d, target)        # checkpoints and undo work in the folder moved into;
                                                             # the move above began the history afresh
             c.emit({"type": "moved", "state": c.state()})   # the other tabs

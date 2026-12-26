@@ -1036,6 +1036,9 @@ def move(d: Path, target: Path) -> None:
     # Trust follows the folder moved into, as it does when a session starts: a destination never answered for, or
     # answered untrusted, keeps its AGENTS.md and project skills out until the person says otherwise.
     config["project_instructions"] = trust(target) is True
+    # The conversation keeps its transcript, but the context built for the old folder is stale now: the next turn
+    # begins with the destination's own, however the session gets there — open in a server or resumed later.
+    config["context_refresh"] = True
     _atomic_write_json(config_path, config)
 
 
