@@ -63,6 +63,20 @@ def test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_c
     assert out["usage"]["cost_usd"] == pytest.approx(0.0042)
 
 
+def test_mistral_chat_stream_accepts_content_parts():
+    agent = _dummy_agent("mistral-large-4", "https://api.mistral.ai/v1")
+    chunks = [
+        {"choices": [{"delta": {"content": "Hello"}}]},
+        {"choices": [{"delta": {"content": [{"type": "text", "text": " world"},
+                                             {"type": "text", "text": "!"}]}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+    ]
+    stream = io.BytesIO(b"".join(b"data: " + json.dumps(c).encode() + b"\n\n" for c in chunks))
+    out = providers.Chat().read_stream(stream, agent)
+    assert out["output"]["content"] == "Hello world!"
+    assert [d["delta"] for k, d in agent._events if k == "response.output_text.delta"] == ["Hello", " world!"]
+
+
 def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
     agent = _dummy_agent("deepseek-v4-pro", "https://api.deepseek.com/v1")
     with pytest.raises(providers.StreamFailure):
