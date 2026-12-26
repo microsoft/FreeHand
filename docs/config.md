@@ -56,7 +56,9 @@ file; a session started with another `--provider` does not take them.
 **Settings → Models** manages named connections, each with its own protocol, endpoint, authentication,
 default model, effort and model-specific overrides. **Add connection** starts with a built-in service,
 ChatGPT sign-in, Ollama, LM Studio or a custom compatible endpoint. Give each connection a recognizable name;
-two connections may use the same model ID without sharing their settings.
+two connections may use the same model ID without sharing their settings. Custom compatible endpoints accept both
+HTTP and HTTPS, including local-network addresses such as `http://192.168.1.50:8000/v1`. Use HTTPS when your service
+or network requires it.
 
 1. Choose a preset and name the connection. Expand **Connection & authentication** to edit the protocol,
    endpoint, key variable, gateway JSON or extra request parameters. New connections show these fields immediately.
