@@ -36,6 +36,7 @@ function browser(render = false) {
            querySelector() { return null; }, querySelectorAll() { return []; } },
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
+    working() {}, pickerName: () => "", prefetchModels() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
     closeBlocks() {}, endGroup() {}, foldTurn() {}, foldPart() {}, toBottom() {}, ensureLive() {}, foldLive() {},
     nearBottom: () => true, syncLatest() {}, syncOutbox() {}, removeWaiting() {}, pendingAttachments: () => [],
@@ -334,6 +335,97 @@ const cases = {
     stream.emit({ type: "idle", state: { id: "A", cwd: "/work", busy: false, stopping: false } });
     assert.equal(b.view.state.busy, false);
     assert.equal(b.view.state.stopping, false);
+  },
+  async optimistic_sidebar_new_session() {
+    const b = browser();
+    let drawn = 0;
+    b.context.drawSessions = () => { drawn += 1; };
+    b.view.overview = {
+      cwd: "/work",
+      sessions: [],
+      projects: [{ path: "/work", name: "work", sessions: [], count: 0 }],
+      no_project: { path: null, name: "No project", sessions: [], count: 0 },
+      pinned: [],
+    };
+    b.view.cwd = "/work";
+    b.view.session = "S1";
+    b.view.state = { id: "S1", cwd: "/work", project: "/work", busy: true, title: "" };
+
+    b.context.listSentSession("S1", "Build the sidebar\nwith details");
+    assert.equal(drawn, 1);
+    assert.equal(b.view.overview.projects[0].count, 1);
+    assert.equal(b.view.overview.projects[0].sessions.length, 1);
+    assert.equal(b.view.overview.projects[0].sessions[0].id, "S1");
+    assert.equal(b.view.overview.projects[0].sessions[0].title, "Build the sidebar");
+    assert.equal(b.view.overview.projects[0].sessions[0].busy, true);
+
+    // Calling again (e.g. SSE user event + HTTP send acknowledgement) must not duplicate the row or count.
+    b.context.listSentSession("S1", "Build the sidebar\nwith details");
+    assert.equal(b.view.overview.projects[0].count, 1);
+    assert.equal(b.view.overview.projects[0].sessions.length, 1);
+
+    // A No project conversation is inserted into no_project.
+    b.view.cwd = null;
+    b.view.session = "S2";
+    b.view.state = { id: "S2", cwd: "/tmp/ws", project: null, busy: true, title: "" };
+    b.context.listSentSession("S2", "Standalone question");
+    assert.equal(b.view.overview.no_project.count, 1);
+    assert.equal(b.view.overview.no_project.sessions[0].id, "S2");
+    assert.equal(b.view.overview.no_project.sessions[0].title, "Standalone question");
+  },
+  async relist_does_not_cancel_inflight_overview() {
+    const b = browser(true);
+    const stream = await b.open("S1", true);
+    b.view.relist = "S1";
+    b.view.relistRetry = false;
+    const first = b.context.loadOverview();
+    const overviewReqs = () => b.requests.filter((r) => r.url.startsWith("/api/state"));
+    assert.equal(overviewReqs().length, 1);
+
+    // model_call arriving while the first /api/state is still in flight must not cancel it.
+    stream.emit({ type: "model_call", turn: 1 });
+    assert.equal(overviewReqs().length, 1, "model_call must not start a cancelling /api/state while one is pending");
+
+    overviewReqs()[0].resolve({
+      cwd: "/work",
+      projects: [{ path: "/work", name: "work", sessions: [{ id: "S1", title: "Hello", busy: true }], count: 1 }],
+      no_project: { path: null, name: "No project", sessions: [], count: 0 },
+      pinned: [],
+    });
+    await first;
+    assert.equal(b.view.relist, false);
+    assert.equal(b.view.overview.projects[0].sessions[0].id, "S1");
+    assert.equal(overviewReqs().length, 1, "no follow-up /api/state needed once the first reply includes the title");
+  },
+  async relist_retries_when_first_overview_misses_title() {
+    const b = browser(true);
+    const stream = await b.open("S1", true);
+    b.view.relist = "S1";
+    b.view.relistRetry = false;
+    const first = b.context.loadOverview();
+    const overviewReqs = () => b.requests.filter((r) => r.url.startsWith("/api/state"));
+    assert.equal(overviewReqs().length, 1);
+
+    // model_call arrives while the first request is in flight, and the first reply lacks the title.
+    stream.emit({ type: "model_call", turn: 1 });
+    assert.equal(overviewReqs().length, 1);
+
+    overviewReqs()[0].resolve({
+      cwd: "/work",
+      projects: [{ path: "/work", name: "work", sessions: [{ id: "S1", title: "", busy: true }], count: 1 }],
+      no_project: { path: null, name: "No project", sessions: [], count: 0 },
+      pinned: [],
+    });
+    await first;
+    assert.equal(overviewReqs().length, 2, "must retry once after an in-flight reply returns without a title");
+    overviewReqs()[1].resolve({
+      cwd: "/work",
+      projects: [{ path: "/work", name: "work", sessions: [{ id: "S1", title: "On disk", busy: true }], count: 1 }],
+      no_project: { path: null, name: "No project", sessions: [], count: 0 },
+      pinned: [],
+    });
+    await tick();
+    assert.equal(b.view.overview.projects[0].sessions[0].title, "On disk");
   },
 };
 

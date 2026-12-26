@@ -1829,6 +1829,7 @@ function showEvent(ev) {
       if (view.state && !view.state.title && !$("title").isContentEditable) {
         $("title").textContent = clipTitle(ev.text);
       }
+      if (!ev.queued && !view.replaying && view.session) listSentSession(view.session, ev.text);
       toBottom();
       break;
     case "returned": {
@@ -1881,8 +1882,11 @@ function showEvent(ev) {
       view.callNodes = new Set();
       view.retry = null;
       drawRetry();
-      // the message is on disk by now (the request is being made), so the sidebar can list and order it
-      if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
+      // Retry once the message is on disk only if the first overview missed it, without cancelling one in flight.
+      if (view.relist === view.session) {
+        if (loadOverview.pending) view.relistRetry = view.session;
+        else { view.relist = false; view.relistRetry = false; loadOverview().catch(() => {}); }
+      }
       closeBlocks();
       working("thinking");
       break;
@@ -3184,11 +3188,17 @@ function hint() {
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
+  loadOverview.pending = req;
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
-  const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
+  let data;
+  try {
+    data = await api("/api/state" + (String(query) ? `?${query}` : ""));
+  } finally {
+    if (loadOverview.pending === req) loadOverview.pending = 0;
+  }
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
@@ -3202,6 +3212,15 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
   view.overview = data;
+  if (view.relist) {
+    const listed = sessionGroups(data).some((g) => (g.sessions || []).some((s) => s.id === view.relist && s.title));
+    if (listed) { view.relist = false; view.relistRetry = false; }
+    else if (view.relistRetry === view.relist && view.relist === view.session) {
+      view.relist = false;
+      view.relistRetry = false;
+      loadOverview().catch(() => {});
+    }
+  }
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;
@@ -3223,6 +3242,39 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
 
 function sessionGroups(data) {
   return [...(data?.no_project ? [data.no_project] : []), ...(data?.projects || [])];
+}
+
+// Show a session in the sidebar as soon as its message is accepted, without waiting for /api/state.
+function listSentSession(id, text) {
+  if (!id || !view.overview) return;
+  const project = view.state?.project === undefined ? view.cwd : view.state.project;
+  const group = project === null
+    ? view.overview.no_project
+    : (view.overview.projects || []).find((p) => p.path === project);
+  if (!group) return;
+  const now = Date.now() / 1000;
+  const busy = atWork(view.state);
+  const title = view.state?.title || clipTitle(text || "(see the image)");
+  const sessions = group.sessions || (group.sessions = []);
+  const index = sessions.findIndex((s) => s.id === id);
+  if (index !== -1) {
+    const row = { ...sessions[index], busy, asked: now, updated: now, title: sessions[index].title || title };
+    sessions.splice(index, 1);
+    sessions.unshift(row);
+  } else {
+    sessions.unshift({
+      id, title, updated: now, asked: now, project: group.name, branch: "", calls: 0,
+      busy, question_count: 0, pinned: Boolean(view.state?.pinned), archived: false,
+    });
+    group.count = (group.count || 0) + 1;
+  }
+  if (project === view.cwd) view.overview.sessions = sessions;
+  for (const p of view.overview.pinned || []) {
+    if (p.id === id) { p.busy = busy; p.asked = now; p.updated = now; if (!p.title) p.title = title; }
+  }
+  if (busy && view.busyIds) view.busyIds.add(id);
+  markSeen(id, now);
+  drawSessions();
 }
 
 // Sessions that worked when the sidebar was last drawn and do not now: finished, here or elsewhere. The open one
@@ -4928,8 +4980,10 @@ async function send(mode = "steer") {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
-      loadOverview().catch(() => {});                 // on the sidebar's list from its first message
-      view.relist = true;                             // and again once it is on disk: see model_call
+      listSentSession(sentSession, body.text || IMAGE_ONLY_TEXT);
+      loadOverview().catch(() => {});                 // sync with the server's list
+      view.relist = sentSession;                      // retry at model_call only if the first load missed it
+      view.relistRetry = false;
     }
   } catch (err) {
     view.sentPics = null;
@@ -7367,6 +7421,7 @@ window.addEventListener("hashchange", () => {
     if (document.hidden && !working) return;
     if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
+    if (loadOverview.pending) return;                 // do not cancel a slower overview already in flight
     last = Date.now();
     // Poll the overview, not every page the user has already scrolled through.
     loadOverview(undefined, undefined, false).catch(() => {});

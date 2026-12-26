@@ -336,7 +336,7 @@ class Hub:
         for c in starting:
             s = session.info(c.dir)
             if s:
-                found.append({**s, "asked": c.asked_at or s["asked"]})
+                found.append({**s, "asked": c.asked_at or s["asked"], "title": s.get("title") or c.starting_title})
         found.sort(key=lambda s: s["asked"], reverse=True)
         return found
 

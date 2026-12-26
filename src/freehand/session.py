@@ -6,10 +6,12 @@ config.json, transcript.json, log/, .state/) plus session.json (cwd, created, mo
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import platform
 import re
+import stat
 import subprocess
 import threading
 import time
@@ -775,12 +777,46 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
+_INFO_CACHE_MAX = 2048
+_INFO_SETTLE_NS = 1_000_000_000        # skip caching files written in the last second (coarse mtime ticks)
+_info_cache_lock = threading.Lock()
+_info_cache: dict[Path, tuple[tuple[Any, ...], dict[str, Any]]] = {}
+
+
+def _file_stamp(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _info_stamps(d: Path, *, with_transcript: bool) -> tuple[Any, ...]:
+    base = (
+        _file_stamp(d / "session.json"),
+        _file_stamp(d / ".state" / "meta.json"),
+        _file_stamp(d / "messages.json"),
+    )
+    return (*base, _file_stamp(d / "transcript.json")) if with_transcript else base
+
+
 def info(d: Path) -> dict[str, Any]:
+    with _info_cache_lock:
+        cached = _info_cache.get(d)
+    if cached is not None:
+        cached_stamps, cached_data = cached
+        if _info_stamps(d, with_transcript=len(cached_stamps) == 4) == cached_stamps:
+            return copy.deepcopy(cached_data)
+    before_base = _info_stamps(d, with_transcript=False)
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
+        with _info_cache_lock:
+            _info_cache.pop(d, None)
         return {}
     if not isinstance(data, dict):
+        with _info_cache_lock:
+            _info_cache.pop(d, None)
         return {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
@@ -798,9 +834,24 @@ def info(d: Path) -> dict[str, Any]:
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
+    needs_transcript = not data.get("title")
+    if needs_transcript:
+        before = (*before_base, _file_stamp(d / "transcript.json"))
+        data["title"] = first_user_text(d)
+    else:
+        before = before_base
     data["path"] = d
     data["meta"] = meta
+    after = _info_stamps(d, with_transcript=needs_transcript)
+    now_ns = time.time_ns()
+    settled = all(stamp is None or now_ns - stamp[3] >= _INFO_SETTLE_NS for stamp in after)
+    with _info_cache_lock:
+        if after == before and after[0] is not None and settled:
+            if len(_info_cache) >= _INFO_CACHE_MAX:
+                _info_cache.clear()
+            _info_cache[d] = (after, copy.deepcopy(data))
+        else:
+            _info_cache.pop(d, None)
     return data
 
 
@@ -850,7 +901,13 @@ def all_sessions() -> list[dict[str, Any]]:
     root = sessions_dir()
     if not root.is_dir():
         return []
-    found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
+    with os.scandir(root) as entries:
+        dirs = [Path(entry.path) for entry in entries if entry.is_dir()]
+    live = set(dirs)
+    with _info_cache_lock:
+        for key in [k for k in _info_cache if k.parent == root and k not in live]:
+            _info_cache.pop(key, None)
+    found = [info(d) for d in dirs if (d / "session.json").exists()]
     return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
                   reverse=True)
 
@@ -1148,16 +1205,55 @@ def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
 # Git run by Freehand itself in a folder nobody has looked at yet: a repository's own .git/config can name a command
 # (core.fsmonitor) that `git ls-files` or `git status` would run, so opening a folder would run code from it.
 GIT = ("git", "-c", "core.fsmonitor=false")
+_GIT_ROOT_CACHE_MAX = 512
+_GIT_ENV_OVERRIDES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
+_git_root_lock = threading.Lock()
+_git_root_cache: dict[Path, tuple[tuple[Any, ...], Path | None]] = {}
+
+
+def _git_markers(resolved: Path) -> tuple[tuple[Any, ...], ...]:
+    """Stat signatures of `.git` entries on *resolved* and its ancestors, so `git init` or removal invalidates."""
+    markers: list[tuple[Any, ...]] = []
+    for folder in (resolved, *resolved.parents):
+        dot_git = folder / ".git"
+        try:
+            st = dot_git.stat()
+        except OSError:
+            continue
+        cfg_stamp = _file_stamp(dot_git / "config") if stat.S_ISDIR(st.st_mode) else None
+        markers.append((str(folder), st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, cfg_stamp))
+    return tuple(markers)
 
 
 def git_root(cwd: Path) -> Path | None:
     try:
+        resolved = cwd.resolve()
+    except OSError:
+        return None
+    if not resolved.is_dir():
+        return None
+    cacheable = not any(os.environ.get(var) for var in _GIT_ENV_OVERRIDES)
+    if cacheable:
+        markers = _git_markers(resolved)
+        key = (subprocess.run, GIT, os.environ.get("PATH", ""), markers)
+        with _git_root_lock:
+            cached = _git_root_cache.get(resolved)
+            if cached is not None and cached[0] == key:
+                return cached[1]
+    try:
         # Git writes paths as UTF-8 whatever the Windows code page is, so that is how they are read.
-        out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True,
+        out = subprocess.run([*GIT, "rev-parse", "--show-toplevel"], cwd=resolved, capture_output=True, text=True,
                              encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
-    return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    root = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    if cacheable and (root is not None or not markers):
+        if _git_markers(resolved) == markers:
+            with _git_root_lock:
+                if len(_git_root_cache) >= _GIT_ROOT_CACHE_MAX:
+                    _git_root_cache.clear()
+                _git_root_cache[resolved] = (key, root)
+    return root
 
 
 def project_key(cwd: Path) -> str:
