@@ -23,7 +23,7 @@ uv run freehand --provider copilot
 For an installed release that includes this feature:
 
 ```bash
-uv tool install --python 3.12 'freehand-ai[copilot]'
+uv tool install --python 3.15 'freehand-ai[copilot]'
 freehand login copilot --default
 ```
 
@@ -49,7 +49,7 @@ optional SDK in its own Python environment.
 The desktop app does not include the SDK. Install it yourself, with the same Freehand version as the app:
 
 ```bash
-uv tool install --python 3.12 "freehand-ai[copilot]"
+uv tool install --python 3.15 "freehand-ai[copilot]"
 ```
 
 The app checks `freehand` launchers in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` only, not other

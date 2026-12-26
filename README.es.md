@@ -67,7 +67,7 @@ se puede compilar para macOS (Apple Silicon e Intel), Linux x64 y Windows x64; c
 
 - **Escritorio:** [Instala la aplicación para Windows x64](#windows-x64). No necesitas instalar la CLI por separado.
 - **CLI y web:** Instala [Git for Windows](https://git-scm.com/download/win) y [uv](https://docs.astral.sh/uv/).
-  En PowerShell, ejecuta `uv tool install --python 3.12 freehand-ai` y comprueba Git Bash con `freehand doctor`.
+  En PowerShell, ejecuta `uv tool install --python 3.15 freehand-ai` y comprueba Git Bash con `freehand doctor`.
   Para instalar desde el código fuente, ejecuta `.\install.ps1` en la raíz del repositorio.
 
 Consulta la [guía de Windows](docs/windows.md) para conocer las opciones de actualización y las limitaciones.
@@ -85,8 +85,8 @@ pip install freehand-ai
 # o: uv tool install freehand-ai
 ```
 
-El script instala [uv](https://docs.astral.sh/uv/) si no lo tienes y, después, Freehand con su propio Python 3.12. Si ya
-tienes uv, el equivalente es `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
+El script instala [uv](https://docs.astral.sh/uv/) si no lo tienes y, después, Freehand con su propio Python 3.15. Si ya
+tienes uv, el equivalente es `uv tool install --python 3.15 git+https://github.com/microsoft/FreeHand`.
 `freehand update` actualiza cualquiera de las dos instalaciones. Para trabajar en el propio Freehand, consulta
 [Desarrollo](#desarrollo).
 

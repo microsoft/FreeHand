@@ -41,7 +41,7 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
     assert "  workflow_call:\n" in source
     tests = job(source, "core")
     assert "os: [ubuntu-latest, macos-latest, windows-latest]" in tests
-    assert 'python: ["3.10", "3.14"]' in tests
+    assert 'python: ["3.10", "3.14", "3.15"]' in tests
     assert "pytest -q --suite=core" in tests
     quality = job(source, "quality")
     for command in ("pyflakes src tests .github/scripts", "node --check", "uv build", "actionlint"):
@@ -271,7 +271,7 @@ def test_every_install_guide_names_the_first_release_with_windows_support():
         readme = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
         assert "docs/windows.md" in readme and "install.ps1" in readme, suffix
         assert "0.2.0" in readme and "0.1.6" not in readme and "Git for Windows" in readme, suffix
-        assert "uv tool install --python 3.12 freehand-ai" in readme, suffix
+        assert "uv tool install --python 3.15 freehand-ai" in readme, suffix
 
 
 def test_linux_bundle_starts_on_debian_12_before_packaging():

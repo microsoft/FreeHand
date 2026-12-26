@@ -24,7 +24,7 @@ if ! command -v uv >/dev/null 2>&1; then
     export PATH
 fi
 
-uv tool install --upgrade --python 3.12 "$spec"     # warns, with the fix, if the command directory is not on PATH
+uv tool install --upgrade --python 3.15 "$spec"     # warns, with the fix, if the command directory is not on PATH
 
 bin_dir="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
 echo

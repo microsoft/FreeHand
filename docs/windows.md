@@ -44,10 +44,10 @@ installing it, run `npm start` instead of `npm run dist`. To update a local buil
 
 ## CLI and web installation
 
-In PowerShell, install the CLI with Python 3.12, check Git Bash and sign in:
+In PowerShell, install the CLI with Python 3.15, check Git Bash and sign in:
 
 ```powershell
-uv tool install --python 3.12 freehand-ai
+uv tool install --python 3.15 freehand-ai
 freehand doctor
 freehand login
 ```

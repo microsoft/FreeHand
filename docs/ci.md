@@ -13,7 +13,7 @@ quick checks ──┴─► core + browser + runtime/install/dependencies ─�
 | Check | Coverage |
 | --- | --- |
 | Quick checks | Python/JS/workflow syntax, CI contracts, documentation assets, wheel and sdist builds; runs once |
-| Core | Non-browser tests (backend + Node contracts): Linux/macOS/Windows × Python 3.10/3.14, 3 shards each |
+| Core | Non-browser tests (backend + Node contracts): Linux/macOS/Windows × Python 3.10/3.14/3.15, 3 shards each |
 | Browser | Chrome-required journeys and UI interactions: Linux × 3, macOS × 4, Windows essentials (3.10) |
 | Runtime / install / dependencies | Python 3.9 imports, Linux/Windows CLI installs, desktop dependency audit |
 | CI result | Always runs; verifies that every applicable job succeeded and writes a readable summary |

@@ -75,13 +75,13 @@ pip install freehand-ai
 
 - **桌面版：** [安装 Windows x64 版](#windows-x64)，无需单独安装命令行工具。
 - **命令行和网页版：** 安装 [Git for Windows](https://git-scm.com/download/win) 和 [uv](https://docs.astral.sh/uv/)，
-  在 PowerShell 中运行 `uv tool install --python 3.12 freehand-ai`，再用 `freehand doctor` 检查 Git Bash。
+  在 PowerShell 中运行 `uv tool install --python 3.15 freehand-ai`，再用 `freehand doctor` 检查 Git Bash。
   如需从源码安装，请在仓库根目录运行 `.\install.ps1`。
 
 更新方式与使用限制见 [Windows 指南](docs/windows.md)。
 
-在 macOS 和 Linux 上，脚本会在缺少 [uv](https://docs.astral.sh/uv/) 时先安装它，再安装 Freehand 及其自带的 Python 3.12。已经装了 uv 的话，等价命令是
-`uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`。
+在 macOS 和 Linux 上，脚本会在缺少 [uv](https://docs.astral.sh/uv/) 时先安装它，再安装 Freehand 及其自带的 Python 3.15。已经装了 uv 的话，等价命令是
+`uv tool install --python 3.15 git+https://github.com/microsoft/FreeHand`。
 通过 uv tool 安装的版本可用 `freehand update` 升级。
 如果要参与开发，见[开发](#开发)。
 

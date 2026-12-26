@@ -16,7 +16,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     throw 'Install uv (https://docs.astral.sh/uv/), reopen PowerShell and run .\install.ps1 again.'
 }
 
-uv tool install --reinstall --python 3.12 $spec     # warns, with the fix, if the command directory is not on PATH
+uv tool install --reinstall --python 3.15 $spec     # warns, with the fix, if the command directory is not on PATH
 if ($LASTEXITCODE -ne 0) { throw "uv could not install Freehand (exit code $LASTEXITCODE)." }
 
 $binDir = uv tool dir --bin 2>$null

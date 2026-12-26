@@ -63,7 +63,7 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 
 - **デスクトップ版：** [Windows x64 版をインストール](#windows-x64)します。CLI を別途インストールする必要はありません。
 - **CLI とウェブ版：** [Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
-  PowerShell で `uv tool install --python 3.12 freehand-ai` を実行します。次に `freehand doctor` で Git Bash を確認してください。
+  PowerShell で `uv tool install --python 3.15 freehand-ai` を実行します。次に `freehand doctor` で Git Bash を確認してください。
   ソースからインストールする場合は、リポジトリのルートで `.\install.ps1` を実行します。
 
 更新方法と制限事項については [Windows ガイド](docs/windows.md) を参照してください。
@@ -81,8 +81,8 @@ pip install freehand-ai
 # または: uv tool install freehand-ai
 ```
 
-このスクリプトは、[uv](https://docs.astral.sh/uv/) がなければ先にインストールし、続いて専用の Python 3.12 とともに
-Freehand をインストールします。uv がすでにある場合は、`uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand` で同じことができます。どちらの方法でも
+このスクリプトは、[uv](https://docs.astral.sh/uv/) がなければ先にインストールし、続いて専用の Python 3.15 とともに
+Freehand をインストールします。uv がすでにある場合は、`uv tool install --python 3.15 git+https://github.com/microsoft/FreeHand` で同じことができます。どちらの方法でも
 `freehand update` でアップグレードできます。Freehand 自体の開発については、[開発](#開発)を参照してください。
 
 ## クイックスタート

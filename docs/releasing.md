@@ -10,7 +10,7 @@ different commit on `main`.
 The shared checks include:
 
 - one quick gate for Python lint, JavaScript/workflow syntax, CI contracts, documentation assets and package builds;
-- non-browser tests on macOS, Linux and Windows, each on Python 3.10 and 3.14;
+- non-browser tests on macOS, Linux and Windows, each on Python 3.10, 3.14 and 3.15;
 - real-browser tests on both macOS and Linux, on Python 3.10, in four and three shards respectively;
   Windows checks navigation, Git, the terminal and image copy/save in Chrome. On all three platforms
   Chrome is required, so a missing browser fails rather than silently skipping the suite;

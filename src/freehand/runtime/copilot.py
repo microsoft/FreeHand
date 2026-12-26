@@ -22,7 +22,7 @@ except ImportError:
     import pylaunch
 
 IDLE_SECONDS = 60
-INSTALL = ('Install Copilot support with Python 3.11+: uv tool install --python 3.12 "freehand-ai[copilot]". '
+INSTALL = ('Install Copilot support with Python 3.11+: uv tool install --python 3.15 "freehand-ai[copilot]". '
            "The desktop app uses that installation when both are the same version.")
 
 
