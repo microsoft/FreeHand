@@ -3936,7 +3936,7 @@ function pickProject(anchor) {
   const searchable = projects.length > 6;             // a handful is read at a glance; a search would only crowd it
   if (searchable) pop.append(search);
   pop.append(list, add);
-  if (view.cwd) pop.append(folders);
+  if (view.cwd || view.session) pop.append(folders);
   draw();
   document.body.append(pop);
   const box = anchor.getBoundingClientRect();
@@ -4983,6 +4983,8 @@ const COMMANDS = [
   ["/skills", "the skills a session here is told about", () => openSettings("skills")],
   ["/add-dir", "add a folder to @ file completion", (arg) => additionalDirectories("add", arg)],
   ["/remove-dir", "remove an additional folder from @ file completion", (arg) => additionalDirectories("remove", arg)],
+  ["/allow-dir", "allow or revoke file access for an additional folder", () => additionalDirectories("manage")],
+  ["/revoke-dir", "revoke file access for a folder", () => additionalDirectories("manage")],
   ["/login", "sign in, or add an API key", () => openSettings("account")],
   ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
   ["/help", "keys and commands", () => help()],
@@ -6973,6 +6975,7 @@ $("more").addEventListener("click", () => {
     ["Copy the last reply", () => copyLast()],
     "-",
     ["Copy working directory", () => copy(view.state.cwd, "working directory copied")],
+    ["File access…", () => additionalDirectories("manage")],
     "-",
   ]));
 });
@@ -7043,30 +7046,88 @@ const addProject = guard(async (folder) => {
   if (!picked) return;
   await openFolder((await api("/api/projects", { path: picked })).path);
 });
-const additionalDirectories = guard(async (action, raw = "") => {
-  const project = view.session ? view.state?.project : view.cwd;
-  if (!project) return toast("Open a project to manage additional folders.");
-  const location = view.session ? { session: view.session } : { cwd: project };
-  const query = new URLSearchParams(location);
-  const cwd = view.state?.cwd || view.cwd;
-  let path = raw, remove = action === "remove";
-  if (!path && action !== "add") {
-    const { directories } = await api(`/api/additional-directories?${query}`);
-    const options = directories.map((p) => ({ label: p, detail: "Remove folder", value: p }));
-    if (action === "manage") options.unshift({ label: "Add a folder…", value: "" });
-    if (!options.length) return toast("No additional folders.");
-    path = await choose("Additional folders", "Choose a folder to remove it from @ completion.", options);
-    if (path === null) return;
-    remove = Boolean(path);
+const refreshFileAccess = (folder = "") => {
+  // Authority changed: use the normal reload path so loading and drawing stay consistent.
+  for (const tab of fileTabs) {
+    if (tab.sid === view.session && (tab.error || !folder || tab.path === folder
+        || tab.path.startsWith(`${folder}/`))) refreshFile(tab);
   }
+};
+const additionalDirectories = guard(async (action, raw = "") => {
+  const location = view.session ? { session: view.session } : { cwd: view.cwd };
+  const query = new URLSearchParams(location);
+  const noProject = view.session && view.state?.project === null;
+  if (noProject && (action === "add" || action === "remove")) {
+    return toast("Open a project to manage additional folders.");
+  }
+  if (action === "remove" && !raw) {
+    const { folders = [] } = await api(`/api/additional-directories?${query}&details=1`);
+    if (!folders.length) return toast("No additional folders.");
+    const folder = await choose("Remove folder", "This also revokes its file access immediately.",
+      folders.map((entry) => ({ label: entry.path, detail: "Remove folder", value: entry.path })));
+    if (folder === null) return;
+    await api("/api/additional-directories", { ...location, path: folder, remove: true });
+    refreshFileAccess(folder);
+    return toast("Additional folder removed and file access revoked");
+  }
+  if (action === "manage" || action === "access") {
+    const { folders = [] } = await api(`/api/additional-directories?${query}&details=1`);
+    if (noProject) {
+      const options = folders.map((folder) => ({ label: folder.path, detail: "Allowed · click to revoke",
+        value: folder.path }));
+      options.unshift({ label: "Allow a folder for this conversation…", value: "" });
+      const picked = await choose("File access", "No project grants apply only to this conversation.", options);
+      if (picked === null) return;
+      if (picked) {
+        await api("/api/additional-directories", { ...location, path: picked, remove: false, access: false });
+        refreshFileAccess(picked);
+        return toast("File access revoked");
+      }
+    } else {
+      const options = folders.map((folder) => ({ label: folder.path,
+        detail: folder.file_access ? "File access allowed · click to revoke" : "@ completion only · click to allow",
+        value: folder.path }));
+      options.unshift({ label: "Add a folder for @ completion…", value: "" });
+      if (folders.length) options.unshift({ label: "Remove a folder…", value: "remove" });
+      const picked = await choose("Additional folders", "File access is separate and applies across this project.",
+                                  options);
+      if (picked === "remove") return additionalDirectories("remove");
+      if (picked === null) return;
+      if (picked) {
+        const enabled = folders.find((folder) => folder.path === picked)?.file_access;
+        const allow = await confirmDialog(enabled ? "Revoke file access" : "Allow file access",
+          enabled ? "Stop previews, downloads, images and file actions in this folder immediately?"
+            : "Allow previews, downloads, images and file actions in this folder across this project's conversations?",
+          enabled ? "Revoke access" : "Allow access");
+        if (!allow) return;
+        await api("/api/additional-directories", { ...location, path: picked, remove: false, access: !enabled });
+        refreshFileAccess(picked);
+        return toast(enabled ? "File access revoked" : "File access allowed across this project");
+      }
+    }
+    const adding = !noProject;
+    const folder = desktop ? await desktop.pickFolder()
+      : await askText(adding ? "Add a folder" : "Allow file access",
+        adding ? "Include files from this folder in @ completion. File access stays off until you allow it."
+          : "Choose a folder for this conversation only.", view.state?.cwd || view.cwd || "",
+        { action: adding ? "Add" : "Allow access" });
+    if (!folder) return;
+    await api("/api/additional-directories", { ...location, path: folder, remove: false,
+      ...(adding ? {} : { access: true }) });
+    return toast(adding ? "Additional folder added; file access is off" : "File access allowed for this conversation");
+  }
+  let path = raw, remove = action === "remove";
   if (!path) {
     path = desktop ? await desktop.pickFolder()
-      : await askText("Add a folder", "Include files from this folder in @ completion.", cwd, { action: "Add" });
+      : await askText("Add a folder", "Include files from this folder in @ completion.", view.state?.cwd || view.cwd,
+                      { action: "Add" });
     if (!path) return;
   }
   await api("/api/additional-directories", { ...location, path, remove });
-  toast(remove ? "Additional folder removed" : "Additional folder added");
+  if (remove) refreshFileAccess(path);
+  toast(remove ? "Additional folder removed and file access revoked" : "Additional folder added");
 });
+
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });
   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);

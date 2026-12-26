@@ -334,6 +334,66 @@ def additional_directories(project: Path, settings: dict[str, Any] | None = None
     return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
 
 
+def additional_folder_entries(project: Path, settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Additional folders and their separate, default-off permission to open files in conversations."""
+    settings = load_settings() if settings is None else settings
+    saved = settings.get("additional_directories")
+    paths = saved.get(str(project.resolve())) if isinstance(saved, dict) else None
+    allowed = settings.get("additional_directory_file_access")
+    # Malformed configuration never becomes a grant. Other projects' bad entries do not erase this project's list.
+    allowed = allowed.get(str(project.resolve())) if isinstance(allowed, dict) else None
+    if not isinstance(paths, list) or (allowed is not None and not isinstance(allowed, dict)):
+        return []
+    entries = []
+    for raw in paths:
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            return []
+        path = Path(raw)
+        grant = allowed.get(raw) if isinstance(allowed, dict) else None
+        # One malformed grant invalidates the list rather than being ignored beside valid-looking entries.
+        if grant is not None and type(grant) is not bool:
+            return []
+        entries.append({"path": str(path), "file_access": grant is True})
+    return entries
+
+
+def file_access_directories(project: Path) -> list[Path]:
+    """Only folders explicitly marked Allow file access; their saved paths are never resolved again."""
+    return [Path(entry["path"]) for entry in additional_folder_entries(project)
+            if entry["file_access"]]
+
+
+def set_additional_directory_access(project: Path, raw: str, enabled: bool) -> list[dict[str, Any]]:
+    """Toggle file access without adding a folder for completion or letting a model change the setting."""
+    if type(enabled) is not bool or not isinstance(raw, str):
+        raise ValueError("Choose an additional folder.")
+    with _settings_lock():
+        data = read_settings()
+        entries = additional_folder_entries(project, data)
+        matches = [entry for entry in entries if entry["path"] == raw]
+        if len(matches) != 1:
+            raise ValueError("Choose one of this project's additional folders.")
+        saved = data.get("additional_directory_file_access")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        allowed = saved.get(str(project.resolve()))
+        allowed = dict(allowed) if isinstance(allowed, dict) else {}
+        if enabled:
+            allowed[raw] = True
+        else:
+            allowed.pop(raw, None)
+        key = str(project.resolve())
+        if allowed:
+            saved[key] = allowed
+        else:
+            saved.pop(key, None)
+        if saved:
+            data["additional_directory_file_access"] = saved
+        else:
+            data.pop("additional_directory_file_access", None)
+        write_settings(data)
+    return additional_folder_entries(project)
+
+
 def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
     """Change the person's file picker without loading configuration from the added folder."""
     raw = raw.strip()
@@ -360,11 +420,13 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
         saved = data.get("additional_directories")
         saved = dict(saved) if isinstance(saved, dict) else {}
         paths = additional_directories(project, data)
+        removed = None
         if remove:
             # A saved folder may now be a link to another entry. Prefer the exact saved path.
             entry = path if path in paths else target
             if entry in paths:
                 paths.remove(entry)
+                removed = str(entry)
         elif target not in paths:
             paths.append(target)
         key = str(project.resolve())
@@ -373,8 +435,89 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
         else:
             saved.pop(key, None)
         data["additional_directories"] = saved
+        if removed is not None:
+            # Removing the completion entry also revokes its independent file permission.
+            grants = data.get("additional_directory_file_access")
+            grants = dict(grants) if isinstance(grants, dict) else {}
+            allowed = grants.get(key)
+            allowed = dict(allowed) if isinstance(allowed, dict) else {}
+            allowed.pop(removed, None)
+            if allowed:
+                grants[key] = allowed
+            else:
+                grants.pop(key, None)
+            if grants:
+                data["additional_directory_file_access"] = grants
+            else:
+                data.pop("additional_directory_file_access", None)
         write_settings(data)
     return paths
+
+
+def saved_session_file_access(d: Path) -> list[Path]:
+    """No project has no shared settings scope, so its person may grant folders to this session alone."""
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    roots = data.get("file_access_directories") if isinstance(data, dict) else None
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not Path(root).is_absolute()
+                                         for root in roots):
+        return []
+    return [Path(root) for root in roots]
+
+
+def set_session_file_access(d: Path, raw: str, enabled: bool) -> list[Path]:
+    """Change only the human-facing No project fallback; never infer a grant from a reply link."""
+    if type(enabled) is not bool or not isinstance(raw, str) or not raw.strip() or any(ord(c) < 32 for c in raw):
+        raise ValueError("Choose a folder to allow.")
+    try:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Choose an absolute folder path.")
+        # Normalize without resolving on revoke, so a replaced symlink cannot hide the saved canonical path.
+        root = Path(os.path.abspath(path)) if not enabled else path.resolve()
+        if enabled and not root.is_dir():
+            raise ValueError("Choose an existing folder.")
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Choose an existing absolute folder.") from None
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("This conversation's settings could not be read.") from None
+    if not isinstance(data, dict) or "project" not in data or data.get("project") is not None:
+        raise ValueError("Open a project to manage shared folder access.")
+    roots = saved_session_file_access(d)
+    if enabled and root not in roots:
+        roots.append(root)
+    elif not enabled:
+        roots = [saved for saved in roots if saved != root]
+    if roots:
+        data["file_access_directories"] = [str(path) for path in roots]
+    else:
+        data.pop("file_access_directories", None)
+    _atomic_write_json(d / "session.json", data)
+    return roots
+
+
+def file_access_directories_for_session(d: Path) -> list[Path]:
+    """Project grants come from current settings; only No project sessions use their local fallback."""
+    try:
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    if "project" in data and data["project"] is None:
+        return saved_session_file_access(d)
+    # A missing project key denotes a legacy project session, not the explicit No project mode.
+    project = project_path(data)
+    if not isinstance(project, str) or not project:
+        return []
+    try:
+        return file_access_directories(Path(project))
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return []
 
 
 def file_search_roots(cwd: Path, project: Path | None) -> list[Path]:

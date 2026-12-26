@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
 import threading
+from typing import Callable
 from urllib.parse import quote, unquote, urlsplit
 
 
@@ -22,10 +23,10 @@ ASSET_MAX = 30_000_000
 class HTMLPreviews:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.roots: dict[str, Path] = {}
+        self.roots: dict[str, tuple[Path, Callable[[Path], bool]]] = {}
         self.httpd: ThreadingHTTPServer | None = None
 
-    def url(self, path: Path) -> str:
+    def url(self, path: Path, authorize: Callable[[Path], bool]) -> str:
         # Only the authenticated file endpoints mint a grant, after resolving the session's allowed roots.
         with self.lock:
             if self.httpd is None:
@@ -34,12 +35,13 @@ class HTMLPreviews:
                 self.httpd.daemon_threads = True
                 threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
             root = path.parent
-            grant = next((key for key, value in self.roots.items() if value == root), None)
+            grant = next((key for key, (saved, check) in self.roots.items()
+                          if saved == root and check == authorize), None)
             if grant is None:
                 grant = secrets.token_urlsafe(24)
                 if len(self.roots) >= 128:
                     self.roots.pop(next(iter(self.roots)))
-                self.roots[grant] = root
+                self.roots[grant] = (root, authorize)
             return f"http://127.0.0.1:{self.httpd.server_port}/{grant}/{quote(path.name, safe='')}"
 
     def close(self) -> None:
@@ -83,7 +85,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
             grant = parts[1] if len(parts) > 2 else ""
             relative = parts[2:]
             with self.previews.lock:
-                root = self.previews.roots.get(grant)
+                saved = self.previews.roots.get(grant)
+            root, authorize = saved if saved is not None else (None, None)
             # Hidden folders may hold credentials, not page assets. Recheck symlinks after files change on disk.
             if (root is None or not relative or any(not p or p.startswith(".") or "\\" in p
                                                     or any(ord(c) < 32 for c in p) for p in relative)):
@@ -91,6 +94,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 return
             path = root.joinpath(*relative).resolve()
             if root not in path.parents or path.suffix.lower() not in TYPES or not path.is_file():
+                self.respond(404, b"Preview file not found.")
+                return
+            if authorize is None or not authorize(path):
                 self.respond(404, b"Preview file not found.")
                 return
             with path.open("rb") as stream:

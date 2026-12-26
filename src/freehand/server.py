@@ -71,7 +71,8 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
+                 "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir", "allow-dir",
+                 "revoke-dir")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -97,10 +98,18 @@ DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
 
+def file_roots(c: Controller) -> set[Path]:
+    """Default roots plus only folder grants currently enabled by the person."""
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    roots.update(session.file_access_directories_for_session(c.dir))
+    return roots
+
+
 def linked_file(c: Controller, raw: str) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
-    Resolve symlinks before checking the same roots and registered Git worktrees used for reply images.
+    Resolve symlinks before checking the default roots, registered Git worktrees and explicit folder grants.
     A link in a reply is not permission to read or open unrelated files elsewhere on the machine.
     """
     if not isinstance(raw, str) or not raw or any(ord(ch) < 32 for ch in raw):
@@ -122,14 +131,14 @@ def linked_file(c: Controller, raw: str) -> Path:
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    roots = file_roots(c)
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
         if (not any(path == r or r in path.parents for r in roots)
                 and not workbench.in_related_worktree(workdir, path)):
             raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                           "and the session or temporary directories.")
+                           "the session or temporary directories, or its explicitly allowed folders.")
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")
         return path
@@ -1004,7 +1013,17 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"files": hub.files(cwd, query.get("q", ""), project) if cwd else []})
         elif parts == ["api", "additional-directories"]:
             _, project = hub.file_search_location(query)
-            self.json({"directories": [str(p) for p in session.additional_directories(project)] if project else []})
+            if project is not None:
+                folders = session.additional_folder_entries(project)
+            elif query.get("session"):
+                c = hub.controller(str(query["session"]))
+                folders = [{"path": str(p), "file_access": True} for p in session.saved_session_file_access(c.dir)]
+            else:
+                folders = []
+            result = {"directories": [folder["path"] for folder in folders]}
+            if query.get("details") == "1":
+                result["folders"] = folders
+            self.json(result)
         elif len(parts) == 4 and parts[:2] == ["api", "mcp"] and parts[3] == "tools":
             spec = mcp.servers(session.load_settings()).get(parts[2])
             if spec is None:
@@ -1056,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parts[3] == "file-preview":
                 info = file_preview(path)
                 if info["kind"] == "html":
-                    info["preview_url"] = hub.html_previews.url(path)
+                    info["preview_url"] = hub.html_previews.url(path, hub.controller(parts[2]).file_allowed)
                 self.json(info)
             else:
                 try:
@@ -1245,12 +1264,27 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "additional-directories"]:
             cwd, project = hub.file_search_location(data)
-            if cwd is None or project is None:
-                raise ApiError(400, "Open a project to manage additional folders.")
             raw, remove = data.get("path"), data.get("remove", False)
-            if not isinstance(raw, str) or not isinstance(remove, bool):
+            access = data.get("access")
+            if not isinstance(raw, str) or not isinstance(remove, bool) or (
+                    access is not None and type(access) is not bool):
                 raise ApiError(400, "Which folder?")
             try:
+                if access is not None:
+                    if remove:
+                        raise ApiError(400, "Choose either file access or folder removal.")
+                    if project is None:
+                        if not data.get("session"):
+                            raise ApiError(400, "Open a conversation to manage its folder access.")
+                        c = hub.controller(str(data["session"]))
+                        with c.lock:
+                            roots = session.set_session_file_access(c.dir, raw, access)
+                        folders = [{"path": str(p), "file_access": True} for p in roots]
+                    else:
+                        folders = session.set_additional_directory_access(project, raw, access)
+                    return {"directories": [folder["path"] for folder in folders], "folders": folders}
+                if cwd is None or project is None:
+                    raise ApiError(400, "Open a project to manage additional folders.")
                 directories = session.set_additional_directory(project, cwd, raw, remove=remove)
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
@@ -1308,7 +1342,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "file-action":
                 path = linked_file(c, data.get("path", ""))
                 action = str(data.get("action", ""))
-                url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
+                url = (hub.html_previews.url(path, c.file_allowed)
+                       if action == "browser" and path.suffix.lower() in HTML_FILES else "")
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}
             if action == "message":
