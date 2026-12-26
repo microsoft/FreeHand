@@ -152,6 +152,51 @@ def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolate
     assert "always answer in French" in session.context_block(tmp_path, project=False)   # theirs, whatever the folder
 
 
+def test_context_block_reads_only_as_much_of_an_instruction_file_as_it_sends(tmp_path, monkeypatch):
+    (tmp_path / "AGENTS.md").write_text("x" * 5000)
+    sizes: list[int] = []
+    real_open = Path.open
+
+    class Spy:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def __enter__(self):
+            self.wrapped.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.wrapped.__exit__(*exc)
+
+        def read(self, size=-1):
+            sizes.append(size)
+            return self.wrapped.read(size)
+
+    def open_spy(self, *args, **kwargs):
+        stream = real_open(self, *args, **kwargs)
+        return Spy(stream) if self.name == "AGENTS.md" else stream
+
+    monkeypatch.setattr(Path, "open", open_spy)
+    block = session.context_block(tmp_path, max_chars=100)
+    assert "…[truncated; full file:" in block
+    assert sizes and all(0 <= size <= 101 for size in sizes)
+
+
+def test_context_block_reports_an_unreadable_instruction_file(tmp_path, monkeypatch):
+    (tmp_path / "AGENTS.md").write_text("rules\n")
+    real_open = Path.open
+
+    def deny(self, *args, **kwargs):
+        if self.name == "AGENTS.md":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny)
+    block = session.context_block(tmp_path)
+    assert '<project_instructions path="' in block
+    assert "[could not read this file: Permission denied]" in block
+
+
 def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trusted_folder(
         tmp_path, isolated_home, capsys, monkeypatch):
     mine = isolated_home / "skills" / "release"

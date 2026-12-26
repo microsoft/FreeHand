@@ -1324,6 +1324,18 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
+def _instruction_text(f: Path, max_chars: int) -> str:
+    """Read at most the part of an instruction file that is sent, and say why when it cannot be read."""
+    try:
+        with f.open("r", encoding="utf-8", errors="replace") as stream:
+            text = stream.read(max_chars + 1)
+    except OSError as exc:
+        return f"[could not read this file: {exc.strerror or exc}]"
+    if len(text) > max_chars:
+        text = text[:max_chars] + f"\n…[truncated; full file: {f}]"
+    return text
+
+
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
@@ -1334,9 +1346,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
             (f, "project_instructions") for f in (project_files(cwd) if project else [])]:
-        text = f.read_text(encoding="utf-8", errors="replace")
-        if len(text) > max_chars:
-            text = text[:max_chars] + f"\n…[truncated; full file: {f}]"
+        text = _instruction_text(f, max_chars)
         parts.append(f'<{tag} path="{f}">\n{text.strip()}\n</{tag}>')
     listed = [s for s in skills(cwd, project) if s["model_invocation"]]
     if listed:
