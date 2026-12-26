@@ -33,7 +33,6 @@ All notable changes to Freehand are recorded here. The format follows
   the files as they are when you send the message (#998).
 - Limit the first command's wait for a background file snapshot to two seconds, five on Windows. If it times
   out, the command proceeds and Freehand warns that file changes from that turn cannot be undone (#998).
-- Use the selected connection, model and reasoning effort for the next queued message (#996).
 - A synced price is the model maker's own, not that of whichever reseller the catalog lists last, and includes
   the higher rate of long requests where the maker has one.
 - Signing in to GitHub Copilot in the desktop app on macOS and Linux uses the Copilot SDK of your installed
