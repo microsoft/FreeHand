@@ -13,11 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from prompt_toolkit.data_structures import Size
+from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.processors import TransformationInput
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
@@ -439,6 +440,20 @@ def test_diff_all_covers_the_whole_session_and_says_which_range(tmp_path):
 
 
 # ---- 13. the mouse ------------------------------------------------------------------------------------------------- #
+def test_each_wheel_event_moves_the_log_one_line():
+    log = tui.ScreenLog()
+    log.write("".join(f"line {i}\n" for i in range(40)))
+    control = tui.LogControl(log)
+    up = MouseEvent(Point(1, 1), MouseEventType.SCROLL_UP, MouseButton.NONE, frozenset())
+    down = MouseEvent(Point(1, 1), MouseEventType.SCROLL_DOWN, MouseButton.NONE, frozenset())
+    assert plain(log.view(10)[0]) == "line 30"
+    for _ in range(5):
+        control.mouse_handler(up)
+    assert plain(log.view(10)[0]) == "line 25"
+    control.mouse_handler(down)
+    assert plain(log.view(10)[0]) == "line 26"
+
+
 def test_a_drag_copies_the_text_not_the_thread_and_a_double_click_takes_a_word(tmp_path, monkeypatch):
     r, log, _ = screen()
     r.user("question")
