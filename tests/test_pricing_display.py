@@ -35,6 +35,12 @@ def test_requests_above_272k_input_use_the_long_context_rates(tmp_path):
     assert m["cost_usd"] == pytest.approx(100_000 * 20e-6 + 200_000 * 2e-6 + 1_000 * 75e-6)
 
 
+@pytest.mark.parametrize("model", ["gemini-4-carbon", "gemini-4-argon"])
+def test_gemini_carbon_and_argon_are_billed_at_the_standard_price(tmp_path, model):
+    m = charge(tmp_path, model, usage(100_000, cached=80_000, out=2_000))
+    assert m["cost_usd"] == pytest.approx(20_000 * 4e-6 + 80_000 * 0.2e-6 + 2_000 * 20e-6)
+
+
 def test_a_flat_price_without_cache_write_bills_writes_as_plain_input(tmp_path):
     """An explicit flat rate without a cache write price bills writes as ordinary input."""
     flat = {"input": 1e-5, "cached_input": 1e-6, "output": 5e-5}

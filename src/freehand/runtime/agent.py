@@ -126,8 +126,8 @@ PRICING: dict[str, dict[str, Any]] = {
     # Google Gemini, DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax, xAI: input, cache read, cache write, output.
     "gemini-4-neon": _per_million(3.00, 0.15, 3.00, 15.00),
     "gemini-4-hydrogen": _per_million(1.50, 0.075, 1.50, 7.50),
-    "gemini-4-carbon": _per_million(2.00, 0.10, 2.00, 10.00),
-    "gemini-4-argon": _per_million(2.00, 0.10, 2.00, 10.00),
+    "gemini-4-carbon": _per_million(4.00, 0.20, 4.00, 20.00),
+    "gemini-4-argon": _per_million(4.00, 0.20, 4.00, 20.00),
     "gemini-2.5-pro": {**_per_million(1.25, 0.125, 1.25, 10), "long": _per_million(2.50, 0.25, 2.50, 15),
                        "long_above": 200_000},
     "gemini-2.5-flash": _per_million(0.30, 0.03, 0.30, 2.50),
