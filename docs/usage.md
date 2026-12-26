@@ -163,6 +163,29 @@ is a command named after it, in the terminal and the browser: `/fix-issue 42` se
 with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `---` lines at the top is shown in
 the `/` menu. It sends a message as you would type it; Freehand's own commands keep their names.
 
+### Your own agents
+
+A Markdown file in `~/.freehand/agents/` (and, in a folder you trust, in `.agents/agents/` or `.freehand/agents/`
+of the repository) is a named agent. Its header has `name` and `description`; the rest is its instructions.
+
+```markdown
+---
+name: reviewer
+description: Reviews a change for bugs.
+---
+Report only definite bugs, with file and line.
+```
+
+```bash
+freehand agent list                                    # the agents this folder has
+freehand agent run reviewer "check the last commit"    # one headless run, the final answer on stdout
+freehand -p "check the last commit" --agent reviewer   # the same
+```
+
+The instructions go in front of the task of a new session; `--agent` cannot be used with `-c` or `--resume`.
+The model is not told which agents exist: to have it run one, ask for it and give the command. A run started
+from inside a session records that session as `parent_session` in its `session.json`.
+
 ## MCP servers
 
 Freehand gives the model one tool, bash, and MCP does not change that: a server is reached with a command.
@@ -353,7 +376,8 @@ you do not trust, run Freehand in a container or a VM ([container.md](container.
 
 The first interactive start in a folder asks whether you trust it; the answer is kept per repository under `projects`
 in `~/.freehand/config.json`. Trust decides one thing: whether the folder's `AGENTS.md` (or `CLAUDE.md`) and its
-project skills (`.agents/skills/`, `.freehand/skills/`) go into the first message of a session. A folder you have
+project skills (`.agents/skills/`, `.freehand/skills/`) go into the first message of a session, and whether its
+agents (`.agents/agents/`, `.freehand/agents/`) can be run. A folder you have
 not trusted cannot add instructions to the model that way. It does not limit what commands can do.
 
 What still keeps a mistake small:
@@ -386,6 +410,7 @@ is off when the working directory is your home directory.
 | `~/.freehand/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.freehand/AGENTS.md` | your own instructions for every session |
 | `~/.agents/skills/`, `~/.freehand/skills/` | your skills |
+| `~/.freehand/agents/` | your agents |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |

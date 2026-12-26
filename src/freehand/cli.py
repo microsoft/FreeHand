@@ -614,7 +614,7 @@ def startup_error(problem: str, code: str, as_json: bool) -> int:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None, fork: bool = False) -> int:
+              resume: str | None = None, fork: bool = False, agent: str | None = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
     task is the next message of an earlier session; *fork* goes on in a copy of it; `-` reads the task from
     standard input."""
@@ -639,6 +639,11 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             d = found[0]["path"]
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
+    chosen: dict[str, str] | None = None
+    if agent:
+        chosen = next((a for a in session.agents(cwd, session.trust(cwd) is True) if a["name"] == agent), None)
+        if chosen is None:
+            return startup_error(f"No agent named {agent!r} (see `freehand agent list`).", "agent_not_found", as_json)
     if d is not None and fork:                          # --fork: go on in a copy; the session picked stays as it was
         before = d.name
         d = session.fork(d)
@@ -658,9 +663,11 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             # Nobody is asked here, so without this line the project's instructions would just quietly be missing.
             print(UNTRUSTED_HEADLESS, file=sys.stderr)
         d = session.create(cwd, interactive=False, overrides=overrides)
-        agent = runtime.Agent(d)
-        agent.load_config()
-        problem = session.credentials_problem(agent.cfg)
+        if chosen:
+            _record_parent(d, chosen["name"])
+        runner = runtime.Agent(d)
+        runner.load_config()
+        problem = session.credentials_problem(runner.cfg)
         if problem:                                  # before any request: the service would only answer 401
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
@@ -669,6 +676,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
+        if chosen:
+            task = f'<agent_instructions name="{chosen["name"]}">\n{chosen["body"]}\n</agent_instructions>\n\n' + task
         (d / "task.md").write_text(session.context_block(cwd, project=trusted)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
@@ -678,7 +687,42 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+def _record_parent(d: Path, name: str) -> None:
+    """Mark a child session with the session that started it (the bash tool sets $FREEHAND_SESSION) and its agent."""
+    from freehand import session
+    f = d / "session.json"
+    data = session.info(d)
+    data = {k: v for k, v in data.items() if k in ("id", "cwd", "project", "created", "interactive")}
+    parent = Path(os.environ.get("FREEHAND_SESSION", "")).name
+    if parent:
+        data["parent_session"] = parent
+    data["agent"] = name
+    f.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+
+
+def cmd_agent(args: argparse.Namespace) -> int:
+    """`agent list` shows the named subagents; `agent run NAME TASK` runs one as a headless child session."""
+    from freehand import session
+    cwd = Path.cwd()
+    if args.action == "run":
+        if not args.name:
+            print("Usage: freehand agent run NAME TASK", file=sys.stderr)
+            return 2
+        overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort)) if v}
+        return run_print(" ".join(args.task) or "-", cwd, overrides, args.json, agent=args.name)
+    trusted = session.trust(cwd) is True
+    found = session.agents(cwd, project=trusted)
+    for a in found:
+        print(f"{a['name']}  {a['description'][:100]}\n    {a['path']}")
+    if not found:
+        print("No agents. An agent is a NAME.md file that opens with `name:` and `description:`; its body is the "
+              "instructions. Looked for in:")
+        for d in session.agent_dirs(cwd, project=trusted):
+            print(f"  {d}")
+    return 0
+
+
+VALUE_OPTIONS = {"-p", "--agent", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -1354,6 +1398,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="resume a session by ID (prefix), or pick one from this directory")
     parser.add_argument("--fork", "--fork-session", dest="fork", action="store_true",
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
+    parser.add_argument("--agent", help="with -p, in a new session: run as the named agent (see `freehand agent list`)")
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort",
                         choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
@@ -1412,6 +1457,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--verify", action="store_true", help="rebuild every request and check it against its hash")
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
+    p = sub.add_parser("agent", help="named subagents from Markdown files: `list`, or `run NAME TASK`")
+    p.add_argument("action", choices=["list", "run"], nargs="?", default="list")
+    p.add_argument("name", nargs="?")
+    p.add_argument("task", nargs="*")
+    p.add_argument("--json", action="store_true", default=False)
+    p.add_argument("--model", dest="session_model", default=None)
+    p.add_argument("--effort", dest="session_effort", default=None)
+    p.set_defaults(func=cmd_agent)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
@@ -1499,6 +1552,9 @@ def main(argv: list[str] | None = None) -> int:
             return startup_error(problem, "environment", json_run)
     if args.command:
         return int(args.func(args))
+    if args.agent and (args.task is None or args.cont or args.resume is not None):
+        return startup_error("--agent starts a new headless session: use it with -p, without -c or --resume.",
+                             "invalid_request", json_run)
     cwd = Path.cwd()
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                     ("provider", args.provider), ("api_base", args.api_base),
@@ -1516,7 +1572,8 @@ def main(argv: list[str] | None = None) -> int:
                        f"The reasoning effort of {probe.get('model')} cannot be set.")
             return startup_error(problem, "invalid_request", json_run)
     if args.task is not None:
-        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
+        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork,
+                         agent=args.agent)
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":
