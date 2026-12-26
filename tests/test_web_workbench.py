@@ -310,6 +310,124 @@ def test_a_commit_message_being_written_survives_staging_and_goes_once_committed
     assert not chrome_page.exceptions
 
 
+def test_files_on_the_project_start_page_preserves_the_draft_without_a_model_call(client, chrome_page):
+    cwd = client.hub.cwd
+    (cwd / "src").mkdir()
+    (cwd / "src" / "app.js").write_text("export const one = 1;\n")
+    (cwd / "README.md").write_text("# Already here\n")
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview) && view.session === null && "
+                         f"view.cwd === {json.dumps(str(cwd))}")
+    chrome_page.eval("setInput('Keep this start-page draft'); "
+                     "attach([new File(['attachment contents'], 'notes.txt', {type:'text/plain'})])")
+    chrome_page.wait_for("view.files.length === 1")
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(view.session) && Boolean(document.querySelector('#drawer .file-row'))")
+    sid = chrome_page.eval("view.session")
+    assert chrome_page.eval("input.value") == "Keep this start-page draft"
+    assert chrome_page.eval("view.files[0].text") == "attachment contents"
+    assert chrome_page.eval("draftKey()") == sid
+    assert not chrome_page.eval("Object.keys(drafts).some(k => k.startsWith('new:'))")
+    assert client.request(f"/api/sessions/{sid}")[1]["history"] == []
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    names = chrome_page.eval("[...document.querySelectorAll('#drawer .file-row .file-name')]"
+                             ".map(b => b.textContent.trim())")
+    assert names == ["src", "README.md"]
+    chrome_page.eval("[...document.querySelectorAll('#drawer .file-row .file-name')]"
+                     ".find(b => b.textContent.trim() === 'README.md').click()")
+    chrome_page.wait_for("document.querySelector('.preview-markdown')?.textContent.includes('Already here')")
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not chrome_page.exceptions
+
+
+def test_repeated_files_clicks_share_one_empty_session(client, chrome_page):
+    (client.hub.cwd / "README.md").write_text("# Already here\n")
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview) && view.session === null && Boolean(view.cwd)")
+    # Hold the create response so several real tab clicks arrive before the first session exists.
+    chrome_page.eval("""(() => {
+      window.originalFetch = window.fetch;
+      window.sessionCreates = 0;
+      window.releaseSessionCreate = null;
+      window.fetch = (path, options) => {
+        if (path === '/api/sessions' && options?.method === 'POST') {
+          sessionCreates++;
+          return new Promise((resolve, reject) => {
+            window.releaseSessionCreate = () => originalFetch(path, options).then(resolve, reject);
+          });
+        }
+        return originalFetch(path, options);
+      };
+    })()""")
+    chrome_page.eval("""(() => {
+      freehandPanels.openPanel('files');
+      document.querySelector('.drawer-tabs [data-panel=files]').click();
+      document.querySelector('.workspace-menu').click();
+      [...document.querySelectorAll('.workspace-overview button')].find(b => b.textContent.trim() === 'Files').click();
+    })()""")
+    chrome_page.wait_for("sessionCreates === 1 && Boolean(window.releaseSessionCreate)")
+    chrome_page.eval("releaseSessionCreate()")
+    chrome_page.wait_for("Boolean(view.session) && Boolean(document.querySelector('#drawer .file-row'))")
+    chrome_page.eval("freehandPanels.openPanel('files'); freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
+    sid = chrome_page.eval("view.session")
+    assert chrome_page.eval("sessionCreates") == 1
+    assert len(client.hub.controllers) == 1
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not chrome_page.exceptions
+
+
+def test_only_the_latest_pending_files_click_draws_the_drawer(client, chrome_page):
+    (client.hub.cwd / "README.md").write_text("# Already here\n")
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview) && view.session === null && Boolean(view.cwd)")
+    chrome_page.eval("""(() => {
+      window.originalFetch = window.fetch;
+      window.releaseSessionCreate = null;
+      window.fetch = (path, options) => {
+        if (path === '/api/sessions' && options?.method === 'POST') {
+          return new Promise((resolve, reject) => {
+            window.releaseSessionCreate = () => originalFetch(path, options).then(resolve, reject);
+          });
+        }
+        return originalFetch(path, options);
+      };
+    })()""")
+    chrome_page.eval("void freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(window.releaseSessionCreate)")
+    # A newer explicit start flows through the same pending creation but must be the one left open.
+    chrome_page.eval("view.nextWorktree = {branch:'freehand/from-files', base:'main'}; "
+                     "void freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .panel-empty'))")
+    chrome_page.eval("view.nextWorktree = null; releaseSessionCreate()")
+    chrome_page.wait_for("Boolean(view.session)")
+    chrome_page.eval("new Promise(resolve => setTimeout(resolve, 100))")
+    assert chrome_page.eval("Boolean(document.querySelector('#drawer .panel-empty'))")
+    assert chrome_page.eval("document.querySelector('#drawer .workbench').dataset.section") == "files"
+    assert len(client.hub.controllers) == 1
+    assert not chrome_page.exceptions
+
+
+def test_files_keeps_explicit_start_for_no_project_and_a_preselected_worktree(client, chrome_page):
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview) && view.session === null && Boolean(view.cwd)")
+    chrome_page.eval("view.nextWorktree = {branch:'freehand/from-files', base:'main'}")
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .panel-empty'))")
+    assert chrome_page.eval("view.session") is None
+    assert chrome_page.eval("view.nextWorktree.branch") == "freehand/from-files"
+    assert not client.hub.controllers
+    assert chrome_page.eval("document.querySelector('#drawer .panel-empty button').textContent") == \
+        "Start a conversation"
+    chrome_page.eval("void openFolder(null)")
+    chrome_page.wait_for("view.cwd === null && view.session === null")
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .panel-empty'))")
+    assert chrome_page.eval("view.session") is None
+    assert not client.hub.controllers
+    assert not chrome_page.exceptions
+
+
 def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_closed(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd

@@ -311,6 +311,8 @@ def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
 
 
 def test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_preview(page):
+    page.eval("void openFolder(null)")
+    page.wait_for("view.cwd === null && view.session === null")
     page.eval("keep('freehand.panelTab', 'preview'); window.freehandPanels.togglePanel()")
     page.wait_for("!$('drawer').hidden && Boolean(document.querySelector('#drawer .workbench'))")
     # a preview nobody opened is not what the panel opens on: the files are
@@ -321,7 +323,7 @@ def test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_p
     assert page.eval("document.querySelector('.drawer-tabs button.on').textContent") == "Files"
     assert page.eval("document.querySelector('#drawer-tools .refresh').getAttribute('aria-label')") == "Refresh"
     assert page.eval("document.querySelector('#drawer-tools .refresh .i') !== null")
-    # before there is a conversation, the panel says what it will show, in the middle of its space
+    # No project keeps the explicit start action because its private folder does not exist yet.
     page.wait_for("Boolean(document.querySelector('#drawer .workbench .panel-empty'))")
     assert page.eval("document.querySelector('#drawer .panel-empty h3').textContent") == "No conversation yet"
 
