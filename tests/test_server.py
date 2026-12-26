@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -85,6 +86,31 @@ def project(tmp_path):
     c = Client(tmp_path / "project")
     yield c
     c.close()
+
+
+def test_the_overview_asks_git_once_where_a_folder_is(tmp_path, client, monkeypatch):
+    """Trust, the project's key and whether there is a repository all follow from one answer. Each question is a
+    git process, which an old Windows machine takes a third of a second to start, on every sidebar refresh (#1083)."""
+    repo, plain = tmp_path / "repo", tmp_path / "plain"
+    inner = repo / "pkg"
+    inner.mkdir(parents=True)
+    plain.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    session.set_trust(inner, True)                 # recorded for the repository, not the folder inside it
+    session.set_trust(plain, False)
+    expected = {folder: (session.project_key(folder), session.trust(folder)) for folder in (inner, plain)}
+    assert expected[inner] == (str(repo.resolve()), True) and expected[plain] == (str(plain.resolve()), False)
+    asked, real = [], session.git_root
+    monkeypatch.setattr(session, "git_root", lambda cwd: asked.append(cwd) or real(cwd))
+    for folder, git in ((inner, True), (plain, False)):
+        del asked[:]
+        status, state = client.request("/api/state?cwd=" + urllib.parse.quote(str(folder)))
+        assert status == 200 and len(asked) == 1, asked
+        assert (state["project"], state["trust"], state["git"]) == (*expected[folder], git)
+    del asked[:]
+    status, state = client.request("/api/state?no_project=1")
+    assert status == 200 and asked == []
+    assert (state["project"], state["trust"], state["git"]) == (None, None, False)
 
 
 def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_path, client):

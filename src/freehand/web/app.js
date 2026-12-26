@@ -3184,12 +3184,23 @@ function hint() {
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
-  const where = cwd === undefined ? view.cwd : cwd;
+  const where = (loadOverview.where = cwd === undefined ? view.cwd : cwd);
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
-  const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
-  if (req !== loadOverview.req || !current()) return data;
+  const waiting = (loadOverview.waiting ||= new Map());
+  waiting.set(req, Date.now());
+  let data;
+  try {
+    data = await api("/api/state" + (String(query) ? `?${query}` : ""));
+  } finally {
+    waiting.delete(req);
+  }
+  // An answer is left out when a later one is already shown or the page has since asked about another folder, not
+  // because a later request was made: where an overview takes seconds, requests overlap, and waiting for the last
+  // of them kept a session off the sidebar long after an answer that listed it had arrived (#1083).
+  if (req < (loadOverview.shown || 0) || where !== loadOverview.where || !current()) return data;
+  loadOverview.shown = req;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
@@ -3219,6 +3230,15 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   drawSessions();
   if (view.sidebar && refreshSidebar) loadSidebarPage();
   return data;
+}
+
+// What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
+// server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
+// Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
+function pollOverview() {
+  const now = Date.now();
+  for (const asked of (loadOverview.waiting || new Map()).values()) if (now - asked < 30000) return;
+  loadOverview(undefined, undefined, false).catch(() => {});
 }
 
 function sessionGroups(data) {
@@ -7369,6 +7389,6 @@ window.addEventListener("hashchange", () => {
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
     // Poll the overview, not every page the user has already scrolled through.
-    loadOverview(undefined, undefined, false).catch(() => {});
+    pollOverview();
   }, 3000);
 })();
