@@ -25,6 +25,16 @@ def node(script):
     return subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True)
 
 
+@pytest.mark.parametrize("suffix, delimiter", [("csv", ","), ("tsv", "\t")])
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_tabular_file_preview_preserves_quoted_newlines(tmp_path, suffix, delimiter, newline):
+    path = tmp_path / f"report.{suffix}"
+    path.write_bytes(f'name{delimiter}note{newline}Ada{delimiter}"first{newline}second"{newline}'.encode())
+    preview = server.file_preview(path)
+    assert preview["kind"] == "csv"
+    assert preview["rows"] == [["name", "note"], ["Ada", f"first{newline}second"]]
+
+
 class Client:
     def __init__(self, tmp_path):
         tmp_path.mkdir(exist_ok=True)
