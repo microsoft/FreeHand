@@ -125,6 +125,9 @@ test("publishing creates exactly one preview draft for the selected commit", asy
   publish(f.output, options, gh.run);
   const args = gh.calls.at(-1);
   assert.ok(args.includes("--draft")); assert.ok(args.includes("--prerelease"));
+  assert.ok(args.includes("--generate-notes"));
+  assert.match(args[args.indexOf("--notes") + 1], /not notarized/);
+  assert.match(args[args.indexOf("--notes") + 1], /install a release containing the new updater manually/);
   assert.ok(args.includes(options.commit)); assert.ok(!args.includes("--clobber"));
   assert.equal(args.filter((arg) => arg.endsWith("latest-mac.yml")).length, 1);
   assert.equal(args.filter((arg) => arg.endsWith("freehand-desktop-0.2.0.x86_64.rpm")).length, 1);
@@ -149,6 +152,10 @@ test("a tag on another commit is refused, while a matching annotated tag is acce
   const gh = github([], ref, { type: "commit", sha: options.commit });
   publish(f.output, stable, gh.run);
   assert.ok(!gh.calls.at(-1).includes("--prerelease"));
+  const args = gh.calls.at(-1);
+  assert.ok(args.includes("--generate-notes"));
+  assert.match(args[args.indexOf("--notes") + 1], /Desktop stable build/);
+  assert.doesNotMatch(args[args.indexOf("--notes") + 1], /not notarized/);
 });
 
 test("GitHub errors never fall through to release creation", (t) => {

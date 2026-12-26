@@ -131,7 +131,7 @@ function publish(directory, { version, channel, macSigned, commit }, run = execF
   if (windows.length) notes.push("The Windows installer is unsigned. Install updates manually.");
   notes.push("Users of 0.1.0/0.1.1 must install a release containing the new updater manually once.");
   gh(["release", "create", tag, ...files, "--repo", REPO, "--draft", "--target", commit,
-    "--title", `Freehand ${version}`, "--notes",
+    "--title", `Freehand ${version}`, "--generate-notes", "--notes",
     notes.join("\n\n"),
     ...(channel === "preview" ? ["--prerelease"] : [])]);
 }

@@ -99,6 +99,9 @@ A configured workflow is not evidence that a signed installer has shipped. See
    `SHA256SUMS-desktop.txt`. The draft's prerelease flag matches the chosen channel. No public release is overwritten.
    An existing draft is also refused: after investigating a partial upload, remove only that draft explicitly before
    retrying. An existing tag must resolve to the selected commit; never move a published tag to retry a build.
+   GitHub appends generated release notes after the installation warnings. Review the comparison range,
+   merged pull requests, author mentions and any first-time contributors. Keep the credits when adding the
+   human-written highlights and download links, especially for previews between stable releases.
 7. On clean target machines, verify installation, sign-in, a small task, interrupt/resume and uninstall. Before making
    the draft public, verify the signatures/notarization and perform the desktop update acceptance tests below.
    For RPM, use a clean Fedora x86_64 machine to install with dnf, query the installed version with
