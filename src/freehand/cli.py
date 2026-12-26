@@ -678,7 +678,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env",
+                 "--retry-budget-s", "--stream-max-retries"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -1348,6 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
     parser.add_argument("--json", action="store_true", help="with -p: print one JSON event per line on stdout "
                         "(text, tool_start, tool_end, context_edit, ..., then result)")
+    parser.add_argument("--retry-budget-s", type=int, help="with -p: cap retry waits per model call in seconds")
+    parser.add_argument("--stream-max-retries", type=int, help="with -p: interrupted stream retries per transport (0–100)")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true",
                         help="continue the most recent session in this directory (with -p: TASK is its next message)")
     parser.add_argument("--resume", nargs="?", const="", metavar="SESSION",
@@ -1484,6 +1487,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parse(parser, rest)
     args.first = first
     json_run = args.task is not None and args.json and not args.command
+    if args.retry_budget_s is not None or args.stream_max_retries is not None:
+        if args.task is None or args.command:
+            parser.error("retry overrides require -p without a subcommand")
+        if args.retry_budget_s is not None and args.retry_budget_s < 0:
+            return startup_error("--retry-budget-s must be non-negative", "invalid_request", json_run)
+        if args.stream_max_retries is not None and not 0 <= args.stream_max_retries <= 100:
+            return startup_error("--stream-max-retries must be 0–100", "invalid_request", json_run)
     if first is not None and args.task is not None:
         parser.error(f"give the task once: after -p, or as {first!r} without -p")
     from freehand import session
@@ -1516,6 +1526,9 @@ def main(argv: list[str] | None = None) -> int:
                        f"The reasoning effort of {probe.get('model')} cannot be set.")
             return startup_error(problem, "invalid_request", json_run)
     if args.task is not None:
+        for key in ("retry_budget_s", "stream_max_retries"):
+            if getattr(args, key) is not None:
+                overrides[key] = getattr(args, key)
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
     return run_interactive(cwd, args, overrides)
 

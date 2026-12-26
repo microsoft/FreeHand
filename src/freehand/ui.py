@@ -3615,7 +3615,8 @@ class JsonEvents:
         elif kind == "tool_start":
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
         elif kind == "tool_end":
-            self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"])})
+            outcome = {key: data[key] for key in ("exit_code", "duration_s", "killed") if key in data}
+            self.emit({"type": "tool_end", "name": data["name"], "result": str(data["result"]), **outcome})
         elif kind == "transcript_edit":
             self.emit({"type": "context_edit", **{k: v for k, v in data.items()}})
         elif kind in ("retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed"):
@@ -3698,10 +3699,16 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         renderer.close_line()
     meta = agent.meta
     if json_out is not None:
-        renderer.emit({"type": "result", "status": status, "summary": summary,
-                       "session": str(session_dir), "model": agent.cfg.get("model"),
-                       "usage": {k: meta.get(k) for k in ("model_calls", "tool_calls", "input_tokens", "cached_tokens",
-                                                          "cache_write_tokens", "output_tokens", "cost_usd")}})
+        usage = {k: meta.get(k) for k in ("model_calls", "tool_calls", "input_tokens", "cached_tokens",
+                                          "cache_write_tokens", "output_tokens", "cost_usd")}
+        before = getattr(agent, "turn_start_meta", meta)
+        run_usage = {k: (value or 0) - (before.get(k) or 0) for k, value in usage.items()}
+        run_usage["cost_usd"] = round(run_usage["cost_usd"], 6)
+        result = {"type": "result", "status": status, "summary": summary, "session": str(session_dir),
+                  "model": agent.cfg.get("model"), "usage": usage, "run_usage": run_usage}
+        if rc:
+            result["error_code"] = getattr(agent, "last_error_code", None) or status
+        renderer.emit(result)
         return rc, ""
     renderer.gap("done")
     # one line, which the terminal wraps if it must: rich broke it before "session", leaving a " ·" at the end

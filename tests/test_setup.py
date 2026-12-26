@@ -415,6 +415,13 @@ def test_print_mode_resume_gets_a_full_max_turns_budget(tmp_path, monkeypatch, c
     assert second[0]["id"] == first[0]["id"] and second[0]["resumed"] is True
     assert second[-1]["status"] == "replied" and second[-1]["summary"] == "second done"
     assert second[-1]["usage"]["model_calls"] == previous_calls + 2
+    assert first[-1]["run_usage"] == first[-1]["usage"]
+    assert second[-1]["run_usage"]["model_calls"] == 2
+    assert second[-1]["run_usage"]["tool_calls"] == 1
+    for key, value in second[-1]["usage"].items():
+        assert second[-1]["run_usage"][key] == pytest.approx(value - first[-1]["usage"][key])
+    tool = next(event for event in second if event["type"] == "tool_end")
+    assert tool["exit_code"] == 0 and tool["duration_s"] >= 0 and not tool["killed"]
     assert meta(d)["turn"] == len(srv.requests) == previous_calls + 2
     assert meta(d)["status"] == "idle"
     users = [i["content"][0]["text"] for i in srv.requests[previous_calls]["input"] if i.get("role") == "user"]
@@ -487,6 +494,34 @@ def test_json_without_a_session_still_has_one_result(args, monkeypatch, capsys):
     code = "session_not_found" if "--resume" in args else "empty_task"
     assert json.loads(output.out) == {"type": "result", "status": "error", "summary": output.err.strip(),
                                       "error_code": code}
+
+
+@pytest.mark.parametrize("flags", [["--retry-budget-s", "-1"], ["--stream-max-retries", "101"]])
+def test_headless_invalid_settings_end_with_a_typed_result(flags, capsys):
+    assert cli.main([*flags, "--json", "-p", "task"]) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_request"
+
+
+def test_headless_retry_flags_apply_to_new_and_resumed_calls(tmp_path, capsys, monkeypatch):
+    from freehand.runtime.agent import Agent
+    seen = []
+    original = Agent.call_model
+
+    def record(self):
+        seen.append((self.cfg["retry_budget_s"], self.cfg["stream_max_retries"]))
+        return original(self)
+
+    monkeypatch.setattr(Agent, "call_model", record)
+    monkeypatch.chdir(tmp_path)
+    srv = FakeResponses([[say("first")], [say("second")], [say("third")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        assert cli.main(["--retry-budget-s", "30", "--stream-max-retries", "8", "-p", "first", "--json"]) == 0
+        assert cli.main(["-c", "--retry-budget-s", "0", "--stream-max-retries", "0", "-p", "second"]) == 0
+        assert cli.main(["-c", "-p", "third"]) == 0
+    finally:
+        srv.close()
+    assert seen == [(30, 8), (0, 0), (30, 8)]
 
 
 def test_ambiguous_resume_never_starts_a_new_session(capsys):

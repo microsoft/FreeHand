@@ -562,6 +562,21 @@ def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
     return text[:head] + f"\n…[{removed} chars truncated{where}]…\n" + text[-tail:]
 
 
+def _failure_code(status: int, code: str | None) -> str:
+    if status in (401, 403) or code in ("invalid_api_key", "authentication_error", "permission_error"):
+        return "authentication"
+    if status in (402, 429) or code in (USAGE_LIMIT_CODE, "rate_limit_exceeded", "rate_limit_error",
+                                        "insufficient_quota", "quota_exceeded", "usage_limit_reached",
+                                        "billing_hard_limit_reached"):
+        return "rate_limited"
+    if status in (0, 408):
+        return "transport_error"
+    if 400 <= status < 500 or code in ("invalid_request_error", "validation_error", "invalid_prompt",
+                                       "context_length_exceeded", "model_not_found", "content_policy_violation"):
+        return "invalid_request"
+    return "provider_error"
+
+
 class ModelError(Exception):
     """An API call that failed for good. *status* 0: no answer at all (the connection, not the service)."""
 
@@ -570,6 +585,7 @@ class ModelError(Exception):
         self.status = status
         self.body = body
         self.code = _auth.error_code(body)
+        self.reason_code = _failure_code(status, self.code)
         self.retried_s = 0.0
 
     def rejects_transcript_edit(self) -> bool:
@@ -742,6 +758,7 @@ class Agent:
 
     def __init__(self, root: Path = H) -> None:
         self.h = root
+        self.last_error_code: str | None = None
         self.log_dir = root / "log"
         self.state_dir = root / ".state"
         self.out_dir = self.log_dir / "outputs"
@@ -1214,13 +1231,14 @@ class Agent:
         return min(100, max(0, int(default if value is None else value)))
 
     def _backoff(self, wait: float, reason: str, attempt: int, status: int | None = None, detail: str = "",
-                 *, layer: str = "stream", max_retries: int | None = None) -> bool:
+                 *, layer: str = "stream", max_retries: int | None = None,
+                 reason_code: str = "transport_error") -> bool:
         # An explicitly configured legacy budget remains an additional cap on waits, not a request deadline.
         budget = self.cfg.get("retry_budget_s")
         if budget is not None and self._retry_waited + wait > float(budget):
             return False
         self.log(f"model call failed ({reason}); retrying in {wait:g}s ({layer} retry {attempt + 1})")
-        self.observe("retry", reason=reason, status=status, wait_s=wait, attempt=attempt + 1,
+        self.observe("retry", reason=reason, reason_code=reason_code, status=status, wait_s=wait, attempt=attempt + 1,
                      detail=detail[:2000], layer=layer, max_retries=max_retries,
                      retry_at=time.time() + wait, waiting_for_network=layer == "connection")
         self._sleep(wait)
@@ -1271,7 +1289,7 @@ class Agent:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
-                                     layer="request", max_retries=limit):
+                                     layer="request", max_retries=limit, reason_code=err.reason_code):
                     raise self._gave_up(err) from None
             except NETWORK_ERRORS as exc:
                 self._check_cancel()
@@ -1296,6 +1314,7 @@ class Agent:
         waited = f"after retrying for {self._retry_waited:.0f}s"
         if isinstance(last, ModelError):
             err = ModelError(last.status, last.body)
+            err.reason_code = last.reason_code
         elif local:
             from urllib.parse import urlparse
             where = urlparse(str(self.cfg.get("api_base") or ""))
@@ -1305,6 +1324,8 @@ class Agent:
                                 "waiting does not start a server")
         else:
             err = ModelError(0, _connection_problem(last))
+            if isinstance(last, _auth.AuthError):
+                err.reason_code = "authentication"
         err.retried_s = self._retry_waited
         self.log(f"model call failed {waited}: {err}")
         return err
@@ -1371,7 +1392,7 @@ class Agent:
             except _auth.AuthError as exc:
                 self._check_cancel()
                 if retries >= limit or not self._backoff(retry_delay(retries), f"sign-in refresh: {exc}", retries,
-                                                         max_retries=limit):
+                                                         max_retries=limit, reason_code="authentication"):
                     raise self._gave_up(exc) from None
                 retries += 1
                 continue
@@ -1404,6 +1425,7 @@ class Agent:
             except StreamFailure as exc:
                 self._check_cancel()
                 last = ModelError(429 if exc.code == USAGE_LIMIT_CODE else 200, exc.body)
+                last.reason_code = _failure_code(last.status, exc.code or last.code)
                 if (exc.code in NON_RETRYABLE_CODES or image_input_error(exc.body) or _compaction.overflow(last)
                         or (self.edited_pending and last.rejects_transcript_edit())):
                     raise last from None
@@ -1425,7 +1447,9 @@ class Agent:
                 if not network_error(exc):
                     raise
                 # Timeouts have a bounded stream budget; a lost network can recover without a new user turn.
-                if connection_failure(exc) and self.cfg.get("unbounded_connection_retries", True):
+                # RemoteDisconnected is also a ConnectionResetError, but the peer accepted the request and closed.
+                if (connection_failure(exc) and not isinstance(exc, http.client.RemoteDisconnected)
+                        and self.cfg.get("unbounded_connection_retries", True)):
                     wait = min(CONNECTION_RETRY_DELAY_S * 2 ** min(connection_retries, 4), 60.0)
                     if not self._backoff(wait, reason, connection_retries, detail=reason, layer="connection"):
                         break
@@ -1435,17 +1459,19 @@ class Agent:
                 self._check_cancel()
                 raise
             self._check_cancel()
+            reason_code = last.reason_code if isinstance(last, ModelError) else "transport_error"
             if retries >= limit:
                 if getattr(self, "_last_transport", None) == "websocket" and not getattr(self, "_ws_off", False):
                     if retry_after is not None:
-                        if not self._backoff(retry_after, reason, retries, status, detail, max_retries=limit):
+                        if not self._backoff(retry_after, reason, retries, status, detail, max_retries=limit,
+                                             reason_code=reason_code):
                             break
                     self.fallback_http(detail or reason)
                     retries = 0
                     continue
                 break
             wait = retry_after if retry_after is not None else retry_delay(retries)
-            if not self._backoff(wait, reason, retries, status, detail, max_retries=limit):
+            if not self._backoff(wait, reason, retries, status, detail, max_retries=limit, reason_code=reason_code):
                 break
             retries += 1
         raise self._gave_up(last)
@@ -1720,9 +1746,11 @@ class Agent:
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
-        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
+        outcome = {"exit_code": rc, "killed": killed, "duration_s": round(dur, 1)}
+        self.journal("tool_result", tool="bash", **outcome, chars=len(text), output=str(outfile))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+        self._bash_outcome = outcome
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
     def _wait_command(self, p: subprocess.Popen, timeout: int) -> int:
@@ -1950,6 +1978,8 @@ class Agent:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
+        self.turn_start_meta = self.meta.copy()
+        self.last_error_code = None
         # A session can move between an interactive interface and a headless script.
         if self._interactive != interactive:
             self._interactive = interactive
@@ -2009,17 +2039,21 @@ class Agent:
                 resp = self.call_model()
             except ModelError as exc:
                 if persistent and exc.code == "reasoning_deadline_exceeded":
+                    self.last_error_code = exc.reason_code
                     return "error", DEADLINE_EXPIRED
                 if (persistent and exc.status in (200, 400, 422)
                         and re.search(r"persistent|clock|reasoning_deadline", exc.body, re.I)):
+                    self.last_error_code = exc.reason_code
                     return "error", "Persistent reasoning was rejected: " + self.failure_text(exc)
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
+                    self.last_error_code = exc.reason_code
                     return "error", self.failure_text(exc)
                 if _compaction.overflow(exc):
                     if rollback is None and self.compact_context(force=True):
                         rollback = before
                         continue
+                    self.last_error_code = "invalid_request"
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
@@ -2064,6 +2098,7 @@ class Agent:
                     self.save_transcript()
                     self.save_meta()
                     continue
+                self.last_error_code = exc.reason_code
                 if rollback is not None and exc.rejects_transcript_edit():
                     # Retrying the restored, over-threshold history would pay for the same summary again.
                     self.meta["rejected_compaction"] = self._summary_key
@@ -2088,6 +2123,7 @@ class Agent:
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
+                self.last_error_code = "authentication"
                 return "error", f"{exc}"
             self.meta.pop("rejected_compaction", None)
             self.edited_pending = False      # the API accepted what we sent
@@ -2130,12 +2166,13 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
+                    self.last_error_code = "empty_reply"
                     return "error", ("the model returned no assistant text or tool calls in 3 consecutive responses; "
                                      "no final answer was received")
                 self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,
-                             attempt=empty_replies, max_retries=2, layer="empty")
+                             attempt=empty_replies, max_retries=2, layer="empty", reason_code="empty_reply")
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
@@ -2161,6 +2198,7 @@ class Agent:
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                self._bash_outcome = {}
                 if result is None:
                     try:
                         if name == "bash":
@@ -2176,7 +2214,7 @@ class Agent:
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                self.observe("tool_end", name=name, args=args, result=result)
+                self.observe("tool_end", name=name, args=args, result=result, **self._bash_outcome)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
