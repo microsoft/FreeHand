@@ -24,7 +24,7 @@ import pytest
 
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
-from freehand import server, session
+from freehand import server, session, workbench_state
 from freehand.runtime import providers, wsclient
 
 
@@ -1175,6 +1175,89 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         assert chrome_page.eval("!document.getElementById('splash')")
         assert not chrome_page.exceptions
     finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_web_e2e_response_pacing_can_be_disabled_in_appearance(tmp_path, isolated_home, chrome_page):
+    srv = FakeResponses([])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    switch = """document.querySelector('[aria-label="Response text pacing"]')"""
+    try:
+        chrome_page.call("Emulation.setEmulatedMedia", {"features": [
+            {"name": "prefers-reduced-motion", "value": "no-preference"}]})
+        chrome_page.eval("void openSettings('appearance')")
+        chrome_page.wait_for(f"Boolean({switch})")
+        assert chrome_page.eval(f"{switch}.getAttribute('aria-checked')") == "true"
+        chrome_page.eval("show({type: 'text', delta: 'A streamed reply. '.repeat(100)})")
+        assert chrome_page.eval("view.text.shown < view.text.raw.length")
+        chrome_page.eval(f"{switch}.click()")
+        chrome_page.wait_for("view.text.drawn === view.text.raw.length")
+        assert chrome_page.eval("""(() => {
+            show({type: 'text', delta: 'Next chunk.'});
+            return !calm() && view.text.shown === view.text.raw.length;
+        })()""")
+        chrome_page.wait_for("view.text.node.textContent.endsWith('Next chunk.')")
+        chrome_page.eval("""(() => {
+            document.getElementById('dialog').close();
+            getSelection().selectAllChildren(view.text.node.querySelector('p'));
+            show({type: 'text', delta: ' Buffered chunk.'});
+        })()""")
+        chrome_page.wait_for("!pacer")
+        assert chrome_page.eval("getSelection().toString().endsWith('Next chunk.')")
+        assert not chrome_page.eval("view.text.node.textContent.includes('Buffered chunk.')")
+        chrome_page.eval("getSelection().removeAllRanges()")
+        chrome_page.wait_for("view.text.node.textContent.endsWith('Buffered chunk.')")
+        chrome_page.eval("window.__beforeReload = true; location.reload()")
+        chrome_page.wait_for("!window.__beforeReload && document.documentElement.dataset.responsePacing === 'off'")
+        chrome_page.eval("void openSettings('appearance')")
+        chrome_page.wait_for(f"Boolean({switch})")
+        assert chrome_page.eval(f"{switch}.getAttribute('aria-checked')") == "false"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_web_e2e_a_stale_window_cannot_overwrite_response_pacing(tmp_path, isolated_home, chrome_page, chrome_binary):
+    workbench_state.patch({"freehand.appearance": json.dumps({"font": "system", "responsePacing": False})})
+    srv = FakeResponses([])
+    httpd = _serve_page(tmp_path, srv, chrome_page)
+    other = None
+    try:
+        switch = "document.getElementById('response-pacing')"
+        chrome_page.eval("void openSettings('appearance')")
+        chrome_page.wait_for(f"Boolean({switch})")
+        assert chrome_page.eval(f"{switch}.getAttribute('aria-checked')") == "false"
+        assert chrome_page.eval("freehandStorage.flush()")
+        assert workbench_state.read()["freehand.responsePacing"] == "false"
+        chrome_page.eval(f"{switch}.click()")
+        assert chrome_page.eval("freehandStorage.flush()")
+
+        # An independent Chromium profile shares the service but cannot see browser storage events.
+        other = CDPPage(chrome_binary)
+        other.navigate(server.address(httpd, httpd.RequestHandlerClass.hub))
+        other.wait_for("Boolean(view.overview)")
+        other.eval("void openSettings('appearance')")
+        other.wait_for(f"Boolean({switch})")
+        assert other.eval(f"{switch}.getAttribute('aria-checked')") == "true"
+
+        chrome_page.eval(f"{switch}.click()")
+        assert chrome_page.eval("freehandStorage.flush()")
+        other.eval("""(() => {
+            const size = document.querySelector('[aria-label="Font size"]');
+            size.value = '16';
+            size.dispatchEvent(new Event('change'));
+        })()""")
+        assert other.eval("freehandStorage.flush()")
+        assert json.loads(workbench_state.read()["freehand.appearance"])["size"] == 16
+
+        other.eval("window.__beforeReload = true; location.reload()")
+        other.wait_for("!window.__beforeReload && document.documentElement.dataset.responsePacing === 'off'")
+    finally:
+        if other:
+            other.close()
         httpd.shutdown()
         httpd.server_close()
         srv.close()

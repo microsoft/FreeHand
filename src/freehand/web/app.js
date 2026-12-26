@@ -809,6 +809,7 @@ function scheduleRender() {
    PACE.catchup seconds), within a floor and a ceiling, so a long burst neither crawls nor lands all at once. A block
    that has ended keeps flowing to its end before it is finished off. Read back, or with reduced motion, it is simply
    there. */
+const skipPacing = () => view.replaying || calm() || document.documentElement.dataset.responsePacing === "off";
 const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; seconds
 let pacer = 0, pacedAt = 0;
 
@@ -822,14 +823,14 @@ function feed(p, delta) {
   p.closed = false;
   view.paced.add(p);
   p.raw += delta;
-  if (view.replaying || calm()) p.shown = p.raw.length;
+  if (skipPacing()) p.shown = p.raw.length;
   pace();
 }
 
 // *now*: shown in full at once, as when a reply is stopped
 function closePaced(p, now = false) {
   p.closed = true;
-  if (now || view.replaying || calm()) {
+  if (now || skipPacing()) {
     view.paced.delete(p);
     p.shown = p.drawn = p.raw.length;
     p.end();
@@ -839,6 +840,10 @@ function closePaced(p, now = false) {
 function pace() {
   if (!pacer) pacer = requestAnimationFrame(paceFrame);
 }
+
+document.addEventListener("selectionchange", () => {
+  if ([...view.paced].some((p) => p.closed || p.drawn < p.raw.length)) pace();
+});
 
 function paceFrame(now) {
   pacer = 0;
@@ -850,9 +855,10 @@ function paceFrame(now) {
   let more = false;
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
+    // Let selectionchange resume drawing without polling every frame while someone reads or copies text.
+    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) continue;
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
-    if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
+    if (behind > 0 && (skipPacing() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
       const step = Math.floor(p.budget);
