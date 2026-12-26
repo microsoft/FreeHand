@@ -190,6 +190,9 @@ def test_models_reply_reads_and_cleans_models_json_once(client, monkeypatch):
                                             "auth": "none", "model": "m-0"})
     assert wb.post(client, "connection", operation="models", id=cid, models=names)[0] == 200
 
+    # Warm the bundled catalog cache so the spy counts only models.json cleaning.
+    modelmetadata.bundled_efforts()
+
     reads = cleans = 0
     real_read, real_clean = osutil.read_text, modelmetadata.clean_efforts
 
