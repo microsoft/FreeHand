@@ -54,17 +54,55 @@ def _complete_png(data: bytes) -> bool:
     return False
 
 
+def _complete_jpeg(data: bytes) -> bool:
+    # Walk the segments to the first scan: an EXIF thumbnail in APP1 carries its own scan and end marker.
+    pos = 2
+    while pos + 4 <= len(data) and data[pos] == 0xFF:
+        if data[pos + 1] == 0xFF:  # fill byte
+            pos += 1
+            continue
+        size = int.from_bytes(data[pos + 2:pos + 4], "big")
+        if size < 2:
+            return False
+        end = pos + 2 + size
+        if data[pos + 1] == 0xDA:
+            return data.find(b"\xff\xd9", end) >= 0
+        pos = end
+    return False
+
+
+def _complete_gif(data: bytes) -> bool:
+    # Walk the blocks to the trailer: pixel data and color tables can hold any byte pair.
+    def blocks(pos: int) -> int:
+        while pos < len(data) and data[pos]:
+            pos += 1 + data[pos]
+        return pos + 1
+
+    def table(pos: int, flags: int) -> int:
+        return pos + (3 << ((flags & 7) + 1) if flags & 0x80 else 0)
+
+    pos, frames = table(13, data[10]), 0
+    while pos < len(data):
+        if data[pos] == 0x3B:
+            return frames > 0
+        if data[pos] == 0x21:
+            pos = blocks(pos + 2)
+        elif data[pos] == 0x2C and pos + 10 < len(data):
+            pos, frames = blocks(table(pos + 10, data[pos + 9]) + 1), frames + 1
+        else:
+            return False
+    return False
+
+
 def _looks_complete(data: bytes) -> bool:
     # A screenshot can have a valid signature while still being written. Check framing, not pixel decoding.
     mime = image_mime(data)
     if mime == "image/png":
         return _complete_png(data)
     if mime == "image/jpeg":
-        scan = data.find(b"\xff\xda")
-        return scan >= 0 and data.find(b"\xff\xd9", scan + 8) >= 0
+        return _complete_jpeg(data)
     if mime == "image/gif":
-        frame = data.find(b"\x2c", 13)
-        return frame >= 0 and data.find(b"\x00;", frame + 11) >= 0
+        return _complete_gif(data)
     if mime == "image/webp":
         end = 8 + int.from_bytes(data[4:8], "little")
         return 20 < end <= len(data) and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
