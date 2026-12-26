@@ -344,6 +344,13 @@ another process is using the session.
 `schema` is 1. It goes up when an event changes its meaning or loses a field; new events and new fields do not
 change it, so ignore what you do not know.
 
+In `freehand trace ID`, `?` means the provider omitted a token count. For Chat Completions, `no [DONE]` means the
+stream ended after the answer's finish reason without the final marker. Either can happen on a successful request.
+If an input or output count is missing, the journal marks that call and the session's `.state/meta.json` marks the
+totals with `usage_incomplete: true`. When using per-token rates, the journal records `cost_usd: null` for
+such a call. The session cost still includes the reported tokens for budget checks and may be a subtotal.
+A reported zero count is a measurement and contributes zero cost.
+
 ## Trust and permissions
 
 Freehand has no sandbox and does not ask before a command runs. Every command the model runs, and every MCP server it
