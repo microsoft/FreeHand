@@ -695,6 +695,15 @@ def test_additional_directories_are_scoped_to_the_project_and_used_for_file_ment
     assert project.request("/api/files?q=notes")[1]["files"] == ["notes.md"]
 
 
+def test_a_file_reached_through_two_folders_is_offered_once(project):
+    cwd = project.hub.cwd
+    (cwd / "docs").mkdir()
+    (cwd / "docs" / "guide.md").write_text("")
+    (cwd / "guide.txt").write_text("")
+    assert project.request("/api/additional-directories", {"path": "docs"})[0] == 200
+    assert project.request("/api/files?q=guide")[1]["files"] == ["guide.txt", "docs/guide.md"]
+
+
 def test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention(project):
     cwd = project.hub.cwd
     (cwd / "src").mkdir()

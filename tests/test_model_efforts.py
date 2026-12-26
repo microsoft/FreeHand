@@ -120,6 +120,14 @@ def test_a_model_list_reads_the_synced_levels_once_however_many_models_it_has(tm
     assert efforts == {name: session.model_efforts(cfg, name) for name in names}
 
 
+def test_a_new_session_looks_its_context_window_up_once(tmp_path, monkeypatch):
+    looked, lookup = [], session.context_window
+    monkeypatch.setattr(session, "context_window", lambda *a, **kw: looked.append(lookup(*a, **kw)) or looked[-1])
+    cfg = session.new_config(tmp_path, interactive=True)
+    # Each lookup parses the synced catalog: the second one was for a value that was never used.
+    assert looked == [cfg["context_window"]]
+
+
 def test_the_browser_is_offered_and_may_set_only_the_efforts_of_the_model(client, monkeypatch):
     use_kimi(effort="medium")
     assert client.request("/api/state")[1]["efforts"] == ["low", "high", "max"]

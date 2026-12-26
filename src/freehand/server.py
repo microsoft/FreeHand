@@ -752,13 +752,19 @@ class Hub:
         names = {}
         for root in session.file_search_roots(cwd, project):
             prefix = "" if root == cwd else root.name + "/"
+            base = root.as_posix().rstrip("/")
             for name in self._files_in(root):
-                path = root / name
-                shown = name if root == cwd else path.as_posix()
-                names.setdefault(path, (shown, shown if absolute else prefix + name))
+                # Asked on every key typed after an @: a Path for each of twenty thousand names was most of the time
+                # this took. Their text names the same file once, as the Path did.
+                path = f"{base}/{name}"
+                shown = name if root == cwd else path
+                names.setdefault(os.path.normcase(path), (shown, shown if absolute else prefix + name))
         hits = [(shown, name) for shown, name in names.values() if q in name.lower()]
-        hits.sort(key=lambda hit: (q not in os.path.basename(hit[1]).lower(),
-                                   not os.path.basename(hit[1]).lower().startswith(q), len(hit[1])))
+
+        def rank(hit: tuple[str, str]) -> tuple[bool, bool, int]:
+            last = os.path.basename(hit[1]).lower()
+            return q not in last, not last.startswith(q), len(hit[1])
+        hits.sort(key=rank)
         return [shown for shown, _ in hits[:30]]
 
     def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:

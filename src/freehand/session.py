@@ -739,7 +739,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     model = str((overrides or {}).get("model") or config.get("model") or "")
     config.update(model_changes(config, model))
     config.update(overrides or {})
-    config.setdefault("context_window", context_window(str(config["model"])) if config.get("model") else None)
+    if "context_window" not in config:              # setdefault would read the model catalogue to offer a value
+        config["context_window"] = context_window(str(config["model"])) if config.get("model") else None
     if config.get("reasoning_effort") != "persistent":
         config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
