@@ -370,6 +370,8 @@ class Responses:
                 body["tools"] = [*agent.tools, {"type": "clock"}]
         if cfg.get("service_tier") is not None:
             body["service_tier"] = cfg["service_tier"]
+        if cfg.get("text_verbosity") is not None:
+            body["text"] = {"verbosity": cfg["text_verbosity"]}
         if cfg.get("reasoning_summary") and "reasoning" in body:
             body["reasoning"]["summary"] = cfg["reasoning_summary"]
         if cfg.get("prompt_cache_key", True):
