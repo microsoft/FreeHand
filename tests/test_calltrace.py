@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import shlex
+import sys
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 from fakes import TEST_PRICING, load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
@@ -18,8 +21,9 @@ def reply(k, output):
 
 def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut(tmp_path):
     sent: list[bytes] = []
-    edit = ("python3 -c \"import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['items']=d['items'][:1]; "
-            "json.dump(d, open(p, 'w'))\" ")
+    # the interpreter and the file by their paths with forward slashes: what Git Bash on Windows also reads
+    edit = (shlex.quote(Path(sys.executable).as_posix()) + " -c \"import json,sys; p=sys.argv[1]; "
+            "d=json.load(open(p)); d['items']=d['items'][:1]; json.dump(d, open(p, 'w'))\" ")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -31,7 +35,7 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
             if k == 1:
                 return send_json(self, 503, {"error": {"message": "overloaded, try again"}})
             if k in (2, 3):                                    # look around, then cut the transcript to its first item
-                cmd = "echo hello" if k == 2 else edit + str(h / "transcript.json")
+                cmd = "echo hello" if k == 2 else edit + shlex.quote((h / "transcript.json").as_posix())
                 out = [{"type": "function_call", "id": f"fc{k}", "call_id": f"c{k}", "name": "bash",
                         "arguments": json.dumps({"command": cmd})}]
             else:
@@ -149,3 +153,27 @@ def test_journal_keeps_provider_costs_without_token_counts(tmp_path):
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert [e["cost_usd"] for e in journal if e["kind"] == "model_call"] == [0.0, 0.25]
     assert agent.meta["usage_incomplete"] and agent.meta["cost_usd"] == 0.25
+
+
+def test_removing_a_session_that_is_running_elsewhere_is_refused(tmp_path, capsys):
+    from freehand import cli, session
+    from freehand.runtime.agent import Agent
+    d = session.create(tmp_path, interactive=True)
+    trace = calltrace.trace_dir(d)
+    calltrace.Trace(trace).put({"x": 1})
+    with Agent(d)._session_lock():
+        assert cli.main(["sessions", "rm", d.name, "-y"]) == 1
+        assert "working in that session" in capsys.readouterr().err
+        assert d.is_dir() and trace.is_dir()
+    assert cli.main(["sessions", "rm", d.name, "-y"]) == 0
+    assert not d.exists() and not trace.exists()
+
+
+def test_removing_a_session_without_confirmation_keeps_it(tmp_path, monkeypatch, capsys):
+    import io
+    from freehand import cli, session
+    d = session.create(tmp_path, interactive=True)
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert cli.main(["sessions", "rm", d.name]) == 1
+    assert "nothing was deleted" in capsys.readouterr().err
+    assert d.is_dir()
