@@ -133,7 +133,7 @@ def test_a_widget_mounts_on_an_origin_of_its_own_behind_a_proxy(tmp_path, isolat
         page.wait_for("Boolean(document.querySelector('.widget-frame'))")
 
         assert page.eval("document.querySelector('.widget-frame').getAttribute('sandbox')") \
-            == "allow-scripts allow-same-origin"                 # the proxy, on the previews origin
+            == "allow-scripts allow-same-origin allow-forms"                 # the proxy, on the previews origin
         assert page.eval("new URL(document.querySelector('.widget-frame').src).origin !== location.origin")
         assert page.eval("document.querySelector('.widget-frame').contentDocument === null")
         assert page.eval("document.querySelector('.widget-frame').referrerPolicy") == "no-referrer"
@@ -318,14 +318,14 @@ def test_a_view_keeps_its_own_origin_only_when_the_person_says_so(client):
         return proxy.decode(), headers["Content-Security-Policy"]
 
     proxy, policy = minted()
-    assert 'setAttribute("sandbox", "allow-scripts")' in proxy
-    assert policy.startswith("sandbox allow-scripts;") and "allow-same-origin" not in policy
+    assert 'setAttribute("sandbox", "allow-scripts allow-forms")' in proxy
+    assert policy.startswith("sandbox allow-scripts allow-forms;") and "allow-same-origin" not in policy
 
     assert client.request("/api/mcp", {"view_same_origin": True})[1]["mcp_app_view_same_origin"] is True
     assert session.read_settings()["mcp_app_view_same_origin"] is True
     proxy, policy = minted()
-    assert 'setAttribute("sandbox", "allow-scripts allow-same-origin")' in proxy
-    assert policy.startswith("sandbox allow-scripts allow-same-origin;")
+    assert 'setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms")' in proxy
+    assert policy.startswith("sandbox allow-scripts allow-same-origin allow-forms;")
 
     assert client.request("/api/mcp", {"view_same_origin": False})[1]["mcp_app_view_same_origin"] is False
     assert session.read_settings()["mcp_app_view_same_origin"] is False

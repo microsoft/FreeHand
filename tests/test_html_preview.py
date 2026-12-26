@@ -45,7 +45,7 @@ def test_html_gets_an_isolated_origin_but_source_and_download_stay_data(client, 
     assert status == 200 and body == (folder / data['name']).read_bytes()
     assert headers['Content-Type'] == 'text/html; charset=utf-8'
     policy = headers['Content-Security-Policy']
-    assert "sandbox allow-scripts; default-src 'none'" in policy and 'allow-same-origin' not in policy
+    assert "sandbox allow-scripts allow-forms; default-src 'none'" in policy and 'allow-same-origin' not in policy
     assert "base-uri 'none'" in policy and "form-action 'none'" in policy
     assert headers['Access-Control-Allow-Origin'] == '*'
     assert 'Set-Cookie' not in headers and headers['Referrer-Policy'] == 'no-referrer'
@@ -157,7 +157,7 @@ def test_a_widgets_policy_is_built_from_what_its_server_declared():
     assert 'connect-src https://api.example.com http://127.0.0.1:1/' in declared
     assert 'script-src \'unsafe-inline\' https://cdn.example.com http://127.0.0.1:1/' in declared
     assert "frame-src https://frame.example.com" in declared and "base-uri https://base.example.com" in declared
-    assert "object-src 'none'" in declared and declared.startswith('sandbox allow-scripts;')
+    assert "object-src 'none'" in declared and declared.startswith('sandbox allow-scripts allow-forms;')
 
     # a domain that could end the directive does not become one
     hostile = html_preview.widget_csp({'connectDomains': ["https://x.example.com; script-src *", 'https://ok.example',
