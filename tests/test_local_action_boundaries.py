@@ -286,6 +286,14 @@ def test_restore_writes_a_file_in_place_of_a_link_never_through_it(tmp_path):
     assert not (root / "f.txt").is_symlink() and (root / "f.txt").read_bytes() == b"restored\n"
 
 
+@pytest.mark.parametrize('tag', [0x8000001B, 0x9000001A, 0xA0000003, 0xA000000C, 0])
+def test_safepath_only_treats_name_surrogate_reparse_points_as_links(tag):
+    import stat
+    from types import SimpleNamespace
+    info = SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=tag)
+    assert safepath._is_link(info) is bool(tag & 0x20000000)
+
+
 def test_undo_and_rewind_still_restore_ordinary_files(tmp_path):
     snaps, work, outside, commit = turn(tmp_path)
     last, _ = snaps.undo()

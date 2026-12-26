@@ -30,6 +30,7 @@ NO_BASH = ("no bash was found. Install Git for Windows (https://gitforwindows.or
 _CREATE_NO_WINDOW = 0x08000000
 _CREATE_SUSPENDED = 0x00000004
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+_IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
 _LOCKFILE_FAIL_IMMEDIATELY = 0x1
 _LOCKFILE_EXCLUSIVE_LOCK = 0x2
 _ERROR_LOCK_VIOLATION = 33
@@ -290,11 +291,12 @@ def session_lock_path(session_dir: Path, home: Path) -> Path:
 
 # ---- files --------------------------------------------------------------------------------------------------------- #
 def is_link(path: Path) -> bool:
-    """Python before 3.12 has no is_junction(), and is_symlink() misses directory junctions."""
+    """Python before 3.12 has no is_junction(), and is_symlink() misses directory junctions. Only name-surrogate
+    reparse tags are links; tags such as OneDrive Files On-Demand or ProjFS mark ordinary files and folders."""
     if not WINDOWS:
         return path.is_symlink()
     try:
-        return bool(getattr(path.lstat(), "st_reparse_tag", 0))
+        return bool(getattr(path.lstat(), "st_reparse_tag", 0) & _IO_REPARSE_TAG_NAME_SURROGATE)
     except (FileNotFoundError, NotADirectoryError):
         return False
 
