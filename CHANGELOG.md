@@ -34,6 +34,8 @@ All notable changes to Freehand are recorded here. The format follows
 - Prices, context windows and output limits of models newer than your release arrive on their own: the model
   catalog is read in the background once a day when Freehand starts, as `freehand models --sync` does on request.
   Set `model_catalog_url` to `null` to turn both off (#1039).
+- The terminal says when a newer release is on PyPI and names `freehand update`. It asks in the background, at most once a
+  day, and installs nothing. Set `update_check` to `false` or `FREEHAND_NO_UPDATE_CHECK=1` to turn it off (#762, #877).
 - `freehand -p --json` reports startup errors with an `error_code` and ends interrupted tasks with a result (#1059).
 - Show the output of a personal status command above the terminal footer, with optional idle refresh (#739).
 - An `on_session_end` hook runs when the terminal leaves a session (#544, #875).
