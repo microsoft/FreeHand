@@ -40,6 +40,7 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
+                 "max_cost_usd",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "next_question", "send_reasoning", "image_max_bytes",
@@ -178,6 +179,10 @@ def read_settings() -> dict[str, Any]:
         validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
+    cost = data.get("max_cost_usd")
+    # The runtime compares it with a float, so a string would raise mid-run and true would mean one dollar.
+    if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float)) or not cost >= 0):
+        raise SettingsError(f"{path}: max_cost_usd must be a number of US dollars, 0 or more, or null")
     return data
 
 
