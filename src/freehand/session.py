@@ -1011,6 +1011,45 @@ def set_title(d: Path, title: str) -> None:
     _atomic_write_json(path, data)
 
 
+def move(d: Path, target: Path) -> None:
+    """Re-home a session in another folder: the folder it works in and the project the sidebar lists it under
+    become *target*. A worktree's tie to its branch is left behind with the old folder."""
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["cwd"] = str(target)
+    data["project"] = str(target)
+    data.pop("worktree", None)
+    _atomic_write_json(path, data)
+    # A move changes the folder checkpoints diff and restore against, so the history begins afresh: a legacy store
+    # of the session's own is retired beside it, that its old trees and indexes never meet the new folder.
+    own = d / "snapshots.git"
+    if own.is_dir():
+        retired = d / "snapshots.pre-move.git"
+        n = 1
+        while retired.exists():
+            n += 1
+            retired = d / f"snapshots.pre-move-{n}.git"
+        own.rename(retired)
+    index = d / "snapshots.json"
+    if index.is_file():
+        _atomic_write_json(index, [])
+    config_path = d / "config.json"
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return                                        # nothing sound to re-point: a resumed session reads the new one
+    if not isinstance(config, dict):
+        return
+    config["workdir"] = str(target)                   # the folder the model's bash and the snapshots work in
+    # Trust follows the folder moved into, as it does when a session starts: a destination never answered for, or
+    # answered untrusted, keeps its AGENTS.md and project skills out until the person says otherwise.
+    config["project_instructions"] = trust(target) is True
+    # The conversation keeps its transcript, but the context built for the old folder is stale now: the next turn
+    # begins with the destination's own, however the session gets there — open in a server or resumed later.
+    config["context_refresh"] = True
+    _atomic_write_json(config_path, config)
+
+
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
                 "six words, in the language the person writes in, without quotes, Markdown or a full stop. Do not "
                 "call a tool.")

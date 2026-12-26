@@ -914,10 +914,13 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
+        rebuilt = self.agent.cfg.pop("context_refresh", False)   # moved into another folder since its context was built
+        if self.fresh or rebuilt:
             trusted = self.agent.cfg.get("project_instructions", True) is not False
             text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
             self.fresh = False
+            if rebuilt:
+                self._forget_config_flag("context_refresh")      # once only: a later resume must not rebuild again
         elif self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
         self.mcp_refresh = None
@@ -1032,6 +1035,15 @@ class Controller:
         if first:
             self.emit({"type": "stopping"})
         self.agent.cancel()
+
+    def _forget_config_flag(self, key: str) -> None:
+        """Consume a session config flag on disk as well, so a rebuild happens once and no later resume repeats it."""
+        try:
+            cfg = json.loads(osutil.read_text(self.dir / "config.json"))
+            if isinstance(cfg, dict) and cfg.pop(key, None) is not None:
+                session._atomic_write_json(self.dir / "config.json", cfg)
+        except (OSError, ValueError):
+            pass                     # a config beyond repair rebuilds nothing this way; a broken turn is worse
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap

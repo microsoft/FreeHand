@@ -54,9 +54,11 @@ add model tools, change messages, or introduce automatic agent workflows.
   scripts submenu in one menu. The web preview is a tab of the side panel.
   Session management stays in the first menu, with history, context, copy and export under More actions.
   Click an open menu's trigger again to close it. Side panels open immediately, including while changes load.
-- Conversations and Projects each have one aligned add button, without extra hover controls. Global Search also
-  provides Filter sessions and Archived conversations. Clicking the Settings backdrop dismisses Settings;
-  clicks inside it and confirmations stacked above it keep the window open.
+- Conversations and Projects each have one aligned add button, without extra hover controls. The one beside
+  Projects opens **Add a project**: in a browser, a dialog that walks the machine's folders — the folders of the
+  one shown, `..` to go up, a path box — and adds the folder shown; the desktop app opens the system's folder
+  dialog instead. Global Search also provides Filter sessions and Archived conversations. Clicking the Settings
+  backdrop dismisses Settings; clicks inside it and confirmations stacked above it keep the window open.
   Its live Changes count uses the current message's checkpoint, including after Undo.
   Terminal also opens with Cmd/Ctrl-J.
 - The start page keeps the project picker, suggestions and composer together; the picker lists every project, the
@@ -78,6 +80,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 - **Conversations** lists sessions without a project directly, separate from **Projects**, which contains only
   folders and their sessions. Its **+** starts a conversation without selecting a folder. Archived conversations
   are reachable through Search. Pinning, search and **Show more** work in both lists. Workspace files are unchanged.
+- **Move to project…** re-homes a conversation from its menu, or every conversation of a project from the
+  project's menu: the chosen folder becomes where the conversation works and the project it is listed under.
+  A conversation working a turn is left where it is.
 
 - **Cmd/Ctrl-K**, or **Search** in the sidebar, searches sessions, projects and existing interface actions.
   Use Up/Down and Enter to choose, Escape to close. Search includes conversation contents using the existing search

@@ -66,6 +66,7 @@ TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
+BROWSE_MAX = 1000              # entries one folder of the project picker lists before it says there are more
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
@@ -401,6 +402,54 @@ class Hub:
             data.pop("pinned", None)                         # an archived session is out of the list, pins too
         session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
+
+    def move(self, sid: str, raw: Any) -> dict[str, Any]:
+        """Re-home a conversation in another project: the folder it works in and the one the sidebar lists it under
+        become the chosen folder. One working a turn is left where it is, as one locked by another Freehand is."""
+        if not raw:
+            raise ApiError(400, "Which folder?")
+        target = self.folder(raw)
+        with self.lock:
+            c = self.controllers.get(sid)
+        if c is not None and (c.busy or c.locked_elsewhere()):
+            raise ApiError(409, "This conversation is working. Move it once its turn is done.")
+        d = session.sessions_dir() / sid
+        if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
+            raise ApiError(404, "No such session.")
+        session.move(d, target)
+        if c is not None:                                   # open here: its commands and @ files are from there now
+            c.cwd = target
+            c.agent.cfg["workdir"] = str(target)
+            c.agent.cfg["project_instructions"] = session.trust(target) is True   # the saved flag's own decision
+            c.agent.cfg["context_refresh"] = True                 # its next turn speaks for the new folder
+            c.snaps = snapshots.Snapshots(d, target)        # checkpoints and undo work in the folder moved into;
+                                                            # the move above began the history afresh
+            c.emit({"type": "moved", "state": c.state()})   # the other tabs
+        return {"ok": True, **({"state": c.state()} if c is not None else {})}
+
+    def move_project(self, source: Any, raw: Any) -> dict[str, Any]:
+        """Re-home every conversation of one project in another folder, each with its own move. Conversations still
+        working are left where they are and named in the answer, so the page can say what stayed."""
+        if not raw:
+            raise ApiError(400, "Which folder?")
+        if not source:
+            raise ApiError(400, "Which project?")       # an empty one would resolve to this server's own folder
+        target = self.folder(raw)
+        moved: list[str] = []
+        skipped: list[dict[str, str]] = []
+        for s in self.listed_sessions():              # what the sidebar lists: the ones a move re-homes
+            folder = session.project_path(s)
+            if not s.get("interactive") or not folder:
+                continue
+            if str(folder) != str(source or "") and Path(str(folder)).resolve() != Path(str(source or "")).resolve():
+                continue
+            try:
+                self.move(s["id"], target)
+            except ApiError as exc:
+                skipped.append({"id": s["id"], "error": str(exc)})
+            else:
+                moved.append(s["id"])
+        return {"moved": moved, "skipped": skipped}
 
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
         """The sessions whose name, project or conversation (the person's messages and the replies) has *q* in it,
@@ -757,6 +806,30 @@ class Hub:
                                    not os.path.basename(hit[1]).lower().startswith(q), len(hit[1])))
         return [shown for shown, _ in hits[:30]]
 
+    def browse(self, raw: Any) -> dict[str, Any]:
+        """One folder of this machine for the page's folder picker ("add a project" in a browser): the folder shown,
+        its parent (None at the top), and its entries, folders first. Read-only: names and kinds, never contents."""
+        target = Path(str(raw)).expanduser() if raw else Path.home()
+        if not target.exists():
+            raise ApiError(404, f"{target} does not exist.")
+        if not target.is_dir():
+            raise ApiError(400, f"{target} is not a folder.")
+        target = target.resolve()
+        try:
+            found = list(target.iterdir())
+        except OSError:
+            raise ApiError(403, f"{target} cannot be read.") from None
+        entries = []
+        for entry in found:
+            try:
+                kind = entry.is_dir()
+            except OSError:                        # a broken link, or a stat refused: not something to enter
+                kind = False
+            entries.append({"name": entry.name, "dir": kind, "hidden": entry.name.startswith(".")})
+        entries.sort(key=lambda e: (not e["dir"], e["name"].casefold()))
+        return {"path": str(target), "parent": str(target.parent) if target != target.parent else None,
+                "entries": entries[:BROWSE_MAX], "more": len(entries) > BROWSE_MAX}
+
     def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:
         """The slash commands that are messages (usercommands.py), for the page's `/` menu: the project's own only
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
@@ -1005,6 +1078,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "additional-directories"]:
             _, project = hub.file_search_location(query)
             self.json({"directories": [str(p) for p in session.additional_directories(project)] if project else []})
+        elif parts == ["api", "browse"]:           # the folders of this machine, for "add a project" in a browser
+            self.json(hub.browse(query.get("path", "")))
         elif len(parts) == 4 and parts[:2] == ["api", "mcp"] and parts[3] == "tools":
             spec = mcp.servers(session.load_settings()).get(parts[2])
             if spec is None:
@@ -1255,6 +1330,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
             return {"directories": [str(p) for p in directories]}
+        if parts == ["api", "projects", "move"]:    # every conversation of one project re-homed in another folder
+            return hub.move_project(data.get("from"), data.get("path"))
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "move":
+            return hub.move(parts[2], data.get("path"))    # before the branch that makes a controller for any action
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]

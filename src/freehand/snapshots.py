@@ -384,8 +384,6 @@ class Snapshots(_Store):
         """Whether *commit* is still one of this session's checkpoints (an undo drops it)."""
         return any(entry.get("commit") == commit for entry in self.entries())
 
-    # The message record can outlive the checkpoint after an undo. Treating an unknown commit as "restore
-    # everything since it" would bypass the conflict check and overwrite later edits.
     def _checkpoint_index(self, commit: str, entries: list[dict[str, Any]]) -> int:
         at = next((i for i, entry in enumerate(entries) if entry.get("commit") == commit), None)
         if at is None:
