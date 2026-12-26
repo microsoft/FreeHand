@@ -151,6 +151,14 @@ If you set `FREEHAND_HOME` to a different directory, only `$FREEHAND_HOME/skills
 In a trusted folder Freehand also checks `.agents/skills/` and `.freehand/skills/` in the repository root and
 then the current directory. A later skill with the same name wins. Your home directory is not a project override.
 
+A root may hold a collection that groups its skills, so the directory below a root is read as well:
+`~/.agents/skills/engineering/tdd/SKILL.md` is the skill `tdd`. A directory that holds a `SKILL.md` is that skill's
+own, so the files it ships beside it are not read as more skills, wherever it sits: a group that ships its own
+`SKILL.md` is the skill there and the directories below it are not read. Below the first level a skill has to
+carry a `description:`; one that cannot say what it does is not offered. Reading a root
+stops at 50 directories and 50 skills, and does not walk into `.git`, `node_modules`, `.venv`, `__pycache__`,
+`dist` or `build`.
+
 `freehand skills` (or `/skills`) lists available skills. `/NAME` asks the model to use one. Normally the model
 sees the name, description and path and reads the file when a task matches. Set `disable-model-invocation: true`
 in the header to keep a skill manual-only. If a header starts with `---` but does not close within 64 KiB,

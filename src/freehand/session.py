@@ -1257,6 +1257,47 @@ def _parse_header(lines: Iterator[str]) -> tuple[dict[str, str], bool]:
     return out, False
 
 
+# A collection may group its skills, so a root is read one level below itself too. The caps bound the work done
+# before a session's first message; the prune list keeps a walk out of build output and dependency trees.
+SKILL_PRUNE = frozenset({".git", "node_modules", ".venv", "__pycache__", "dist", "build"})
+SKILL_DIRS_CAP = 50
+SKILLS_CAP = 50
+
+
+def _skill_files(root: Path) -> list[tuple[Path, bool]]:
+    """The SKILL.md files under `root`, one directory below it and one below that: a directory holding a skill is
+    that skill's own and is not walked into, so a root may hold skills directly or group them into a collection.
+    Each entry says whether it was found below the first level, where a skill has to describe itself."""
+    found: list[tuple[Path, bool]] = []
+    groups = 0
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if len(found) >= SKILLS_CAP:
+            break
+        f = entry / "SKILL.md"
+        if f.is_file():
+            found.append((f, False))
+            continue
+        if entry.name in SKILL_PRUNE or groups >= SKILL_DIRS_CAP:
+            continue
+        try:
+            below = sorted(entry.iterdir())
+        except OSError:
+            continue
+        groups += 1
+        for sub in below:
+            # One group may hold more than the cap, so the bound is checked for every skill found, not just per group.
+            if len(found) >= SKILLS_CAP:
+                break
+            g = sub / "SKILL.md"
+            if g.is_file():
+                found.append((g, True))
+    return found
+
+
 def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
     """Skill roots in increasing order of precedence, with their source for Settings."""
     home = Path.home()
@@ -1293,25 +1334,24 @@ def _skill_lines(source: BinaryIO) -> Iterator[str]:
 
 def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
-    description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
+    description, one directory below a skill root or one below a group in it. One entry per name; a later directory
+    (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, Any]] = {}
     for root, source in skill_dirs(cwd, project).items():
-        try:
-            entries = sorted(root.iterdir())
-        except OSError:
-            continue
-        for entry in entries:
-            f = entry / "SKILL.md"
+        for f, grouped in _skill_files(root):
             try:
-                if not f.is_file():
-                    continue
                 with f.open("rb") as stream:
                     meta, complete = _parse_header(_skill_lines(stream))
             except OSError:
                 continue
+            description = " ".join((meta.get("description") or "").split())[:500]
+            # Below the first level a directory only groups skills, so one that cannot say what it does is not a
+            # skill: offering it would put a blank line in the list the model reads.
+            if grouped and not description:
+                continue
             name = meta.get("name") or f.parent.name
             found[name] = {
-                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+                "name": name, "description": description,
                 "path": str(f), "source": source,
                 "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
             }
