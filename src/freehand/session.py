@@ -775,13 +775,24 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+def _header(d: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def info(d: Path) -> dict[str, Any]:
+    data = _header(d)
+    if data is None:
         return {}
-    if not isinstance(data, dict):
-        return {}
+    _activity(d, data)
+    data["title"] = data.get("title") or first_user_text(d)
+    return data
+
+
+def _activity(d: Path, data: dict[str, Any]) -> None:
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
@@ -798,10 +809,8 @@ def info(d: Path) -> dict[str, Any]:
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
     data["meta"] = meta
-    return data
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
@@ -844,15 +853,40 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def all_sessions() -> list[dict[str, Any]]:
-    """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
-    first."""
+def _sessions(exclude: Path | None, cwd: Path | None = None,
+              interactive_only: bool = False) -> Iterator[dict[str, Any]]:
     root = sessions_dir()
     if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
-                  reverse=True)
+        return
+    folder = str(cwd) if cwd is not None else None
+    for d in root.iterdir():
+        if d == exclude or not d.is_dir():
+            continue
+        data = _header(d)
+        if data is None or (folder is not None and data.get("cwd") != folder):
+            continue
+        if interactive_only and not data.get("interactive"):
+            continue
+        _activity(d, data)
+        if data["turns"] or data["has_messages"]:
+            yield data
+
+
+def _listing(rows: Iterator[dict[str, Any]]) -> list[dict[str, Any]]:
+    sessions = sorted(rows, key=lambda s: s["asked"], reverse=True)
+    # A fallback title reads the transcript. Only pay for sessions the person can pick.
+    for row in sessions:
+        row["title"] = row.get("title") or first_user_text(row["path"])
+    return sessions
+
+
+def has_other_sessions(current: Path) -> bool:
+    return any(_sessions(current))
+
+
+def all_sessions(*, exclude: Path | None = None) -> list[dict[str, Any]]:
+    """Every session with a message or model call, most recently written to first."""
+    return _listing(_sessions(exclude))
 
 
 def matching_sessions(prefix: str) -> list[Path]:
@@ -1134,14 +1168,9 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     return "\n".join(out)
 
 
-def for_cwd(cwd: Path, interactive_only: bool = True) -> list[dict[str, Any]]:
+def for_cwd(cwd: Path, interactive_only: bool = True, *, exclude: Path | None = None) -> list[dict[str, Any]]:
     """Sessions started in *cwd* (the interactive ones, unless told otherwise), most recently used first."""
-    root = sessions_dir()
-    if not root.is_dir():
-        return []
-    found = [info(d) for d in root.iterdir() if d.is_dir()]
-    return sorted((s for s in found if s.get("cwd") == str(cwd) and (s.get("turns") or s.get("has_messages"))
-                   and (s.get("interactive") or not interactive_only)), key=lambda s: s["asked"], reverse=True)
+    return _listing(_sessions(exclude, cwd, interactive_only))
 
 
 # ---- context for the first message ------------------------------------------------------------------------------- #
