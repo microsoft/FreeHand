@@ -3187,9 +3187,9 @@ function hint() {
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
-  // A refresh of where the page is (the timer's, an event's) waits for a project that is being opened, and reads
-  // that one. It used to take the newer number: the project's answer was then dropped as stale, and the click lost.
-  if (cwd === undefined && view.opening) await view.opening.catch(() => {});
+  // Another choice can arrive while a refresh waits. Asking about the old project before the last choice
+  // settles would make its answer stale and send the first message to the old project.
+  while (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();

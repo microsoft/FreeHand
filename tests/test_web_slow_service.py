@@ -61,6 +61,29 @@ def test_a_refresh_meanwhile_does_not_lose_the_chosen_project(page, other):
     assert page.eval("view.cwd") == other and where(page) == "other-project"
 
 
+def test_a_refresh_waiting_for_one_project_follows_the_next_choice_too(page, tmp_path, other):
+    last = tmp_path / "last-project"
+    last.mkdir()
+    target = str(last.resolve())
+    # Hold just the two project loads. A refresh released by the first must not request the old project and
+    # make the second answer stale. Record where the first message would start a conversation without sending it.
+    page.eval("window.realApi = api; window.held = []; window.createdIn = []; view.overview.ready = true; "
+              "api = async (path, body) => { "
+              "if (path === '/api/sessions' && body) { createdIn.push(body.cwd); return {id: null}; } "
+              "if (path.startsWith('/api/state?cwd=') && held.length < 2) "
+              "await new Promise(go => held.push(go)); " + CONNECTED + " }")
+    page.eval(f"window.first = openFolder({json.dumps(other)}); void 0")
+    page.eval("window.refresh = loadOverview(); void 0")
+    page.eval(f"window.lastChoice = openFolder({json.dumps(target)}); void 0")
+    page.eval("input.value = 'For the last project'; grow(); void send()")
+    assert page.eval("held.length") == 2
+    page.eval("held[0](); first.then(() => true)")
+    page.eval("held[1](); Promise.all([lastChoice, refresh]).then(() => true)")
+    page.wait_for("!view.sending && !view.opening")
+    assert page.eval("createdIn") == [target]
+    assert page.eval("view.cwd") == target
+
+
 def test_a_word_being_composed_is_not_entered_twice_when_the_project_answers(page, other):
     page.eval(HOLD % PROJECT)
     page.eval(f"void openFolder({json.dumps(other)})")
