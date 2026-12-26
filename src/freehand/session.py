@@ -1062,6 +1062,10 @@ def clean_title(reply: str) -> str:
 def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     """The conversation after rewinds as Markdown: every message, command, output, patch and context edit,
     including what the model later removed from its own context."""
+    def console_fence(text: str) -> str:
+        # A command can print Markdown itself, including a line that would close a fixed-length fence.
+        return "`" * max([4] + [len(run) + 1 for run in re.findall(r"`+", text)])
+
     s = info(d)
     meta = s.get("meta") or {}
     cfg: dict[str, Any] = {}
@@ -1091,6 +1095,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
         elif kind == "tool_call":
             args = export._args(str(ev.get("args") or ""), known)
             if ev.get("tool") == "bash":
+                fence = console_fence(str(args.get("command", "")))
+                console_start = len(out)
                 out += [f"{fence}console", f"$ {args.get('command', '')}"]
                 open_console = True
             elif ev.get("tool") == "apply_patch":
@@ -1101,6 +1107,7 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
                 out += [f"`{ev.get('tool')}` {json.dumps(args)}", ""]
         elif kind == "tool_result" and ev.get("tool") == "bash":
             if not open_console:
+                console_start = len(out)
                 out += [f"{fence}console"]
             text = ""
             try:
@@ -1110,6 +1117,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             body = text.rstrip("\n").splitlines()
             if len(body) > max_output_lines:
                 body = body[: max_output_lines // 2] + [f"… {len(body) - max_output_lines} lines …"] + body[-max_output_lines // 2:]
+            fence = console_fence("\n".join(out[console_start + 1:] + body))
+            out[console_start] = f"{fence}console"
             status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
             open_console = False
