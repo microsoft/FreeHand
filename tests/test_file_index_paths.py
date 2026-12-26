@@ -1,6 +1,7 @@
 """Git's path quoting must not become part of a file-completion suggestion."""
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -9,7 +10,13 @@ from freehand.inputs import FileIndex
 from freehand.server import Hub
 
 
-@pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py", "中文.py"])
+def names(*candidates):
+    # Windows has no file names with these characters in them (and a backslash separates folders there)
+    return [n for n in candidates if os.name != "nt" or not set(n) & set('"\\\t\n\r')]
+
+
+@pytest.mark.parametrize("name", names('quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py",
+                                       "中文.py"))
 @pytest.mark.parametrize("tracked", [False, True])
 def test_git_file_completion_preserves_the_actual_filename(tmp_path, name, tracked):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -21,7 +28,7 @@ def test_git_file_completion_preserves_the_actual_filename(tmp_path, name, track
     assert index.matches(".py") == [name]
 
 
-@pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "中文.py", "résumé.py"])
+@pytest.mark.parametrize("name", names('quoted"name.py', "back\\slash.py", "tab\tname.py", "中文.py", "résumé.py"))
 @pytest.mark.parametrize("tracked", [False, True])
 def test_the_browser_lists_and_finds_files_by_their_actual_names(tmp_path, name, tracked):
     # The page's @ menu (/api/files) reads git too; split on lines, Git's quoted form reached the message box.
@@ -42,8 +49,8 @@ def test_one_non_utf8_git_name_does_not_break_other_completions(tmp_path, menu):
     blob = subprocess.check_output(["git", "hash-object", "-w", "--stdin"], cwd=tmp_path, input=b"").strip()
     record = b"100644 " + blob + b"\tlegacy-\xff.py\0"
     subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=tmp_path, input=record, check=True)
-    names = ["中文.py", "legacy-\ufffd.py", "line\rname.py"]
-    for name in names:
+    expected = names("中文.py", "legacy-\ufffd.py", "line\rname.py")
+    for name in expected:
         (tmp_path / name).touch()
     hits = FileIndex(tmp_path).matches(".py") if menu == "terminal" else Hub(tmp_path).files(tmp_path, ".py")
-    assert sorted(hits) == sorted(names)
+    assert sorted(hits) == sorted(expected)
