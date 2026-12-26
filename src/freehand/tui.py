@@ -618,7 +618,8 @@ def copy_to_clipboard(text: str, output: Any) -> None:
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
                 # clip reads the console's code page unless the text starts with a UTF-16 byte order mark
-                subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"), timeout=2, check=True)
+                subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"), timeout=2, check=True,
+                               capture_output=True)
                 return
             except (OSError, subprocess.SubprocessError):
                 break
