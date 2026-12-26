@@ -72,6 +72,31 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
+def test_mistral_list_content_splits_thinking_from_text():
+    # Mistral reasoning models stream `content` as a list of parts; thinking parts nest their text one level deeper.
+    def frame(delta, finish=None):
+        return b"data: " + json.dumps({"choices": [{"delta": delta, "finish_reason": finish}]}).encode() + b"\n\n"
+    chunks = [
+        frame({"role": "assistant", "content": ""}),
+        frame({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "Let me "}]}]}),
+        frame({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "check."}]}]}),
+        frame({"content": [{"type": "text", "text": "Hel"}]}),
+        frame({"content": "lo"}, "stop"),
+        b"data: [DONE]\n\n",
+    ]
+    agent = _dummy_agent("mistral-large-4", "https://api.mistral.ai/v1")
+    msg = providers.Chat().read_stream(io.BytesIO(b"".join(chunks)), agent)["output"]
+    assert msg["content"] == "Hello"
+    assert msg["reasoning_content"] == "Let me check."
+    kinds = [k for k, _ in agent._events]
+    assert kinds.count("response.reasoning_summary_text.delta") == 2
+    assert kinds.count("response.output_text.delta") == 2
+
+    out = providers.Chat().from_json({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": [{"type": "text", "text": "hmm"}]}, {"type": "text", "text": "done"}]}}]})
+    assert out["output"]["content"] == "done" and out["output"]["reasoning_content"] == "hmm"
+
+
 @pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M3.1-Flash"])
 @pytest.mark.parametrize("host", ["api.minimax.io", "api.minimax.cn", "api.minimaxi.com"])
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
