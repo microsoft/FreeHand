@@ -175,6 +175,23 @@ def test_linked_skill_folders_are_listed_read_only(client, tmp_path):
     assert (shared / "SKILL.md").read_text(encoding="utf-8").endswith("Hello.\n")
 
 
+def test_a_linked_skill_file_is_listed_and_read_only(client, tmp_path):
+    shared = tmp_path / "shared-skill.md"
+    shared.write_text("---\nname: linked-file\ndescription: A linked file skill.\n---\nHello.\n",
+                      encoding="utf-8")
+    root = auth.home() / "skills"
+    folder = root / "linked-file"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").symlink_to(shared)
+    items = {item["name"]: item for item in get(client, "skills")[1]["items"]}
+    assert items["linked-file"]["linked"] is True
+    assert "A linked file skill." in items["linked-file"]["text"]
+    assert post(client, "skill", name="linked-file", text="changed", replace=True)[0] == 400
+    assert post(client, "skill", name="linked-file", remove=True, confirm=True)[0] == 400
+    assert shared.read_text(encoding="utf-8").endswith("Hello.\n")
+    assert (folder / "SKILL.md").is_symlink()
+
+
 def test_git_operations_and_isolated_worktree(client):
     sid = create(client)
     cwd = client.hub.cwd
