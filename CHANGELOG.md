@@ -10,7 +10,8 @@ All notable changes to Freehand are recorded here. The format follows
 
 ### Added
 - Run the terminal, headless mode and web interface natively on Windows, without WSL (Preview). Commands run in Git
-  Bash. The x64 desktop app can be built from source. See the [Windows guide](docs/windows.md) (#930).
+  Bash. Preview releases include an unsigned x64 desktop installer. See the [Windows guide](docs/windows.md)
+  (#930, #1076).
 - The model can ask up to three questions in the terminal, browser and desktop app and keep working on independent
   steps while you reply. Headless, benchmark and ACP runs are unchanged (#971).
 - Pick a model of another saved connection inside a running conversation, in the browser's model picker and with

@@ -73,7 +73,7 @@ pip install freehand-ai
 
 **Native Windows (Preview):** Requires Freehand 0.2.0 or later.
 
-- **Desktop:** [Build the Windows x64 app](#windows-x64). No separate CLI installation is needed.
+- **Desktop:** [Install the Windows x64 app](#windows-x64). No separate CLI installation is needed.
 - **CLI and web:** Install [Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/).
   In PowerShell, run `uv tool install --python 3.12 freehand-ai`, then `freehand doctor` to check Git Bash.
   To install from a checkout instead, run `.\install.ps1` in its root.
@@ -116,20 +116,10 @@ Sign in from the app, or with `freehand login`. More in [desktop/README.md](desk
 
 #### Windows x64
 
-The Windows desktop app is available from source. Install [Git for Windows](https://git-scm.com/download/win),
-[uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or later. Open PowerShell at the root of
-this repository and run:
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-Double-click `Freehand-Beta-Setup-*.exe` in `desktop\dist` and open **Freehand** from the Start menu. The local
-installer is unsigned and includes the CLI. To try the app without installing it, run `npm start` instead of
-`npm run dist`.
+Install [Git for Windows](https://git-scm.com/download/win), then download and run `Freehand-Setup-*.exe` from
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Open **Freehand** from the Start menu. The app includes the
+CLI. The preview installer is unsigned: if SmartScreen stops it, check the file against `SHA256SUMS-desktop.txt`, then
+choose **More info** and **Run anyway**. You can also [build it from source](docs/windows.md#build-the-desktop-app).
 
 #### macOS and Linux
 

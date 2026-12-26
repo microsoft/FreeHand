@@ -3,20 +3,34 @@
 Freehand runs natively on Windows 10 (1809 or later) and Windows 11. It can also run in Linux under WSL2, which
 behaves exactly like Linux; this page is about the native version.
 
-Native Windows needs Freehand 0.2.0 or later. Install the [CLI and web interface](#cli-and-web-installation) from PyPI,
-or build the [desktop app](#desktop-installation-x64) from source. You do not need to install both.
+Native Windows needs Freehand 0.2.0 or later. Install the [desktop app](#desktop-installation-x64), or the
+[CLI and web interface](#cli-and-web-installation) from PyPI. You do not need to install both.
 
 ## What you need
 
 - [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`). Freehand runs commands
   in Git Bash, not WSL, so they use your Windows files and tools.
-- [uv](https://docs.astral.sh/uv/) to set up Python and Freehand.
-- **Desktop only:** [Node.js](https://nodejs.org/) 22.12 or later, including npm.
+- **CLI and web only:** [uv](https://docs.astral.sh/uv/) to set up Python and Freehand.
 
 ## Desktop installation (x64)
 
-There is no official Windows installer yet. Build one on Windows x64 from the root of a Freehand checkout. It includes
-the CLI, so you can skip the CLI installation.
+1. Download `Freehand-Setup-VERSION.exe` and `SHA256SUMS-desktop.txt` from
+   [GitHub Releases](https://github.com/microsoft/FreeHand/releases). The app includes the CLI.
+2. The preview installer is unsigned. Check that this prints the hash listed for it in `SHA256SUMS-desktop.txt`:
+
+   ```powershell
+   (Get-FileHash .\Freehand-Setup-VERSION.exe).Hash.ToLower()
+   ```
+
+3. Run the installer. If SmartScreen stops it, choose **More info**, then **Run anyway**. Smart App Control and some
+   managed computers block unsigned apps without that choice; use the CLI and web interface there.
+4. Open **Freehand** from the Start menu, sign in and choose a project folder. The app starts its local service
+   automatically; you do not need to run `freehand web`.
+
+### Build the desktop app
+
+To build the installer yourself, also install [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or
+later. In PowerShell, at the root of a Freehand checkout on Windows x64:
 
 ```powershell
 uv sync --locked
@@ -25,14 +39,8 @@ npm ci
 npm run dist
 ```
 
-1. Open the `dist` folder inside `desktop` and double-click `Freehand-Beta-Setup-*.exe`. The filename includes
-   the version number. This local build is unsigned, so Windows SmartScreen may show a warning. Do not distribute
-   it as an official installer.
-2. Open **Freehand** from the Start menu, sign in and choose a project folder. The app starts its local service
-   automatically; you do not need to run `freehand web`.
-
-**Try it without installing:** Run `npm start` instead of `npm run dist` after `npm ci`. To update a local build,
-pull the latest changes, repeat the build from the repository root and run the new installer.
+Run `Freehand-Beta-Setup-*.exe` from `desktop\dist`. Do not distribute it as an official installer. To try the app without
+installing it, run `npm start` instead of `npm run dist`. To update a local build, pull the latest changes and build again.
 
 ## CLI and web installation
 
@@ -82,8 +90,8 @@ To install from a checkout instead, run `.\install.ps1` in its root.
 - **Persistent MCP servers** are started for each call instead of being kept running between calls.
 - **Updates:** Windows locks a running `freehand.exe`. Run `freehand update` for the PowerShell command for your
   installer, then close running sessions before upgrading. For a checkout, pull the changes and repeat
-  `.\install.ps1`. If you built Desktop locally, rebuild it. Desktop offers manual downloads only when there is
-  a matching official Windows installer; it does not replace a running installation.
+  `.\install.ps1`. Desktop offers the new installer for download when there is one; close Freehand
+  before running it. If you built Desktop locally, rebuild it.
 
 ## Stopping a command
 

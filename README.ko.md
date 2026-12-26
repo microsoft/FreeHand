@@ -62,7 +62,7 @@ macOS(Apple Silicon 및 Intel), Linux x64, Windows x64를 대상으로 합니다
 
 **네이티브 Windows(미리 보기):** Freehand 0.2.0 이상이 필요합니다.
 
-- **데스크톱 앱:** [Windows x64 앱을 소스에서 빌드](#windows-x64)하세요. CLI를 따로 설치할 필요가 없습니다.
+- **데스크톱 앱:** [Windows x64 앱을 설치](#windows-x64)하세요. CLI를 따로 설치할 필요가 없습니다.
 - **CLI 및 웹:** [Git for Windows](https://git-scm.com/download/win)와 [uv](https://docs.astral.sh/uv/)를 설치하세요.
   PowerShell에서 `uv tool install --python 3.12 freehand-ai`를 실행한 뒤 `freehand doctor`로 Git Bash를 확인하세요.
   소스에서 설치하려면 저장소 루트에서 `.\install.ps1`을 실행하세요.
@@ -118,19 +118,10 @@ freehand web              # the same sessions in a browser window
 
 #### Windows x64
 
-Windows 데스크톱 앱은 소스에서 빌드합니다. [Git for Windows](https://git-scm.com/download/win),
-[uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22.12 이상을 설치하세요.
-저장소 루트에서 PowerShell을 열고 다음 명령을 실행하세요.
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-`desktop\dist` 폴더의 `Freehand-Beta-Setup-*.exe`를 두 번 클릭해 설치한 뒤 시작 메뉴에서 **Freehand**를 여세요.
-직접 빌드한 설치 파일은 서명되지 않았으며 CLI를 포함합니다. 설치하지 않고 사용해 보려면 마지막 명령인 `npm run dist` 대신 `npm start`를 실행하세요.
+[Git for Windows](https://git-scm.com/download/win)를 설치한 뒤 [GitHub Releases](https://github.com/microsoft/FreeHand/releases)에서
+`Freehand-Setup-*.exe`를 다운로드해 실행하고 시작 메뉴에서 **Freehand**를 여세요. 앱에는 CLI가 포함되어 있습니다.
+미리 보기 설치 파일은 서명되지 않았습니다. SmartScreen이 차단하면 `SHA256SUMS-desktop.txt`로 파일을 확인한 뒤
+**추가 정보**와 **실행**을 선택하세요. [소스에서 빌드](docs/windows.md#build-the-desktop-app)할 수도 있습니다.
 
 #### macOS 및 Linux
 

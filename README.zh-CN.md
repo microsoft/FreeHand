@@ -73,7 +73,7 @@ pip install freehand-ai
 
 **原生 Windows（预览版）：** 需要 Freehand 0.2.0 或更高版本。
 
-- **桌面版：** [从源码构建 Windows x64 安装包](#windows-x64)，无需单独安装命令行工具。
+- **桌面版：** [安装 Windows x64 版](#windows-x64)，无需单独安装命令行工具。
 - **命令行和网页版：** 安装 [Git for Windows](https://git-scm.com/download/win) 和 [uv](https://docs.astral.sh/uv/)，
   在 PowerShell 中运行 `uv tool install --python 3.12 freehand-ai`，再用 `freehand doctor` 检查 Git Bash。
   如需从源码安装，请在仓库根目录运行 `.\install.ps1`。
@@ -115,18 +115,10 @@ freehand web              # 在浏览器中打开同样的会话
 
 #### Windows x64
 
-Windows 桌面版需要从源码构建。请安装 [Git for Windows](https://git-scm.com/download/win)、
-[uv](https://docs.astral.sh/uv/) 和 [Node.js](https://nodejs.org/) 22.12 或更高版本，在仓库根目录打开 PowerShell，依次运行：
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-双击 `desktop\dist` 目录下的 `Freehand-Beta-Setup-*.exe` 完成安装，然后从开始菜单打开 **Freehand**。
-本地构建的安装包未签名，已包含命令行工具。如果只想试用，把最后一条 `npm run dist` 换成 `npm start` 即可，无需安装。
+先安装 [Git for Windows](https://git-scm.com/download/win)，再从 [GitHub Releases](https://github.com/microsoft/FreeHand/releases)
+下载并运行 `Freehand-Setup-*.exe`，然后从开始菜单打开 **Freehand**。应用已包含命令行工具。预览版安装包未签名：如果被 SmartScreen
+拦截，请先用 `SHA256SUMS-desktop.txt` 核对文件，再选择**更多信息**和**仍要运行**。
+也可以[从源码构建](docs/windows.md#build-the-desktop-app)。
 
 #### macOS 和 Linux
 
