@@ -314,12 +314,20 @@ def test_late_overview_refresh_does_not_replace_a_turn_diff(page):
 
 def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     data = diff_fixture()
+    data["patch"] = data["patch"].replace("+new text", "+" + "x" * 200)
+    page.eval("window.blockedStyles = []; document.addEventListener('securitypolicyviolation', e => { "
+              "if (e.effectiveDirective === 'style-src-attr') blockedStyles.push(e.blockedURI) })")
     page.eval(f"window.changeData={json.dumps(data)}; window.realApi=api; "
               "api=async()=>changeData; view.session='fixture'; showChanges()")
     assert page.eval("document.querySelectorAll('.d-file').length") == 3
     page.eval("document.querySelector('.d-file').open=false; "
-              "document.querySelector('[aria-label=\"Side-by-side diff\"]').click(); "
-              "document.querySelector('[aria-label=\"Wrap diff lines\"]').click()")
+              "document.querySelector('[aria-label=\"Side-by-side diff\"]').click()")
+    assert page.eval("blockedStyles") == []
+    overflow = "(() => { const body = document.querySelector('.d-file[open] .d-body.split'); " \
+               "return body.scrollWidth > body.clientWidth })()"
+    assert page.eval(overflow)
+    page.eval("document.querySelector('[aria-label=\"Wrap diff lines\"]').click()")
+    assert not page.eval(overflow)
     assert page.eval("document.querySelector('.diff').classList.contains('wrap')")
     assert page.eval("document.querySelector('.d-pair .d-del') !== null")
     assert not page.eval("document.querySelector('.d-file').open")

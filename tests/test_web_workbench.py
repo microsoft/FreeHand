@@ -79,6 +79,29 @@ def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     assert not chrome_page.exceptions
 
 
+def test_git_panel_shows_untracked_lines_and_binary_notice(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new file.txt").write_text("hello\n++ title\nworld\n")
+    (cwd / "binary.dat").write_bytes(b"\xff\xfe")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+
+    def select(name):
+        button = f"document.querySelector('.git-files [data-path=\"{name}\"] .file-name')"
+        chrome_page.wait_for(f"Boolean({button})")
+        chrome_page.eval(f"{button}.click()")
+        chrome_page.wait_for(f"document.querySelector('.git-files .on')?.dataset.path === '{name}'")
+
+    select("new file.txt")
+    assert chrome_page.eval("[...document.querySelectorAll('.git-patch .d-add .d-text')]"
+                            ".map(n => n.textContent)") == ["hello", "++ title", "world"]
+    assert chrome_page.eval("document.querySelector('.git-patch .d-num').dataset.line") == "1"
+    select("binary.dat")
+    assert "Binary file" in chrome_page.eval("document.querySelector('.git-patch').textContent")
+
+
 def test_port_change_restores_text_attachments_preferences_and_session(client, chrome_page, tmp_path):
     sid = create(client, True)
     start(chrome_page, client, sid)

@@ -5789,7 +5789,10 @@ function drawChanges(preserve = true) {
     diff.innerHTML = diffHtml(data.patch, diffPreferences.split);
     diff.querySelectorAll(".d-file").forEach((n) => {
       n.open = !folded.has(n.dataset.path);
-      n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
+      const body = n.querySelector(".d-body");
+      // CSP blocks style attributes in the patch HTML. Apply the measured column width through CSSOM.
+      if (body.dataset.splitWidth) body.style.setProperty("--split-width", body.dataset.splitWidth);
+      body.scrollLeft = horizontal.get(n.dataset.path) || 0;
       const tools = el("div", "d-tools");
       if (window.freehandWorkbench) {
         const comment = el("button", "quiet review-feedback", "Comment / feedback");
@@ -5803,7 +5806,7 @@ function drawChanges(preserve = true) {
         tools.append(back);
       }
       n.append(tools);
-      n.querySelector(".d-body").addEventListener("click", (event) => {
+      body.addEventListener("click", (event) => {
         const num = event.target.closest(".d-num");
         if (!num || !window.freehandWorkbench) return;
         const text = num.parentElement.querySelector(".d-text")?.textContent || "";

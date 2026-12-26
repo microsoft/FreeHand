@@ -684,12 +684,14 @@
           const detail = el("div", "wb-review"), selected = { path: "", staged: false };
           const show = async (file, staged) => {
             selected.path = file.path; selected.staged = staged;
+            const untracked = file.index === "?";
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
-              untracked: file.index === "?" ? "1" : "0" }, sid);
+              untracked: untracked ? "1" : "0" }, sid);
             if (!active(body)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
-            patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
             if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
+            else if (untracked && !diff.patch.startsWith("+")) patch.textContent = diff.patch;
+            else patch.innerHTML = diffHtml(diff.patch, false, untracked ? file.path : "");
             if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),

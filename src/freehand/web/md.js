@@ -986,7 +986,7 @@ const langOf = (path) => {
   return EXT_LANG[name] || EXT_LANG[name.split(".").pop()] || "";
 };
 
-function diffHtml(patch, split = false) {
+function diffFiles(patch) {
   const files = [];
   let current = null;
   for (const line of String(patch).split("\n")) {
@@ -998,6 +998,12 @@ function diffHtml(patch, split = false) {
       current.rows.push(line);
     }
   }
+  return files;
+}
+
+function diffHtml(patch, split = false, addedPath = "") {
+  // Untracked files already have '+' on each line and no Git headers. Even a '+++ ' line is file content.
+  const files = addedPath ? [{ path: addedPath, rows: patch.split("\n") }] : diffFiles(patch);
   // each line with its number (the new file's, or the old one's for a removed line): a click on the number
   // comments on that line
   const cell = (row, lang) => {
@@ -1016,7 +1022,7 @@ function diffHtml(patch, split = false) {
   return files.map((f) => {
     const lang = langOf(f.path);
     while (f.rows.length && f.rows[f.rows.length - 1] === "") f.rows.pop();      // the patch's last newline
-    let oldNo = 0, newNo = 0;
+    let oldNo = 0, newNo = addedPath ? 1 : 0;
     const numbered = f.rows.map((line) => {
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
       if (hunk) { oldNo = +hunk[1]; newNo = +hunk[2]; return { line, num: 0 }; }
@@ -1040,10 +1046,14 @@ function diffHtml(patch, split = false) {
       } else if (line.startsWith(" ")) rows.push(`<div class="d-pair">${cell(row, lang)}${cell(row, lang)}</div>`);
       else rows.push(cell(row, lang));
     }
-    const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
-      .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
+    let layout = "";
+    if (split) {
+      const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
+        .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
+      layout = ` data-split-width="${width}ch"`;
+    }
     return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}${esc(f.path)}`
-      + `</summary><div class="d-body${split ? " split" : ""}" style="--split-width:${width}ch">`
+      + `</summary><div class="d-body${split ? " split" : ""}"${layout}>`
       + `${rows.join("")}</div></details>`;
   }).join("");
 }
