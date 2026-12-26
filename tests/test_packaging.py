@@ -265,3 +265,10 @@ def test_desktop_children_use_system_libraries(monkeypatch, platform, frozen, li
     with pytest.raises(SystemExit) as stopped:
         runpy.run_path(str(entry), run_name="__main__")
     assert stopped.value.code == 0
+
+
+def test_update_points_winget_installs_to_winget(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    pkg = tmp_path / "WinGet" / "Packages" / "site-packages" / "freehand" / "__init__.py"
+    pkg.parent.mkdir(parents=True)
+    assert cli.update_command(tmp_path, pkg) == ["winget", "upgrade", "Microsoft.Freehand"]

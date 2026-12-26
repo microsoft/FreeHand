@@ -1267,6 +1267,8 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
     """How to upgrade this installation, judged by what installed it; None for a source checkout."""
     if "site-packages" not in package_file.resolve().parts:
         return None
+    if sys.platform == "win32" and "WinGet" in str(package_file):
+        return ["winget", "upgrade", "Microsoft.Freehand"]
     if (prefix / "uv-receipt.toml").exists():
         return ["uv", "tool", "upgrade", DIST]
     if (prefix / "pipx_metadata.json").exists():
