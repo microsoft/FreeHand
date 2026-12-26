@@ -808,17 +808,22 @@ function inline(source) {
   s = esc(s);
   const links = [];
   const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
-  // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
-    ? webLink(src, alt || src)
-    : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
-  const link = (href, text) => hold(webLink(href, text));
-  const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
+  const target = /\([ \t]*/.source
     + /(&lt;[^\n]*?&gt;|(?:[^\s()\u0000-\u0003]|\([^\s()\u0000-\u0003]*\))+)/.source
-    + /(?:\s+&quot;[^\n]*?&quot;)?[ \t]*\)/.source, "g");
+    + /(?:\s+&quot;[^\n]*?&quot;)?[ \t]*\)/.source;
+  const unwrap = (raw) => (raw.startsWith("&lt;") ? raw.slice(4, -4) : raw);
+  const link = (href, text) => hold(webLink(href, text));
+  // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
+  s = s.replace(new RegExp(/!\[([^\]\n]*)\]/.source + target, "g"), (whole, alt, raw) => {
+    const src = unwrap(raw);
+    if (!src || /[\u0000-\u0003]/.test(src)) return whole;
+    return /^https?:\/\//i.test(src) ? link(src, alt || src)
+      : hold(`<img class="md-img" alt="${alt}" data-path="${src}">`);
+  });
+  const destination = new RegExp(/\[([^\]\n]+)\]/.source + target, "g");
   s = s.replace(destination, (whole, text, raw) => {
-    const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
+    const href = unwrap(raw);
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
     if (/^https?:\/\//i.test(href)) return link(href, text);
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
