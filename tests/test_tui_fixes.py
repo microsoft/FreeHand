@@ -616,6 +616,23 @@ def test_a_backslash_before_the_cursor_starts_a_new_line(tmp_path):
         srv.close()
 
 
+def test_models_opens_the_picker_and_accepts_a_model_name(tmp_path):
+    srv, drv = started(tmp_path, [])
+    try:
+        drv.app.models = lambda: ["gpt-5", "gpt-5-mini"]
+        assert [name for name in drv.app.menu_commands() if name.startswith("/mod")] == ["/model"]
+        drv.send("/models\r")
+        asked(drv, "Model")
+        drv.send("\x1b")
+        back(drv)
+        drv.send("/models gpt-5-mini\r")
+        wait_until(lambda: drv.app.agent.cfg["model"] == "gpt-5-mini", what="the named model")
+        assert drv.app.turns_started == 0
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_the_model_picker_takes_a_name_it_does_not_list(tmp_path):
     srv, drv = started(tmp_path, [])
     try:

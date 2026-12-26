@@ -90,7 +90,7 @@ COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.
 NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
-ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
+ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork", "/models": "/model"}
 GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
@@ -1982,7 +1982,7 @@ class Interactive:
     def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
-        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS.keys() | ALIASES.keys())
         if skills is not None:
             skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")

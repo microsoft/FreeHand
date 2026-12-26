@@ -4991,9 +4991,15 @@ const COMMANDS = [
 // "ran", "unknown" (said so, the text stays in the input), or "message": a command that is a message (the server
 // puts in its text), or a path such as /usr/local/bin, sent as it is.
 function runCommand(text) {
-  const name = text.split(/\s/)[0];
+  const word = text.split(/\s/)[0];
+  const name = word === "/models" ? "/model" : word;
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
+  const arg = text.slice(word.length).trim();
+  if (found && name === "/model" && arg) {
+    Promise.resolve(chooseModel(arg)).catch((err) => notice(err.message));
+    return "ran";
+  }
+  if (found) { found[2](arg); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
