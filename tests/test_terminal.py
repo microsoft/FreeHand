@@ -9,6 +9,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -316,6 +317,16 @@ def test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about():
     listing = plain(tui.picker_body("Model", many, list(range(30)), 20, 60)).split("\n")
     assert sum(1 for line in listing if "model-" in line) == tui.PICKER_ROWS and "   21 of 30" in listing
     assert tui.wrap("a" * 25 + " bb", 10) == ["a" * 10, "a" * 10, "a" * 5 + " bb"]
+
+
+def test_wrap_keeps_wide_characters_within_width_and_combining_marks_with_their_base():
+    wrapped = tui.wrap("한글테스트입니다", 5)
+    assert "".join(wrapped) == "한글테스트입니다"
+    assert all(get_cwidth(line) <= 5 for line in wrapped), wrapped
+    nfd = [unicodedata.normalize("NFD", syllable) for syllable in ("한", "글")]   # Korean as macOS may hand it over
+    assert tui.wrap("".join(nfd), 2) == nfd
+    assert tui.wrap("cafe\u0301a", 4) == ["cafe\u0301", "a"]
+    assert tui.wrap("한글", 1) == ["한", "글"]                        # too narrow for one: still one per line
 
 
 def test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up():
