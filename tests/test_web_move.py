@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 from freehand import session, snapshots
 from test_server import Client
@@ -197,5 +198,33 @@ def test_a_project_move_needs_which_project(tmp_path, isolated_home):
         assert status == 400 and "project" in data["error"]          # …not even the server's own working folder
         assert _read(sid, "session.json")["cwd"] == str(src)         # and no conversation moved by accident
         assert _listed(client)[str(src)] == [sid]
+    finally:
+        client.close()
+
+def test_a_legacy_own_store_does_not_restore_into_the_new_folder(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        d = session.sessions_dir() / sid
+        store = d / "snapshots.git"
+        store.mkdir()                                             # a session from before the shared store keeps
+        subprocess.run(["git", "init", "--bare", "-q", str(store)], check=True)   # a repository of its own
+        c = client.hub.controllers[sid]
+        c.snaps = snapshots.Snapshots(d, src)                     # bound the way a resumed session binds it
+        assert c.snaps.git_dir == store
+        (src / "file.txt").write_text("from the source")
+        old = c.snaps.checkpoint("before the move")
+        assert old and c.snaps.entries()
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(dst)})[0] == 200
+        assert not (d / "snapshots.git").exists()                 # the old trees and indexes never meet the new folder
+        assert (d / "snapshots.pre-move.git" / "HEAD").is_file()  # retired beside the session, not destroyed
+        assert c.snaps.entries() == [] and not c.snaps.has_checkpoint(old)
+        assert c.snaps.git_dir == snapshots.store_for(dst) and c.snaps.workdir.resolve() == dst.resolve()
+        (dst / "file.txt").write_text("after the move")
+        fresh = c.snaps.checkpoint("after the move")
+        assert fresh and fresh != old and [e["commit"] for e in c.snaps.entries()] == [fresh]
     finally:
         client.close()

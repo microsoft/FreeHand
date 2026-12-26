@@ -1012,6 +1012,19 @@ def move(d: Path, target: Path) -> None:
     data["project"] = str(target)
     data.pop("worktree", None)
     _atomic_write_json(path, data)
+    # A move changes the folder checkpoints diff and restore against, so the history begins afresh: a legacy store
+    # of the session's own is retired beside it, that its old trees and indexes never meet the new folder.
+    own = d / "snapshots.git"
+    if own.is_dir():
+        retired = d / "snapshots.pre-move.git"
+        n = 1
+        while retired.exists():
+            n += 1
+            retired = d / f"snapshots.pre-move-{n}.git"
+        own.rename(retired)
+    index = d / "snapshots.json"
+    if index.is_file():
+        _atomic_write_json(index, [])
     config_path = d / "config.json"
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))

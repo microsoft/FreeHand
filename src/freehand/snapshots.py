@@ -384,32 +384,6 @@ class Snapshots(_Store):
         """Whether *commit* is still one of this session's checkpoints (an undo drops it)."""
         return any(entry.get("commit") == commit for entry in self.entries())
 
-    def forget_foreign_checkpoints(self) -> int:
-        """Drop index entries whose commit is not in this store, and say how many went. A session moved into another
-        folder keeps its index but works from the new folder's store, so the old project's checkpoints stay listed
-        yet none of diff or undo can act on them."""
-        try:
-            entries = json.loads(osutil.read_text(self.index))
-        except (FileNotFoundError, ValueError):
-            return 0
-        if not isinstance(entries, list):
-            return 0
-        kept = [e for e in entries if isinstance(e, dict) and self._commit_in_store(str(e.get("commit") or ""))]
-        if len(kept) != len(entries):
-            self._save(kept)
-        return len(entries) - len(kept)
-
-    def _commit_in_store(self, commit: str) -> bool:
-        if not commit:
-            return False
-        try:
-            self._git("cat-file", "-e", commit)
-        except (SnapshotError, OSError):
-            return False
-        return True
-
-    # The message record can outlive the checkpoint after an undo. Treating an unknown commit as "restore
-    # everything since it" would bypass the conflict check and overwrite later edits.
     def _checkpoint_index(self, commit: str, entries: list[dict[str, Any]]) -> int:
         at = next((i for i, entry in enumerate(entries) if entry.get("commit") == commit), None)
         if at is None:
