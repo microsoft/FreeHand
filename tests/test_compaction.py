@@ -440,6 +440,40 @@ def test_overflow_summarizes_once_then_retries(tmp_path, error):
     assert a.run_turn(interactive=True) == ("replied", "finished")
     assert seen == [False, True, False]
 
+# Wording each service uses for a request that no longer fits, as listed in pi-mono's packages/ai/src/utils/overflow.ts,
+# where the rest of this detection comes from. Without a match the turn ends as a plain error: no fallback summary.
+OVERFLOW_WORDING = {
+    "bedrock": '{"message":"Input is too long for requested model."}',
+    "qwen": '{"error":{"code":"invalid_parameter_error","message":"Range of input length should be [1, 129024]"}}',
+    "zhipu-cn": '{"error":{"code":"1261","message":"Prompt exceeds max length"}}',
+    "copilot": "prompt token count of 140000 exceeds the limit of 128000",
+    "openrouter-poolside": "Input length 300000 exceeds the maximum allowed input length of 262144 tokens.",
+    "together": "The input (300000 tokens) is longer than the model's context length (131072 tokens).",
+    "lm-studio": "The number of tokens to keep from the initial prompt is greater than the context length.",
+    "ds4": "Prompt has 140,000 tokens, but the configured context size is 131,072 tokens",
+}
+
+
+@pytest.mark.parametrize("service", sorted(OVERFLOW_WORDING))
+def test_each_services_overflow_wording_gets_the_fallback_summary(tmp_path, service):
+    a, mod = agent(tmp_path, compaction={"enabled": False})
+    seen = []
+    def respond():
+        seen.append(a._compacting)
+        if len(seen) == 1:
+            raise mod.ModelError(400, OVERFLOW_WORDING[service])
+        return {"status": "completed", "output": [say("checkpoint" if a._compacting else "finished")],
+                "usage": {"input_tokens": 100, "output_tokens": 20}}
+    a.call_model = respond
+    assert a.run_turn(interactive=True) == ("replied", "finished")
+    assert seen == [False, True, False]
+
+
+def test_throttling_that_mentions_tokens_is_not_an_overflow():
+    # Bedrock words throttling as "Too many tokens"; a summary would not help and a retry might.
+    assert not c.overflow(providers.HTTPStatusError(400, "ThrottlingException: Too many tokens, please wait "
+                                                         "before trying again."))
+
 
 def test_overflow_recovery_is_bounded_even_when_new_context_is_still_too_large(tmp_path):
     a, mod = agent(tmp_path, compaction={"threshold_tokens": 500000})
