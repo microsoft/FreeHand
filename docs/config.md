@@ -47,6 +47,7 @@ replaced by defaults and never written over.
 | `retry_budget_s` | seconds or `null` | `null` | optional cap on accumulated retry waits, excluding request time |
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
+| `mcp_skill_trust` | `{"<name>": {...}}` | none | servers granted to serve skills, written by `freehand mcp trust-skills`: see [MCP skills](mcp-skills.md) |
 
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
