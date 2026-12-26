@@ -98,6 +98,57 @@ def test_a_rejected_thinking_signature_is_stripped_and_the_turn_retried(tmp_path
                    for b in i["content"])
 
 
+@pytest.mark.parametrize("retry_rejected", [False, True])
+def test_thinking_bound_to_the_old_history_retries_the_edit_once(tmp_path, monkeypatch, retry_rejected):
+    def edit(body):
+        items = transcript(h)
+        items[2]["content"][0]["content"] = "shortened"
+        (h / "transcript.json").write_text(json.dumps({"items": items}))
+        return [thinking("after the edit point", "stale"), tool_use("bash", 3, command="true")]
+
+    def mismatch(i):
+        message = (f"messages.{i}.content.0: Invalid `signature` in `thinking` block. "
+                   "The block is bound to a different conversation.")
+        return "error", 400, {"error": {"type": "invalid_request_error", "message": message}}
+
+    # Two results occupy one message on the wire, so messages.3 is transcript item 4.
+    first = [thinking("early", "valid"), tool_use("bash", 1, command="echo original"),
+             tool_use("bash", 2, command="true")]
+    srv = FakeAnthropic([first, edit, mismatch(3), *([mismatch(1)] if retry_rejected else []),
+                         [text("done")], [text("resumed")]])
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, status_line=False)
+        assert load_runtime(h).Agent(h).run() == 0
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert srv.requests[2]["messages"][3]["content"][0]["signature"] == "stale"
+    retry = srv.requests[3]["messages"]
+    assert retry[1]["content"][0] == first[0]
+    assert retry[2]["content"][0]["content"] == "shortened"
+    assert retry[3]["content"] == [tool_use("bash", 3, command="true")]
+    assert result_ids(retry[4]) == ["toolu_bash_3"]
+    resumed = srv.requests[-1]["messages"]
+    assert resumed[1]["content"][0] == first[0]
+    assert ("original" if retry_rejected else "shortened") in resumed[2]["content"][0]["content"]
+    assert "stale" not in json.dumps(resumed)
+
+
+def test_prefix_mismatch_uses_sent_block_indexes_and_preserves_earlier_thinking():
+    p = providers.Anthropic()
+    # An empty text block stays in the transcript but is skipped on the wire.
+    keep = [thinking("", "valid"), text(""), text("changed")]
+    items = [{"role": "assistant", "content": keep + [thinking("", "stale")]},
+             p.note("continue"),
+             {"role": "assistant", "content": [{"type": "redacted_thinking", "data": "opaque"}, text("done")]}]
+    invalid = "messages.0.content.2: Invalid `signature` in `thinking` block."
+    mismatch = invalid + " The block is bound to a different conversation."
+    assert p.strip_reasoning(items, mismatch=invalid) == 0
+    assert p.strip_reasoning(items, mismatch=mismatch.replace("content.2", "content.1")) == 0
+    assert p.strip_reasoning(items, mismatch=mismatch) == 2
+    assert items[0]["content"] == keep and items[2]["content"] == [text("done")]
+
+
 def test_overloaded_and_rate_limited_calls_are_retried(tmp_path, monkeypatch):
     srv = FakeAnthropic([("error", 529, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
                          ("error", 429, {"type": "error", "error": {"type": "rate_limit_error", "message": "slow down"}}),
