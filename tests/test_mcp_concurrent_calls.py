@@ -166,4 +166,4 @@ def test_client_answers_two_calls_at_once(slow_server):
         for t in threads:
             t.join(15)
         assert results == {"c0": "slept", "c1": "slept"}
-        assert time.time() - start < 3.5, f"the two calls ran one after another"
+        assert time.time() - start < 3.5, "the two calls ran one after another"
