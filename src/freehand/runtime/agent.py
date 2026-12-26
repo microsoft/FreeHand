@@ -517,41 +517,6 @@ def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] |
     return [image_size(d) for d in added]
 
 
-def strip_image_parts(items: list[dict[str, Any]]) -> int:
-    """Replace every input_image part in *items* with a short text stand-in. Returns how many were removed."""
-    removed = 0
-    for it in items:
-        content = it.get("content")
-        if not isinstance(content, list):
-            continue
-        kept: list[dict[str, Any]] = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "input_image":
-                removed += 1
-                kept.append({"type": "input_text", "text": "[harness] an attached image was removed because the API "
-                                                           "rejected it as invalid image data]"})
-            else:
-                kept.append(part)
-        it["content"] = kept
-    return removed
-
-
-def strip_reasoning_items(items: list[dict[str, Any]]) -> int:
-    """Remove every reasoning item from *items* in place. Returns how many were removed."""
-    kept = [it for it in items if it.get("type") != "reasoning"]
-    removed = len(items) - len(kept)
-    items[:] = kept
-    return removed
-
-
-def dev_message(text: str) -> dict[str, Any]:
-    return {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
-
-
-def user_message(parts: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"type": "message", "role": "user", "content": parts}
-
-
 def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
     if limit <= 0 or len(text) <= limit:
         return text
