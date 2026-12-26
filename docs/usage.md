@@ -174,17 +174,25 @@ freehand mcp                      # list them; `freehand mcp remove NAME` remove
 freehand mcp tools files          # a server's tools, one line each
 freehand mcp tools files read_file   # one tool with its description and input schema
 freehand mcp call files read_file '{"path": "todo.md"}'
+freehand mcp trust-skills review   # grant: this server's skills may load without asking (`--revoke` withdraws it)
+freehand mcp skills files          # the skills a server offers; no file is read while listing
+freehand mcp skill-load files skill://files/SKILL.md   # manifest checked, then instructions with their origin
 ```
 
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
 A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
-commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
-context before that, and a session without servers starts as it always did.
+commands, and where a server's skills can be listed. The model lists a server's tools when it wants them, so no tool
+description is in the context before that, and a session without servers starts as it always did.
 
 A server is started (or connected to) for each call, with your permissions, like any other command. Tools are all
 this client asks a server for; a server's own requests (sampling, roots, elicitation) are declined. A repository cannot add servers.
+
+A server that serves UI resources puts a widget in the conversation rather than only text;
+[OpenFlowKit](mcp-apps/openflowkit.md) is one, and what it takes to run one against your own machine. A server that
+serves skills hands over instructions instead of widgets, behind a grant you give yourself: see [MCP
+skills](mcp-skills.md).
 
 ## In a browser, and the desktop app
 

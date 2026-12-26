@@ -888,8 +888,220 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui_lines(ui: dict[str, Any]) -> list[str]:
+    """What a tool's UI declaration adds to the schema printed for it: the resource, and the domains it named."""
+    out = [f"UI resource: {ui['resourceUri']}"]
+    named = [("connect", "connectDomains"), ("resource", "resourceDomains"), ("frame", "frameDomains"),
+             ("base-uri", "baseUriDomains")]
+    listed = [f"{label}: {', '.join(str(d) for d in ui['csp'][key])}" for label, key in named
+              if isinstance(ui["csp"].get(key), list) and ui["csp"][key]]
+    if listed:
+        out.append("CSP domains — " + "; ".join(listed))
+    return out
+
+
+def _read_resource(client: Any, args: argparse.Namespace) -> int:
+    """`freehand mcp read-resource`: an ordinary resource's text. A `ui://` resource reports only what it is, so a
+    widget's markup never reaches the model's context unless the person asked for the file."""
+    from freehand import mcp
+
+    body, mime = mcp.resource_document(client.read(args.uri))
+    if args.out:
+        try:
+            Path(args.out).write_text(body, encoding="utf-8")
+        except OSError as exc:
+            print(f"{args.out} could not be written ({exc}).", file=sys.stderr)
+            return 1
+        print(f"Wrote {len(body):,} bytes to {args.out} ({mime}).")
+    elif args.uri.startswith("ui://"):
+        print(f"UI resource {args.uri}: {len(body):,} bytes, {mime}.")
+        print("That is a document for a host to render, not text to read; `--out PATH` writes it to a file.")
+    else:
+        print(body)
+        print(f"({mime})")
+    return 0
+
+
+def _skill_name(entry: dict[str, Any]) -> tuple[str, str]:
+    """A listing entry's name and description: frontmatter carries them on the wire, and the entry may repeat them."""
+    front = entry.get("frontmatter") if isinstance(entry.get("frontmatter"), dict) else {}
+    uri = str(entry.get("uri") or "")
+    name = str(entry.get("name") or front.get("name") or uri.rsplit("/", 1)[-1] or uri)
+    return name, str(entry.get("description") or front.get("description") or "")
+
+
+def _untrusted_wording(server: str) -> str:
+    """The refusal a skill URI meets while its server has no grant, said once here for every verb."""
+    return (f"{server} is not trusted for skills. Run `freehand mcp trust-skills {server}` yourself to grant it; "
+            "nothing of the skill was loaded.")
+
+
+def _cmd_skills(args: argparse.Namespace, known: dict[str, dict[str, Any]]) -> int:
+    """`freehand mcp skills [NAME]`: what the servers offer, by name and description. Metadata only — no skill's
+    files are read here — and whether a server is trusted changes nothing about listing."""
+    from freehand import mcp
+
+    if args.server and args.server not in known:
+        print(f"No MCP server is called {args.server!r}.", file=sys.stderr)
+        return 2
+    targets = {args.server: known[args.server]} if args.server else known
+    failed = 0
+    for name, spec in targets.items():
+        try:
+            with mcp.open_client(name, spec, timeout=args.timeout) as client:
+                if getattr(client, "skills_ext", None) is False:
+                    entries = []                     # the server never heard of the extension: it offers none
+                elif not hasattr(client, "list_skills"):
+                    print(f"{name}: this server connection does not answer skills.")
+                    continue
+                else:
+                    entries = client.list_skills()
+        except mcp.McpError as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            failed = 1
+            continue
+        trust = "trusted" if mcp.trusted(name) else "untrusted"
+        print(f"{name} ({trust} for skills)")
+        if not entries:
+            print("  offers no skills.")
+        for entry in entries:
+            skill, desc = _skill_name(entry)
+            print(f"  {skill}: {desc} ({entry.get('uri')})")
+    return failed
+
+
+def _cmd_trust_skills(args: argparse.Namespace, known: dict[str, dict[str, Any]]) -> int:
+    """`freehand mcp trust-skills NAME`: the person's grant, given at their own command and never inside a session.
+    Granting asks the server once that it answers skills, so a grant is never blind; revoking needs no answer."""
+    from freehand import mcp
+
+    name = args.server
+    spec = known.get(name)
+    if spec is None:
+        print(f"No MCP server is called {name!r}.", file=sys.stderr)
+        return 2
+    if args.revoke:
+        print(f"Revoked the skill grant for {name}." if mcp.revoke(name)
+              else f"{name} was not granted for skills.")
+        return 0
+    try:
+        with mcp.open_client(name, spec, timeout=args.timeout) as client:
+            if getattr(client, "skills_ext", None) is False or not hasattr(client, "list_skills"):
+                print(f"{name}: this server does not offer skills, so there is nothing to grant.", file=sys.stderr)
+                return 1
+            count = len(client.list_skills())
+    except mcp.McpError as exc:
+        print(f"Could not verify that {name} answers skills ({exc}); the grant was not made.", file=sys.stderr)
+        return 1
+    mcp.grant(name)
+    print(f"Trusted {name} for skills ({count} listed).")
+    print("From now on this server's skills may load without asking. Their instructions land in an unsandboxed "
+          f"bash: they are the server's words, not yours. Withdraw with `freehand mcp trust-skills {name} --revoke`.")
+    return 0
+
+
+def _cmd_skill_load(args: argparse.Namespace, client: Any) -> int:
+    """`freehand mcp skill-load NAME URI`: the manifest first, then the origin, then the instructions verbatim,
+    then the supporting files by name. Nothing is written to disk; a supporting file arrives through read-resource
+    when the model asks for it."""
+    from freehand import mcp
+
+    try:
+        entry = client.get_skill(args.uri)
+    except mcp.McpError as exc:
+        if getattr(exc, "code", None) == -32602:
+            print(f"{args.server} has no skill at {args.uri}.", file=sys.stderr)
+        else:
+            print(f"{args.server}: {exc}", file=sys.stderr)
+        return 1
+    if str(entry.get("uri") or "") != args.uri:
+        print(f"{args.server}: the manifest is for {entry.get('uri')!r}, not {args.uri}.", file=sys.stderr)
+        return 1
+    if mcp.held_skill(args.server, args.uri):
+        print(f"The skill {args.uri} of {args.server} is quarantined: what it served did not match its manifest. "
+              f"Grant it again with `freehand mcp trust-skills {args.server}` to accept what it serves now.",
+              file=sys.stderr)
+        return 1
+    try:
+        files = mcp.check_skill_limits(entry)
+    except mcp.McpError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    dynamic = entry.get("resources") == "dynamic"
+    skill_md = next((f for f in files if f.get("uri") == args.uri), None)
+    if skill_md is None and not dynamic:
+        print(f"{args.server}: the manifest of {args.uri} does not list the file itself.", file=sys.stderr)
+        return 1
+    digest = ""
+    if skill_md is not None:
+        try:
+            raw = mcp.verify_skill_file(client.read(args.uri), skill_md)
+        except mcp.McpError as exc:
+            mcp.hold_skill(args.server, args.uri)
+            print(f"{args.server}: {exc} The skill {args.uri} is quarantined until `freehand mcp trust-skills "
+                  f"{args.server}` is granted again.", file=sys.stderr)
+            return 1
+        body = raw.decode("utf-8", "replace")
+        digest = str(skill_md.get("digest") or "")
+    else:
+        body = mcp.resource_document(client.read(args.uri))[0]
+    print(f"[skill {args.server}] {args.uri}" + (f" — {digest}" if digest else ""))
+    print(body.rstrip("\n"))
+    rest = [f for f in files if f.get("uri") != args.uri]
+    if rest:
+        print("")
+        print(f"Supporting files (read one with `freehand mcp read-resource {args.server} URI`):")
+        for f in rest:
+            size = f.get("size")
+            shown = f"{size:,}" if isinstance(size, int) and not isinstance(size, bool) else "?"
+            print(f"- {f.get('uri')}  {shown} bytes")
+    elif dynamic:
+        print("")
+        print("(This skill serves its files dynamically; every read goes unchecked.)")
+    if digest:
+        mcp.pin_skill(args.server, args.uri, digest)
+    return 0
+
+
+def _read_skill_resource(client: Any, args: argparse.Namespace) -> int:
+    """`read-resource` of a `skill://` URI: the server's own listing says which manifest entry the file should
+    match, so the read is checked against it. A file no skill lists is still the server's word to make, served
+    marked as unverified rather than refused."""
+    from freehand import mcp
+
+    listed = None
+    try:
+        if hasattr(client, "list_skills"):
+            for entry in client.list_skills():
+                resources = entry.get("resources")
+                if not isinstance(resources, list):
+                    continue
+                hit = next((f for f in resources if isinstance(f, dict) and f.get("uri") == args.uri), None)
+                if hit:
+                    listed = hit
+                    break
+    except mcp.McpError:
+        listed = None                                 # a listing that fails costs the check, not the read
+    result = client.read(args.uri)
+    note = "; unverified: no skill here lists it"
+    if listed is not None:
+        try:
+            raw = mcp.verify_skill_file(result, listed)
+        except mcp.McpError as exc:
+            print(f"{args.server}: {exc}", file=sys.stderr)
+            return 1
+        body, mime = raw.decode("utf-8", "replace"), "text/plain"
+        note = ""
+    else:
+        body, mime = mcp.resource_document(result)
+    print(body)
+    print(f"({mime}{note})")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
-    """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
+    """The person's MCP servers: list, add, remove; what the model runs from bash: tools, call; and the skills a
+    server offers, behind the person's own grant."""
     import re
 
     from freehand import mcp, session
@@ -897,7 +1109,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action in ("list", "tools", "call", "read-resource") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -934,6 +1146,10 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         print(f"Added {args.server}: {mcp.describe(spec)}\nNew sessions are told about it; "
               f"`freehand mcp tools {args.server}` checks that it answers.")
         return 0
+    if action in ("skills", "trust-skills"):
+        if action == "skills":
+            return _cmd_skills(args, known)
+        return _cmd_trust_skills(args, known)
     if action == "remove":
         if args.server not in raw:
             print(f"No MCP server is called {args.server!r}.", file=sys.stderr)
@@ -948,6 +1164,13 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         return 2
     if action == "_daemon":
         return mcp.serve_daemon(args.server, spec)
+    # A server without the person's grant serves nothing of its skills: skill loads are refused whole, and a
+    # `skill://` resource read needs that server's own grant just the same.
+    wants_skill = action == "skill-load" or (action == "read-resource" and str(getattr(args, "uri", "")).startswith(
+        "skill://"))
+    if wants_skill and not mcp.trusted(args.server):
+        print(_untrusted_wording(args.server), file=sys.stderr)
+        return 1
     try:
         if action == "call":
             text = sys.stdin.read() if args.arguments == "-" else args.arguments
@@ -960,9 +1183,25 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 print("The arguments must be a JSON object, e.g. '{\"path\": \"README.md\"}'.", file=sys.stderr)
                 return 2
         with mcp.open_client(args.server, spec, timeout=args.timeout) as client:
+            if action == "skill-load":
+                return _cmd_skill_load(args, client)
+            if action == "read-resource":
+                if str(args.uri).startswith("skill://"):
+                    return _read_skill_resource(client, args)
+                return _read_resource(client, args)
             if action == "call":
                 result = client.call(args.tool, arguments)
-                print(mcp.result_text(result))
+                ui = mcp.call_ui(client, args.tool, result)
+                if args.json:
+                    print(json.dumps({"server": args.server, "tool": args.tool,
+                                      "isError": bool(result.get("isError")), "result": result,
+                                      **({"ui": ui} if ui else {})}, ensure_ascii=False, indent=1))
+                else:
+                    print(mcp.result_text(result))
+                    if ui.get("resourceUri"):
+                        # A view renders from structuredContent, which the text above does not carry; the grant is
+                        # how the page fetches it without the payload passing through the model's turn.
+                        print(mcp.ui_marker(args.server, args.tool, ui["resourceUri"], mcp.write_answer(result)))
                 return 1 if result.get("isError") else 0
             tools = client.tools()
             if args.json:
@@ -973,8 +1212,12 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                     print(f"{args.server} has no tool {args.tool!r}; it has: {', '.join(t['name'] for t in tools)}.",
                           file=sys.stderr)
                     return 1
-                print(f"{tool['name']}\n{str(tool.get('description') or '').strip()}\n\nInput schema:\n"
-                      + json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False, indent=1))
+                shown = [f"{tool['name']}", str(tool.get("description") or "").strip(), "", "Input schema:",
+                         json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False, indent=1)]
+                ui = mcp.tool_ui(tool)
+                if ui:
+                    shown += ["", *_ui_lines(ui)]
+                print("\n".join(shown))
             else:
                 for t in tools:
                     first = (str(t.get("description") or "").strip().splitlines() or [""])[0]
@@ -1416,7 +1659,21 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("server", metavar="NAME")
     c.add_argument("tool")
     c.add_argument("arguments", nargs="?", default="{}")
-    for x in (t, c):
+    c.add_argument("--json", action="store_true", help="the result and any UI metadata as one JSON object")
+    r = m.add_parser("read-resource", help="read a resource by URI; a `ui://` resource reports only its size")
+    r.add_argument("server", metavar="NAME")
+    r.add_argument("uri")
+    r.add_argument("--out", help="write the resource to this path (a UI resource's markup is written only here)")
+    sk = m.add_parser("skills", help="the skills a server offers: `skills NAME` for one server's, none read while "
+                                     "listing")
+    sk.add_argument("server", nargs="?", metavar="NAME")
+    ts = m.add_parser("trust-skills", help="grant, or `--revoke`, loading this server's skills without asking")
+    ts.add_argument("server", metavar="NAME")
+    ts.add_argument("--revoke", action="store_true", help="withdraw the grant and every pin under it")
+    ld = m.add_parser("skill-load", help="check a skill's manifest, then read its SKILL.md after its origin")
+    ld.add_argument("server", metavar="NAME")
+    ld.add_argument("uri")
+    for x in (t, c, r, sk, ts, ld):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")

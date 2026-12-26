@@ -156,8 +156,11 @@ def test_tools_are_listed_and_called_over_http_with_json_and_event_stream_answer
         httpd.shutdown()
         httpd.server_close()
     assert "tok-9" not in json.dumps(session.load_settings())
-    last = seen[-1]
-    assert last["method"] == "tools/call" and last["session"] == "s-1" and last["version"] == "2025-03-26"
+    # a call whose tool declares no UI ends with the listing lookup the marker rule makes, so the call is found
+    # among the requests rather than assumed to be the last one
+    calls = [entry for entry in seen if entry["method"] == "tools/call"]
+    last = calls[-1]
+    assert last["session"] == "s-1" and last["version"] == "2025-03-26"
 
 
 def test_a_tool_s_image_is_saved_and_its_path_is_what_the_model_gets(tmp_path):

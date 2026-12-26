@@ -965,6 +965,831 @@ function endTool(tool, data) {
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = data.ok === false;
+  addWidget(tool, data);
+}
+
+// ---- MCP Apps ------------------------------------------------------------------------------------
+// A widget's document lives on the previews origin, behind the proxy SEP-1865 asks a web host for. This is the other
+// half: the page answers the widget, and never holds its markup or lends it this session's token.
+const UI_PROTOCOL = "2026-01-26";
+const WIDGET_MAX_HEIGHT = 600;              // what a flexible widget is told about, and the most it grows to
+
+const widgetIn = (output) => {
+  const line = String(output || "").match(/^mcp-ui: (.+)$/m);
+  if (!line) return null;
+  try {
+    const meta = JSON.parse(line[1]);
+    return meta && meta.server && meta.uri ? meta : null;
+  } catch {
+    return null;                            // a line that is not ours stays ordinary text
+  }
+};
+
+// The arguments are not in the marker; the command that ran is the only place they are, so they are read back from
+// it. Single quotes are the form the CLI's help shows; a double-quoted argument holds the same JSON with shell
+// escapes, so those come out before parsing. Null says the command carried none, which is not the same as {} it
+// passed on purpose: the card says so rather than leaving the view blank without a reason.
+const widgetArguments = (command) => {
+  const text = String(command || "");
+  const single = text.match(/mcp call \S+ \S+ '(\{.*\})'/s);
+  const double = single ? null : text.match(/mcp call \S+ \S+ "((?:\\.|[^"\\])*)"/s);
+  const raw = single ? single[1] : double ? double[1].replace(/\\(["\\])/g, "$1") : null;
+  try {
+    const found = raw ? JSON.parse(raw) : null;
+    return found && typeof found === "object" && !Array.isArray(found) ? found : null;
+  } catch {
+    return null;
+  }
+};
+
+// The command's text is normally the server's JSON answer and nothing else, but a chained or clipped command can
+// carry more around it: another document's answer printed before, a log line after. Find the last complete JSON
+// object in the text so the view still gets its structuredContent; text with no whole object finds nothing.
+function jsonAnswer(text) {
+  const t = String(text || "");
+  const whole = jsonObject(t);
+  if (whole) return whole;
+  let found = null, depth = 0, start = -1, inString = false, escaped = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") { if (depth === 0) start = i; depth++; }
+    else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0) {
+        const parsed = jsonObject(t.slice(start, i + 1));
+        if (parsed) found = parsed;
+      }
+    }
+  }
+  return found;
+}
+
+function jsonObject(text) {
+  try {
+    const parsed = JSON.parse(String(text).trim());
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
+// The two sizes Freehand can show a widget in, and what a view may therefore ask for.
+const WIDGET_MODES = ["inline", "fullscreen"];
+
+// A view asks for the size it wants and the card changes under it. The frame is never moved between the two: an
+// iframe taken out of the document is a fresh document, which would throw away whatever the view was showing.
+function setWidgetMode(card, mode) {
+  const full = mode === "fullscreen";
+  card.classList.toggle("widget-full", full);
+  if (full && !card.escaper) {
+    // A panel over the conversation has to be leaveable without the mouse, and only while it is up.
+    card.escaper = (event) => { if (event.key === "Escape") setWidgetMode(card, "inline"); };
+    document.addEventListener("keydown", card.escaper);
+  }
+  else if (!full && card.escaper) {
+    document.removeEventListener("keydown", card.escaper);
+    card.escaper = null;
+  }
+}
+
+// A view asking for full size while it lives in the preview drawer answers with the drawer itself grown over the
+// window: the frame never moves to oblige an ask, exactly as for the card's answer, and Escape brings it back.
+function setDrawerFull(full) {
+  const drawer = $("drawer");
+  drawer.classList.toggle("drawer-full", full);
+  if (full && !drawer.escaper) {
+    drawer.escaper = (event) => { if (event.key === "Escape") setDrawerFull(false); };
+    document.addEventListener("keydown", drawer.escaper);
+  }
+  else if (!full && drawer.escaper) {
+    document.removeEventListener("keydown", drawer.escaper);
+    drawer.escaper = null;
+  }
+}
+
+const WIDGET_DOWNLOAD_FILES = 8;          // one ask cannot queue a hundred saves in the person's downloads
+const WIDGET_DOWNLOAD_BYTES = 32 * 1024 * 1024;
+const WIDGET_EXT = { "image/svg+xml": ".svg", "image/png": ".png", "application/json": ".json",
+                     "text/html": ".html", "text/plain": ".txt", "text/csv": ".csv" };
+
+// A widget's file as bytes: a view sends either the text of it or a base64 blob, and a diagram is text while a
+// picture is not.
+function widgetBlob(content) {
+  const resource = (content && typeof content.resource === "object" && content.resource) || content || {};
+  const mime = String(resource.mimeType || "").toLowerCase();
+  if (typeof resource.blob === "string" && resource.blob) {
+    const raw = atob(resource.blob);
+    if (raw.length > WIDGET_DOWNLOAD_BYTES) throw new Error("That file is too large to save from a widget.");
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: mime || "application/octet-stream" });
+  }
+  const text = typeof resource.text === "string" ? resource.text : "";
+  if (!text) throw new Error("The widget asked to save a file it did not send.");
+  if (text.length > WIDGET_DOWNLOAD_BYTES) throw new Error("That file is too large to save from a widget.");
+  return new Blob([text], { type: mime || "application/octet-stream" });
+}
+
+// The name is the widget's to suggest and not the person's to be misled by: it is kept to the last segment and to
+// characters a filename cannot argue about, so an ask can name no path and no place to put a file.
+function widgetFileName(content) {
+  const resource = (content && typeof content.resource === "object" && content.resource) || content || {};
+  const given = String((content && content.name) || resource.name || "");
+  const last = String(resource.uri || "").split(/[\\/]/).pop();
+  const kept = (given || last || "").replace(/[^A-Za-z0-9._ -]/g, "").replace(/^\.+/g, "").trim();
+  const mime = String(resource.mimeType || "").toLowerCase();
+  return (kept.slice(0, 120) || `widget-download${WIDGET_EXT[mime] || ""}`);
+}
+
+class WidgetBridge {
+  constructor(frame, meta, arguments_, result, onMode) {
+    this.frame = frame;
+    this.meta = meta;
+    this.arguments = arguments_;
+    this.result = result;
+    this.onMode = onMode || (() => {});
+    this.receive = (event) => this.onMessage(event);
+    window.addEventListener("message", this.receive);
+  }
+
+  send(message) { this.frame.contentWindow?.postMessage(message, "*"); }
+
+  // A frame that is going away must stop answering: a widget left listening could still post into the composer.
+  detach() { window.removeEventListener("message", this.receive); }
+
+  // The answer a call gave: the structured content the command kept aside under a grant, when it kept one. That is
+  // what a view renders from, and printing it would have put the payload in the model's turn to fetch it back out.
+  // The printed text is the fallback, for a server that prints its JSON and for a grant the OS has since reclaimed.
+  async pushResult() {
+    const result = { content: [{ type: "text", text: this.result }] };
+    const answer = this.meta.answer ? await this.fetchedAnswer() : null;
+    const ridden = answer || jsonAnswer(this.result);
+    if (ridden) result.structuredContent = ridden;
+    this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+  }
+
+  async fetchedAnswer() {
+    try {
+      const data = await api(`/api/mcp/answer?grant=${encodeURIComponent(this.meta.answer)}`);
+      const found = data && data.structuredContent;
+      return found && typeof found === "object" ? found : null;
+    } catch {
+      return null;                                                   // a gone answer leaves the text as the hold
+    }
+  }
+
+  async openLink(message) {
+    const url = String((message.params || {}).url || "");
+    if (APP_LINK_SCHEME.test(url)) {                      // a view may name an mcp-app too: same routes, no DOM
+      try {
+        await followAppLink(url, this.meta.server);       // signed by the server it came from, like any view ask
+        this.reply(message.id, {});
+      } catch (err) {
+        this.reply(message.id, null, -32603, err.message);
+      }
+      return;
+    }
+    try {
+      await api("/api/open-link", { url });
+      this.reply(message.id, {});
+    }
+    catch (err) {
+      // A view that cannot open a tab falls back to offering the address to copy; the error is how it knows to.
+      this.reply(message.id, null, -32603, err.message);
+    }
+  }
+
+  // A height the view reports is the one it measured for the card. Stamped over the panel it collapses the widget to
+  // the bar it was measuring, so in the whole screen the panel sizes the frame and the report is only remembered.
+  sized(height) {
+    this.reported = Math.min(height, WIDGET_MAX_HEIGHT);
+    if (!this.fullscreen) this.frame.style.height = `${this.reported}px`;
+  }
+
+  setMode(mode) {
+    const full = mode === "fullscreen";
+    if (full === Boolean(this.fullscreen)) return;
+    this.fullscreen = full;
+    this.onMode(mode);
+    // Back in the card, the view measures it again and says what it wants; until it does, nothing is stamped.
+    if (!full) this.frame.style.height = "";
+  }
+
+  requestMode(request) {
+    const mode = String((request.params || {}).mode || "");
+    // A mode Freehand has not got would leave the view waiting on a size that never comes.
+    if (!WIDGET_MODES.includes(mode)) {
+      return this.reply(request.id, null, -32602, `${mode} is not a size Freehand can show`);
+    }
+    this.setMode(mode);
+    this.reply(request.id, { mode });
+  }
+
+  async downloadFile(request) {
+    // The browser saves it, the same way a file in a session is saved: the person keeps their own download place
+    // and their own save behaviour, and nothing in a widget's ask reaches the disk by a path.
+    const contents = (request.params || {}).contents;
+    if (!Array.isArray(contents) || !contents.length) {
+      return this.reply(request.id, null, -32602, "The widget asked to save a file it did not send.");
+    }
+    try {
+      for (const content of contents.slice(0, WIDGET_DOWNLOAD_FILES)) {
+        saveBlob(widgetBlob(content), widgetFileName(content));
+      }
+      this.reply(request.id, {});
+    }
+    catch (err) {
+      this.reply(request.id, null, -32603, err.message);      // the view falls back to telling the person
+    }
+  }
+
+  reply(id, result, code, error) {
+    this.send({ jsonrpc: "2.0", id, ...(error ? { error: { code, message: error } } : { result: result || {} }) });
+  }
+
+  onMessage(event) {
+    if (event.source !== this.frame.contentWindow) return;        // only the frame this bridge mounted
+    const message = event.data;
+    if (!message || typeof message !== "object") return;
+    const method = String(message.method || "");
+    if (method === "ui/notifications/sandbox-proxy-ready") {
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/sandbox-resource-ready", params: { url: "view" } });
+    } else if (method === "ui/notifications/initialized") {
+      // Nothing goes to the view before this. After it: what the call was given, and what it answered.
+      this.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: this.arguments } });
+      void this.pushResult();
+    } else if (method === "ui/notifications/size-changed") {
+      const height = Number((message.params || {}).height);
+      if (height > 0) this.sized(height);
+    } else if (message.id === undefined) {
+      return;                                                     // a notification this change does not build
+    } else if (method === "ui/initialize") {
+      this.reply(message.id, {
+        // What a view is told here is what decides whether its own controls work at all: a view holding to the
+        // protocol shows nothing it has not been told the host can do.
+        // A capability here is read as presence, so each one is an empty object: the protocol declares them as
+        // objects, and a view that validates the answer refuses the whole of it over a boolean — which leaves the
+        // card drawn and empty, because connect() failed before the view could say it was ready and the call's
+        // result was never sent. The tool's schema is not the page's to know, so it says only that arguments are
+        // an object: the protocol reads that `type`, and an empty object is refused for want of one.
+        protocolVersion: UI_PROTOCOL, hostCapabilities: { openLinks: {}, downloadFile: {} },
+        hostInfo: { name: "freehand", version: view.state?.version || "" },
+        hostContext: { toolInfo: { tool: { name: this.meta.tool, inputSchema: { type: "object" } } },
+                       theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+                       // Which sizes exist is as much the answer as which one it is in: a view that is not told
+                       // keeps its own expand control shut, and never sends the ask at all.
+                       containerDimensions: { maxHeight: WIDGET_MAX_HEIGHT }, displayMode: "inline",
+                       availableDisplayModes: WIDGET_MODES } });
+    } else if (method === "tools/call") {
+      void this.call(message);
+    } else if (method === "ui/message") {
+      this.suggest(message);
+    } else if (method === "ui/open-link") {
+      void this.openLink(message);
+    } else if (method === "ui/download-file") {
+      void this.downloadFile(message);
+    } else if (method === "ui/request-display-mode") {
+      this.requestMode(message);
+    } else {
+      this.reply(message.id, null, -32601, `${method} is not supported`);
+    }
+  }
+
+  async call(request) {
+    const params = request.params || {};
+    const body = { session: view.session, from: this.meta.server, server: this.meta.server,
+                   tool: String(params.name || ""), arguments: params.arguments || {} };
+    let result;
+    try {
+      result = (await api("/api/mcp/call", body)).result;
+    } catch (err) {
+      // Another server is the person's to allow, and only they can: the server refuses it until they do.
+      if (err.httpStatus !== 403) return this.reply(request.id, null, -32000, err.message);
+      if (!await confirmDialog("A widget asks for another server", err.message, "Allow this server")) {
+        return this.reply(request.id, null, -32000, "The person did not allow it");
+      }
+      try {
+        await api("/api/mcp/allow", { session: view.session, from: body.from, server: body.server });
+        result = (await api("/api/mcp/call", body)).result;
+      } catch (again) {
+        return this.reply(request.id, null, -32000, again.message);
+      }
+    }
+    this.reply(request.id, result || {});
+  }
+
+  suggest(request) {
+    const params = request.params || {};
+    const text = params.content && typeof params.content === "object" ? String(params.content.text || "") : "";
+    if (String(params.role || "user") !== "user" || !text.trim()) {
+      return this.reply(request.id, null, -32602, "A widget's message must be text from the person");
+    }
+    $("input").value = text;                     // in the box, for the person to send: never on the widget's word
+    $("input").focus();
+    $("input").dispatchEvent(new Event("input", { bubbles: true }));
+    toast("A widget suggests a message; it is in the box for you to send.");
+    this.reply(request.id, {});
+  }
+}
+
+// A turn's widgets share one card: a horizontal scrubber of dots along the top, the one selected below. Only the
+// selected widget's frame is mounted, so a widget still owns exactly one live frame — the thing clipping assumes,
+// and the thing a second copy under its own tool call would break.
+const railHomes = new WeakMap();                    // each home keeps its rail right after it, in the thread itself
+
+function widgetRail(turn) {
+  // A card hidden inside a shut disclosure is no widget on screen, so the rail is a sibling of the turn's fold in
+  // the conversation itself — placed directly under it, or gathered at the foot of the log when the work stands
+  // alone. Folding never sweeps a rail away: foldRun leaves them out of what it folds.
+  const existing = railHomes.get(turn);
+  if (existing && existing.isConnected) {
+    // The fold moved: the rail follows it — but only a real element in a real place can be followed like that.
+    if (turn.nodeType === 1 && turn.parentElement && existing.previousElementSibling !== turn) turn.after(existing);
+    return existing;
+  }
+  const rail = el("div", "widget-rail");
+  const strip = el("div", "widget-strip scrubber");
+  strip.setAttribute("aria-label", "Widgets from this turn");
+  strip.setAttribute("role", "tablist");
+  // The dots are walked as one control: arrows move between cards, the way the conversation timeline walks its marks.
+  strip.addEventListener("keydown", (event) => {
+    const dots = [...strip.children], index = dots.indexOf(document.activeElement);
+    let next;
+    if (event.key === "ArrowRight") next = Math.min(dots.length - 1, index + 1);
+    if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = dots.length - 1;
+    if (next !== undefined) { event.preventDefault(); event.stopPropagation(); dots[next]?.focus(); }
+  });
+  rail.append(strip, el("div", "widget-body"));
+  rail.widgets = [];
+  railHomes.set(turn, rail);
+  if (turn !== log && turn.isConnected && turn.parentElement) turn.after(rail);
+  else log.appendChild(rail);                       // a detached home takes its rail to the log for now
+  return rail;
+}
+
+// Replay mounts cards while the boxes still lie loose beside the log — folding into turns comes afterwards — so
+// each falls back to a rail of its own, and pages can swap those rails away underneath. Settling makes the
+// document authoritative: every rail's list follows the slots it holds, in order, and any card whose slot went
+// missing (a swapped page took it away) is found through the register and put back on the turn's rail. Slots and
+// dots move as nodes, so listeners, selection and open frames survive the trip.
+const settled = new Set();
+
+function settleWidgets() {
+  for (const entry of [...settled]) {
+    const box = entry.box;
+    const slot = entry.card.parentElement;
+    if (!box?.isConnected && !(slot && slot.isConnected)) { settled.delete(entry); continue; }
+                                                             // drawn twice, first drawing swept away: forget the dead one
+    if (!box || !box.isConnected) continue;               // nothing to aim at yet: a later pass will catch it
+    if (!slot) continue;
+    const target = widgetRail(box.closest(".turn") || log);
+    const body = target.querySelector(":scope > .widget-body");
+    if (slot.parentElement !== body) {                    // stray on the log, or swept away with an old page
+      body.appendChild(slot);
+      target.querySelector(":scope > .widget-strip").appendChild(entry.chip);
+    }
+  }
+  for (const rail of document.querySelectorAll(".widget-rail")) {
+    rail.widgets = [...rail.querySelectorAll(":scope > .widget-body > .widget-slot")]
+      .map((slot) => slot.widgetEntry).filter(Boolean);   // the list follows the document, never lags behind it
+    if (!rail.widgets.length && !rail.querySelector(".widget-slot")) { rail.remove(); continue; }
+    const strip = rail.querySelector(":scope > .widget-strip");
+    if (strip) {                                          // the dots answer to the slots: no orphans on either side
+      for (const w of rail.widgets) if (w.chip.parentElement !== strip) strip.appendChild(w.chip);
+      for (const chip of [...strip.children]) {
+        if (!rail.widgets.some((w) => w.chip === chip)) chip.remove();
+      }
+      strip.hidden = rail.widgets.length < 2;             // a gathered strip is a choice again: show it
+    }
+    const shown = rail.widgets.filter((w) => !w.card.hidden);
+    if (shown.length !== 1) selectWidget(rail, shown.at(-1) || rail.widgets.at(-1));
+                                                             // one card shows, always: the newest answer's, or the last
+  }
+}
+
+// Cards can land beside the folding that groups them — pages arrive in waves, fragments swap underneath — so the
+// log watches for new widget homes and lets settling catch up, one coalesced pass per quiet tick.
+new MutationObserver((records) => {
+  for (const rec of records) {
+    for (const node of rec.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(".widget-rail, .widget-slot") || node.querySelector(".widget-rail")) {
+        clearTimeout(view.settleTimer);
+        view.settleTimer = setTimeout(settleWidgets, 0);
+        return;
+      }
+    }
+  }
+}).observe(log, { childList: true, subtree: true });
+
+// A frame that goes away has to stop answering, or it can still post a message into the composer from nowhere.
+function unmountWidget(entry) {
+  const widget = entry.host.widget;
+  if (!widget) return;
+  widget.bridge.detach();
+  widget.frame.remove();
+  entry.host.widget = null;
+  entry.host.replaceChildren();
+  entry.host.dataset.mounted = "";
+}
+
+function selectWidget(rail, entry) {
+  for (const other of rail.widgets) {
+    const on = other === entry;
+    other.card.hidden = !on;                      // the selected one is the one on screen
+    other.chip.classList.toggle("on", on);
+    other.chip.setAttribute("aria-selected", on ? "true" : "false");
+    if (!on) unmountWidget(other);
+    else if (other.arguments) void showWidget(other);
+  }
+  if (entry.arguments) void showWidget(entry);
+}
+
+function showWidget(entry) {
+  if (entry.host.dataset.mounted) return;
+  entry.host.dataset.mounted = "1";
+  entry.host.hidden = false;                      // the widget is on screen from the start: only the words wait
+  void mountWidget(entry.meta, entry.host, entry.arguments, entry.result);
+}
+
+// ---- What a card is called ---------------------------------------------------------------------------------------
+// Several cards of one turn are told apart by dots along the rail, and each dot names its card on hover: what the
+// card holds, with the app's name in brackets at the end. The naming comes from the server where the server keeps
+// one — the `describe` convention, which any MCP app may answer with a { title, summary } — and otherwise from the
+// answer's own words, because a card is never left without a name.
+
+/** What the answer says about itself: the first heading outside a code fence, then its first prose line. */
+function captionFrom(text, meta) {
+  let fence = false, title = "", summary = "";
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue; }
+    if (fence) continue;
+    const bare = line.trim();
+    if (!bare || /^(?:[-=*_||]|>|<!--)/.test(bare)) continue;
+    const head = /^#{1,6}\s+(.+?)\s*#*$/.exec(bare);
+    if (head) { title = title || head[1]; continue; }
+    if (!summary) summary = bare.replace(/^[>#\-*+]\s+/, "").replace(/(\*\*|__|\*|_|`|~~)/g, "").slice(0, 160);
+  }
+  return { title, summary, tool: String(meta.tool || "") };
+}
+
+/** The dot's own words for assistive tech: the same caption the tip shows, minus the layout around it. */
+function labelScrub(entry) {
+  const held = entry.caption || {};
+  const words = [held.title, held.summary].filter(Boolean).join(" — ") || held.tool || "a card";
+  entry.chip.setAttribute("aria-label", `${words} [${entry.meta.server || ""}]`);
+}
+
+let scrubTip = null, scrubTipFor = null;
+function showScrubTip(chip, entry) {
+  if (!scrubTip) {
+    scrubTip = el("div", "widget-scrub-tip");
+    scrubTip.setAttribute("role", "tooltip");
+    document.body.appendChild(scrubTip);
+    // Its place is measured against the viewport, so a scroll or an Escape leaves it hanging over nothing: away.
+    document.addEventListener("scroll", hideScrubTip, true);
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideScrubTip(); }, true);
+  }
+  scrubTipFor = chip;
+  const held = entry.caption || {};
+  scrubTip.replaceChildren(el("div", "tip-title", held.title || held.summary || held.tool || "a card"));
+  const tail = held.title && held.summary ? `${held.summary} ` : "";
+  scrubTip.appendChild(el("div", "tip-rest", `${tail}[${entry.meta.server || ""}]`.trim()));
+  scrubTip.hidden = false;
+  const mark = chip.getBoundingClientRect(), box = scrubTip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(mark.left + mark.width / 2 - box.width / 2, window.innerWidth - box.width - 8));
+  let top = mark.top - box.height - 8;
+  if (top < 8) top = mark.bottom + 8;                    // no room above the dot: the tip hangs below it
+  scrubTip.style.left = `${Math.round(left)}px`;
+  scrubTip.style.top = `${Math.round(top)}px`;
+}
+function hideScrubTip() {
+  scrubTipFor = null;
+  if (scrubTip) scrubTip.hidden = true;
+}
+
+/**
+ * The server's own caption, when its server keeps one. The convention is a tool named `describe` answering
+ * `{ title, summary }`; the arguments the original call carried are offered to it, and an empty call follows if
+ * the server refuses those. Anything else — no such tool, a refused call, a silent answer — leaves the words
+ * derived from the answer standing.
+ */
+async function improveCaption(entry) {
+  let found;
+  try {
+    found = await api(`/api/mcp/${encodeURIComponent(entry.meta.server)}/tools`);
+  } catch {
+    return;                                              // the server cannot be asked; the answer's words stand
+  }
+  const named = (found.tools || []).find((tool) => tool && /^describe$/i.test(String(tool.name || "")));
+  if (!named) return;
+  const carried = entry.arguments && typeof entry.arguments === "object" ? entry.arguments : {};
+  let result = null;
+  for (const offered of [carried, {}]) {
+    try {
+      result = (await api("/api/mcp/call", { server: entry.meta.server, tool: named.name,
+                                             arguments: offered })).result;
+      break;
+    } catch {
+      result = null;
+    }
+  }
+  const held = result && result.structuredContent;
+  if (!held || (!held.title && !held.summary)) return;
+  entry.caption = { title: String(held.title || ""), summary: String(held.summary || ""),
+                    tool: (entry.caption || {}).tool || "" };
+  labelScrub(entry);
+  if (scrubTip && !scrubTip.hidden && scrubTipFor === entry.chip) showScrubTip(entry.chip, entry);
+}
+
+function addWidget(tool, data) {
+  const meta = widgetIn(data.output);
+  if (!meta) return;
+  const recovered = widgetArguments(tool.command);
+  const arguments_ = recovered || {};
+  const result = String(data.output || "").replace(/^mcp-ui: .*$/m, "").trimEnd();
+  const turn = tool.box.closest(".turn") || tool.box.closest(".work")?.parentNode || log;
+  const rail = widgetRail(turn);                 // the rail sits beside the fold, in sight whatever its state
+  // What drew the widget, and the way to its preview, behind one button. Two rows repeating the same words above
+  // every widget is noise: the widget is the thing worth the room, so the words wait to be asked for.
+  const card = el("div", "widget-card");
+  const info = el("button", "widget-info", "\u24D8");
+  info.type = "button";
+  info.setAttribute("aria-label", `What ${meta.tool} is`);
+  info.setAttribute("aria-expanded", "false");
+  const actions = el("div", "widget-actions widget-banner"), clip = el("button", "btn", "Show in preview");
+  actions.append(el("span", "widget-name", String(meta.tool)), el("span", "widget-server", meta.server));
+  const host = el("div", "widget-host");
+  actions.hidden = host.hidden = true;
+  info.addEventListener("click", () => {
+    actions.hidden = !actions.hidden;
+    info.setAttribute("aria-expanded", String(!actions.hidden));
+  });
+  clip.type = "button";
+  clip.addEventListener("click", () => {
+    const shown = fileTabs.find((tab) => tab.host === host);
+    if (shown) {                                            // it is in the preview already: this is the way back
+      activeFile = shown;
+      drawFilePreview();
+      return;
+    }
+    clipWidget(meta, host, clip, card);
+  });
+  actions.append(clip);
+  const note = recovered ? null : el("p", "widget-note", "The command carried no JSON arguments the page can read,"
+    + " so the view starts without them; put them in single quotes after the tool's name to give them to it.");
+  card.append(info, ...(note ? [note] : []), actions, host);
+  card.hidden = true;
+  const slot = el("div", "widget-slot");
+  slot.append(card);
+  rail.querySelector(".widget-body").appendChild(slot);
+  const chip = el("button", "widget-scrub");
+  chip.type = "button";
+  rail.querySelector(".widget-strip").appendChild(chip);
+
+  const entry = { meta, arguments: arguments_, result, host, card, chip, actions, box: tool.box,
+    caption: null };
+  entry.caption = captionFrom(result, meta);
+  rail.widgets.push(entry);
+  slot.widgetEntry = entry;                               // whatever rail ends up holding this names it by
+  settled.add(entry);                                       // the register settles knows every card by, rail or no rail
+  // Settling can carry this card onto another turn's rail: the rail is resolved when asked, never kept from mount.
+  const railNow = () => entry.chip.closest(".widget-rail") || rail;
+  labelScrub(entry);
+  chip.addEventListener("mouseenter", () => showScrubTip(chip, entry));
+  chip.addEventListener("focus", () => showScrubTip(chip, entry));
+  chip.addEventListener("mouseleave", hideScrubTip);
+  chip.addEventListener("blur", hideScrubTip);
+  chip.addEventListener("click", () => {
+    hideScrubTip();
+    const home = railNow();
+    selectWidget(home, entry);
+    // The dot answers a click by taking the person to its card: the rail scrolls itself into sight.
+    home.scrollIntoView({ block: "nearest",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  });
+  void improveCaption(entry);                 // the server's own word for the card, when it keeps one
+  // A strip of one is a second row of the words the banner already holds, with nothing to choose between.
+  rail.querySelector(".widget-strip").hidden = rail.widgets.length < 2;
+  // The tool call keeps its place in the story: a line to the turn's widget, which is where it lives now.
+  const pointer = el("button", "widget-pointer", "View this turn's widget");
+  pointer.type = "button";
+  pointer.addEventListener("click", () => {
+    const home = railNow();
+    selectWidget(home, entry);
+    home.scrollIntoView({ block: "nearest" });
+  });
+  tool.box.after(pointer);
+  selectWidget(rail, entry);                     // the one that just answered is the one worth showing
+}
+
+async function mountWidget(meta, host, arguments_, result) {
+  let data;
+  try {
+    data = await api(`/api/mcp/resource?server=${encodeURIComponent(meta.server)}`
+      + `&uri=${encodeURIComponent(meta.uri)}`);
+  } catch (err) {
+    host.replaceChildren(el("p", "preview-error", err.message));
+    return;
+  }
+  const frame = el("iframe", "widget-frame");
+  frame.title = `${meta.tool} — ${meta.server}`;
+  // The proxy, on the previews origin: that is why the document inside it can carry a real CSP header.
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+  frame.referrerPolicy = "no-referrer";
+  frame.src = data.url;
+  host.replaceChildren(frame);
+  host.widget = { frame, bridge: new WidgetBridge(frame, meta, arguments_, result,
+    // The answer lands wherever the view lives when it asks, not where it was born: a widget clipped into the
+    // drawer or opened straight there has no card by then, and the drawer itself is what grows.
+    (mode) => {
+      const living = host.closest(".widget-card");
+      if (living) setWidgetMode(living, mode);
+      // The frame travels even when its old home does not: what lives in the drawer is the frame itself.
+      else if (frame.isConnected && $("drawer").contains(frame)) setDrawerFull(mode === "fullscreen");
+    }) };
+}
+
+// ---- mcp-app links ---------------------------------------------------------------------------------------------
+// Two link conventions name an mcp-app instead of a page: mcp-app://server/tool?arguments opens the answer as a
+// card in the conversation, mcp-app-preview:// carries it to the preview drawer. Clicking runs the named tool with
+// the query as its arguments — exactly the way a command would — and the answer's own mcp-ui marker decides what
+// mounts. A view asking the host for the same address through ui/open-link takes these routes too.
+
+const APP_LINK_SCHEME = /^mcp-app(-preview)?:\/\/([^/?#]+)\/?([^?#]*)(?:\?([^#]*))?(?:#.*)?$/i;
+
+function parseAppLink(url) {
+  const text = String(url || "");
+  if (text.length > 2048) return null;                                // the ceiling /api/open-link keeps for pages
+  const found = APP_LINK_SCHEME.exec(text);
+  if (!found) return null;
+  const [, kind, server, tool, query] = found;
+  if (!server || !tool) return null;
+  const arguments_ = {};
+  for (const [key, value] of new URLSearchParams(query || "")) arguments_[key] = value;
+  if (arguments_.args !== undefined) {                                // nested arguments arrive as one JSON object
+    try { Object.assign(arguments_, JSON.parse(arguments_.args)); } catch { return null; }
+    delete arguments_.args;
+  }
+  return { preview: String(kind).toLowerCase() === "-preview", server, tool, arguments: arguments_ };
+}
+
+// What a document calls itself, when its own server will say: a document server answers { title, summary } for
+// any document, so a tab can wear the document's name rather than the tool's. Every absence is silent: no path,
+// no such tool, no words in it — the default naming stays, unchanged and unwaiting.
+async function documentLabel(server, path) {
+  if (typeof path !== "string" || path.length === 0 || !server) return null;
+  try {
+    const data = await api("/api/mcp/call", { session: view.session, from: server, server, tool: "describe",
+                                              arguments: { path } });
+    const said = (data.result || {}).structuredContent;
+    const title = typeof said?.title === "string" ? said.title.trim() : "";
+    const summary = typeof said?.summary === "string" ? said.summary.trim() : "";
+    if (!title && !summary) return null;
+    return { label: title || summary, tip: [title, summary].filter(Boolean).join("\n") };
+  } catch {
+    return null;
+  }
+}
+
+// The upgrade lands on the drawn pieces themselves: a second drawing of the drawer would move the live frame, and
+// a moved frame is a fresh document. Names for later drawings travel beside it, in the tab's own record.
+function upgradeTabLabel(tab, said) {
+  tab.data.name = said.label;
+  tab.data.tip = said.tip;
+  if (activeFile === tab) {
+    const holder = $(`file-tab-${tab.id}`);
+    if (holder) {
+      const name = holder.querySelector(".file-name");
+      if (name) name.textContent = said.label;
+      holder.title = said.tip;
+    }
+    const crumb = $("drawer-body").querySelector(".preview-breadcrumb .preview-filename");
+    if (crumb) crumb.textContent = said.label;
+  }
+}
+
+async function nameAfterItsDocument(tab, server, arguments_) {
+  const said = await documentLabel(server, arguments_ && arguments_.path);
+  if (said) upgradeTabLabel(tab, said);
+}
+
+// A widget tab's own name is the view it wears plus the document it was called for: every view of a server shares
+// one resource URI, and a drawer keyed only by that URI cannot tell two documents apart — clicking any of their
+// tabs would forever answer to the first. Presses on the same document gather under one tab, as files always did.
+let widgetTabSequence = 0;
+function widgetTabPath(uri, arguments_) {
+  const askedFor = arguments_ && typeof arguments_.path === "string" ? arguments_.path : "";
+  return askedFor ? `${uri}?doc=${encodeURIComponent(askedFor)}` : `${uri}?w=${++widgetTabSequence}`;
+}
+
+async function openPreviewTab(meta, arguments_, result) {
+  const named = widgetTabPath(meta.uri, arguments_);
+  const twin = fileTabs.find((t) => t.sid === view.session && t.path === named && t.data?.kind === "widget");
+  if (twin) {                                           // the same document pressed again gathers under its own tab
+    activeFile = twin;
+    drawFilePreview();
+    return true;                                        // and nothing is minted to be thrown away
+  }
+  const host = el("div", "widget-host");                 // a frame with nowhere to sit yet: the drawer is home
+  await mountWidget(meta, host, arguments_, result);
+  if (!host.widget) return false;                        // the view could not be minted: let the caller say so
+  fileTabs.push({ sid: view.session, path: named,
+                  id: ++fileTabSequence, loading: false, panel: null,
+                  data: { kind: "widget", name: `${meta.tool} — ${meta.server}` }, widget: host.widget, host });
+  activeFile = fileTabs.at(-1);
+  host.widget = null;                                    // the frame lives in the drawer now, once and only once
+  drawFilePreview();
+  void nameAfterItsDocument(activeFile, meta.server, arguments_);
+  return true;
+}
+
+// *caller* is where an ask arrived from: a view asking through ui/open-link signs with the server it came from,
+// so the hub applies the same one-server rule it applies to every other view ask; a person pressing a link in
+// their own transcript signs for themselves and the configured servers are the whole of the boundary.
+async function followAppLink(url, caller) {
+  const parsed = parseAppLink(url);
+  if (!parsed) throw new Error(`"${url}" names no mcp-app tool.`);
+  const body = { session: view.session, from: caller || parsed.server, server: parsed.server, tool: parsed.tool,
+                 arguments: parsed.arguments };
+  const data = await api("/api/mcp/call", body);
+  const answer = ((data.result || {}).content || []).filter((part) => part.type === "text")
+    .map((part) => String(part.text || "")).join("\n");
+  // The hub tells what view the call showed; a server that prints the marker itself works the same way.
+  const declared = data.ui && data.ui.resourceUri
+    ? { server: parsed.server, tool: parsed.tool, uri: data.ui.resourceUri } : null;
+  const meta = declared || widgetIn(answer);
+  if (!meta) {                                             // refusals say what the tool had to say about itself
+    const said = answer.split("\n").map((line) => line.trim()).filter(Boolean)[0] || "";
+    throw new Error(said ? `${parsed.server}/${parsed.tool} answered: ${said.slice(0, 160)}`
+                         : `${parsed.server}/${parsed.tool} answered no view to show.`);
+  }
+  // What the CLI would have printed: the answer plus the marker naming its view, which the card builder reads.
+  const marked = /^mcp-ui: .*$/m.test(answer) ? answer
+    : `${answer}\nmcp-ui: ${JSON.stringify({ server: parsed.server, tool: parsed.tool, uri: meta.uri })}`;
+  const result = answer.replace(/^mcp-ui: .*$/m, "").trimEnd();
+  if (parsed.preview) {
+    if (!await openPreviewTab(meta, parsed.arguments, result)) {
+      throw new Error(`${parsed.server} could not mint a view for ${meta.uri}.`);
+    }
+    return;
+  }
+  const box = el("details", "step tool");                // the card arrives where new things do: at the foot
+  box.append(el("summary", "", `${parsed.tool} · opened from a link`));
+  log.appendChild(box);
+  addWidget({ box, command: `freehand mcp call ${parsed.server} ${parsed.tool} '${JSON.stringify(parsed.arguments)}'` },
+             { output: marked });
+}
+
+log.addEventListener("click", (event) => {
+  const link = event.target && event.target.closest ? event.target.closest("a.app-link") : null;
+  if (!link) return;
+  event.preventDefault();
+  if (link.dataset.busy) return;                          // one ask per press, however impatient the finger
+  link.dataset.busy = "1";
+  link.classList.add("opening");
+  followAppLink(link.getAttribute("href")).catch((err) => toast(err.message)).finally(() => {
+    delete link.dataset.busy;
+    link.classList.remove("opening");
+  });
+});
+
+// The clip moves the one live frame into the preview drawer rather than mounting a second one, so a widget keeps one
+// set of authority. Reparenting a frame reloads its document, and the bridge meets it again.
+function clipWidget(meta, host, clip, card) {
+  if (!host.widget) return;
+  const askedFor = host.widget.bridge?.arguments;        // what the mounting call wanted travels with the frame
+  fileTabs.push({ sid: view.session, path: widgetTabPath(meta.uri, askedFor),
+                  id: ++fileTabSequence, loading: false, panel: null,
+                  data: { kind: "widget", name: `${meta.tool} — ${meta.server}` },
+                  widget: host.widget, host, clip });
+  activeFile = fileTabs.at(-1);
+  host.widget = null;
+  clip.textContent = "Shown in preview";        // and it stays a way back to the tab, not a dead end
+  drawFilePreview();
+  void nameAfterItsDocument(activeFile, meta.server, askedFor);
+}
+
+// Closing a widget's tab gives its frame back to the card: the frame is moved, never made twice, so a widget keeps
+// one life and one set of authority whichever drawer it is in.
+function backToCard(tab) {
+  const widget = tab.widget;
+  tab.widget = null;
+  if (widget && tab.host) {
+    tab.host.replaceChildren(widget.frame);
+    tab.host.widget = widget;
+    tab.host.hidden = false;
+    tab.host.dataset.mounted = "1";
+  }
+  if (tab.clip) tab.clip.textContent = "Show in preview";
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -995,7 +1820,7 @@ function foldRun(nodes, took, live = false) {
   const answer = lastOf(".say:not(.think)");
   const inside = live ? all.filter((n) => n.matches(WORK))
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
+      .filter((n) => !n.matches(".widget-rail") && !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
     box = el("details", "turn");
@@ -1040,6 +1865,7 @@ function foldLive() {
   }
   const stick = nearBottom();
   foldRun(nodes, 0, true);
+  settleWidgets();
   if (stick) toBottom();
 }
 
@@ -2143,6 +2969,7 @@ function replay(history, busy, root) {
     closeBlocks();
     if (running) view.tool = addTool(last.name, last.args);
     if (!busy) { endGroup(); foldTurn(); }
+    settleWidgets();                       // cards mounted before the folding go home to the turns holding them
   } finally {
     view.replaying = false;
     view.replayRoot = null;
@@ -2169,6 +2996,7 @@ function earlierButton(cursor, previews) {
       if (page.older) fragment.prepend(earlierButton(page.older, previews.slice(0, page.history[0].n)));
       const anchor = button.nextElementSibling, top = anchor.getBoundingClientRect().top;
       button.replaceWith(fragment);
+      settleWidgets();                     // the splice brings its own boxes: give their cards the turns that hold them
       const shift = anchor.getBoundingClientRect().top - top;
       log.scrollTop += shift;
       lastScrollTop = log.scrollTop;
@@ -2225,6 +3053,7 @@ function drawHistory(history, busy = false, older = null, previews = []) {
   replay(history, busy, fragment);
   if (older) fragment.prepend(earlierButton(older, previews));
   log.replaceChildren(fragment);
+  settleWidgets();                     // the cards mounted while this fragment hung off nothing: send them home
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
@@ -2370,6 +3199,7 @@ function previewFile(sid, path) {
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
+  if (tab.data?.kind !== "widget") setDrawerFull(false);   // the room reverts whenever anything but a view holds it
   // A document-looking symlink can resolve to an image; the server's classification takes precedence.
   if (tab.data?.kind === "image") {
     fileTabs.splice(fileTabs.indexOf(tab), 1);
@@ -2392,10 +3222,10 @@ function drawFilePreview() {
   available.forEach((t, i) => {
     const item = el("span", "file-tab" + (t === tab ? " current" : ""));
     const select = el("button", "tab-name");
-    select.innerHTML = fileIcon(t.path);
-    select.append(el("span", "file-name", baseName(t.path)));
+    select.innerHTML = t.data?.kind === "widget" ? "" : fileIcon(t.path);
+    select.append(el("span", "file-name", t.data?.name || baseName(t.path)));
     select.type = "button";
-    select.title = t.path;
+    select.title = t.data?.tip || t.data?.name || t.path;
     select.setAttribute("role", "tab");
     select.id = `file-tab-${t.id}`;
     select.setAttribute("aria-controls", `file-preview-panel-${t.id}`);
@@ -2403,6 +3233,7 @@ function drawFilePreview() {
     select.tabIndex = t === tab ? 0 : -1;
     select.addEventListener("click", () => previewFile(t.sid, t.path));
     select.addEventListener("contextmenu", (event) => {
+      if (t.data?.kind === "widget") return;               // a widget has no path to act on
       event.preventDefault(); void fileMenu(select, t.sid, t.path);
     });
     select.addEventListener("keydown", (event) => {
@@ -2420,6 +3251,7 @@ function drawFilePreview() {
       savePreviewScroll();
       fileTabs.splice(fileTabs.indexOf(t), 1);
       t.panel?.remove();
+      if (t.data?.kind === "widget") backToCard(t);
       if (t === activeFile) activeFile = available[i + 1] || available[i - 1] || null;
       if (activeFile) {
         drawFilePreview();
@@ -2437,7 +3269,9 @@ function drawFilePreview() {
   const parent = baseName(fullPath.replaceAll("\\", "/").split("/").slice(0, -1).join("/"));
   if (parent && parent !== "/") breadcrumb.append(el("span", "preview-parent file-name", parent),
     el("span", "preview-separator", "›"));
-  const filename = el("span", "preview-filename file-name", baseName(tab.path));
+  const plain = tab.path.split(/[?#]/)[0];               // the piece a reader sees carries neither query nor mark
+  const filename = el("span", "preview-filename file-name",
+                         tab.data?.kind === "widget" && tab.data.name ? tab.data.name : baseName(plain));
   breadcrumb.append(filename);
   breadcrumb.addEventListener("contextmenu", (event) => {
     event.preventDefault(); void fileMenu(breadcrumb, tab.sid, tab.path);
@@ -2458,7 +3292,7 @@ function drawFilePreview() {
   if (tab.info?.can_browse) {
     tools.append(previewIcon("external", "Open in browser", () => fileAction(tab.sid, tab.path, "browser")));
   }
-  tools.append(refresh, more);
+  if (tab.data?.kind !== "widget") tools.append(refresh, more);   // a widget has no path to refresh or act on
   toolbar.append(files, breadcrumb, tools);
   if (!tab.panel || tab.panelLoading !== tab.loading) {
     tab.panelLoading = tab.loading;
@@ -2494,11 +3328,15 @@ function drawFilePreview() {
     } else if (tab.data.kind === "html" && !tab.source) {
       const frame = el("iframe", "preview-html");
       frame.title = tab.data.name;
-      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("sandbox", "allow-scripts allow-forms");
       frame.referrerPolicy = "no-referrer";
       frame.src = tab.data.preview_url;
       panel.classList.add("html-document");
       panel.append(frame);
+    } else if (tab.data.kind === "widget") {
+      if (tab.widget?.frame) panel.append(tab.widget.frame);      // the live frame, moved rather than mounted twice
+      else panel.append(el("p", "preview-error", "This widget is no longer mounted."));
+      panel.classList.add("widget-document");
     } else if (tab.data.kind === "pdf") {
       const frame = el("iframe", "preview-pdf");
       frame.title = tab.data.name;
@@ -5672,9 +6510,18 @@ function panelEmpty(glyph, title, detail, ...actions) {
 }
 
 function closeDrawer() {
+  setDrawerFull(false);                                    // whatever grew over the window comes back down with it
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();
+  // A clipped widget belongs to its card, so closing the preview puts it back inline rather than leaving it in a
+  // tab nobody can see. Other previews are files: they stay where they were.
+  for (const tab of fileTabs.filter((t) => t.sid === view.session && t.data?.kind === "widget")) {
+    backToCard(tab);
+    tab.panel?.remove();
+    fileTabs.splice(fileTabs.indexOf(tab), 1);
+    if (activeFile === tab) activeFile = null;
+  }
   drawerRequest++;
   view.drawer = null;
   view.drawerCommit = null;
@@ -6499,6 +7346,33 @@ async function openSettings(tab = null, adding = null) {
       },
       mcp() {
         pane.append(el("h3", "", "Servers"));
+        // A widget is a document a server sends; this is how large one may be before it is refused.
+        const ceiling = el("label", "wb-field"), ceilingNode = el("input");
+        const words = el("span", "", "Largest one widget may be");
+        words.append(el("small", "", "Bytes of HTML a server's resource may hold. A ceiling, not a target."));
+        ceilingNode.type = "number";
+        ceilingNode.min = "1";
+        ceilingNode.spellcheck = false;
+        ceilingNode.value = String(data.mcp_app_max_bytes ?? 15000000);
+        ceilingNode.addEventListener("change", () => {
+          const bytes = Number(ceilingNode.value);
+          if (bytes > 0) void post("/api/mcp", { app_max_bytes: bytes });
+        });
+        ceiling.append(words, ceilingNode);
+        pane.append(ceiling);
+        // A view stays opaque, which is what the proxy pattern asks for; a view that frames pages of its own —
+        // open-artifacts' Shell — can only boot with a real origin, so the person may grant it here.
+        const originField = el("label", "wb-field"), originNode = el("input");
+        const originWords = el("span", "", "Let widget views keep their own origin");
+        originWords.append(el("small", "", "Off, a widget's view is opaque and any page it frames cannot load its "
+          + "own scripts and data. On, the view keeps its origin on the previews origin."));
+        originNode.type = "checkbox";
+        originNode.checked = Boolean(data.mcp_app_view_same_origin);
+        originNode.addEventListener("change", () => {
+          void post("/api/mcp", { view_same_origin: originNode.checked });
+        });
+        originField.append(originWords, originNode);
+        pane.append(originField);
         for (const server of data.mcp) {
           const tools = el("div", "tools");
           const check = el("button", "btn", "Check");
