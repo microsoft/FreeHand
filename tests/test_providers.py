@@ -106,6 +106,7 @@ def test_overloaded_and_rate_limited_calls_are_retried(tmp_path, monkeypatch):
         h = anthropic_session(tmp_path, srv.url, monkeypatch)
         mod = load_runtime(h)
         mod.RETRY_DELAY_S = 0.01
+        mod.RATE_LIMIT_DELAY_S = 0.01
         agent = mod.Agent(h)
         assert agent.run() == 0
     finally:

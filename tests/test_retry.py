@@ -292,3 +292,133 @@ def test_a_transient_image_service_failure_keeps_the_normal_stream_retry_budget(
     assert agent.call_model()["output"] == []
     assert len(sends) == 2 and waits == [.2]
     assert len([data for kind, data in events if kind == "retry"]) == 1
+
+
+def test_numeric_429_without_retry_after_retries_with_rate_limit_backoff(runner):
+    mod, agent, waits, events, sends, script = runner
+    body = json.dumps({
+        "error": {
+            "message": "Provider returned error",
+            "code": 429,
+            "metadata": {
+                "raw": "temporarily rate-limited upstream. Please retry shortly.",
+                "provider_name": "Google",
+                "is_byok": False,
+                "limit_source": "upstream_provider_shared_pool",
+            },
+        }
+    })
+    expected = {
+        "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
+    }
+    script([mod._providers.HTTPStatusError(429, body, None)] * 2 + [expected])
+    assert agent.call_model() == expected
+    assert len(sends) == 3
+    assert waits == [5, 10]
+    assert agent.meta["throttle_waits"] == 2 and agent.meta["throttle_wait_s"] == 15
+    retry_events = [data for kind, data in events if kind == "retry"]
+    assert [(e["layer"], e["status"], e["attempt"], e["max_retries"]) for e in retry_events] == [
+        ("stream", 429, 1, 5), ("stream", 429, 2, 5)]
+
+
+@pytest.mark.parametrize("body", ["", "Too Many Requests", "{}"])
+def test_bare_429_without_retry_after_respects_retry_budget(runner, body):
+    mod, agent, waits, events, sends, script = runner
+    agent.cfg["retry_budget_s"] = 16
+    script([mod._providers.HTTPStatusError(429, body, None)] * 5)
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert failed.value.status == 429
+    assert len(sends) == 3 and waits == [5, 10] and failed.value.retried_s == 15
+
+
+def test_bare_429_backoff_caps_and_stops_at_retry_limit(runner):
+    mod, agent, waits, events, sends, script = runner
+    agent.cfg["stream_max_retries"] = 6
+    script([mod._providers.HTTPStatusError(429, "Too Many Requests", None)] * 7)
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert failed.value.status == 429
+    assert len(sends) == 7 and waits == [5, 10, 20, 40, 60, 60] and failed.value.retried_s == 195
+
+
+@pytest.mark.parametrize("payload", [
+    {"error": {"code": "insufficient_quota", "message": "You exceeded your current quota"}},
+    {"error": {"code": "quota_exceeded", "message": "Quota exceeded"}},
+    {"error": {"code": "billing_hard_limit_reached", "message": "Billing hard limit reached"}},
+    {"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "Usage limit reached"}},
+    {"error": {"code": 429, "type": "insufficient_quota", "message": "You exceeded your current quota"}},
+    {"error": {"message": "Provider returned error", "code": 429, "metadata": {
+        "raw": json.dumps({"error": {"code": "insufficient_quota", "message": "You exceeded your current quota"}}),
+        "provider_name": "OpenAI", "is_byok": True}}},
+    {"error": {"code": 429, "message": 'litellm.RateLimitError: {"error":{"code":"quota_exceeded","message":"cap"}}'}},
+])
+def test_non_retryable_429_codes_are_not_retried(runner, payload):
+    mod, agent, waits, events, sends, script = runner
+    script([mod._providers.HTTPStatusError(429, json.dumps(payload), None)])
+    with pytest.raises(mod.ModelError) as failed:
+        agent.call_model()
+    assert failed.value.status == 429 and len(sends) == 1 and waits == []
+
+
+@pytest.mark.parametrize("retry_after", [0, 2])
+def test_429_with_retry_after_honors_header_over_default_backoff(runner, retry_after):
+    mod, agent, waits, events, sends, script = runner
+    body = json.dumps({"error": {"message": "Provider returned error", "code": 429}})
+    script([mod._providers.HTTPStatusError(429, body, retry_after), {"output": []}])
+    assert agent.call_model()["output"] == []
+    assert len(sends) == 2 and waits == [retry_after]
+
+
+def test_cancel_interrupts_429_rate_limit_backoff(runner):
+    mod, agent, waits, events, sends, script = runner
+    body = json.dumps({"error": {"message": "Provider returned error", "code": 429}})
+    script([mod._providers.HTTPStatusError(429, body, None)])
+    agent._sleep = lambda seconds: (agent.cancel(), mod.Agent._sleep(agent, seconds))
+    with pytest.raises(mod.Cancelled):
+        agent.call_model()
+    assert len(sends) == 1
+
+
+@pytest.mark.parametrize("status", [408, 409])
+def test_408_and_409_keep_short_backoff(runner, status):
+    mod, agent, waits, events, sends, script = runner
+    script([mod._providers.HTTPStatusError(status, '{"error":{"message":"retry"}}', None)] * 2 + [{"output": []}])
+    assert agent.call_model()["output"] == []
+    assert len(sends) == 3 and waits == pytest.approx([.2, .4])
+
+
+def test_openrouter_numeric_429_over_http_chat_recovers(tmp_path, monkeypatch):
+    from fake_providers import _Server
+    from fakes import meta, send_json
+
+    body = {"error": {"message": "Provider returned error", "code": 429,
+                      "metadata": {"raw": "temporarily rate-limited upstream. Please retry shortly.",
+                                   "provider_name": "Google", "is_byok": False,
+                                   "limit_source": "upstream_provider_shared_pool"}}}
+    done = {"model": "stub", "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "recovered"}}]}
+
+    def handle(handler, k, req):
+        if k < 2:
+            send_json(handler, 429, body)
+        else:
+            send_json(handler, 200, done)
+
+    srv = _Server(handle)
+    try:
+        h = make_session(tmp_path, srv.url + "/v1", provider="openai-chat", model="stub-model",
+                         auth="none", stream=False)
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod.random, "uniform", lambda a, b: 1.0)
+        waits = []
+        agent = mod.Agent(h)
+        agent.log_to_stderr = False
+        agent._sleep = waits.append
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3 and waits == [5, 10]
+    m = meta(h)
+    assert m["status"] == "done" and m["finish_summary"] == "recovered" and m["throttle_waits"] == 2

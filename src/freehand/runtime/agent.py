@@ -72,6 +72,8 @@ VERSION = "0.1.6"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
+RATE_LIMIT_DELAY_S = 5.0
+RATE_LIMIT_MAX_DELAY_S = 60.0
 CONNECTION_RETRY_DELAY_S = 5.0
 NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError)
 # Error codes retrying cannot fix (Sign in with ChatGPT, API quota/auth, and rejected requests).
@@ -678,8 +680,58 @@ def _innermost(message: str) -> str:
     return re.sub(r"\s+", " ", message).strip()[:400]
 
 
-def retry_delay(attempt: int) -> float:
-    return RETRY_DELAY_S * 2 ** min(attempt, 32) * random.uniform(0.9, 1.1)
+def _error_codes(body: str, _depth: int = 0) -> set[str]:
+    """String error codes/types in a JSON error body, including a gateway-wrapped inner error."""
+    if _depth > 3 or not body:
+        return set()
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        return set()
+    if isinstance(data, list) and data:
+        data = data[0]
+    if not isinstance(data, dict):
+        return set()
+    codes: set[str] = set()
+    inner = data.get("error")
+    targets = [data, inner] if isinstance(inner, dict) else [data]
+    if isinstance(inner, str) and inner:
+        codes.add(inner)
+    decoder = json.JSONDecoder()
+    for obj in targets:
+        for key in ("code", "type"):
+            value = obj.get(key)
+            if isinstance(value, str) and value:
+                codes.add(value)
+        meta = obj.get("metadata")
+        raw = meta.get("raw") if isinstance(meta, dict) else None
+        for text in (obj.get("message"), raw):
+            if not isinstance(text, str):
+                continue
+            pos = text.find("{")
+            for _ in range(8):
+                if pos < 0:
+                    break
+                try:
+                    nested, end = decoder.raw_decode(text, pos)
+                except ValueError:
+                    pos = text.find("{", pos + 1)
+                    continue
+                if isinstance(nested, (dict, list)):
+                    codes.update(_error_codes(json.dumps(nested), _depth + 1))
+                pos = text.find("{", end)
+    return codes
+
+
+def _non_retryable_error(err: ModelError) -> bool:
+    return err.code in NON_RETRYABLE_CODES or any(code in NON_RETRYABLE_CODES for code in _error_codes(err.body))
+
+
+def retry_delay(attempt: int, base: float | None = None, *, cap: float | None = None) -> float:
+    delay = (RETRY_DELAY_S if base is None else base) * 2 ** min(attempt, 32)
+    if cap is not None:
+        delay = min(delay, cap)
+    return delay * random.uniform(0.9, 1.1)
 
 
 def connection_failure(exc: BaseException) -> bool:
@@ -1255,7 +1307,7 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 err = ModelError(exc.status, exc.body)
                 # Some servers (Apple's `fm serve`) report an overflow as a 5xx; resending cannot make it fit.
-                if exc.status < 500 or err.code in NON_RETRYABLE_CODES or _compaction.overflow(err) or attempt == limit:
+                if exc.status < 500 or _non_retryable_error(err) or _compaction.overflow(err) or attempt == limit:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 if not self._backoff(wait, f"HTTP {exc.status}", attempt, exc.status, error_detail(exc.body),
@@ -1380,12 +1432,10 @@ class Agent:
                 if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
-                if last.code in NON_RETRYABLE_CODES:
+                if _non_retryable_error(last):
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.
-                rate_limit = last.code in ("rate_limit_exceeded", "rate_limit_error")
-                if not (exc.status in (408, 409) or (exc.status == 429 and rate_limit)
-                        or (exc.status == 429 or exc.status >= 500) and exc.retry_after is not None):
+                if not (exc.status in (408, 409, 429) or exc.status >= 500 and exc.retry_after is not None):
                     raise self._gave_up(last) from None
                 retry_after, status = exc.retry_after, exc.status
                 reason, detail = f"HTTP {status}", error_detail(exc.body)
@@ -1432,7 +1482,12 @@ class Agent:
                     retries = 0
                     continue
                 break
-            wait = retry_after if retry_after is not None else retry_delay(retries)
+            if retry_after is not None:
+                wait = retry_after
+            elif status == 429:
+                wait = retry_delay(retries, RATE_LIMIT_DELAY_S, cap=RATE_LIMIT_MAX_DELAY_S)
+            else:
+                wait = retry_delay(retries)
             if not self._backoff(wait, reason, retries, status, detail, max_retries=limit):
                 break
             retries += 1
