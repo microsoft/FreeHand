@@ -447,6 +447,12 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |
+| `OSC7577_TOKEN` | set by terminals that support the Program Resume Protocol (OSC 7577); captured and unset at startup so child processes never inherit it |
+
+When `OSC7577_TOKEN` is supplied by the terminal on a real TTY, interactive mode emits authenticated OSC 7577
+resume commands (`freehand --resume <id>` plus any unsaved run-level `--model`/`--effort` overrides and the
+working directory), updates them on `/new`, `/resume` and `/fork`, and clears the record on normal exit while
+leaving it in place if the terminal ends unexpectedly.
 
 An entry of `mcp_servers` is `{"command": "...", "args": [...], "env": {...}}` for a server started as a process,
 or `{"url": "...", "headers": {...}}` for one over HTTP. `${NAME}` in `env` and `headers` values is read from the

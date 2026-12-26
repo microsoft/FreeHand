@@ -22,6 +22,7 @@ PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DIST = "freehand-ai"                 # the distribution name; the command and the package are called freehand
 SOURCE = "git+https://github.com/microsoft/FreeHand"
 CHECK_MODEL = "gpt-6.1-sol"          # live checks use this model by default, not the benchmark model (gpt-6-astra)
+EFFORT_CHOICES = ("none", "low", "medium", "high", "xhigh", "max", "persistent")
 # `freehand login <service>` saves an API key under the variable the provider reads it from.
 KEY_SERVICES = {
     "openai": ("OpenAI", providers.RESPONSES, "OPENAI_API_KEY"),
@@ -732,7 +733,8 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
     return found[pick]["path"] if pick is not None else None
 
 
-def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any]) -> int:
+def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, Any],
+                    *, resume_token: str | None = None) -> int:
     if not sys.stdin.isatty():
         print("The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.", file=sys.stderr)
         return 2
@@ -747,7 +749,7 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         if session.trust(cwd) is None and ask_trust(cwd) is None:
             return 0
         d = session.create(cwd, interactive=True, overrides=overrides)
-    app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides)
+    app = ui.Interactive(d, cwd, first=getattr(args, "first", None), overrides=overrides, resume_token=resume_token)
     if resumed:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
         if bound:                                    # the transcript is in the session's provider format
@@ -1341,6 +1343,9 @@ def windows_problem(command: str | None) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from freehand import program_resume
+    # Capture and unset OSC7577_TOKEN immediately so hooks, bash tools, editors and subcommands never inherit it.
+    resume_token = program_resume.capture_token()
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")
@@ -1356,7 +1361,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="with --resume or -c: go on in a copy of the session, leaving it as it was")
     parser.add_argument("--model", dest="session_model", help="model for this session")
     parser.add_argument("--effort", dest="session_effort",
-                        choices=["none", "low", "medium", "high", "xhigh", "max", "persistent"],
+                        choices=list(EFFORT_CHOICES),
                         help="reasoning effort for this session (none: thinking off; persistent: up to 24h, "
                              "potentially higher cost, on supported models only)")
     parser.add_argument("--provider", choices=list(providers.PROVIDERS),
@@ -1517,7 +1522,7 @@ def main(argv: list[str] | None = None) -> int:
             return startup_error(problem, "invalid_request", json_run)
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
-    return run_interactive(cwd, args, overrides)
+    return run_interactive(cwd, args, overrides, resume_token=resume_token)
 
 if __name__ == "__main__":
     sys.exit(main())

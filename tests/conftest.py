@@ -118,6 +118,8 @@ def isolated_home(tmp_path, monkeypatch):
     """Never read or write the real ~/.freehand (a real sign-in must not reach the fake servers)."""
     home = tmp_path / "freehand-home"
     monkeypatch.setenv("FREEHAND_HOME", str(home))
+    # Never inherit a host terminal's OSC 7577 token into offline tests.
+    monkeypatch.delenv("OSC7577_TOKEN", raising=False)
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
     for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
         monkeypatch.delenv(key, raising=False)

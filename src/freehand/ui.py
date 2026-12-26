@@ -16,6 +16,7 @@ import os
 import queue
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -42,8 +43,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
-                      session, style, tui, usercommands)
+from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter,
+                      program_resume, questions, session, style, tui, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
@@ -1308,10 +1309,12 @@ class Interactive:
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
-                 overrides: dict[str, Any] | None = None) -> None:
+                 overrides: dict[str, Any] | None = None, resume_token: str | None = None) -> None:
         self.cwd = cwd
         # --model, --effort and the rest as given to this process: /new and /fork keep them, as the first one had
         self.overrides = dict(overrides or {})
+        self._resume_token = program_resume.capture_token() if resume_token is None else (resume_token or None)
+        self.program_resume = program_resume.ProgramResume(None)
         self.hidden_steps = 0                            # of a resumed session, not drawn (ctrl+o draws them)
         # in a terminal the session runs on one fixed full screen: what it prints goes to a log
         # shown above the input, which stays at the bottom; scrolling moves through the log, never the terminal
@@ -1395,6 +1398,31 @@ class Interactive:
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self.status_cmd.trigger()
+        self.report_resume()
+
+    def resume_argv(self) -> list[str]:
+        """Command for OSC 7577 program resume: --resume <id>, plus any unsaved run-level --model/--effort."""
+        argv = ["freehand", "--resume", self.dir.name]
+        if not self.overrides:
+            return argv
+        try:
+            saved = json.loads(osutil.read_text(self.dir / "config.json"))
+        except (OSError, ValueError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        for key, flag in (("model", "--model"), ("reasoning_effort", "--effort")):
+            if key not in self.overrides:
+                continue
+            current = self.agent.cfg.get(key)
+            if current and current != saved.get(key):
+                if key == "reasoning_effort" and str(current) not in cli.EFFORT_CHOICES:
+                    continue
+                argv.extend((flag, str(current)))
+        return argv
+
+    def report_resume(self, *, force: bool = False) -> None:
+        self.program_resume.report(self.resume_argv(), cwd=self.cwd, force=force)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1743,7 +1771,14 @@ class Interactive:
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
+        self.program_resume = program_resume.ProgramResume(self._resume_token, output=self.pt_output)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        prev_sigcont = None
+        install_sigcont = (
+            hasattr(signal, "SIGCONT")
+            and threading.current_thread() is threading.main_thread()
+            and self.program_resume.active
+        )
         try:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
@@ -1752,8 +1787,20 @@ class Interactive:
                         self.terminal_theme.set_auto(True)
                         # A late OSC 11 reply must go through the parser, where it cannot cancel a picker.
                         self.terminal_theme.refresh()
+                    self.report_resume(force=True)
+                    if install_sigcont:
+                        prev_sigcont = signal.getsignal(signal.SIGCONT)
+
+                        def on_sigcont(signum: int, frame: Any) -> None:
+                            self.program_resume.refresh(nonblocking=True)
+                            if callable(prev_sigcont):
+                                prev_sigcont(signum, frame)
+
+                        signal.signal(signal.SIGCONT, on_sigcont)
                     return self.loop(patch_stdout)
                 finally:
+                    if install_sigcont:
+                        signal.signal(signal.SIGCONT, prev_sigcont)
                     self.terminal_theme.close()
         finally:
             self.status_cmd.close()
@@ -1789,6 +1836,7 @@ class Interactive:
 
     def loop(self, patch_stdout: Any) -> int:
         assert self.prompt is not None
+        user_quit = False
         # inline, output from the working thread appears above the input; on the full screen it goes to the log
         with patch_stdout(raw=True) if self.log is None else contextlib.nullcontext():
             while True:
@@ -1807,6 +1855,8 @@ class Interactive:
                 except KeyboardInterrupt:
                     continue
                 except EOFError:                        # (while the model works the input asked first, in a flash)
+                    # Clear the OSC 7577 record only when the user quit, never when the terminal closed our PTY.
+                    user_quit = bool(self.prompt.user_eof) and not getattr(self.pt_input, "closed", False)
                     break
                 if text == tui.REWIND:
                     self.rewind()
@@ -1822,6 +1872,7 @@ class Interactive:
                     continue
                 try:
                     if self.handle(text) == "quit":
+                        user_quit = True
                         break
                 except KeyboardInterrupt:
                     continue
@@ -1831,6 +1882,8 @@ class Interactive:
                     self.worker.join(30)
             self.wait_stage(cut=True)
             self.release()
+            if user_quit:
+                self.program_resume.clear()
         if self.log is None:
             self.renderer.notice("Session saved · freehand -c resumes it here")
         return 0
@@ -2200,6 +2253,7 @@ class Interactive:
         session.save_session_setting(self.agent.cfg, key, value)
         if key in self.overrides:                       # picked since --model/--effort: /new keeps the pick
             self.overrides[key] = value
+        self.report_resume()
 
     def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "",
                filterable: bool = True, **more: Any) -> Any:
@@ -3297,6 +3351,7 @@ class Interactive:
                      "reasoning left out.", "dim")
         self.say(f"Model: {model} · {name}")
         self.status_cmd.trigger()
+        self.report_resume()
 
     def switch_connection(self, cid: str, model: str) -> None:
         # A connection owns its transcript format and credentials; only an unused session can give way to it.
