@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -128,3 +130,66 @@ def test_recovery_retries_transcript_reads_without_normalizing_bytes(tmp_path, m
     assert agent.meta["cost_known"] is False
     assert agent.transcript_sha == ("" if fallback else runtime.sha(raw))
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize("stop", ["none", "response.created", "tool_start", "cancel"])
+def test_usage_survives_restart_before_tools(tmp_path, stop):
+    server = FakeResponses([[call("bash", 1, command="printf x >> count")],
+                            [call("bash", 2, command="true")], [say("finished")]])
+    try:
+        h = make_session(tmp_path, server.url, auth="none")
+        # Advance a fixed clock per request so the first checkpoint cannot satisfy the second by chance.
+        script = """
+import os
+import sys
+from pathlib import Path
+import agent
+
+a = agent.Agent(Path.cwd().parent)
+a.start()
+agent.now = lambda: a.meta["t0"] + 10 * a.meta["turn"]
+stop = sys.argv[1]
+
+def observe(kind, data):
+    if a.meta["turn"] != 2:
+        return
+    if kind == stop or data.get("event") == stop:
+        os._exit(73)
+    if stop == "cancel" and kind == "tool_end":
+        a.cancel()
+
+a.observer = observe
+try:
+    result = a.submit("start")
+    assert stop == "none" and result == ("replied", "finished")
+except agent.Cancelled:
+    assert stop == "cancel"
+"""
+        result = subprocess.run([sys.executable, "-c", script, stop], cwd=h / "src", capture_output=True, timeout=20)
+        assert result.returncode == (73 if stop in ("response.created", "tool_start") else 0), result.stderr
+        if stop != "none":
+            assert len(server.requests) == 2
+            runtime = load_runtime(h)
+            resumed = runtime.Agent(h)
+            assert resumed.start()
+            calls = 1 if stop == "response.created" else 2
+            m = resumed.meta
+            assert (m["model_calls"], m["turn"], m["elapsed_s"]) == (calls, calls, 10 * calls)
+            if stop == "cancel":
+                assert m["status"] == "idle"
+            runtime.now = lambda: m["t0"] + 30
+            assert resumed.submit("continue") == ("replied", "finished")
+    finally:
+        server.close()
+    assert len(server.requests) == 3
+    assert (tmp_path / "work" / "count").read_text() == "x"
+    for items in (server.requests[-1]["input"], transcript(h)):
+        assert [i["type"] for i in items if i.get("call_id") == "call_bash_1"] == [
+            "function_call", "function_call_output"]
+    records = map(json.loads, (h / "log" / "journal.jsonl").read_text().splitlines())
+    received = [r for r in records if r["kind"] == "model_call"]
+    m = meta(h)
+    assert m["model_calls"] == m["turn"] == len(received) == (2 if stop == "response.created" else 3)
+    assert m["elapsed_s"] == 30 and m["cost_known"] and m["cost_usd"] > 0
+    for key in ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens", "cost_usd"):
+        assert m[key] == pytest.approx(sum(r[key] for r in received))
