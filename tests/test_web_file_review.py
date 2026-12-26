@@ -242,7 +242,7 @@ def test_file_matrix_previews_menus_downloads_copy_and_finder(review, launches, 
                 page.wait_for('previewChecks.length === 1')
                 assert page.eval('previewChecks[0]') == dict(type='file-preview-check', ready=True, parentBlocked=True,
                                                            cookieBlocked=True, apiBlocked=True, image=800, css=True)
-                assert page.eval("document.querySelector('.preview-html').sandbox.value") == 'allow-scripts'
+                assert page.eval("document.querySelector('.preview-html').sandbox.value") == 'allow-scripts allow-forms'
             if kind == 'csv':
                 assert page.eval("activeFile.panel.querySelectorAll('tr').length") == 5
             if kind == 'pdf':
