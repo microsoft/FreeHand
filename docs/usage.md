@@ -99,6 +99,7 @@ sharing.
 | `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
 | `/remove-dir` | remove an additional folder from this project's `@` file completion (optional path argument) |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
+| `/diff --pick [all]` | type to filter changed files, Enter to view one, Esc to cancel; `all` uses the whole session |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |

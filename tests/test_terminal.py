@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, call as invocation
 
 import pytest
 from prompt_toolkit.data_structures import Size
@@ -656,6 +657,102 @@ def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeyp
     said(drv, "No MCP server is called 'nope'; there are: files, gone.")
     drv.back()
     drv.quit()
+
+
+@pytest.fixture
+def diff_app():
+    app = ui.Interactive.__new__(ui.Interactive)
+    app.renderer, app.output = renderer(width=120)
+    app.c = SimpleNamespace(width=120, is_terminal=True)
+    app._last_snap = None
+    app.snap_lock = threading.Lock()
+    app.select = Mock(return_value=None)
+    app.snaps = Mock(disabled=False)
+    app.snaps.entries.return_value = [{"commit": "first", "label": "start"}, {"commit": "last", "label": "edit"}]
+    files = [dict(path=p, status="M", binary=False, added=1, deleted=0) for p in ("other.py", "all", "--pick")]
+    files[0]["binary"] = True
+    app.snaps.diff.return_value = {"to": "now", "files": files, "patch": ""}
+    return app
+
+
+@pytest.mark.parametrize("arg,base,index,name", [("--pick", "last", 1, "all"), ("--pick all", "first", 2, "--pick")])
+def test_diff_pick_inspects_one_literal_path_from_the_listed_snapshot(diff_app, arg, base, index, name):
+    app = diff_app
+    summary = app.snaps.diff.return_value
+    app.snaps.diff.side_effect = [summary, {"files": [summary["files"][index]], "patch": "+chosen"}]
+    app.select.return_value = index
+    app.command(f"/diff {arg}")
+    assert app.select.call_args.args[1] == [("other.py", "M  binary"), ("all", "M  +1 −0"), ("--pick", "M  +1 −0")]
+    assert app.snaps.diff.call_args_list == [invocation(base, max_chars=0, path=""),
+                                             invocation(base, to="now", max_chars=10_000_000, only_file=name)]
+    out = app.output.getvalue()
+    assert f"1 file changed since your {base} message" in out and "+chosen" in out and "other.py" not in out
+
+
+def test_diff_pick_keeps_the_listed_version_across_edits(diff_app, tmp_path):
+    work, state = tmp_path / "work", tmp_path / "session"
+    work.mkdir()
+    state.mkdir()
+    path = work / "all"
+    path.write_text("before\n")
+    diff_app.snaps = ui.Snapshots(state, work)
+    diff_app.snaps.checkpoint("edit")
+    path.write_text("listed\n")
+    (work / "other").write_text("unrelated\n")
+
+    def select(title, rows, subtitle):
+        assert rows[0] == ("all", "M  +1 −1")
+        path.write_text("later\n")
+        return 0
+
+    diff_app.select = select
+    diff_app.command("/diff --pick")
+    out = diff_app.output.getvalue()
+    assert "+listed" in out and "later" not in out and "unrelated" not in out
+    assert path.read_text() == "later\n"
+
+
+def test_diff_pick_does_not_include_descendants_of_a_replaced_file(diff_app, tmp_path):
+    work, state = tmp_path / "work", tmp_path / "session"
+    work.mkdir()
+    state.mkdir()
+    path = work / "config"
+    path.write_text("old\n")
+    diff_app.snaps = ui.Snapshots(state, work)
+    diff_app.snaps.checkpoint("edit")
+    path.unlink()
+    path.mkdir()
+    (path / "child").write_text("unrelated\n")
+    diff_app.select.return_value = 0
+    diff_app.command("/diff --pick")
+    out = diff_app.output.getvalue()
+    assert "-old" in out and "unrelated" not in out and "1 file changed" in out
+
+
+def test_diff_pick_cancel_and_empty_list_do_not_load_patches(diff_app):
+    diff_app.command("/diff --pick")
+    assert not diff_app.output.getvalue()
+    diff_app.snaps.diff.return_value["files"] = []
+    diff_app.command("/diff --pick")
+    assert "No file changes since your last message" in diff_app.output.getvalue()
+    diff_app.select.assert_called_once()
+    assert diff_app.snaps.diff.call_args_list == [invocation("last", max_chars=0, path="")] * 2
+
+
+def test_diff_pick_plain_output_lists_files_and_how_to_inspect_one(diff_app):
+    diff_app.c.is_terminal = False
+    diff_app.command("/diff --pick all")
+    diff_app.select.assert_not_called()
+    out = diff_app.output.getvalue()
+    assert "other.py" in out and "Use /diff all PATH" in out
+
+
+@pytest.mark.parametrize("arg,base,path", [("", "last", ""), ("all", "first", ""), ("a b", "last", "a b"),
+                                           ("all --pick", "first", "--pick"), ("--pick me", "last", "--pick me")])
+def test_diff_only_picks_on_explicit_request(diff_app, arg, base, path):
+    diff_app.command(f"/diff {arg}")
+    diff_app.select.assert_not_called()
+    diff_app.snaps.diff.assert_called_once_with(base, max_chars=10_000_000, path=path)
 
 
 def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
