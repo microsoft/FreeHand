@@ -456,6 +456,27 @@ def test_the_json_stream_opens_with_the_session_and_closes_with_the_result(tmp_p
     assert second[-1]["status"] == "replied" and second[-1]["summary"] == "Again."
 
 
+def test_login_after_logout_names_the_account_and_the_way_to_another(monkeypatch, capsys, isolated_home):
+    from fakes import signed_in_store
+    from freehand.runtime import auth
+
+    def fake_login(store, **kw):
+        raise auth.AuthError("stopped by the test")
+    monkeypatch.setattr(auth, "login", fake_login)
+    signed_in_store(isolated_home)
+    cli.main(["login"])
+    assert "--new-account" not in capsys.readouterr().out          # still signed in: nothing to choose
+    store = auth.Store()
+    data = store.load()
+    auth._clear_tokens(data["accounts"]["user-1"])                 # what logout leaves
+    store.save(data)
+    cli.main(["login"])
+    out = capsys.readouterr().out
+    assert "dev@example.com" in out and "freehand login --new-account" in out
+    cli.main(["login", "--new-account"])
+    assert "dev@example.com" not in capsys.readouterr().out
+
+
 def test_signing_in_over_ssh_says_how_the_browser_gets_back_and_opens_none(monkeypatch, capsys):
     # The sign-in ends at 127.0.0.1 on the machine Freehand runs on; a browser on another computer cannot reach it.
     from freehand.runtime import auth

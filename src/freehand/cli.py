@@ -276,6 +276,10 @@ def cmd_login(args: argparse.Namespace) -> int:
     hint = remote_sign_in(args.port)
     if hint:
         print(hint, file=sys.stderr)
+    known = None if args.new_account else store.active()
+    if known and known.get("client_id") and not known.get("refresh_token"):      # signed out, still registered
+        print(f"Signing in again as {known.get('email') or known.get('subject')}. For a different account, stop and "
+              "run `freehand login --new-account`.")
     try:
         acct, first = auth.login(store, new_account=args.new_account, port=args.port,
                                  open_browser=(lambda url: None) if args.no_browser or hint else None)

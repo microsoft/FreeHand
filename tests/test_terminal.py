@@ -22,7 +22,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 from rich.text import Text
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, say, signed_in_store
 from repl_driver import Driver, wait_until
 from test_mcp import STDIO_SERVER
 from freehand import brand, meter, session, style, tui, ui
@@ -520,6 +520,29 @@ def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_bac
     assert url in joined                                           # the wrapped pieces join back into the link
     assert copied == [url] and "ssh -L 1455:127.0.0.1:1455" in " ".join(drv.out.split())
     drv.send("\x1b")
+    drv.quit()
+
+
+@pytest.mark.parametrize("keys, new_account", [("\r", False), ("\x1b[B\r", True), ("\x1b", None)])
+def test_login_after_logout_asks_which_chatgpt_account(tmp_path, isolated_home, monkeypatch, keys, new_account):
+    # Logout keeps the registration, which takes only its own account: without the question, nobody else can sign in.
+    signed_in_store(isolated_home)
+    monkeypatch.setattr(auth, "get_json", lambda *a, **kw: {"revocation_endpoint": "https://auth.example/revoke"})
+    monkeypatch.setattr(auth, "post_form", lambda *a, **kw: {})
+    assert auth.logout(auth.Store())
+    seen = []
+
+    def fake_login(store, *, new_account=False, **kw):
+        seen.append(new_account)
+        raise auth.AuthError("stopped by the test")
+    monkeypatch.setattr(auth, "login", fake_login)
+    drv = Session(session.create(tmp_path, interactive=True), tmp_path)
+    drv.asked("Set up Freehand")
+    drv.send("\r")                                                # Continue with ChatGPT
+    drv.asked("Which ChatGPT account?")
+    drv.send(keys)
+    drv.back()
+    assert seen == ([] if new_account is None else [new_account])
     drv.quit()
 
 
