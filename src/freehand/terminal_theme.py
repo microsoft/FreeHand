@@ -97,7 +97,6 @@ class TerminalTheme:
         if self.mode == "2" and not self.owns_mode:
             self.write("\x1b[?2031h")
             self.owns_mode = True
-        self.write("\x1b[?996n")
 
     def refresh(self) -> None:
         self.write("\x1b]11;?\x1b\\")
@@ -109,11 +108,15 @@ class TerminalTheme:
                 self.mode = mode
                 self.subscribe()
             return
-        name = {"1": "dark", "2": "light"}.get(scheme or "")
         if background is not None:
             name = style.background_theme(background)
-        if name is not None and self.auto:
-            self.changed(name)
+            if name is not None and self.auto:
+                self.changed(name)
+            return
+        # Mode 2031 reports appearance preference, which can disagree with a static background colour (e.g. Ghostty);
+        # treat it as a trigger to measure the actual background via OSC 11.
+        if scheme in ("1", "2") and self.auto:
+            self.refresh()
 
     def close(self) -> None:
         try:
