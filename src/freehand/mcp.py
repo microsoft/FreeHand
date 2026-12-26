@@ -337,8 +337,11 @@ class Client:
                 continue
             wanted = message.get("id")
             slot = self._pending.get(wanted) if isinstance(wanted, int) else None
-            if slot is not None:                     # an answer nobody waits for is dropped, as before
-                slot.put(message)
+            if slot is not None:
+                try:                                 # answers nobody waits for are dropped, as before, and so are
+                    slot.put_nowait(message)         # repeats of one already held: the loop must never wait here
+                except queue.Full:
+                    pass
 
     def _fail_pending(self, why: BaseException) -> None:
         with self._ids_lock:

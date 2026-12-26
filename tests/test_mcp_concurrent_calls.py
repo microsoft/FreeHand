@@ -4,6 +4,7 @@ unlinked the socket and forked a replacement daemon with an empty server behind 
 the first daemon was orphaned from every call made to the second."""
 from __future__ import annotations
 
+import queue
 import socket
 import sys
 import threading
@@ -167,3 +168,40 @@ def test_client_answers_two_calls_at_once(slow_server):
             t.join(15)
         assert results == {"c0": "slept", "c1": "slept"}
         assert time.time() - start < 3.5, "the two calls ran one after another"
+
+def test_a_repeated_answer_neither_duplicates_nor_stalls_routing():
+    """A misbehaving server answering one id twice must not wedge the single dispatcher: the repeat is dropped
+    like any other unwanted answer, and routing goes on to the server's own requests behind it."""
+
+    class Stub:
+        def __init__(self):
+            self.incoming = [{"jsonrpc": "2.0", "id": 1, "result": {"n": "first"}},
+                             {"jsonrpc": "2.0", "id": 1, "result": {"n": "second"}},
+                             {"jsonrpc": "2.0", "id": 9, "method": "ping"}]
+            self.sent: list[dict] = []
+
+        def receive(self, timeout):
+            if self.incoming:
+                return self.incoming.pop(0)
+            raise mcp.McpError("the script ended")       # not a Stdio: the loop closes down after the last message
+
+        def send(self, message):
+            self.sent.append(message)
+
+        def close(self):
+            pass
+
+        def said(self):
+            return ""
+
+    client = mcp.Client("stub", {"command": sys.executable, "args": ["-c", "pass"]}, timeout=2.0)
+    client.transport = Stub()                            # never speaks to a real process
+    slot: queue.Queue = queue.Queue(maxsize=1)
+    with client._ids_lock:
+        client._pending[1] = slot                        # as request() would have registered it
+    client._dispatch = threading.Thread(target=client._dispatch_loop, daemon=True)
+    client._dispatch.start()
+    client._dispatch.join(5)
+    assert not client._dispatch.is_alive()               # nothing blocked the loop on the repeat
+    assert slot.qsize() == 1 and slot.get_nowait()["result"] == {"n": "first"}   # the first answer, once only
+    assert any(m.get("id") == 9 and m.get("result") == {} for m in client.transport.sent)   # the ping went through
