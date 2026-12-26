@@ -9,6 +9,7 @@ moves back.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
@@ -823,7 +824,7 @@ class InputArea:
         self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
                                              focused_element=self.input_window),
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
-                               full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
+                               full_screen=log is not None, input=input, output=output,
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
@@ -835,16 +836,21 @@ class InputArea:
             log.on_copy = copied
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
-        threading.Thread(target=self._animate, daemon=True).start()
+        self._refresh_timer: asyncio.TimerHandle | None = None
+        self.app.before_render += self._schedule_refresh
 
-    def _animate(self) -> None:
-        """While the model works the activity line's light moves: redraw it often enough to look smooth."""
-        while True:
-            if self.host.busy and self.app.is_running:
-                self.app.invalidate()
-                time.sleep(1 / 30)
-            else:
-                time.sleep(0.1)
+    def _schedule_refresh(self, app: Application[Any]) -> None:
+        """Input and output already redraw the screen. Only the clock and flash expiry need a timer."""
+        if self._refresh_timer is not None:
+            self._refresh_timer.cancel()
+            self._refresh_timer = None
+        if app.is_done or app.loop is None:
+            return
+        delay = self.flash_until - time.monotonic()
+        if self.host.busy and not 0 < delay < 1:
+            delay = 1.0
+        if delay > 0:
+            self._refresh_timer = app.loop.call_later(delay, app.invalidate)
 
     # ---- state ------------------------------------------------------------------------------------------------- #
     def read(self, prefill: str = "") -> str:
@@ -978,7 +984,7 @@ class InputArea:
             put()
 
     def flash(self, text: str, seconds: float = 4.0) -> None:
-        self.flash_text, self.flash_until = text, time.time() + seconds
+        self.flash_text, self.flash_until = text, time.monotonic() + seconds
         self.app.invalidate()
 
     def shell_mode(self) -> bool:
@@ -1549,7 +1555,7 @@ class InputArea:
         slam plays the bar is up on the stage, so its place here stays empty."""
         width = self._width()
         model, level, tail = self.host.footer_parts()
-        flash = time.time() < self.flash_until
+        flash = time.monotonic() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
         pieces = [t for t in tail.split(" · ") if t]
