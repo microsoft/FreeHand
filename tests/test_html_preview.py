@@ -45,7 +45,7 @@ def test_html_gets_an_isolated_origin_but_source_and_download_stay_data(client, 
     assert status == 200 and body == (folder / data['name']).read_bytes()
     assert headers['Content-Type'] == 'text/html; charset=utf-8'
     policy = headers['Content-Security-Policy']
-    assert "sandbox allow-scripts; default-src 'none'" in policy and 'allow-same-origin' not in policy
+    assert "sandbox allow-scripts allow-forms; default-src 'none'" in policy and 'allow-same-origin' not in policy
     assert "base-uri 'none'" in policy and "form-action 'none'" in policy
     assert headers['Access-Control-Allow-Origin'] == '*'
     assert 'Set-Cookie' not in headers and headers['Referrer-Policy'] == 'no-referrer'
@@ -142,3 +142,53 @@ def test_preview_service_starts_lazily_and_closes_with_app(client, document):
     assert httpd is not None
     client.httpd.server_close()
     assert service.httpd is None and not service.roots and httpd.socket.fileno() == -1
+
+
+def test_a_widgets_policy_is_built_from_what_its_server_declared():
+    origin = 'http://127.0.0.1:1/'
+    floor = html_preview.widget_csp({}, origin)
+    assert "default-src 'none'" in floor and "frame-src 'none'" in floor and "base-uri 'none'" in floor
+    assert "connect-src http://127.0.0.1:1/" in floor and 'https://' not in floor
+
+    declared = html_preview.widget_csp({'connectDomains': ['https://api.example.com'],
+                                        'resourceDomains': ['https://cdn.example.com'],
+                                        'frameDomains': ['https://frame.example.com'],
+                                        'baseUriDomains': ['https://base.example.com']}, origin)
+    assert 'connect-src https://api.example.com http://127.0.0.1:1/' in declared
+    assert 'script-src \'unsafe-inline\' https://cdn.example.com http://127.0.0.1:1/' in declared
+    assert "frame-src https://frame.example.com" in declared and "base-uri https://base.example.com" in declared
+    assert "object-src 'none'" in declared and declared.startswith('sandbox allow-scripts allow-forms;')
+
+    # a domain that could end the directive does not become one
+    hostile = html_preview.widget_csp({'connectDomains': ["https://x.example.com; script-src *", 'https://ok.example',
+                                                          "*"]}, origin)
+    assert 'script-src *' not in hostile and '*' not in hostile.split('connect-src ')[1].split(';')[0]
+    assert 'https://ok.example' in hostile and html_preview.widget_csp('nonsense', origin) == floor
+
+
+def test_a_widgets_document_arrives_from_its_own_origin_under_its_policy(client):
+    previews = client.hub.html_previews
+    url = previews.widget(b'<!doctype html><p>widget</p>', {'connectDomains': ['https://api.example.com']}, 1000)
+    status, headers, body = fetch(url)
+    assert status == 200 and b'sandbox-proxy-ready' in body            # the proxy the page mounts
+    assert 'allow-scripts allow-same-origin' in headers['Content-Security-Policy']
+    assert "frame-src 'self'" in headers['Content-Security-Policy']
+
+    status, headers, body = fetch(url + 'view')
+    assert status == 200 and body == b'<!doctype html><p>widget</p>'
+    policy = headers['Content-Security-Policy']
+    assert 'connect-src https://api.example.com' in policy
+    assert 'allow-same-origin' not in policy and "frame-src 'none'" in policy
+    assert headers['Referrer-Policy'] == 'no-referrer' and headers['Cache-Control'] == 'no-store'
+
+    assert fetch(url + 'other')[0] == 404 and fetch(url.rstrip('/').replace('/w/', '/x/'))[0] == 404
+    previews.drop_widget(url)
+    assert fetch(url)[0] == 404 and fetch(url + 'view')[0] == 404
+
+
+def test_a_widget_past_the_ceiling_is_never_minted(client):
+    previews = client.hub.html_previews
+    with pytest.raises(ValueError) as caught:
+        previews.widget(b'x' * 500, {}, 100)
+    assert 'past the 100-byte ceiling' in str(caught.value)
+    assert previews.widgets == {} or len(previews.widgets) == 0

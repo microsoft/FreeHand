@@ -151,6 +151,9 @@ class Remote:
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return self.request("call", tool=tool, arguments=arguments)
 
+    def read(self, uri: str) -> dict[str, Any]:
+        return self.request("read", uri=uri)
+
 
 class Slot:
     def __init__(self, name: str, spec: dict[str, Any]):
@@ -316,8 +319,8 @@ def worker() -> None:
         for raw in sys.stdin.buffer:
             try:
                 msg = json.loads(raw)
-                result = (client.tools() if msg["method"] == "tools"
-                          else client.call(msg["tool"], msg["arguments"]))
+                result = (client.tools() if msg["method"] == "tools" else client.read(msg["uri"])
+                          if msg["method"] == "read" else client.call(msg["tool"], msg["arguments"]))
                 reply = {"result": result}
             except Exception:
                 reply = {"error": "Session MCP request failed."}

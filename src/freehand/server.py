@@ -253,7 +253,31 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
+        self.widget_allows: set[tuple[str, str, str]] = set()   # (session, the widget's server, another it may call)
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
+
+    def mcp_call(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A widget's tools/call, run on the person's behalf. A widget may only call the server it came from, unless
+        this person allowed another one for this session. The rule lives here, where the credentials are: a frame
+        that can postMessage can also say where it came from, so the page is not the one that refuses."""
+        sid, origin = str(data.get("session") or ""), str(data.get("from") or "")
+        name, tool = str(data.get("server") or ""), str(data.get("tool") or "")
+        arguments = data.get("arguments") if isinstance(data.get("arguments"), dict) else {}
+        spec = mcp.servers(session.read_settings()).get(name)
+        if spec is None:
+            raise ApiError(404, f"No MCP server is called {name!r}.")
+        if origin and name != origin and (sid, origin, name) not in self.widget_allows:
+            raise ApiError(403, f"A widget from {origin} may only call {origin}; allow {name} to let it.")
+        try:
+            with mcp.open_client(name, spec, timeout=30) as client:
+                result = client.call(tool, arguments)
+                # What the CLI prints as its mcp-ui marker, the API carries instead of leaving the page to derive it:
+                # a call shows the very view its tool declared, whenever the result or the listing said so. Asking
+                # costs the call nothing but the attempt — the result stands whether or not a listing answers.
+                ui = mcp.call_ui(client, tool, result)
+        except mcp.McpError as exc:
+            raise ApiError(502, f"{name}: {exc}") from None
+        return {"result": result, "ui": {"resourceUri": ui["resourceUri"]} if ui.get("resourceUri") else None}
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
         """A value for one GET scope, so an image/PDF/EventSource URL does not have to carry the session token.
@@ -583,6 +607,8 @@ class Hub:
                 "values": {k: s.get(k) for k in SETTINGS},
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
+                "mcp_app_max_bytes": mcp.app_max_bytes(),
+                "mcp_app_view_same_origin": mcp.view_same_origin(),
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
                 "instructions": str(user) if user else None, "home": str(auth.home()), "version": __version__,
                 "paths": {"config": str(session.settings_path()), "sessions": str(session.sessions_dir())}}
@@ -1016,6 +1042,37 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, f"{parts[2]}: {exc}") from None
             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
                                  for t in tools]})
+        elif parts == ["api", "mcp", "answer"]:
+            body = mcp.read_answer(str(query.get("grant") or ""))
+            if body is None:
+                raise ApiError(404, "No such answer.")       # never minted, or the OS reclaimed it
+            try:
+                self.json({"structuredContent": json.loads(body)})
+            except ValueError:
+                raise ApiError(502, "The answer is not JSON.") from None
+        elif parts == ["api", "mcp", "resource"]:
+            name, uri = str(query.get("server") or ""), str(query.get("uri") or "")
+            spec = mcp.servers(session.load_settings()).get(name)
+            if spec is None:
+                raise ApiError(404, "No such MCP server.")
+            try:
+                with mcp.open_client(name, spec, timeout=30) as client:
+                    result = client.read(uri)
+            except mcp.ResourceTooLarge as exc:              # past the ceiling: refused, not truncated
+                raise ApiError(413, str(exc)) from None
+            except mcp.McpError as exc:
+                raise ApiError(502, f"{name}: {exc}") from None
+            body, mime = mcp.resource_document(result)
+            meta = next((c.get("_meta") for c in (result.get("contents") or []) if isinstance(c, dict)
+                         and isinstance(c.get("_meta"), dict)), None)
+            declared = (meta.get("ui") or {}).get("csp") if isinstance(meta, dict) else None
+            declared = declared if isinstance(declared, dict) else {}
+            try:
+                url = hub.html_previews.widget(body.encode("utf-8"), declared, mcp.app_max_bytes(),
+                                               mcp.view_same_origin())
+            except ValueError as exc:
+                raise ApiError(413, str(exc)) from None
+            self.json({"url": url, "html": body, "mimeType": mime, "server": name, "uri": uri, "csp": declared})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
             mode = query.get("history")
@@ -1222,6 +1279,17 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(exc, workbench.WorkbenchError):
                     raise
                 raise workbench.WorkbenchError(str(exc)) from None
+        if parts == ["api", "open-link"]:
+            # A widget asks for this when the person presses its own "open in browser": the page cannot, being
+            # sandboxed, so the ask is answered here on the desktop instead. Only a page address will do.
+            url = str(data.get("url") or "")
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc or len(url) > 2048:
+                raise ApiError(400, "Only a web address can be opened in a browser.")
+            import webbrowser
+            if not webbrowser.open(url):
+                raise ApiError(502, "No browser here could open that.")
+            return {"ok": True}
         if parts == ["api", "shutdown"]:             # a background server being replaced by a newer build
             if hub.on_shutdown is None:
                 raise ApiError(404, "Not found.")
@@ -1282,7 +1350,29 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "logout"]:
             hub.sign_out(str(data.get("service")))
             return hub.settings(hub.location(data))
+        if parts == ["api", "mcp", "call"]:
+            return hub.mcp_call(data)
+        if parts == ["api", "mcp", "allow"]:
+            key = (str(data.get("session") or ""), str(data.get("from") or ""), str(data.get("server") or ""))
+            if key[1] and key[2] and key[1] != key[2]:
+                hub.widget_allows.add(key)
+            return {"ok": True}
+        if parts == ["api", "mcp", "widget-drop"]:
+            hub.html_previews.drop_widget(str(data.get("url") or ""))
+            return {"ok": True}
         if parts == ["api", "mcp"]:
+            if "app_max_bytes" in data:                 # the ceiling one widget's document may hold
+                ceiling = data.get("app_max_bytes")
+                if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling <= 0:
+                    raise ApiError(400, "The ceiling for one widget is a number of bytes.")
+                session.save_setting("mcp_app_max_bytes", ceiling)
+                return hub.settings(hub.location(data))
+            if "view_same_origin" in data:               # whether a widget's view keeps its own origin
+                same = data.get("view_same_origin")
+                if not isinstance(same, bool):
+                    raise ApiError(400, "A widget view's origin is on or off.")
+                session.save_setting("mcp_app_view_same_origin", same)
+                return hub.settings(hub.location(data))
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):

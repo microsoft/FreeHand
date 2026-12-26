@@ -888,6 +888,40 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui_lines(ui: dict[str, Any]) -> list[str]:
+    """What a tool's UI declaration adds to the schema printed for it: the resource, and the domains it named."""
+    out = [f"UI resource: {ui['resourceUri']}"]
+    named = [("connect", "connectDomains"), ("resource", "resourceDomains"), ("frame", "frameDomains"),
+             ("base-uri", "baseUriDomains")]
+    listed = [f"{label}: {', '.join(str(d) for d in ui['csp'][key])}" for label, key in named
+              if isinstance(ui["csp"].get(key), list) and ui["csp"][key]]
+    if listed:
+        out.append("CSP domains — " + "; ".join(listed))
+    return out
+
+
+def _read_resource(client: Any, args: argparse.Namespace) -> int:
+    """`freehand mcp read-resource`: an ordinary resource's text. A `ui://` resource reports only what it is, so a
+    widget's markup never reaches the model's context unless the person asked for the file."""
+    from freehand import mcp
+
+    body, mime = mcp.resource_document(client.read(args.uri))
+    if args.out:
+        try:
+            Path(args.out).write_text(body, encoding="utf-8")
+        except OSError as exc:
+            print(f"{args.out} could not be written ({exc}).", file=sys.stderr)
+            return 1
+        print(f"Wrote {len(body):,} bytes to {args.out} ({mime}).")
+    elif args.uri.startswith("ui://"):
+        print(f"UI resource {args.uri}: {len(body):,} bytes, {mime}.")
+        print("That is a document for a host to render, not text to read; `--out PATH` writes it to a file.")
+    else:
+        print(body)
+        print(f"({mime})")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     """The person's MCP servers: list, add, remove; and what the model runs from bash: tools, call."""
     import re
@@ -897,7 +931,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     raw = settings.get("mcp_servers") if isinstance(settings.get("mcp_servers"), dict) else {}
     known = mcp.servers(settings)
     action = args.action or "list"
-    if action in ("list", "tools", "call") and os.environ.get("FREEHAND_SESSION"):
+    if action in ("list", "tools", "call", "read-resource") and os.environ.get("FREEHAND_SESSION"):
         from freehand import acp_mcp
         try:
             known = acp_mcp.servers(settings, Path(os.environ["FREEHAND_SESSION"]))
@@ -960,9 +994,21 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                 print("The arguments must be a JSON object, e.g. '{\"path\": \"README.md\"}'.", file=sys.stderr)
                 return 2
         with mcp.open_client(args.server, spec, timeout=args.timeout) as client:
+            if action == "read-resource":
+                return _read_resource(client, args)
             if action == "call":
                 result = client.call(args.tool, arguments)
-                print(mcp.result_text(result))
+                ui = mcp.call_ui(client, args.tool, result)
+                if args.json:
+                    print(json.dumps({"server": args.server, "tool": args.tool,
+                                      "isError": bool(result.get("isError")), "result": result,
+                                      **({"ui": ui} if ui else {})}, ensure_ascii=False, indent=1))
+                else:
+                    print(mcp.result_text(result))
+                    if ui.get("resourceUri"):
+                        # A view renders from structuredContent, which the text above does not carry; the grant is
+                        # how the page fetches it without the payload passing through the model's turn.
+                        print(mcp.ui_marker(args.server, args.tool, ui["resourceUri"], mcp.write_answer(result)))
                 return 1 if result.get("isError") else 0
             tools = client.tools()
             if args.json:
@@ -973,8 +1019,12 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                     print(f"{args.server} has no tool {args.tool!r}; it has: {', '.join(t['name'] for t in tools)}.",
                           file=sys.stderr)
                     return 1
-                print(f"{tool['name']}\n{str(tool.get('description') or '').strip()}\n\nInput schema:\n"
-                      + json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False, indent=1))
+                shown = [f"{tool['name']}", str(tool.get("description") or "").strip(), "", "Input schema:",
+                         json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False, indent=1)]
+                ui = mcp.tool_ui(tool)
+                if ui:
+                    shown += ["", *_ui_lines(ui)]
+                print("\n".join(shown))
             else:
                 for t in tools:
                     first = (str(t.get("description") or "").strip().splitlines() or [""])[0]
@@ -1416,7 +1466,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("server", metavar="NAME")
     c.add_argument("tool")
     c.add_argument("arguments", nargs="?", default="{}")
-    for x in (t, c):
+    c.add_argument("--json", action="store_true", help="the result and any UI metadata as one JSON object")
+    r = m.add_parser("read-resource", help="read a resource by URI; a `ui://` resource reports only its size")
+    r.add_argument("server", metavar="NAME")
+    r.add_argument("uri")
+    r.add_argument("--out", help="write the resource to this path (a UI resource's markup is written only here)")
+    for x in (t, c, r):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
