@@ -265,14 +265,16 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   adds a folder: in a browser, a dialog that walks the machine's folders — the folders of the one shown, `..` to go
   up, and a box to type or paste a path — and adds the folder shown; the desktop app opens the system's folder
   dialog instead. `+` beside a project starts a session in it; its menu takes it off the list (the sessions stay,
-  and working there again brings it back). "New conversation" starts one in the project you are in.
+  and working there again brings it back), or moves every conversation of it to another folder. "New conversation"
+  starts one in the project you are in.
 - **Sessions.** Search (the magnifier, across Conversations and Projects; it finds projects by name too), rename
   (F2, or Enter on the title), pin to the top, archive (off the list; the Conversations or project menu lists them,
   and search still finds them),
-  export as a web page or Markdown, delete (the session moves to `~/.freehand/trash/`; nothing is erased). A
-  session the terminal or another window is working on shows the work as it happens; what you send meanwhile waits
-  in the input. With notifications on, a session that finishes in the background says so, and the tab's title
-  starts with ● while one works.
+  move to another project (the chosen folder becomes where it works and the project it is listed under; one
+  working a turn stays put), export as a web page or Markdown, delete (the session moves to `~/.freehand/trash/`;
+  nothing is erased). A session the terminal or another window is working on shows the work as it happens; what
+  you send meanwhile waits in the input. With notifications on, a session that finishes in the background says so,
+  and the tab's title starts with ● while one works.
 
 Keys: `⌘N` / `Ctrl+N` new session, `⌘K` search sessions, `⌘B` the sidebar, `⌘/` every key, `⌘,` settings, `F2`
 rename.
