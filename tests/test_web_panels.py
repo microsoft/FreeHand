@@ -63,6 +63,13 @@ def test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_l
         == [4, ["line6", "line7"]]
 
 
+def test_a_cursor_saved_before_the_screen_shrank_comes_back_on_the_screen():
+    # less and vim save the shell's cursor on entering the alternate screen; the drawer may shrink before they quit
+    for save, restore in (("\x1b[?1049h", "\x1b[?1049l"), ("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")):
+        then = f"(s.resize(2, 10), s.write({json.dumps(restore + 'x')}), [s.text(), s.x, s.y])"
+        assert screen("\r\n\r\n\x1b[20G" + save, then=then) == ["\n         x", 9, 1]
+
+
 def test_the_shell_s_questions_are_answered_and_keys_follow_its_cursor_mode():
     assert run("(() => { const got = []; const s = new FreehandTerminal.Screen(10, 3, (r) => got.push(r)); "
                "s.write('ab\\x1b[6n\\x1b[c'); return got; })()", "terminal.js") == ["\x1b[1;3R", "\x1b[?1;2c"]
