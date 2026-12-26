@@ -189,6 +189,8 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
                        "ts": ev.get("ts")}
             else:
                 pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                if ev.get("output"):
+                    pending["output"] = ev["output"]
         elif kind == "tool_result":
             if pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev
@@ -223,13 +225,18 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
 def bash_output(entry: dict[str, Any]) -> str:
     """The command's full output from its output file, without the "$ command" line the file starts with."""
     result = entry.get("result") or {}
+    path = result.get("output") or entry.get("output")
+    if not path:
+        return ""
     try:
-        text = Path(str(result.get("output"))).read_text(encoding="utf-8", errors="replace")
+        text = Path(str(path)).read_text(encoding="utf-8", errors="replace")
     except (OSError, ValueError):
         return ""
     command = entry["args"].get("command")
     prefix = f"$ {command}\n" if isinstance(command, str) else None
-    return text[len(prefix):] if prefix and text.startswith(prefix) else text.split("\n", 1)[-1]
+    if prefix and text.startswith(prefix):
+        return text[len(prefix):]
+    return text.split("\n", 1)[1] if "\n" in text else ""
 
 
 def _with_pictures(d: Path, entries: Iterable[dict[str, Any]], image_offset: int) -> Iterator[dict[str, Any]]:

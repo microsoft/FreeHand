@@ -242,6 +242,10 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
                 entry["status"], entry["output"] = questions.receipt(r["result"])
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
+                if k == "bash":
+                    partial = export.bash_output(e)
+                    if partial:
+                        entry["output"] = clip(partial)
             out.append(entry)
     return out
 
