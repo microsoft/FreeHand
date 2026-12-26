@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from freehand import session
+from freehand import session, snapshots
 from test_server import Client
 
 
@@ -142,3 +142,24 @@ def test_a_moved_session_leaves_its_worktrees_tie_behind(tmp_path, isolated_home
     session.move(d, other)
     info = _read(d.name, "session.json")
     assert info["project"] == str(other) and info["cwd"] == str(other) and "worktree" not in info
+
+def test_an_open_conversation_checkpoints_the_new_folder(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        c = client.hub.controllers[sid]
+        (src / "file.txt").write_text("one")
+        assert c.snaps.checkpoint("before the move")                   # a checkpoint of this session, in src's store
+        assert c.snaps.entries()
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(dst)})[0] == 200
+        assert c.snaps.workdir.resolve() == dst.resolve()              # checkpoints and undo work where bash now does
+        assert c.snaps.git_dir == snapshots.store_for(dst)
+        assert c.snaps.entries() == []                                 # src's commits cannot be diffed or undone here
+        (dst / "file.txt").write_text("two")
+        second = c.snaps.checkpoint("after the move")
+        assert [e["commit"] for e in c.snaps.entries()] == [second]    # from now on only this folder's checkpoints
+    finally:
+        client.close()
