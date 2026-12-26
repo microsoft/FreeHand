@@ -546,6 +546,16 @@ def test_headless_missing_api_base_finishes_with_a_typed_result(capsys):
     assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_request"
 
 
+def test_headless_unsupported_effort_finishes_with_a_typed_result(monkeypatch, capsys):
+    monkeypatch.setattr(cli.modelmetadata, "bundled_efforts",
+                        lambda: {"127.0.0.1": {"mistral-medium-3.5": "none high"}})
+    assert cli.main(["--provider", "openai-chat", "--api-base", "http://127.0.0.1:1/v1",
+                     "--model", "mistral-medium-3.5", "--effort", "low", "--json", "-p", "task"]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["error_code"] == "invalid_request"
+    assert "takes the reasoning effort none, high" in result["summary"]
+
+
 def test_headless_login_hint_does_not_echo_custom_configuration(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     name = "EXAMPLE_UNCONFIGURED_NAME"
