@@ -2208,7 +2208,13 @@ function updateCodeFooters() {
   }
   resizedCode.clear();
   for (const { block, button } of changes) {
-    if (button) { button.remove(); continue; }
+    if (button) {
+      if (document.activeElement === button) {
+        block.querySelector(".code-bar [data-copy]")?.focus({ preventScroll: true });
+      }
+      button.remove();
+      continue;
+    }
     const lower = el("button", "act");
     lower.type = "button";
     lower.title = "Copy code";

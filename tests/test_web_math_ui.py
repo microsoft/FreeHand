@@ -128,14 +128,19 @@ def test_lower_copy_follows_wrap_and_streamed_content(page):
     assert page.eval("document.activeElement === lower")
     click(page, '[data-wrap]')
     page.wait_for("log.querySelectorAll('[data-copy]').length === 1")
+    assert page.eval("document.activeElement === log.querySelector('[data-wrap]')")
 
 
 def test_lower_copy_tracks_the_available_chat_height(page):
     page.set_viewport(1200, 620)
     show(page, "```text\n" + "line\n" * 18 + "```")
     page.wait_for("log.querySelectorAll('[data-copy]').length === 2", timeout=3)
+    page.eval("window.upper = log.querySelector('.code-bar [data-copy]'); upper.focus()")
+    key(page, "Tab")
+    assert page.eval("document.activeElement === log.querySelector('.code > [data-copy]')")
     page.set_viewport(1200, 1200)
     page.wait_for("log.querySelectorAll('[data-copy]').length === 1")
+    assert page.eval("document.activeElement === upper")
 
 
 def test_math_and_code_themes_and_horizontal_overflow_stay_local(page):
