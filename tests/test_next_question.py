@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+from unittest.mock import Mock
 
 import pytest
 
@@ -116,6 +117,37 @@ def test_running_request_can_be_cut_and_late_results_are_discarded(tmp_path, mon
         assert finished(manager)["status"] == "cancelled" and not manager.saved["text"]
     finally:
         release.set()
+        manager.cancel()
+
+
+@pytest.mark.parametrize(("value", "seconds"), [
+    (60, 60), (1, 1), (300, 300), (0, 15), (301, 15), (True, 15), ("60", 15), (60.0, 15), (None, 15),
+])
+def test_new_suggestions_use_the_user_timeout_for_both_timer_and_stream(tmp_path, monkeypatch, value, seconds):
+    idle_timeouts = []
+    timer = Mock()
+
+    def send(agent, *_):
+        idle_timeouts.append(agent.cfg["stream_idle_timeout_ms"])
+        return {"status": "completed", "output": []}
+
+    monkeypatch.setattr(suggestions.threading, "Timer", timer)
+    monkeypatch.setattr(Agent, "credentials", lambda self: ("test-key", "api_key"))
+    monkeypatch.setattr(Agent, "_send_once", send)
+    manager = suggestions.Suggestions(tmp_path / "suggestion.json", lambda _: None)
+    cfg = {"stream_idle_timeout_ms": 12345}
+    try:
+        manager.request("first", cfg, [])
+        first = finished(manager).copy()
+        assert first["status"] == "empty"
+        session.save_setting("next_question_timeout_s", value)
+        assert manager.request("first", cfg, []) == first
+        manager.request("second", cfg, [])
+        assert finished(manager)["status"] == "empty"
+        assert [entry.args[0] for entry in timer.call_args_list] == [15, seconds]
+        assert idle_timeouts == [15000, seconds * 1000]
+        assert cfg["stream_idle_timeout_ms"] == 12345
+    finally:
         manager.cancel()
 
 
