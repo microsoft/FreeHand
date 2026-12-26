@@ -530,6 +530,22 @@ def test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fall
     assert m["cost_known"] is True and m["cost_usd"] == 0.0025
 
 
+@pytest.mark.parametrize("piped", [
+    "\x1b[200~\toc_sk_clean\x1b[201~\n",              # what a bracketed paste adds on either side
+    "\x1b[1moc_sk_clean\x1b[0m\n",                    # colour codes a copy out of a terminal carries
+    "oc_sk_clean\r\n",                                 # a CRLF from a pipe
+])
+def test_a_pasted_key_is_saved_without_terminal_escapes(monkeypatch, piped):
+    import io
+    import sys
+
+    from freehand import cli
+    from freehand.runtime import auth
+    monkeypatch.setattr(sys, "stdin", io.StringIO(piped))
+    assert cli.main(["login", "deepseek"]) == 0
+    assert auth.Store().api_keys()["DEEPSEEK_API_KEY"] == "oc_sk_clean"
+
+
 def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     import io
     import sys
