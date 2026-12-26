@@ -116,3 +116,82 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
     chrome_page.eval(choose % "")
     chrome_page.wait_for(f"{total} === '$47.00'")
     assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+
+
+def test_usage_slash_command_opens_usage_settings_without_interrupting_session(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval(FAKE_USAGE)
+    chrome_page.eval("""(() => {
+      window._usageCmdApiCalls = [];
+      const orig = window.fetch;
+      window.fetch = (path, options) => {
+        window._usageCmdApiCalls.push([String(path), options?.method || 'GET']);
+        return orig(path, options);
+      };
+    })()""")
+
+    # 1. Typing /us surfaces /usage in slash-command autocomplete, and picking it opens Usage settings.
+    chrome_page.eval("""(() => {
+      const inp = $('input');
+      inp.focus();
+      setInput('/us');
+      inp.dispatchEvent(new Event('input'));
+    })()""")
+    chrome_page.wait_for("view.popupItems.some(item => item.key === '/usage')")
+    assert chrome_page.eval("[...document.querySelectorAll('#popup .k')].map(n => n.textContent)") == ["/usage"]
+    chrome_page.eval("$('input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+    chrome_page.wait_for("Boolean(document.querySelector('dialog.settings .usage-model'))")
+    assert chrome_page.eval("document.querySelector('dialog.settings nav button.on').textContent") == "Usage"
+    assert chrome_page.eval("$('input').value") == ""
+    chrome_page.eval("document.querySelector('dialog.settings .settings-close').click()")
+    chrome_page.wait_for("!$('dialog').open")
+
+    # 2. Submitting /usage directly while a turn is active opens Usage without interrupting or sending to the model.
+    chrome_page.eval("""(() => {
+      // Wait out initial SSE hello by pinning the local busy flag on the active session controller state.
+      window._usageCmdApiCalls = [];
+      if (view.stream) { view.stream.close(); view.stream = null; }
+      setState({...view.state, busy: true, stopping: false});
+      setInput('/usage');
+      hidePopup();
+      void send();
+    })()""")
+    chrome_page.wait_for("$('dialog').open && Boolean(document.querySelector('dialog.settings .usage-model'))")
+    assert chrome_page.eval("document.querySelector('dialog.settings nav button.on').textContent") == "Usage"
+    assert chrome_page.eval("view.state.busy") is True
+    assert chrome_page.eval("$('input').value") == ""
+    calls = chrome_page.eval("window._usageCmdApiCalls")
+    assert not any("/message" in path or "/interrupt" in path for path, _ in calls)
+    chrome_page.eval("document.querySelector('dialog.settings .settings-close').click()")
+    chrome_page.wait_for("!$('dialog').open")
+
+    # 3. /usage is also listed in /help and works from the command palette and welcome screen (no active session).
+    chrome_page.eval("help()")
+    chrome_page.wait_for("$('dialog').open && $('dialog').textContent.includes('/usage')")
+    chrome_page.eval("$('dialog').close()")
+    chrome_page.wait_for("!$('dialog').open")
+    chrome_page.eval("commandPalette()")
+    chrome_page.wait_for("$('dialog').open && Boolean(document.querySelector('#dialog input'))")
+    chrome_page.eval("""(() => {
+      const box = document.querySelector('#dialog input');
+      box.value = '/usage';
+      box.dispatchEvent(new Event('input'));
+    })()""")
+    chrome_page.wait_for("[...document.querySelectorAll('#dialog .palette-option')]"
+                         ".some(o => o.textContent.includes('/usage'))")
+    chrome_page.eval("[...document.querySelectorAll('#dialog .palette-option')]"
+                     ".find(o => o.textContent.includes('/usage')).click()")
+    chrome_page.wait_for("$('dialog').open && Boolean(document.querySelector('dialog.settings .usage-model'))")
+    assert chrome_page.eval("document.querySelector('dialog.settings nav button.on').textContent") == "Usage"
+    chrome_page.eval("document.querySelector('dialog.settings .settings-close').click()")
+    chrome_page.wait_for("!$('dialog').open")
+
+    # 4. Works cleanly before any session exists (welcome screen), without creating a session.
+    chrome_page.eval("clearSession(); window._usageCmdApiCalls = []; setInput('/usage'); void send();")
+    chrome_page.wait_for("$('dialog').open && Boolean(document.querySelector('dialog.settings .usage-model'))")
+    assert chrome_page.eval("view.session") is None
+    assert chrome_page.eval("document.querySelector('dialog.settings nav button.on').textContent") == "Usage"
+    calls = chrome_page.eval("window._usageCmdApiCalls")
+    assert not any(path == "/api/sessions" and method == "POST" for path, method in calls)
+    assert not chrome_page.exceptions
