@@ -19,7 +19,8 @@ from typing import Any, BinaryIO, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
+from freehand.runtime.agent import (DEFAULT_CONFIG, PRICING, base_model, gateway_price_path, gateway_prices,
+                                    supports_persistent)
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -521,6 +522,64 @@ def models_cache() -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
+
+
+def listed_rates(price: Any) -> dict[str, float] | None:
+    if not isinstance(price, dict):
+        return None
+    rates = {}
+    for source, key in (("input", "input"), ("output", "output"), ("cache_read", "cached_input"),
+                        ("cache_write", "cache_write")):
+        value = price.get(source + "_usd_per_1m")
+        if value is None and source.startswith("cache"):
+            continue
+        if type(value) not in (int, float) or not 0 <= value < 1e300:
+            return None
+        rates[key] = value / 1e6
+    return rates
+
+
+def priced_models(token: str | None, base: str) -> list[dict[str, Any]]:
+    models = auth.list_models(token, base)
+    prices: dict[str, Any] = {}
+    for model in models:
+        raw = model.get("llm_hub_price")
+        rates = listed_rates(raw)
+        if not rates:
+            continue
+        if raw.get("long_context") is not None:
+            tier = raw["long_context"]
+            long = listed_rates(tier)
+            if not long or type(tier.get("threshold_tokens")) is not int or tier["threshold_tokens"] <= 0:
+                continue
+            rates = {**rates, "long_above": tier["threshold_tokens"], "long": long}
+        prices[model["slug"]] = rates
+    path = gateway_price_path(base)
+    if prices or path.exists():
+        with contextlib.suppress(OSError):  # A read-only home must not break model discovery.
+            _atomic_write_json(path, prices)
+    return models
+
+
+def price_labels(cfg: dict[str, Any], models: list[str]) -> dict[str, str]:
+    listed = gateway_prices(cfg)
+    catalog = models_cache().get("models")
+    if not isinstance(catalog, dict):
+        catalog = {}
+    labels = {}
+    for model in models:
+        base = base_model(model)
+        override = cfg.get("pricing_per_token") if model == cfg.get("model") else None
+        cached = catalog.get(model) or catalog.get(base) or catalog.get(base.lower())
+        rates = override or listed.get(model) or PRICING.get(base)
+        if not rates and isinstance(cached, dict):
+            rates = cached.get("pricing")
+        if not isinstance(rates, dict):
+            continue
+        inp, out = rates.get("input"), rates.get("output")
+        if all(type(x) in (int, float) and 0 <= x < 1e294 for x in (inp, out)):
+            labels[model] = f"${inp * 1e6:g} in / ${out * 1e6:g} out per 1M"
+    return labels
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,

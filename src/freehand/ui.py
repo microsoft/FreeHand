@@ -2559,9 +2559,14 @@ class Interactive:
                 if models or others:
                     profiles = session.load_settings().get("connections") or {}
                     own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
-                    names = [*models, *(m for _, _, m in others)]
-                    prices = standard_prices(names)
-                    rows = [(m, price_hint(prices.get(m))) for m in names]
+                    # What this connection's gateway lists (or the price set for the model) wins for its own models.
+                    listed = dict(session.gateway_prices(self.agent.cfg))
+                    if self.agent.cfg.get("pricing_per_token"):
+                        listed[current] = self.agent.cfg["pricing_per_token"]
+                    mine = standard_prices(models, listed)
+                    prices = standard_prices([m for _, _, m in others])
+                    rows = [*((m, price_hint(mine.get(m))) for m in models),
+                            *((m, price_hint(prices.get(m))) for _, _, m in others)]
                     if current in models:
                         i = models.index(current)
                         rows[i] = (current, (rows[i][1] + "  current").strip())
@@ -2576,8 +2581,9 @@ class Interactive:
                     found = ("A model of another connection continues this conversation there" if self.agent.items
                              else "A model of another connection starts this session there")
                     subtitles = [here, *(there.format(name) for name in tabs[1:]), found]
-                    if prices:
-                        subtitles = [s + "\nStandard USD / 1M tokens · read/write = cache" for s in subtitles]
+                    if mine or prices:
+                        unit = "USD" if any(m in listed for m in models) else "Standard USD"
+                        subtitles = [f"{s}\n{unit} / 1M tokens · read/write = cache" for s in subtitles]
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
                                        subtitle=subtitles,
                                        typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
@@ -3390,7 +3396,7 @@ def efforts_text(offered: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
-def standard_prices(models: list[str]) -> dict[str, list[str]]:
+def standard_prices(models: list[str], listed: dict[str, Any] | None = None) -> dict[str, list[str]]:
     """Reference prices, not a connection's negotiated rate. Read the synced catalog once per picker."""
     try:
         catalog = session.models_cache().get("models")
@@ -3406,7 +3412,7 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
     result = {}
     for model in models:
         base = base_model(model)
-        rate = PRICING.get(base)
+        rate = (listed or {}).get(model) or PRICING.get(base)
         if not rate and isinstance(catalog, dict):
             for key in (model, base, base.lower()):
                 entry = catalog.get(key)
@@ -3480,8 +3486,8 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
-                                                    str(gw["api_base"]))]
+        key = providers.request_key(str(gw.get("api_key_env") or ""))
+        return [m["slug"] for m in session.priced_models(key, str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
@@ -3499,7 +3505,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
                                                 f"(or set ${cfg.get('api_key_env')}).")
         return [m["slug"] for m in session.refresh_models(key, cfg["api_base"], provider, timeout=5)]
     can_list = key or provider == "openai-chat" or cfg.get("auth") == "none"
-    return [m["slug"] for m in auth.list_models(key, cfg["api_base"])] if can_list else []
+    return [m["slug"] for m in session.priced_models(key, cfg["api_base"])] if can_list else []
 
 
 def discard(d: Path) -> None:

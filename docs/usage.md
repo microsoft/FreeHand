@@ -417,7 +417,13 @@ per command.
 
 ## Prices
 
-The cost shown to you and to the model comes from a built-in table of list prices
+The terminal `/model` picker and `freehand models --prices` show known base input and output rates in USD
+per million tokens. `freehand models` keeps its normal output. OpenAI-compatible model discovery reads
+`llm_hub_price` entries from `/models` and caches rates by endpoint and exact model ID for 24 hours.
+Run `freehand models` to refresh them before headless work. A dynamic route may have no fixed rate.
+Estimates include advertised cache prices and long-context tiers. Explicit session pricing takes priority.
+
+When no gateway price is available, cost estimates use a built-in table of list prices
 (`PRICING` in [`runtime/agent.py`](../src/freehand/runtime/agent.py), with the date each block was read). Providers
 change prices; when the table is out of date, set `pricing_per_token` in a session's `config.json`. A model the table
 does not know shows no cost rather than a wrong one. With a ChatGPT sign-in the figure is what the tokens would cost

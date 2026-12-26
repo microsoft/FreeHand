@@ -419,13 +419,17 @@ def cmd_models(args: argparse.Namespace) -> int:
                 models = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]}
                           for m in session.refresh_models(key, base, name, timeout=5)]
             else:
-                models = auth.list_models(key, base)
+                models = session.priced_models(key, base)
     except Exception as exc:  # noqa: BLE001  (a sign-in problem, the network, a service without a model list)
         _, message = connections.discovery_error(exc)
         print(message, file=sys.stderr)
         return 1
+    prices = getattr(args, "prices", False)
+    labels = session.price_labels({"api_base": base}, [m["slug"] for m in models]) if prices else {}
     for m in models:
-        print(m["slug"] if m["name"] == m["slug"] else f"{m['slug']}  ({m['name']})")
+        name = m["slug"] if m["name"] == m["slug"] else f"{m['slug']}  ({m['name']})"
+        price = labels.get(m["slug"])
+        print(f"{name}  {price}" if price else name)
     return 0
 
 
@@ -1391,6 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_logout)
     sub.add_parser("status", help="show the sign-in and which API keys are there").set_defaults(func=cmd_status)
     p = sub.add_parser("models", help="list the models you can use, or sync pricing/context windows")
+    p.add_argument("--prices", action="store_true", help="show known input and output USD rates per million tokens")
     p.add_argument("--provider", choices=list(providers.PROVIDERS),
                    help="default: the provider of new sessions")
     p.add_argument("--sync", action="store_true",

@@ -483,7 +483,9 @@ def list_models(token: str, api_base: str = RESOURCE, timeout: float = 5) -> lis
     if isinstance(data.get("models"), list):
         return [{"slug": m.get("slug"), "name": m.get("display_name") or m.get("slug")}
                 for m in data["models"] if m.get("visibility", "list") == "list" and m.get("slug")]
-    return [{"slug": m.get("id"), "name": m.get("id")} for m in data.get("data") or [] if m.get("id")]
+    return [{"slug": m["id"], "name": m["id"],
+             **({"llm_hub_price": m["llm_hub_price"]} if "llm_hub_price" in m else {})}
+            for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")]
 
 
 # ---- Google Cloud (Vertex AI) -------------------------------------------------------------------------------------- #
