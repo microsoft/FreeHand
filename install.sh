@@ -3,8 +3,9 @@
 #
 #   curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 #
-# Freehand is built from its source on GitHub; it is not published on PyPI yet. FREEHAND_INSTALL_SPEC picks something
-# else to install, for example a local checkout. Run it again, or `freehand update`, to upgrade.
+# By default Freehand is built from its source on GitHub; it is also published on PyPI as freehand-ai.
+# FREEHAND_INSTALL_SPEC picks something else to install, for example a local checkout. Run it again, or
+# `freehand update`, to upgrade.
 set -eu
 
 spec="${FREEHAND_INSTALL_SPEC:-git+https://github.com/microsoft/FreeHand}"
