@@ -124,6 +124,19 @@ def test_opening_a_dialog_with_a_shortcut_dismisses_the_previous_menu(ui):
         assert ui.eval("!document.querySelector('.pop')")
 
 
+@pytest.mark.parametrize("field", ["find", "findtext"])
+def test_search_leaves_candidate_keys_to_the_input_method(ui, field):
+    ui.eval("search(true)" if field == "find" else "openFind()")
+    ui.call("Input.insertText", {"text": "ni"})
+    for composing in ("isComposing: true", "keyCode: 229"):
+        for name in ("ArrowDown", "Enter", "Escape"):
+            assert ui.eval(f"$('{field}').dispatchEvent(new KeyboardEvent('keydown', "
+                           f"{{key: '{name}', {composing}, bubbles: true, cancelable: true}}))")
+            assert ui.eval(f"document.activeElement === $('{field}') && $('{field}').value === 'ni'")
+    key(ui, "Escape")
+    assert ui.eval(f"!$('{field}').checkVisibility() && document.activeElement === input")
+
+
 def test_escape_in_search_only_closes_search_and_never_interrupts_the_turn(ui):
     click(ui, ".panel-toggle")
     ui.wait_for("!$('drawer').hidden")
