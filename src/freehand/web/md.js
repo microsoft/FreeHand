@@ -940,6 +940,10 @@ function markdown(source) {
         }
         const indent = item[1].length, tag = /\d/.test(item[2]) ? "ol" : "ul";
         while (stack.length && indent < stack[stack.length - 1].indent) html += `</li></${stack.pop().tag}>`;
+        // a switch between bullet and numbered items at the same indent starts a new list
+        if (stack.length && indent === stack[stack.length - 1].indent && stack[stack.length - 1].tag !== tag) {
+          html += `</li></${stack.pop().tag}>`;
+        }
         if (!stack.length || indent > stack[stack.length - 1].indent) {
           stack.push({ indent, tag });
           const start = tag === "ol" ? parseInt(item[2], 10) : 1;

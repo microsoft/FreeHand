@@ -568,6 +568,10 @@ def test_snapshots_batch_restore_and_md_js_nested_links(tmp_path):
     ("line one\nline two", "<p>line one<br>line two</p>"),
     ("__bold__, _em_ and snake_case_name", "<strong>bold</strong>, <em>em</em> and snake_case_name"),
     ("<https://a.example/c>", 'href="https://a.example/c"'),
+    ("- a\n- b\n1. one\n2. two", "<ul><li>a</li><li>b</li></ul><ol><li>one</li><li>two</li></ol>"),  # two lists
+    ("1. one\n- a", "<ol><li>one</li></ol><ul><li>a</li></ul>"),
+    ("- a\n3. x", '<ul><li>a</li></ul><ol start="3"><li>x</li></ol>'),
+    ("- top\n  - a\n  1. b", "<ul><li>top<ul><li>a</li></ul><ol><li>b</li></ol></li></ul>"),
 ])
 def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
     node = shutil.which("node")
