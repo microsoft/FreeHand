@@ -3188,13 +3188,13 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
-  loadOverview.pending = (loadOverview.pending || 0) + 1;
-  loadOverview.asked = Date.now();
+  const waiting = (loadOverview.waiting ||= new Map());
+  waiting.set(req, Date.now());
   let data;
   try {
     data = await api("/api/state" + (String(query) ? `?${query}` : ""));
   } finally {
-    loadOverview.pending -= 1;
+    waiting.delete(req);
   }
   // An answer is left out when a later one is already shown or the page has since asked about another folder, not
   // because a later request was made: where an overview takes seconds, requests overlap, and waiting for the last
@@ -3234,8 +3234,10 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
 
 // What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
 // server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
+// Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
 function pollOverview() {
-  if (loadOverview.pending && Date.now() - loadOverview.asked < 30000) return;
+  const now = Date.now();
+  for (const asked of (loadOverview.waiting || new Map()).values()) if (now - asked < 30000) return;
   loadOverview(undefined, undefined, false).catch(() => {});
 }
 

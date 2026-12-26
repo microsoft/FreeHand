@@ -271,9 +271,23 @@ const cases = {
     assert.equal(asked(), 3, "a request that failed is not waited for");
     b.context.pollOverview();
     assert.equal(asked(), 3);
-    vm.runInContext(`Date.now = () => ${Date.now() + 31000}`, b.context);
+    const start = Date.now();
+    vm.runInContext(`Date.now = () => ${start + 31000}`, b.context);
     b.context.pollOverview();
     assert.equal(asked(), 4, "an answer that never comes must not stop the timer for good");
+    // the third request is never answered: the timer must not go on waiting for it once a later one has been
+    b.requests[3].resolve({ cwd: "/work", projects: [], theme: "later" });
+    await tick();
+    vm.runInContext(`Date.now = () => ${start + 34000}`, b.context);
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "one request that hangs must not slow every later tick down to its wait");
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "the request just made is waited for like any other");
+    b.requests[2].resolve({ cwd: "/work", projects: [], theme: "hung" });
+    await tick();
+    assert.equal(b.view.overview.theme, "later", "the answer that came at last must not replace a later one");
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "nor does it end the wait for the request after it");
   },
   async project_race() {
     const b = browser();
