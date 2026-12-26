@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, key, review_screenshots
 import test_web_timeline as timeline
 
 page = timeline.page
@@ -86,6 +86,61 @@ def test_streamed_code_recolours_without_losing_wrap_focus_or_copy(page):
     assert page.eval("Boolean(log.querySelector('mfrac'))")
     page.eval(r"renderMarkdown(log.firstChild, '$$\\unsupported{x}$$')")
     assert page.eval("log.querySelector('.m-src').textContent") == r"\unsupported{x}"
+
+
+def test_long_block_copies_only_its_source_from_either_end(page):
+    body = "  **Keep** <this> and the spaces  \n" * 32 + "last line"
+    show(page, "Intro\n\n```markdown\n" + body + "\n```\n\n```text\nshort\n```")
+    page.eval("Object.defineProperty(navigator, 'clipboard', {configurable:true, "
+              "value:{writeText: async t => {window.copiedText=t}}})")
+    page.wait_for("log.querySelectorAll('[data-copy]').length === 3", timeout=3)
+    assert page.eval("[...log.querySelectorAll('.code')].map(b => b.querySelectorAll('[data-copy]').length)") == [2, 1]
+    page.eval("window.lower = log.querySelector('.code').querySelectorAll('[data-copy]')[1]")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    if page.eval("matchMedia('(hover: hover) and (pointer: fine)').matches"):
+        page.wait_for("getComputedStyle(lower).opacity === '0'")
+        x, y = page.eval("lower.scrollIntoView({block:'center'}); window.rect = lower.getBoundingClientRect(); "
+                         "[rect.left - 20, rect.top - 20]")
+        page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        page.wait_for("getComputedStyle(lower).opacity === '1'")
+        assert page.eval("lower.getBoundingClientRect().top === rect.top")
+    click(page, '.code-bar [data-copy]')
+    assert page.eval("copiedText") == body
+    page.eval("window.copiedText = null; log.querySelector('.code-bar [data-copy]').focus()")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    key(page, "Tab")
+    page.wait_for("document.activeElement === lower && getComputedStyle(lower).opacity === '1'")
+    assert page.eval("lower.getBoundingClientRect().top >= log.querySelector('pre').getBoundingClientRect().bottom")
+    key(page, "Enter")
+    page.wait_for("lower.getAttribute('aria-label') === 'Copied'")
+    assert page.eval("copiedText") == body
+
+
+def test_lower_copy_follows_wrap_and_streamed_content(page):
+    page.set_viewport(390, 740)
+    source = "print(42) " * 180
+    show(page, "```python\n" + source + "\n```")
+    click(page, '[data-wrap]')
+    page.wait_for("log.querySelectorAll('[data-copy]').length === 2", timeout=3)
+    page.eval("window.lower = log.querySelectorAll('[data-copy]')[1]; lower.focus()")
+    updated = "```python\n" + source + "\nprint('last')\n```"
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(updated)})")
+    assert page.eval("document.activeElement === lower")
+    click(page, '[data-wrap]')
+    page.wait_for("log.querySelectorAll('[data-copy]').length === 1")
+    assert page.eval("document.activeElement === log.querySelector('[data-wrap]')")
+
+
+def test_lower_copy_tracks_the_available_chat_height(page):
+    page.set_viewport(1200, 620)
+    show(page, "```text\n" + "line\n" * 18 + "```")
+    page.wait_for("log.querySelectorAll('[data-copy]').length === 2", timeout=3)
+    page.eval("window.upper = log.querySelector('.code-bar [data-copy]'); upper.focus()")
+    key(page, "Tab")
+    assert page.eval("document.activeElement === log.querySelector('.code > [data-copy]')")
+    page.set_viewport(1200, 1200)
+    page.wait_for("log.querySelectorAll('[data-copy]').length === 1")
+    assert page.eval("document.activeElement === upper")
 
 
 def test_math_and_code_themes_and_horizontal_overflow_stay_local(page):
