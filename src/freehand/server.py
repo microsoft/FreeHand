@@ -140,7 +140,12 @@ def linked_file(c: Controller, raw: str) -> Path:
 def linked_file_info(path: Path) -> dict[str, Any]:
     # The executable bit is not meaningful on Windows; the extension allowlist still applies there.
     can_open = path.suffix.lower() in OPEN_FILES and (os.name == "nt" or not os.access(path, os.X_OK))
-    return {"path": str(path), "name": path.name, "can_open": can_open,
+    try:
+        stat = path.stat()
+        version = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    except OSError:
+        raise ApiError(404, "This file could not be found or read.") from None
+    return {"path": str(path), "name": path.name, "can_open": can_open, "version": version,
             "can_browse": path.suffix.lower() in HTML_FILES,
             "can_edit": path.suffix.lower() in EDITOR_FILES or path.name in ("Makefile", "Dockerfile"),
             "can_preview": can_open and sys.platform == "darwin" and path.suffix.lower() in PREVIEW_FILES,

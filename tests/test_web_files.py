@@ -223,6 +223,20 @@ def test_files_resolve_against_current_workdir_and_survive_reload(client, tmp_pa
     assert client.raw(f"/api/sessions/{sid}/download?path=" + quote(name))[1] == b"different file"
 
 
+def test_file_info_version_tracks_size_and_modification_time(client):
+    sid = client.request("/api/sessions", {})[1]["id"]
+    path = client.hub.cwd / "notes.txt"
+    path.write_text("first")
+    at = f"/api/sessions/{sid}/file-info?path=notes.txt"
+    first = client.request(at)[1]["version"]
+    assert first == {"size": 5, "mtime_ns": path.stat().st_mtime_ns}
+    path.write_text("second version")
+    second = client.request(at)[1]["version"]
+    assert second["size"] == len("second version")
+    assert second["mtime_ns"] == path.stat().st_mtime_ns
+    assert second != first
+
+
 def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches):
     sid = client.request("/api/sessions", {})[1]["id"]
     cwd = client.hub.cwd

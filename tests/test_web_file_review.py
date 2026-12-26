@@ -296,7 +296,7 @@ def test_html_source_refresh_tabs_browser_actions_and_mobile(review, launches):
     click(page, selector)
     assert page.eval('activeFile.panel.querySelector("iframe") === originalFrame')
     (folder / 'assets' / 'data.json').write_text('{"ready":false}')
-    click(page, '.preview-tools [aria-label="Refresh"]')
+    page.eval("showEvent({type:'changes', files:[{path:'review/index.html', added:1, deleted:1}]})")
     page.wait_for('previewChecks.length === 3')
     assert page.eval('previewChecks[2].ready') is False
     for entry in ('toolbar', 'link', 'tab', 'more'):

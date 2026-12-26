@@ -32,8 +32,9 @@ add model tools, change messages, or introduce automatic agent workflows.
   the browser's page/zoom/print controls. The folder icon returns to the file browser.
 - Text/code use escaped source; Markdown can switch between
   **Source** and **Rendered**; PNG, JPEG, GIF and WebP use the existing image endpoint. HTML and SVG never run.
-- Preview tabs preserve their individual view and scroll position. Arrow keys move between tabs. **Refresh** rereads
-  a file after it changes; closing a tab does not delete the file. At most twelve previews are kept in page memory.
+- Preview tabs preserve their individual view, source/rendered mode and scroll position. Arrow keys move between
+  tabs. A visible preview checks its file version and rereads automatically when it changes, including during a turn;
+  a background tab refreshes when revisited. Closing a tab does not delete the file. At most twelve previews are kept.
 - Text previews accept UTF-8 up to 2 MB; image file previews are limited to 4 MB. Unsupported documents,
   binary data, unreadable files and oversized files show an explanation. Use native open or download instead.
   The API retains the session working-directory, session-directory and temporary-directory boundaries.

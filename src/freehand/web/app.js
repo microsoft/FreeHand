@@ -1986,7 +1986,7 @@ function showEvent(ev) {
       closeBlocks();
       endGroup();
       add(el("div", "note")).append(filesChip(ev));
-      if (!view.replaying) refreshChangedSoon();      // idle normally follows and refreshes immediately
+      if (!view.replaying) { refreshChangedSoon(); refreshChangedFiles(ev.files); }
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
@@ -2329,8 +2329,26 @@ function refreshFile(tab) {
   delete tab.data;
   delete tab.error;
   tab.requested = false;
+  tab.stale = false;
   tab.loading = true;
   previewFile(tab.sid, tab.path);
+}
+function refreshChangedFiles(files) {
+  for (const tab of fileTabs) {
+    if (tab.sid !== view.session) continue;
+    const path = tab.path.replaceAll("\\", "/").replace(/^\.\//, "");
+    const absolute = (tab.info?.path || (path.startsWith("/") ? path : "")).replaceAll("\\", "/");
+    const cwd = (view.state?.cwd || "").replaceAll("\\", "/").replace(/\/$/, "");
+    const changed = files.some((file) => {
+      if (typeof file?.path !== "string") return false;
+      const candidate = file.path.replaceAll("\\", "/").replace(/^\.\//, "");
+      return path === candidate || absolute === candidate
+        || Boolean(cwd && !path.startsWith("/") && absolute === `${cwd}/${candidate}`);
+    });
+    if (!changed) continue;
+    if (activeFile === tab && view.drawer === "files") refreshFile(tab);
+    else tab.stale = true;                         // do not disturb a mounted document the person cannot see
+  }
 }
 function previewIcon(name, label, action) {
   const button = el("button", "icon");
@@ -2354,22 +2372,58 @@ function previewFile(sid, path) {
     fileTabs.push(tab);
     if (fileTabs.length > 12) fileTabs.shift().panel?.remove();
   }
-  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading) return;
+  if (activeFile === tab && view.drawer === "files" && tab.panel?.isConnected && !tab.loading && !tab.stale) return;
   if (view.drawer === "files") savePreviewScroll();
+  const cached = tab.data || tab.error;
   activeFile = tab;
   drawFilePreview();
-  if (tab.data || tab.error || tab.requested) return;
+  if (cached || tab.requested) return;
   tab.requested = true;
+  tab.version = undefined;
+  const request = tab.request = (tab.request || 0) + 1;
   api(`/api/sessions/${sid}/file-preview?path=${encodeURIComponent(path)}`).then((data) => {
+    if (tab.request !== request) return;
     tab.data = tab.info = data;
-  }).catch((err) => { tab.error = err.message; tab.info = err.file; }).finally(() => {
+    tab.version = JSON.stringify(data.version);
+  }).catch((err) => {
+    if (tab.request !== request) return;
+    tab.error = err.message; tab.info = err.file;
+  }).finally(() => {
+    if (tab.request !== request) return;
     tab.loading = false;
     if (view.session === sid && view.drawer === "files" && activeFile === tab) drawFilePreview();
   });
 }
+let fileVersionTimer = 0, fileVersionGeneration = 0;
+async function checkFileVersion(generation, tab) {
+  if (generation !== fileVersionGeneration) return;
+  fileVersionTimer = 0;
+  if (!tab || tab !== activeFile || tab.loading || tab.sid !== view.session || view.drawer !== "files"
+    || document.hidden || !tab.version) return;
+  const request = tab.request;
+  try {
+    const info = await api(`/api/sessions/${tab.sid}/file-info?path=${encodeURIComponent(tab.path)}`);
+    if (tab !== activeFile || tab.request !== request || tab.loading) return;
+    const version = JSON.stringify(info.version);
+    if (version !== tab.version) { tab.stale = true; refreshFile(tab); }
+    else tab.version = version;
+  } catch (err) {
+    if (err.httpStatus === 404 && tab === activeFile && tab.request === request) {
+      tab.stale = true; refreshFile(tab);
+    }
+  } finally {
+    if (generation === fileVersionGeneration && activeFile === tab && view.drawer === "files" && !document.hidden) {
+      fileVersionTimer = setTimeout(() => checkFileVersion(generation, tab), 1500);
+    }
+  }
+}
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
+  clearTimeout(fileVersionTimer);
+  fileVersionTimer = 0;
+  const versionGeneration = ++fileVersionGeneration;
+  if (tab.stale && !tab.loading) { refreshFile(tab); return; }
   // A document-looking symlink can resolve to an image; the server's classification takes precedence.
   if (tab.data?.kind === "image") {
     fileTabs.splice(fileTabs.indexOf(tab), 1);
@@ -2443,8 +2497,6 @@ function drawFilePreview() {
     event.preventDefault(); void fileMenu(breadcrumb, tab.sid, tab.path);
   });
   const tools = el("div", "preview-tools");
-  const refresh = previewIcon("refresh", "Refresh", () => refreshFile(tab));
-  refresh.disabled = tab.loading;
   const more = previewIcon("more", "File actions", () => {
     const extra = tab.data?.kind === "pdf" ? ["-", [tab.pdfControls ? "Hide PDF controls" : "Show PDF controls", () => {
       tab.pdfControls = !tab.pdfControls;
@@ -2458,7 +2510,7 @@ function drawFilePreview() {
   if (tab.info?.can_browse) {
     tools.append(previewIcon("external", "Open in browser", () => fileAction(tab.sid, tab.path, "browser")));
   }
-  tools.append(refresh, more);
+  tools.append(more);
   toolbar.append(files, breadcrumb, tools);
   if (!tab.panel || tab.panelLoading !== tab.loading) {
     tab.panelLoading = tab.loading;
@@ -2553,6 +2605,7 @@ function drawFilePreview() {
   const selectedTab = tabs.querySelector('[aria-selected="true"]');
   if (focusTabs) selectedTab?.focus({ preventScroll: true });
   selectedTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  fileVersionTimer = setTimeout(() => checkFileVersion(versionGeneration, tab), 1500);
 }
 
 // The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
@@ -5672,6 +5725,9 @@ function panelEmpty(glyph, title, detail, ...actions) {
 }
 
 function closeDrawer() {
+  clearTimeout(fileVersionTimer);
+  fileVersionTimer = 0;
+  fileVersionGeneration++;
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();
