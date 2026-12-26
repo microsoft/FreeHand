@@ -660,7 +660,11 @@
       if (event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" &&
         window.getSelection()?.toString()) return;
-      if (event.metaKey && event.key.toLowerCase() === "v") return;          // the paste event sends it
+      const key = event.key.toLowerCase();
+      if ((key === "v" && (event.metaKey || (event.ctrlKey && event.shiftKey)))
+        || (key === "insert" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey)) {
+        return;                        // paste: Meta+V on macOS, Ctrl+Shift+V and Shift+Insert on Windows/Linux
+      }
       if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) return;   // the input event
       const value = T.keyInput(event, screen);
       if (value) { event.preventDefault(); event.stopPropagation(); send(value); }
