@@ -43,7 +43,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
-                      session, style, tui, usercommands)
+                      session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
@@ -1736,6 +1736,10 @@ class Interactive:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
         self.banner()
+        available = updates.notice()
+        if available:
+            self.renderer.notice(available)
+        updates.check_later()
         self.refresh_models_later()
         session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:

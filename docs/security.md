@@ -53,6 +53,9 @@ boundary around Freehand, and inside it every decision is the model's.
   - at most once a day when it starts, and when you run `freehand models --sync`, Freehand reads `model_catalog_url`
     (default `https://models.dev/api.json`) for model prices and limits: a plain GET that carries nothing about you
     or your sessions beyond the `freehand/<version>` user agent (set it to `null` in `config.json` to disable);
+  - an interactive terminal session asks PyPI (`https://pypi.org/pypi/freehand-ai/json`) for the latest release, at most
+    once a day (`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` turns it off; headless runs and source checkouts
+    never ask);
   - installed desktop releases check GitHub Releases for updates (disabled in development builds).
 - **Safety refusals stop the turn.** When a provider's safety classifier stops a response, nothing from that response
   is kept or run, and the request is not retried on another model.
