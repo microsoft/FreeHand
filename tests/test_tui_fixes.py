@@ -819,6 +819,28 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     assert len(srv.requests) == 2
 
 
+def test_a_failing_clipboard_helper_prints_nothing(monkeypatch):
+    import shutil
+    import subprocess
+    import sys
+
+    calls, printed = [], []
+    monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}" if name == "wl-copy" else None)
+
+    def run(cmd, **kwargs):
+        calls.append(kwargs)
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    output = SimpleNamespace(write_raw=printed.append, flush=lambda: None)
+    tui.copy_to_clipboard("copy me", output)
+
+    assert len(calls) == 1 and calls[0]["capture_output"] is True
+    assert printed and printed[0].startswith("\x1b]52;c;")
+
+
 def test_copy_takes_an_earlier_reply_or_a_code_block(tmp_path, monkeypatch):
     copied = []
     monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))
