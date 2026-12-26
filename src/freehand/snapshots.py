@@ -11,6 +11,7 @@ so not restored). Sessions from before this keep their own <session>/snapshots.g
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import difflib
 import hashlib
@@ -200,7 +201,7 @@ class _Store:
 
     @contextlib.contextmanager
     def _locked(self, *, blocking: bool = True) -> Any:
-        """One git at a time in the repository: across threads (the lock) and across processes (a file lock, as the
+        """One writer at a time in the repository: across threads (the lock) and across processes (a file lock, as the
         terminal and the browser may work in the same folder at once)."""
         with self.lock:
             if self._held:
@@ -261,23 +262,27 @@ class _Store:
             raise SnapshotTimeout(SKIPPED)
 
     def _git(self, *args: str, check: bool = True, warm: bool = False) -> str:
+        with self._locked():
+            self._check_expired()
+            return self._run_git(*args, check=check, warm=warm)
+
+    def _run_git(self, *args: str, check: bool = True, warm: bool = False) -> str:
+        """The caller holds the store lock until the process exits, including any parallel index readers."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         if warm:
             env["GIT_INDEX_FILE"] = str(self.git_dir.resolve() / "warm-index")
-        with self._locked():
-            self._check_expired()
-            try:
-                out = subprocess.run(
-                    self._command(*args),
-                    cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-                    env=env)
-            except FileNotFoundError:
-                self._permanent_disabled = True
-                raise SnapshotError("git is not installed") from None
-            except subprocess.TimeoutExpired:
-                if self._flocked:
-                    self._clear_stale_index_lock()
-                raise SnapshotTimeout(f"snapshot took longer than {TIMEOUT_S}s (too many files?)") from None
+        try:
+            out = subprocess.run(
+                self._command(*args),
+                cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
+                env=env)
+        except FileNotFoundError:
+            self._permanent_disabled = True
+            raise SnapshotError("git is not installed") from None
+        except subprocess.TimeoutExpired:
+            if self._flocked and args[0] != "ls-files":
+                self._clear_stale_index_lock()
+            raise SnapshotTimeout(f"snapshot took longer than {TIMEOUT_S}s (too many files?)") from None
         if check and out.returncode != 0:
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
@@ -300,8 +305,15 @@ class _Store:
         # Git add refreshes edited files itself. Only newly ignored or oversized files must leave the index.
         cached = self.git_dir / "warm-index"
         try:
-            pending = self._git("ls-files", "--modified", "--others", "--exclude-standard", "-z", warm=True)
-            ignored = self._git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z", warm=True)
+            # Both queries read the same warm index. Hold the lock until both finish, even on failure.
+            # On WSL, metadata lookups across the mount can otherwise consume most of TOOL_WAIT_S.
+            self._check_expired()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                scan = pool.submit(self._run_git, "ls-files", "--cached", "--ignored", "--exclude-standard", "-z",
+                                   warm=True)
+                pending = self._git("ls-files", "--modified", "--others", "--exclude-standard", "-z", warm=True)
+                ignored = scan.result()
+            self._check_expired()
             if ignored:
                 for batch in self._batches(["update-index", "--force-remove", "--"], ignored.split("\0")[:-1]):
                     self._git(*batch, warm=True)

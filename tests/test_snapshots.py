@@ -829,18 +829,54 @@ def test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan(tmp_path, mo
     (work / "draft").write_text("edited before sending")
     (work / "new").write_text("added before sending")
     calls = []
-    run = snaps._git
+    run = snaps._run_git
 
     def track(*args, **kwargs):
         calls.append(args[0])
         return run(*args, **kwargs)
 
-    monkeypatch.setattr(snaps, "_git", track)
+    monkeypatch.setattr(snaps, "_run_git", track)
     commit = snaps.checkpoint("first")
-    assert commit and run("show", f"{commit}:draft") == "edited before sending"
-    assert run("show", f"{commit}:new") == "added before sending"
+    assert commit and snaps._git("show", f"{commit}:draft") == "edited before sending"
+    assert snaps._git("show", f"{commit}:new") == "added before sending"
     assert calls.count("ls-files") <= 2  # One scan for new and changed files, one for newly ignored paths.
     assert "update-index" not in calls
+
+
+@pytest.mark.parametrize("fail", [None, "--cached", "--modified"])
+def test_warm_readers_finish_before_writing_or_falling_back(tmp_path, monkeypatch, fail):
+    import threading
+    from freehand import snapshots
+
+    work = tmp_path / "project"
+    work.mkdir()
+    session.set_trust(work, True)
+    snaps = Snapshots(session.create(work, interactive=True), work)
+    (work / "local").write_text("private")
+    snapshots.warm_async(work).join(10)
+    (work / ".gitignore").write_text("local\n")
+    rendezvous = threading.Barrier(2, timeout=5)
+    done = set()
+    run = snaps._run_git
+
+    def probe(*args, **kwargs):
+        if args[0] == "ls-files" and kwargs.get("warm"):
+            assert snaps._held > 0
+            rendezvous.wait()
+            try:
+                if args[1] == fail:
+                    raise SnapshotError("scan failed")
+                return run(*args, **kwargs)
+            finally:
+                done.add(args[1])
+        if args[0] in ("update-index", "add"):
+            assert done == {"--cached", "--modified"}
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(snaps, "_run_git", probe)
+    assert snaps.checkpoint("send")
+    assert snaps._git("ls-files", "local") == ""
+    assert not (snaps.git_dir / "warm-index").exists()
 
 
 @pytest.mark.parametrize("path, ignore", [("foo/notes.txt", ""), ("foo/build.log", "*.log\n"), ("foo", "foo\n")])
