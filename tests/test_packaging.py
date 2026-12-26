@@ -126,12 +126,33 @@ def test_the_bundled_cli_tells_the_model_a_command_that_reaches_its_mcp_servers(
 def test_update_uses_the_installer(tmp_path):
     pkg = tmp_path / "lib" / "python3.12" / "site-packages" / "freehand" / "__init__.py"
     pkg.parent.mkdir(parents=True)
-    pip = [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall"]
-    assert cli.update_command(tmp_path, pkg) == pip + ["git+https://github.com/microsoft/FreeHand"]
-    (tmp_path / "pipx_metadata.json").write_text("{}")
+    pip = [sys.executable, "-m", "pip", "install", "--upgrade"]
+    assert cli.update_command(tmp_path, pkg) == pip + [
+        "--force-reinstall", "git+https://github.com/microsoft/FreeHand"]
+    assert cli.update_command(tmp_path, pkg, "1.2.3") == pip + ["freehand-ai==1.2.3"]
+    pipx = tmp_path / "pipx_metadata.json"
+    pipx.write_text(json.dumps({"main_package": {"package_or_url": "freehand-ai"}}))
     assert cli.update_command(tmp_path, pkg) == ["pipx", "upgrade", "freehand-ai"]
-    (tmp_path / "uv-receipt.toml").write_text("")
+    assert cli.update_command(tmp_path, pkg, "1.2.3") == ["pipx", "upgrade", "freehand-ai"]
+    pipx.write_text(json.dumps({"main_package": {"package_or_url": "freehand-ai==1.0.0"}}))
+    assert cli.update_command(tmp_path, pkg, "1.2.3") == ["pipx", "upgrade", "freehand-ai"]
+    pipx.write_text(json.dumps({"main_package": {"package_or_url":
+                                                "git+https://github.com/microsoft/FreeHand"}}))
+    assert cli.update_command(tmp_path, pkg, "1.2.3") is None
+    pipx.write_text("{}")
+    assert cli.update_command(tmp_path, pkg, "1.2.3") is None
+    pipx.unlink()
+    uv = tmp_path / "uv-receipt.toml"
+    uv.write_text("")
     assert cli.update_command(tmp_path, pkg) == ["uv", "tool", "upgrade", "freehand-ai"]
+    assert cli.update_command(tmp_path, pkg, "1.2.3") == ["uv", "tool", "upgrade", "freehand-ai"]
+    uv.write_bytes(b"\xff")
+    assert cli.update_command(tmp_path, pkg, "1.2.3") is None
+    for source in ('git = "https://github.com/microsoft/FreeHand"', 'path = "../FreeHand"',
+                   'directory = "../FreeHand"', "editable = true",
+                   'url = "https://example.com/freehand-1.0.whl"'):
+        uv.write_text(f'requirements = [{{ name = "freehand-ai", {source} }}]', encoding="utf-8")
+        assert cli.update_command(tmp_path, pkg, "1.2.3") is None
     assert cli.update_command(tmp_path, Path(freehand.__file__)) is None     # this source checkout
 
 

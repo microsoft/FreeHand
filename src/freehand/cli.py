@@ -1,10 +1,15 @@
 """Command line entry point: the interactive session, headless runs and the subcommands."""
 from __future__ import annotations
 
+if __name__ == "__main__":           # `python -m freehand.cli` starts like the command, before the imports below
+    from freehand.__main__ import main as start
+    raise SystemExit(start())
+
 import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -755,12 +760,15 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         # model and effort apply to it, without becoming defaults
         session.apply_run_overrides(app.agent.cfg, {k: v for k, v in overrides.items() if k not in bound})
     try:
-        return app.run()
+        code = app.run()
     except Exception as exc:                         # the class exists on Windows only, so it is known by its name
         if type(exc).__name__ != "NoConsoleScreenBufferError":
             raise
         print(NO_CONSOLE, file=sys.stderr)
         return 2
+    from freehand import updates
+    updates.install()
+    return code
 
 
 def cmd_sessions(args: argparse.Namespace) -> int:
@@ -1263,14 +1271,39 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
-def update_command(prefix: Path, package_file: Path) -> list[str] | None:
-    """How to upgrade this installation, judged by what installed it; None for a source checkout."""
+def _uv_from_release(prefix: Path) -> bool:
+    try:
+        receipt = (prefix / "uv-receipt.toml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return not re.search(r"(?<![\w-])(?:directory|editable|git|path|url)\s*=", receipt)
+
+
+def _pipx_from_release(prefix: Path) -> bool:
+    try:
+        meta = json.loads((prefix / "pipx_metadata.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    main = meta.get("main_package") if isinstance(meta, dict) else None
+    source = str(main.get("package_or_url") or "") if isinstance(main, dict) else ""
+    return bool(re.fullmatch(rf"{re.escape(DIST)}(?:\[[^\]]*\])?(?:[<>=!~].*)?", source, re.IGNORECASE))
+
+
+def update_command(prefix: Path, package_file: Path, release: str | None = None) -> list[str] | None:
+    """How to upgrade this installation, judged by what installed it; None for a source checkout.
+    With *release*, install only that published release, and None when the installation follows a source."""
     if "site-packages" not in package_file.resolve().parts:
         return None
     if (prefix / "uv-receipt.toml").exists():
+        if release is not None and not _uv_from_release(prefix):
+            return None
         return ["uv", "tool", "upgrade", DIST]
     if (prefix / "pipx_metadata.json").exists():
+        if release is not None and not _pipx_from_release(prefix):
+            return None
         return ["pipx", "upgrade", DIST]
+    if release is not None:
+        return [sys.executable, "-m", "pip", "install", "--upgrade", f"{DIST}=={release}"]
     # pip keeps an installation from a Git URL whose version has not changed, which is most new commits
     return [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", SOURCE]
 
@@ -1518,6 +1551,3 @@ def main(argv: list[str] | None = None) -> int:
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
     return run_interactive(cwd, args, overrides)
-
-if __name__ == "__main__":
-    sys.exit(main())

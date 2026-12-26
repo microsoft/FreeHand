@@ -399,9 +399,25 @@ latest release. When there is a newer one, the next session opens with a line th
 Freehand 0.2.1 is available: freehand update
 ```
 
-Nothing is installed until you run `freehand update`. `"update_check": false` in `~/.freehand/config.json`, or
+Unless you turn on automatic updates, nothing is installed until you run `freehand update`. `"update_check": false` in `~/.freehand/config.json`, or
 `FREEHAND_NO_UPDATE_CHECK=1`, turns the check and the line off. Headless runs (`freehand -p`) and source checkouts never
 check, and a repository cannot change the setting.
+
+`"auto_update": true` in `~/.freehand/config.json` also installs the release, on macOS and Linux, and only one that
+PyPI confirmed in the last 24 hours. Older cached releases still show the manual command. The update runs at session
+exit, and the shell comes back once it has finished. Ctrl-C stops waiting and leaves it running in the background. Its
+output is in `~/.freehand/update-<id>.log`, where `<id>` names the installation because installations can share a home;
+an update that failed is tried again a day later. One that has not finished after 10 minutes is stopped; if Freehand no
+longer starts after that, install it again. Nothing is installed while another Freehand runs from the same
+installation, such as a second terminal, a `freehand -p` run or a `freehand web` server; the next session to end with
+none running does it. A Freehand started during an automatic update waits for it to finish. Where the file system
+cannot lock the installation's folder, nothing is installed and Freehand says so.
+
+The release on PyPI decides when to update. Automatic updates install only published releases: an installation from
+PyPI with uv or pipx upgrades to the newest PyPI release, and an installation made with pip installs
+`freehand-ai==<latest>` from PyPI without force-reinstalling its dependencies. A uv or pipx installation that follows a
+Git source, such as the one `install.sh` makes, is only notified; `freehand update` still moves it to the newest commit
+on `main`.
 
 ## Long commands and the prompt cache
 
