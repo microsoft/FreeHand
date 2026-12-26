@@ -758,6 +758,55 @@ def test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive(tmp_
         srv.server_close()
 
 
+def test_cancel_cuts_https_during_tls_handshake(tmp_path):
+    """Stop while the TLS handshake is stalled must abort at once, not wait for the socket timeout."""
+    import socket as _socket
+    import threading
+    import time
+
+    arrived = threading.Event()
+    release = threading.Event()
+    listener = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    listener.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def accept_and_stall():
+        try:
+            conn, _ = listener.accept()
+            conn.recv(4096)                     # the ClientHello; no ServerHello is ever sent
+            arrived.set()
+            release.wait(30)
+            conn.close()
+        except OSError:
+            pass
+
+    threading.Thread(target=accept_and_stall, daemon=True).start()
+    try:
+        d = tmp_path / "tls"
+        d.mkdir()
+        h = chat_session(d, f"https://127.0.0.1:{port}", model="gpt-5.4", stream_idle_timeout_ms=8000)
+        mod = load_runtime(h)
+        ag = mod.Agent(h)
+        ag.start()
+
+        def cancel_soon():
+            assert arrived.wait(5), "the TLS ClientHello never reached the server"
+            ag.cancel()
+
+        t = threading.Thread(target=cancel_soon, daemon=True)
+        t.start()
+        t0 = time.monotonic()
+        with pytest.raises(mod.Cancelled):
+            ag.submit("hello")
+        assert time.monotonic() - t0 < 2.0
+        t.join(2)
+    finally:
+        release.set()
+        listener.close()
+
+
 def test_cancel_cuts_websocket_during_handshake(tmp_path, monkeypatch):
     """Cancel while a WebSocket upgrade handshake is stalling must raise Cancelled immediately without _ws_off."""
     import socket as _socket
