@@ -214,8 +214,8 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
 
     source = (WORKFLOWS / "desktop-release.yml").read_text()
     packaging = job(source, "package")
-    # The native Ubuntu runner is x64; the bundled CLI and Electron must have the same architecture.
-    assert "os: [macos-15, macos-15-intel, ubuntu-24.04]" in packaging
+    # Native x64 runners for Linux and Windows: the bundled CLI and Electron must have the same architecture.
+    assert "os: [macos-15, macos-15-intel, ubuntu-24.04, windows-2025]" in packaging
     linux_deps = re.search(
         r"(?ms)^      - name: Install Linux packaging tools\n(.*?)(?=^      - )", packaging,
     )
@@ -242,11 +242,15 @@ def test_windows_install_and_browser_are_part_of_the_required_jobs():
     assert 'test_image_actions_copy' in browser and '--require-browser' in browser
 
 
-def test_local_windows_desktop_builds_are_not_published_by_the_release_workflows():
-    workflow = (WORKFLOWS / 'desktop-release.yml').read_text()
-    merger = (ROOT / 'desktop/scripts/release-updates.js').read_text(encoding='utf-8')
-    assert 'windows-' not in workflow and '.exe' not in workflow
-    assert 'Freehand-Setup-' not in merger and '.exe' not in merger
+def test_the_windows_installer_is_published_only_after_it_was_installed_and_started():
+    package = job((WORKFLOWS / "desktop-release.yml").read_text(), "package")
+    check = package.index("./.github/scripts/windows_installer.ps1")
+    assert package.index("npx electron-builder") < check < package.index("name: Freehand-${{ matrix.os }}")
+    assert "Freehand-Setup-" in package and "            desktop/dist/*.exe\n" in package
+    script = (ROOT / ".github/scripts/windows_installer.ps1").read_text(encoding="utf-8")
+    steps = ("Invoke-Checked $setup", "Invoke-Checked $app", "Invoke-Checked $remove", "windows-installer.yml")
+    assert [script.index(step) for step in steps] == sorted(script.index(step) for step in steps)
+    # A build from a checkout keeps a name of its own.
     data = json.loads((ROOT / 'desktop/package.json').read_text())
     assert '--publish never' in data['scripts']['dist']
     assert data['build']['win']['publish'] is None

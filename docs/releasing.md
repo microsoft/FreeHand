@@ -66,13 +66,15 @@ npm run test:updates
 
 - CLI and web: macOS, Linux (including WSL2) and native Windows (Preview). All use the same
   `freehand-ai` distribution and version; adding support does not trigger a separate release.
-- Desktop: macOS Apple Silicon/Intel and Linux x64; the release matrix uses native macOS runners and Ubuntu 24.04.
+- Desktop: macOS Apple Silicon/Intel, Linux x64 and Windows x64 (Preview); the release matrix uses native macOS runners,
+  Ubuntu 24.04 and Windows Server 2025.
   Linux outputs are AppImage, deb and x86_64 RPM (for Fedora). The Ubuntu runner installs `rpm` and `xz-utils`
   for RPM packaging. All three formats are kept as workflow artifacts and, when `publish` is enabled, uploaded
   to the draft GitHub release. This does not create a dnf repository. Other Linux distributions are not tested
   by this matrix; Linux ARM64 desktop packages and WSL2 desktop GUI builds are not covered.
-  Windows x64 local builds are not part of this desktop release matrix. They produce unsigned test installers,
-  not automatic update metadata.
+  The Windows installer is unsigned, so it is part of preview releases only. The release runner installs it, starts the
+  app, reinstalls it and removes it before the publishing job accepts it. It has no automatic update metadata: the app
+  offers the download for a manual update. Installers built locally are named `Freehand-Beta-Setup-*.exe`.
 
 A configured workflow is not evidence that a signed installer has shipped. See
 [desktop/README.md](../desktop/README.md) for signing, notarization and update-feed requirements.
@@ -101,7 +103,8 @@ A configured workflow is not evidence that a signed installer has shipped. See
    the draft public, verify the signatures/notarization and perform the desktop update acceptance tests below.
    For RPM, use a clean Fedora x86_64 machine to install with dnf, query the installed version with
    `rpm -q freehand-desktop`, launch from the application menu, upgrade and remove with dnf (see the
-   [RPM instructions](../desktop/README.md#install-the-rpm-on-fedora)).
+   [RPM instructions](../desktop/README.md#install-the-rpm-on-fedora)). On Windows, download the installer with a
+   browser and check the SmartScreen steps in the [Windows guide](windows.md).
 
 Do not treat local partial test results or dependency-audit success as a substitute for the complete release checks.
 
@@ -123,7 +126,8 @@ Before advertising automatic updates, test two consecutive signed builds with th
    the app.
 4. Install and confirm the new app **and bundled CLI** versions, service restart, and retained sessions/settings/drafts.
    Repeat on Linux x64 for AppImage and deb, including package-manager permission failure and service recovery.
-   RPM clients should offer the matching RPM download for a manual dnf upgrade, not an AppImage or deb.
+   RPM clients should offer the matching RPM download for a manual dnf upgrade, not an AppImage or deb. Windows clients
+   should offer `Freehand-Setup-VERSION.exe`.
 5. For an unsigned preview, confirm the button opens the correct architecture's official installer instead of native
    installation. Clearly label the manual-install requirement in the release notes.
 

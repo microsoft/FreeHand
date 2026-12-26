@@ -1277,7 +1277,7 @@ def update_command(prefix: Path, package_file: Path) -> list[str] | None:
 
 def cmd_update(args: argparse.Namespace) -> int:
     if sys.platform == "win32" and getattr(sys, "frozen", False):
-        print("This CLI ships with Freehand Desktop. Check for updates in Desktop or rebuild your local Beta.")
+        print("This CLI ships with Freehand Desktop. Check for updates in Desktop, or rebuild a local build.")
         return 0
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
