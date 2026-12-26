@@ -17,7 +17,7 @@ function createNotices({ BrowserWindow, screen, Notification, icon, platform = p
   if (platform === "linux" && typeof Notification?.isSupported === "function" && Notification.isSupported()) {
     const active = new Set();
     const clear = () => {
-      for (const notice of active) notice.close();
+      for (const notice of [...active]) notice.close();
       active.clear();
     };
     return {
