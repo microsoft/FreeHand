@@ -1814,8 +1814,8 @@
         key.autocomplete = "new-password";
         key.setAttribute("aria-label", "API key");
         if (config.auth === "api_key") {
-          const known = data.items.find((p) => p.config.api_key_env && p.config.api_key_env === config.api_key_env
-            && p.credential?.ready);
+          const known = preset.credential?.ready || data.items.find((p) => p.config.api_key_env
+            && p.config.api_key_env === config.api_key_env && p.credential?.ready);
           rows.push(card(tr("API key", "API 密钥"), known ? tr("Already on this computer; leave empty to use it.",
             "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
             `在你的 ${name || "服务"} 账户中获取。`), key));

@@ -291,3 +291,10 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_service_preset_knows_a_key_saved_by_login(client):
+    """`freehand login mistral` saves MISTRAL_API_KEY. The Mistral preset then says its key is ready."""
+    auth.Store().set_api_key("MISTRAL_API_KEY", "fake-mistral")
+    preset = next(p for p in connections.overview()["presets"] if p["id"] == "mistral")
+    assert preset["credential"]["ready"] is True and preset["credential"]["variable"] == "MISTRAL_API_KEY"

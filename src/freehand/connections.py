@@ -126,7 +126,9 @@ def service_preset(name: str, spec: dict) -> dict:
         pass
     places = {place: {"value": value, "pattern": session.PLACES[place][0].pattern, "what": session.PLACES[place][1]}
               for place, value in session.service_places(name).items()}
-    return {"id": name, "name": spec["label"], "config": {**config, "auth": spec.get("auth", "api_key")},
+    config = {**config, "auth": spec.get("auth", "api_key")}
+    # The page says "leave empty" when `freehand login <service>` already saved the key of this service.
+    return {"id": name, "name": spec["label"], "config": config, "credential": credential(config),
             **({"places": places, "address": spec["api_base"]} if places else {}),
             **({"deployment": True} if spec.get("deployment") else {}),
             **({"signin": auth.google_problem() or ""} if spec.get("auth") == "google" else {})}
