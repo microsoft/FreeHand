@@ -420,6 +420,7 @@ class Hub:
         if c is not None:                                   # open here: its commands and @ files are from there now
             c.cwd = target
             c.agent.cfg["workdir"] = str(target)
+            c.agent.cfg["project_instructions"] = session.trust(target) is True   # the saved flag's own decision
             c.snaps = snapshots.Snapshots(d, target)        # checkpoints and undo work in the folder moved into…
             c.snaps.forget_foreign_checkpoints()            # …not the old one's store: its commits are not here
             c.emit({"type": "moved", "state": c.state()})   # the other tabs

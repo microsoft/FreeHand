@@ -163,3 +163,22 @@ def test_an_open_conversation_checkpoints_the_new_folder(tmp_path, isolated_home
         assert [e["commit"] for e in c.snaps.entries()] == [second]    # from now on only this folder's checkpoints
     finally:
         client.close()
+
+def test_a_moved_conversation_takes_the_destination_folders_trust(tmp_path, isolated_home):
+    src, untrusted, unknown = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for folder in (src, untrusted, unknown):
+        folder.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)                            # _new_session trusts src, as a start there does
+        assert _read(sid, "config.json")["project_instructions"] is True
+        session.set_trust(untrusted, False)                        # the person said this folder is not to be trusted
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(untrusted)})[0] == 200
+        assert _read(sid, "config.json")["project_instructions"] is False
+        assert client.hub.controllers[sid].agent.cfg["project_instructions"] is False   # what one open here reads too
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(unknown)})[0] == 200
+        assert _read(sid, "config.json")["project_instructions"] is False               # silence is no consent
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(src)})[0] == 200
+        assert _read(sid, "config.json")["project_instructions"] is True                # trusted again on the way back
+    finally:
+        client.close()

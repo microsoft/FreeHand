@@ -1020,6 +1020,9 @@ def move(d: Path, target: Path) -> None:
     if not isinstance(config, dict):
         return
     config["workdir"] = str(target)                   # the folder the model's bash and the snapshots work in
+    # Trust follows the folder moved into, as it does when a session starts: a destination never answered for, or
+    # answered untrusted, keeps its AGENTS.md and project skills out until the person says otherwise.
+    config["project_instructions"] = trust(target) is True
     _atomic_write_json(config_path, config)
 
 
