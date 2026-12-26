@@ -7036,10 +7036,58 @@ const newConversation = () => {
   drawSideButtons();
   return openFolder(null);
 };
+// A page is never handed an absolute path, so a browser has no folder dialog of its own: "add a project" browses
+// this machine's folders through the server's /api/browse. The desktop app keeps the system's own dialog.
+const browseFolder = (start) => openDialog((box, done) => {
+  const input = el("input");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.value = start || "";
+  const list = el("div", "choices");
+  const row = el("div", "row");
+  const cancel = el("button", "btn", "Cancel"), add = el("button", "btn ink", "Add");
+  cancel.type = add.type = "button";
+  cancel.addEventListener("click", () => done(null));
+  add.addEventListener("click", () => done(input.value.trim() || null));
+  const form = el("form");
+  form.addEventListener("submit", (event) => { event.preventDefault(); load(input.value.trim()); });
+  form.append(el("h2", "", "Add a project"), el("p", "", "A folder on this machine to work in."), input, list, row);
+  row.append(cancel, add);
+  box.append(form);
+  const load = async (path) => {
+    let data;
+    try {
+      data = await api("/api/browse?path=" + encodeURIComponent(path));
+    } catch (err) {
+      list.replaceChildren(el("p", "browse-error", err?.message || "The folder cannot be read."));
+      return;
+    }
+    input.value = data.path;
+    list.replaceChildren();
+    if (data.parent !== null) {
+      const up = el("button", "up", "..");
+      up.type = "button";
+      up.title = data.parent;
+      up.addEventListener("click", () => load(data.parent));
+      list.append(up);
+    }
+    const folders = data.entries.filter((entry) => entry.dir);
+    for (const entry of folders) {
+      const button = el("button", "folder", entry.name);
+      button.type = "button";
+      button.addEventListener("click", () => load(joinPath(data.path, entry.name)));
+      list.append(button);
+    }
+    if (!folders.length) list.append(el("p", "browse-empty", "No folders here."));
+    if (data.more) list.append(el("p", "browse-more", "This folder holds more than can be listed."));
+  };
+  load(input.value);
+  setTimeout(() => input.select());
+});
+
 const addProject = guard(async (folder) => {
-  const picked = folder || (desktop ? await desktop.pickFolder()
-    : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
-                    { action: "Add" }));
+  const picked = folder || (desktop ? await desktop.pickFolder() : await browseFolder(view.cwd || ""));
   if (!picked) return;
   await openFolder((await api("/api/projects", { path: picked })).path);
 });

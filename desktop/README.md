@@ -110,8 +110,8 @@ merely building an installer does not establish a working public update feed.
 
 `preload.js` gives the page a small `window.freehandDesktop`:
 
-- `pickFolder()`: the system's folder dialog, for "Open another folder…" (in a browser that asks for a path
-  instead). The folder is where the app starts next time.
+- `pickFolder()`: the system's folder dialog, for "Open another folder…" (in a browser the page browses the
+  machine's folders through the server instead). The folder is where the app starts next time.
 - `lastFolder()` and `rememberFolder(folder)`: read and save the selected project, with `null` for **No project**.
 - `onCommand(listener)`: the application menu. File has New Session (`⌘N`), Open Folder… (`⌘O`) and Go Anywhere
   (`⌘K`, the same switcher as the page); Settings… (`⌘,`) is in the app menu on macOS and in File elsewhere.
