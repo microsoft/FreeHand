@@ -309,6 +309,9 @@ def test_anthropic_joins_only_messages_made_of_tool_results():
 
 def test_responses_and_chat_repair_tool_calls_without_a_result():
     r = providers.Responses()
+    assert r.note("[harness] turn 1") == {
+        "type": "message", "role": "user", "content": [{"type": "input_text", "text": "[harness] turn 1"}],
+    }
     items = [{"type": "message", "role": "user", "content": []},
              {"type": "function_call", "call_id": "a"}, {"type": "function_call", "call_id": "b"},
              {"type": "function_call_output", "call_id": "a", "output": "ok"},

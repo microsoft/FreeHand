@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import freehand
-from fakes import (FakeResponses, call, developer_texts, expected_prompt, load_runtime, make_session, meta, run_runner,
-                   say, send_sse, transcript)
+from fakes import (FakeResponses, call, developer_texts, expected_prompt, is_harness_note, load_runtime,
+                   make_session, meta, run_runner, say, send_sse, transcript)
 
 
 def serve(handler_cls):
@@ -345,9 +345,9 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         expected.append([{"type": "input_text", "text": "queued"}, image])
         expected.extend([[{"type": "input_text", "text": text}] for text in ("context before restart", "again")])
     for items in requests[-2:]:
-        assert [i["content"] for i in items if i.get("role") == "user"] == expected
+        assert [i["content"] for i in items if i.get("role") == "user" and not is_harness_note(i)] == expected
     stored = [[snapshot if part == image else part for part in content] for content in expected]
-    assert [i["content"] for i in transcript(h) if i.get("role") == "user"] == stored
+    assert [i["content"] for i in transcript(h) if i.get("role") == "user" and not is_harness_note(i)] == stored
     assert orphan not in requests[-1] and orphan not in transcript(h)
 
 
@@ -388,7 +388,7 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
         server.shutdown()
         server.server_close()
 
-    texts = [i["content"][0]["text"] for i in requests[-1] if i.get("role") == "user"]
+    texts = [i["content"][0]["text"] for i in requests[-1] if i.get("role") == "user" and not is_harness_note(i)]
     assert texts == ["first", "kept", "again"]
 
 

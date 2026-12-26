@@ -5,7 +5,7 @@ import json
 import threading
 
 from fake_ws import FakeResponsesWS
-from fakes import call, load_runtime, make_session, say, transcript
+from fakes import call, is_harness_note, load_runtime, make_session, say, transcript
 
 
 def steerable_agent(tmp_path, url, **config):
@@ -35,7 +35,7 @@ def test_a_message_sent_while_the_model_writes_steers_the_running_response(tmp_p
     assert len(srv.creates) == 1 and srv.steers[0]["previous_response_id"] == "resp1"
     assert srv.steers[0]["input"] == "stop, say steered" and "stream" not in srv.creates[0]
     kinds = [(i.get("type"), i.get("role")) for i in transcript(h)
-             if i.get("type") == "message" and i.get("role") != "developer"]
+             if i.get("type") == "message" and not is_harness_note(i)]
     assert kinds[-3:] == [("message", "assistant"), ("message", "user"), ("message", "assistant")]
     assert agent.take_inbox() == [] and agent.meta["model_calls"] == 2
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]

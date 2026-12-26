@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeResponses, call, meta, say, transcript
+from fakes import FakeResponses, call, is_harness_note, meta, say, transcript
 from repl_driver import Driver, wait_until
 from freehand import cli, session
 from freehand.runtime import auth, providers
@@ -256,7 +256,7 @@ def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypat
         assert cli.main(["-c", "-p", "/fix-issue"]) == 0                  # without arguments
     finally:
         srv.close()
-    users = [i["content"][0]["text"] for i in srv.requests[3]["input"] if i.get("role") == "user"]
+    users = [i["content"][0]["text"] for i in srv.requests[3]["input"] if i.get("role") == "user" and not is_harness_note(i)]
     assert users[0].endswith("\n\nFix issue 42, with a test.\n") and "/fix-issue" not in users[0]
     assert "Do not change any file." in users[1] and not users[1].startswith("/review")
     assert users[2] == "/theirs"
@@ -288,7 +288,7 @@ def test_print_mode_continues_the_last_session_of_the_directory(tmp_path, monkey
     finally:
         srv.close()
     assert capsys.readouterr().out == "first done\nThe second answer.\n"
-    users = [i["content"][0]["text"] for i in srv.requests[1]["input"] if i.get("role") == "user"]
+    users = [i["content"][0]["text"] for i in srv.requests[1]["input"] if i.get("role") == "user" and not is_harness_note(i)]
     assert users[0].endswith("first task\n") and users[1] == "and now this"
     assert srv.requests[1]["model"] == "other-model"
     found = session.for_cwd(tmp_path, interactive_only=False)
@@ -323,7 +323,7 @@ def test_print_mode_fork_goes_on_in_a_copy_and_leaves_the_session_as_it_was(tmp_
     branch = branches[0]
     assert session.info(branch)["title"].endswith("(branch)")
     assert "first task" in json.dumps(transcript(branch)) and "second task" in json.dumps(transcript(branch))
-    users = [i["content"][0]["text"] for i in srv.requests[1]["input"] if i.get("role") == "user"]
+    users = [i["content"][0]["text"] for i in srv.requests[1]["input"] if i.get("role") == "user" and not is_harness_note(i)]
     assert any(t.endswith("first task\n") for t in users) and users[-1] == "second task"
 
 
@@ -417,7 +417,7 @@ def test_print_mode_resume_gets_a_full_max_turns_budget(tmp_path, monkeypatch, c
     assert second[-1]["usage"]["model_calls"] == previous_calls + 2
     assert meta(d)["turn"] == len(srv.requests) == previous_calls + 2
     assert meta(d)["status"] == "idle"
-    users = [i["content"][0]["text"] for i in srv.requests[previous_calls]["input"] if i.get("role") == "user"]
+    users = [i["content"][0]["text"] for i in srv.requests[previous_calls]["input"] if i.get("role") == "user" and not is_harness_note(i)]
     assert len(users) == 2 and users[0].endswith("first task\n") and users[1] == "second task"
     assert any(i.get("role") == "assistant" and i["content"][0]["text"] == "first done"
                for i in srv.requests[previous_calls]["input"])
