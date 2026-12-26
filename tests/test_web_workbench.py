@@ -20,6 +20,38 @@ def start(page, client, sid):
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
 
 
+def test_sidebar_updates_skip_translated_history(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('zh');
+        const turn = el('details', 'turn'), summary = el('summary', '', 'Worked');
+        turn.append(summary);
+        log.replaceChildren(turn, el('div', 'foot', 'Copy'));
+        const badge = el('span', '', 'Search');
+        $('side').append(badge);
+        new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))""")
+    page.wait_for("summary.textContent === '已完成' && log.lastChild.textContent === '复制' && badge.textContent === '搜索'")
+
+    # Count walks instead of timing a long chat. The translated badge confirms the observer actually ran.
+    page.eval("""window.historyWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (log.contains(root)) window.historyWalks++;
+            return walk(root, ...args);
+        };
+        badge.firstChild.data = 'Settings';""")
+    page.wait_for("badge.textContent === '设置'")
+    assert page.eval("window.historyWalks") == 0
+
+    page.eval("badge.title = 'Copy'")
+    page.wait_for("badge.title === '复制'")
+    page.eval("badge.title = 'Close'")
+    page.wait_for("badge.title === '关闭'")
+    assert page.eval("window.historyWalks") == 0
+    page.eval("freehandLanguage('en')")
+    assert page.eval("[summary.textContent, log.lastChild.textContent, badge.title]") == ["Worked", "Copy", "Close"]
+
+
 def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
     page = chrome_page
     sid = create(client)
