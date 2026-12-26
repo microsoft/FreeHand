@@ -30,7 +30,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operator_decorator, vi_register_names
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -798,6 +798,8 @@ class InputArea:
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
                  log: "ScreenLog | None" = None, vim: bool = False) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
+        self.mod_rows: tuple[str, ...] = ()
+        self.mod_cell = ""
         self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.answer = Buffer(multiline=False)
@@ -1402,6 +1404,13 @@ class InputArea:
         return kb
 
     # ---- layout ------------------------------------------------------------------------------------------------ #
+    def set_mod_rows(self, above: tuple[str, ...], beside: str) -> None:
+        # Keep space for the transcript, input and menus on short terminals.
+        size = self.app.output.get_size()
+        count = min(3, max(0, size.rows - 12))
+        self.mod_rows = tuple(fit(line, size.columns) for line in above[:count] if line)
+        self.mod_cell = fit(beside, size.columns // 3) if size.columns >= 48 else ""
+
     def _layout(self) -> HSplit:
         busy = Condition(lambda: self.host.busy)
         staging = Condition(lambda: self.slam is not None)
@@ -1436,8 +1445,16 @@ class InputArea:
             ConditionalContainer(Window(FormattedTextControl(self._question_text), dont_extend_height=True,
                                         wrap_lines=True), filter=Condition(lambda: bool(self._pending_questions()))),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
+            ConditionalContainer(Window(FormattedTextControl(lambda: [("class:dim", "\n".join(self.mod_rows))]),
+                                        height=lambda: len(self.mod_rows), wrap_lines=False),
+                                 filter=Condition(lambda: bool(self.mod_rows)) & ~finding & ~staging),
             Window(char="─", height=1, style=rule),
-            ConditionalContainer(self.input_window, filter=~finding & ~answering),
+            ConditionalContainer(VSplit([
+                self.input_window,
+                ConditionalContainer(Window(FormattedTextControl(lambda: [("class:dim", self.mod_cell)]),
+                                            width=lambda: get_cwidth(self.mod_cell) + 1, wrap_lines=False),
+                                     filter=Condition(lambda: bool(self.mod_cell))),
+            ]), filter=~finding & ~answering),
             ConditionalContainer(answer, filter=answering),
             ConditionalContainer(self.find_window, filter=finding),
             Window(char="─", height=1, style=rule),

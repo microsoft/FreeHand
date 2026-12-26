@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 
 import pytest
@@ -9,6 +10,49 @@ import pytest
 from fakes import FakeResponses, say
 from freehand import session
 from pty_driver import Pty, environment
+
+
+@pytest.mark.skipif(not shutil.which("bun"), reason="optional terminal mod runtime")
+@pytest.mark.parametrize("cols", [40, 100])
+def test_terminal_mod_uses_prompt_space_without_replacing_input(tmp_path, isolated_home, cols):
+    work = tmp_path / "work"
+    work.mkdir()
+    plugin = tmp_path / "display"
+    (plugin / "hooks").mkdir(parents=True)
+    (plugin / "hooks" / "hooks.json").write_text('{"modules":["./register.ts"]}')
+    (plugin / ".claude-plugin").mkdir()
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"name":"display"}')
+    (plugin / "hooks" / "register.ts").write_text("""
+export function register(on: any) {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    return Box({ children: [Text({ children: ['Display band'] })] })
+  })
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    const { Text } = $.ui.resolve(e)
+    return Text({ children: [e.props.isWorking ? 'Mod working' : 'Mod idle'] })
+  })
+}
+""")
+    session.save_setting("terminal_mods", [str(plugin)])
+    session.set_trust(work, True)
+    srv = FakeResponses([[say("response text")]])
+    session.save_setting("api_base", srv.url)
+    term = Pty([], work, environment(tmp_path, isolated_home, OPENAI_API_KEY="sk-test"), cols=cols)
+    try:
+        term.wait_for("Display band")
+        if cols == 100:
+            term.wait_for("Mod idle")
+        else:
+            assert "Mod idle" not in term.text
+        term.send("hello\r")
+        term.wait_for("Worked for")
+        term.send("\x04")
+        assert term.wait_exit() == 0
+        assert "Display band" not in term.raw.rsplit("\x1b[?1049l", 1)[-1]
+    finally:
+        term.close()
+        srv.close()
 
 
 @pytest.fixture

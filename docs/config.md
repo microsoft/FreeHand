@@ -428,6 +428,41 @@ nothing and never fails a turn. Like `hooks`, it is read from your own `config.j
 repository, and the model never sees its output. The boolean `status_line` of a session's own `config.json`
 (the note the model sees after every turn) is a different setting and is left unchanged.
 
+## Terminal display mods
+
+To reuse a trusted Claude Code display mod, install Bun and list the plugin directory in your personal
+`~/.freehand/config.json`. Restart the terminal session after changing the list.
+
+```json
+{
+  "terminal_mods": ["~/my-plugins/turn-counter"]
+}
+```
+
+**Only list code you trust.** Bun runs the module as your user, with file, environment and network access.
+This is not a sandbox. Freehand does not scan installed plugins or project directories. Remove the setting
+to disable mods. The web interface and headless runs do not load them.
+
+The helper reads `hooks/hooks.json` with one module, for example `{"modules":["./register.js"]}`.
+You can instead list an absolute path to a JS or TS module directly. The terminal displays plain text from `Box` and
+`Text` in up to three `AbovePrompt` rows, a `BesidePrompt` cell on terminals at least 48 columns wide, and
+a `Spinner` suffix. For example, save this as `hooks/register.js`:
+
+```js
+export function register(on) {
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return Text({ children: [e.props.isWorking ? 'Working' : 'Ready'] })
+  })
+}
+```
+
+This is a subset of the [Claude Code mod interface](https://code.claude.com/docs/en/plugins/mods/interface).
+It sends synthetic `tool.call` events from the session count, not tool inputs. It redraws on changes to
+width, busy state, session or tool count. It does not implement panes, commands, input controls,
+transcript replacements or the full Claude Code API. A missing Bun executable or a timed-out helper
+leaves the standard prompt in place.
+
 ## A session's own `config.json`
 
 Each session directory has a `config.json` with the settings it runs with, copied from the above when it is
