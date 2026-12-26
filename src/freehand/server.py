@@ -403,6 +403,48 @@ class Hub:
         session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
+    def move(self, sid: str, raw: Any) -> dict[str, Any]:
+        """Re-home a conversation in another project: the folder it works in and the one the sidebar lists it under
+        become the chosen folder. One working a turn is left where it is, as one locked by another Freehand is."""
+        if not raw:
+            raise ApiError(400, "Which folder?")
+        target = self.folder(raw)
+        with self.lock:
+            c = self.controllers.get(sid)
+        if c is not None and (c.busy or c.locked_elsewhere()):
+            raise ApiError(409, "This conversation is working. Move it once its turn is done.")
+        d = session.sessions_dir() / sid
+        if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
+            raise ApiError(404, "No such session.")
+        session.move(d, target)
+        if c is not None:                                   # open here: its commands and @ files are from there now
+            c.cwd = target
+            c.agent.cfg["workdir"] = str(target)
+            c.emit({"type": "moved", "state": c.state()})   # the other tabs
+        return {"ok": True, **({"state": c.state()} if c is not None else {})}
+
+    def move_project(self, source: Any, raw: Any) -> dict[str, Any]:
+        """Re-home every conversation of one project in another folder, each with its own move. Conversations still
+        working are left where they are and named in the answer, so the page can say what stayed."""
+        if not raw:
+            raise ApiError(400, "Which folder?")
+        target = self.folder(raw)
+        moved: list[str] = []
+        skipped: list[dict[str, str]] = []
+        for s in self.listed_sessions():              # what the sidebar lists: the ones a move re-homes
+            folder = session.project_path(s)
+            if not s.get("interactive") or not folder:
+                continue
+            if str(folder) != str(source or "") and Path(str(folder)).resolve() != Path(str(source or "")).resolve():
+                continue
+            try:
+                self.move(s["id"], target)
+            except ApiError as exc:
+                skipped.append({"id": s["id"], "error": str(exc)})
+            else:
+                moved.append(s["id"])
+        return {"moved": moved, "skipped": skipped}
+
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
         """The sessions whose name, project or conversation (the person's messages and the replies) has *q* in it,
         newest first, with the line it is in: the sidebar's search, which otherwise only sees the names it lists.
@@ -1282,6 +1324,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
             return {"directories": [str(p) for p in directories]}
+        if parts == ["api", "projects", "move"]:    # every conversation of one project re-homed in another folder
+            return hub.move_project(data.get("from"), data.get("path"))
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "move":
+            return hub.move(parts[2], data.get("path"))    # before the branch that makes a controller for any action
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]

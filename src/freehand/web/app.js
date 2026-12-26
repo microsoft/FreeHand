@@ -2007,6 +2007,10 @@ function showEvent(ev) {
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
       break;
+    case "moved":                                     // re-homed in another project in another tab
+      setState(ev.state);
+      loadOverview().catch(() => {});
+      break;
     case "interrupt":
       closeBlocks();
       endGroup();
@@ -3403,6 +3407,7 @@ function projectHead(p, open, browse = false) {
   tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ["Copy its path", () => copy(p.path, "path copied")],
+    ["Move all to project…", () => moveProject(p)],
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
     "-", ["Remove from the sidebar", () => removeProject(p)],
   ]));
@@ -3742,6 +3747,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
                                                                                          !flags.pinned)]]),
     ...(flags.archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
+    ["Move to project…", () => moveToProject(id, title)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
@@ -3769,6 +3775,30 @@ const renameSession = guard(async (id, title) => {
   const data = await api(`/api/sessions/${id}/title`, { title: name });
   if (id === view.session) setState(data.state);
   await loadOverview();
+});
+
+// Re-home a conversation: the folder it works in and the project the sidebar lists it under become the chosen one.
+const moveToProject = guard(async (id, title) => {
+  const picked = desktop ? await desktop.pickFolder()
+    : await browseFolder(view.cwd || "", { title: "Move to project…", action: "Move",
+        blurb: `“${title || id}” works in this folder from now on.` });
+  if (!picked) return;
+  const data = await api(`/api/sessions/${id}/move`, { path: picked });
+  if (id === view.session && data.state) setState(data.state);
+  await loadOverview();
+  toast(`moved to ${short(picked)}`);
+});
+
+// The same for every conversation of a project: each is moved, and the ones working are named as they stay.
+const moveProject = guard(async (p) => {
+  const picked = desktop ? await desktop.pickFolder()
+    : await browseFolder(p.path, { title: "Move all to project…", action: "Move",
+        blurb: `Every conversation of ${p.name} works in this folder from now on.` });
+  if (!picked) return;
+  const { moved, skipped } = await api("/api/projects/move", { from: p.path, path: picked });
+  await loadOverview();
+  toast(`moved ${moved.length} conversation${moved.length === 1 ? "" : "s"}`
+        + (skipped.length ? `, ${skipped.length} still working stayed` : ""));
 });
 
 const deleteSession = guard(async (id, title) => {
@@ -7038,7 +7068,7 @@ const newConversation = () => {
 };
 // A page is never handed an absolute path, so a browser has no folder dialog of its own: "add a project" browses
 // this machine's folders through the server's /api/browse. The desktop app keeps the system's own dialog.
-const browseFolder = (start) => openDialog((box, done) => {
+const browseFolder = (start, labels = {}) => openDialog((box, done) => {
   const input = el("input");
   input.type = "text";
   input.autocomplete = "off";
@@ -7046,13 +7076,14 @@ const browseFolder = (start) => openDialog((box, done) => {
   input.value = start || "";
   const list = el("div", "choices");
   const row = el("div", "row");
-  const cancel = el("button", "btn", "Cancel"), add = el("button", "btn ink", "Add");
+  const cancel = el("button", "btn", "Cancel"), add = el("button", "btn ink", labels.action || "Add");
   cancel.type = add.type = "button";
   cancel.addEventListener("click", () => done(null));
   add.addEventListener("click", () => done(input.value.trim() || null));
   const form = el("form");
   form.addEventListener("submit", (event) => { event.preventDefault(); load(input.value.trim()); });
-  form.append(el("h2", "", "Add a project"), el("p", "", "A folder on this machine to work in."), input, list, row);
+  form.append(el("h2", "", labels.title || "Add a project"),
+              el("p", "", labels.blurb || "A folder on this machine to work in."), input, list, row);
   row.append(cancel, add);
   box.append(form);
   const load = async (path) => {

@@ -1003,6 +1003,26 @@ def set_title(d: Path, title: str) -> None:
     _atomic_write_json(path, data)
 
 
+def move(d: Path, target: Path) -> None:
+    """Re-home a session in another folder: the folder it works in and the project the sidebar lists it under
+    become *target*. A worktree's tie to its branch is left behind with the old folder."""
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["cwd"] = str(target)
+    data["project"] = str(target)
+    data.pop("worktree", None)
+    _atomic_write_json(path, data)
+    config_path = d / "config.json"
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return                                        # nothing sound to re-point: a resumed session reads the new one
+    if not isinstance(config, dict):
+        return
+    config["workdir"] = str(target)                   # the folder the model's bash and the snapshots work in
+    _atomic_write_json(config_path, config)
+
+
 TITLE_PROMPT = ("You name conversations. Given the start of one, reply with a title for it and nothing else: at most "
                 "six words, in the language the person writes in, without quotes, Markdown or a full stop. Do not "
                 "call a tool.")

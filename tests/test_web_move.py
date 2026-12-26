@@ -1,0 +1,144 @@
+"""Move to project…: a conversation, or every conversation of a project, re-homed in another folder."""
+from __future__ import annotations
+
+import json
+
+from freehand import session
+from test_server import Client
+
+
+def _read(sid: str, name: str) -> dict:
+    return json.loads((session.sessions_dir() / sid / name).read_text(encoding="utf-8"))
+
+
+def _listed(client: Client) -> dict:
+    """The sidebar as the page sees it: each project's path with the ids its sessions list."""
+    return {p["path"]: [s["id"] for s in p["sessions"]] for p in client.request("/api/state")[1]["projects"]}
+
+
+def _new_session(client: Client, folder) -> str:
+    session.set_trust(folder, True)
+    return client.request("/api/sessions", {"cwd": str(folder)})[1]["id"]
+
+
+def _seen(sid: str) -> None:
+    """A session the sidebar lists: one the person has sent a message in."""
+    (session.sessions_dir() / sid / "messages.json").write_text(json.dumps([{"time": 1000.0}]), encoding="utf-8")
+
+
+def test_a_session_moves_to_another_project(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        _seen(sid)
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(dst)})[0] == 200
+        info = _read(sid, "session.json")
+        assert info["cwd"] == str(dst) and info["project"] == str(dst)
+        assert _read(sid, "config.json")["workdir"] == str(dst)   # where the model's bash works from now on
+        listed = _listed(client)
+        assert listed[str(dst)] == [sid] and str(src) not in listed
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(src)})[0] == 200   # back again
+        assert _read(sid, "session.json")["cwd"] == str(src)
+    finally:
+        client.close()
+
+
+def test_move_needs_a_folder_and_a_session(tmp_path, isolated_home):
+    src = tmp_path / "a"
+    src.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        assert client.request(f"/api/sessions/{sid}/move", {})[0] == 400            # no folder asked for
+        status, data = client.request(f"/api/sessions/{sid}/move", {"path": str(tmp_path / "nope")})
+        assert status == 400 and "does not exist" in data["error"]
+        note = tmp_path / "note.txt"
+        note.write_text("x")
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(note)})[0] == 400
+        assert client.request("/api/sessions/no-such-000/move", {"path": str(src)})[0] == 404
+        assert _read(sid, "session.json")["cwd"] == str(src)                        # nothing was moved
+    finally:
+        client.close()
+
+
+def test_a_working_conversation_is_left_where_it_is(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = _new_session(client, src)
+        client.hub.controllers[sid].busy = True
+        status, data = client.request(f"/api/sessions/{sid}/move", {"path": str(dst)})
+        assert status == 409 and "working" in data["error"]
+        assert _read(sid, "session.json")["cwd"] == str(src)
+    finally:
+        client.close()
+
+
+def test_a_project_moves_with_its_conversations(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        one, two = _new_session(client, src), _new_session(client, src)
+        for sid in (one, two):
+            _seen(sid)
+        status, done = client.request("/api/projects/move", {"from": str(src), "path": str(dst)})
+        assert status == 200 and sorted(done["moved"]) == sorted([one, two]) and done["skipped"] == []
+        assert _read(one, "session.json")["project"] == str(dst)
+        assert _read(two, "session.json")["cwd"] == str(dst)
+        listed = _listed(client)
+        assert sorted(listed[str(dst)]) == sorted([one, two]) and str(src) not in listed
+    finally:
+        client.close()
+
+
+def test_a_working_conversation_stays_when_its_project_moves(tmp_path, isolated_home):
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        idle, busy = _new_session(client, src), _new_session(client, src)
+        for sid in (idle, busy):
+            _seen(sid)
+        client.hub.controllers[busy].busy = True
+        status, done = client.request("/api/projects/move", {"from": str(src), "path": str(dst)})
+        assert status == 200 and done["moved"] == [idle]
+        assert [s["id"] for s in done["skipped"]] == [busy] and "working" in done["skipped"][0]["error"]
+        assert _read(busy, "session.json")["cwd"] == str(src)
+        assert _read(idle, "session.json")["cwd"] == str(dst)
+    finally:
+        client.close()
+
+
+def test_a_no_project_conversation_moves_into_a_project(tmp_path, isolated_home):
+    dst = tmp_path / "b"
+    dst.mkdir()
+    client = Client(tmp_path)
+    try:
+        sid = client.request("/api/sessions", {"no_project": True})[1]["id"]
+        _seen(sid)
+        assert _read(sid, "session.json")["project"] is None
+        assert client.request(f"/api/sessions/{sid}/move", {"path": str(dst)})[0] == 200
+        assert _read(sid, "session.json")["cwd"] == str(dst)
+        assert _read(sid, "config.json")["workdir"] == str(dst)
+        assert _listed(client)[str(dst)] == [sid]
+    finally:
+        client.close()
+
+
+def test_a_moved_session_leaves_its_worktrees_tie_behind(tmp_path, isolated_home):
+    main, other = tmp_path / "main", tmp_path / "other"
+    main.mkdir()
+    other.mkdir()
+    d = session.create(main / "worktree", interactive=True,
+                       worktree={"project": str(main), "branch": "feature", "base": "main"})
+    session.move(d, other)
+    info = _read(d.name, "session.json")
+    assert info["project"] == str(other) and info["cwd"] == str(other) and "worktree" not in info

@@ -80,6 +80,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 - **Conversations** lists sessions without a project directly, separate from **Projects**, which contains only
   folders and their sessions. Its **+** starts a conversation without selecting a folder. Archived conversations
   are reachable through Search. Pinning, search and **Show more** work in both lists. Workspace files are unchanged.
+- **Move to project…** re-homes a conversation from its menu, or every conversation of a project from the
+  project's menu: the chosen folder becomes where the conversation works and the project it is listed under.
+  A conversation working a turn is left where it is.
 
 - **Cmd/Ctrl-K**, or **Search** in the sidebar, searches sessions, projects and existing interface actions.
   Use Up/Down and Enter to choose, Escape to close. Search includes conversation contents using the existing search
