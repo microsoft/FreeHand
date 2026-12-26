@@ -515,6 +515,95 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         srv.close()
 
 
+def test_a_failed_empty_reply_reports_its_reason_not_a_usage_limit(tmp_path, monkeypatch):
+    from freehand import acp
+    from freehand.runtime import agent as runtime_agent
+    monkeypatch.setattr(runtime_agent, "RETRY_DELAY_S", .01)
+    session.write_settings({"api_base": "http://127.0.0.1:9", "provider": "openai-responses",
+                            "api_key_env": "ACP_TEST_KEY", "model": "offline", "session_titles": "off"})
+    out = []
+    server = acp.Server(out.append)
+
+    def ask(rid, method, params):
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode())
+        deadline = time.monotonic() + 10
+        while not any(m.get("id") == rid for m in out):
+            assert time.monotonic() < deadline, "ACP response did not arrive"
+            time.sleep(.01)
+        return next(m for m in out if m.get("id") == rid)
+
+    try:
+        ask(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        sid = ask(2, "session/new", {"cwd": str(tmp_path), "mcpServers": []})["result"]["sessionId"]
+        ctl = server.sessions[sid].ctl
+        calls = []
+
+        def empty(*_args, **_kwargs):
+            # a completed request with a silent final answer, as in the report
+            calls.append(1)
+            return {"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "status": "completed", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": ""}]}]}
+
+        ctl.agent.call_model = empty
+        error = ask(3, "session/prompt", {"sessionId": sid,
+                                         "prompt": [{"type": "text", "text": "do not reply"}]})["error"]
+        assert error["code"] == -32603 and "no final answer" in error["message"]
+        assert "usage limit" not in error["message"]
+        assert len(calls) == 3
+    finally:
+        server.close()
+
+
+def test_a_second_prompt_does_not_reuse_the_previous_turns_summary(tmp_path, monkeypatch):
+    import threading
+    from freehand import acp
+    from freehand.runtime import agent as runtime_agent
+    monkeypatch.setattr(runtime_agent, "RETRY_DELAY_S", .01)
+    session.write_settings({"api_base": "http://127.0.0.1:9", "provider": "openai-responses",
+                            "api_key_env": "ACP_TEST_KEY", "model": "offline", "session_titles": "off"})
+    out = []
+    server = acp.Server(out.append)
+
+    def ask(rid, method, params):
+        server.receive(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode())
+        deadline = time.monotonic() + 10
+        while not any(m.get("id") == rid for m in out):
+            assert time.monotonic() < deadline, "ACP response did not arrive"
+            time.sleep(.01)
+        return next(m for m in out if m.get("id") == rid)
+
+    try:
+        ask(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        sid = ask(2, "session/new", {"cwd": str(tmp_path), "mcpServers": []})["result"]["sessionId"]
+        ctl = server.sessions[sid].ctl
+
+        def empty(*_args, **_kwargs):
+            return {"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "status": "completed", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": ""}]}]}
+
+        ctl.agent.call_model = empty
+        first = ask(3, "session/prompt", {"sessionId": sid,
+                                         "prompt": [{"type": "text", "text": "do not reply"}]})["error"]
+        assert "no final answer" in first["message"]
+
+        # A later turn that ends before any new turn_end summary arrives (an early failure path).
+        def silent(text, images=None, mode="steer"):
+            ctl.worker = threading.Thread(target=lambda: None)
+            ctl.worker.start()
+            return "started"
+
+        monkeypatch.setattr(ctl, "send", silent)
+        second = ask(4, "session/prompt", {"sessionId": sid,
+                                          "prompt": [{"type": "text", "text": "fail early"}]})["error"]
+        assert second["code"] == -32603
+        assert second["message"] == "The Freehand turn failed."
+        assert "no final answer" not in second["message"]
+    finally:
+        server.close()
+
+
 def test_a_sender_waiting_for_room_is_released_when_the_client_stops_reading(monkeypatch):
     from freehand import acp
     read_end, write_end = os.pipe()                    # a client that never reads: the pipe fills, then nothing moves
