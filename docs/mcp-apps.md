@@ -8,6 +8,8 @@ This is [SEP-1865](https://github.com/modelcontextprotocol/ext-apps), the `io.mo
 implemented against the published spec rather than an SDK: `src/freehand/web/` has no build step and no dependency, so
 the bridge is plain JavaScript.
 
+![A server's widget drawn in the conversation, with the message it suggested waiting in the composer](assets/mcp-apps-widget.png)
+
 ## The path a widget takes
 
 1. A call prints its result, then one last line, `mcp-ui: {"server":…,"tool":…,"uri":…,"answer":…}`. Nothing follows
