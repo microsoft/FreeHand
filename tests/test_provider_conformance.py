@@ -190,6 +190,16 @@ def test_chat_request_extra_remains_an_explicit_override():
 
 
 @pytest.mark.parametrize("effort", ["none", "off", "low", "high", "max"])
+def test_azure_hosted_deepseek_uses_the_host_protocol(effort):
+    agent = _dummy_agent("DeepSeek-V4.1-Flash-1017", "https://example.services.ai.azure.com/openai/v1", effort=effort)
+    body = providers.Chat().body(agent)
+    assert "thinking" not in body
+    assert body["reasoning_effort"] == ("none" if effort == "off" else effort)
+    agent.cfg["request_extra"] = {"reasoning_effort": "high"}
+    assert providers.Chat().body(agent)["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize("effort", ["none", "off", "low", "high", "max"])
 def test_mistral_hosted_deepseek_uses_the_host_protocol(effort):
     agent = _dummy_agent("deepseek-v4-1-flash-1017", "https://api.mistral.ai/v1", effort=effort)
     body = providers.Chat().body(agent)
