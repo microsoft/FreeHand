@@ -1,10 +1,11 @@
 """Questions belong to the interactive host. A late answer is a user message, not a second tool result."""
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, ContextManager
 
 
 SPEC = {
@@ -68,10 +69,12 @@ def receipt(result: str) -> tuple[str, str]:
 class Questions:
     spec = SPEC
 
-    def __init__(self, lock: threading.RLock, changed: Callable[[], None], send: Callable[[str], Any]):
+    def __init__(self, lock: threading.RLock, changed: Callable[[], None], send: Callable[[str], Any],
+                 *, blocks: Callable[[str], ContextManager[Any]] = contextlib.nullcontext):
         self.lock = lock
         self.changed = changed
         self.send = send
+        self.blocks = blocks                                # entered while a call waits, with its first question
         self.pending: dict[str, dict[str, Any]] = {}
         self.waiting: dict[str, Any] | None = None
         self.ready = threading.Event()
@@ -94,8 +97,9 @@ class Questions:
         if not wait:
             return json.dumps({"status": "pending", "request_id": key})
         # Tools execute in order, so only one call can be blocked. Never hold the host lock while waiting.
-        while not self.ready.wait(0.1):
-            check_cancel()
+        with self.blocks(args["questions"][0]["title"]):
+            while not self.ready.wait(0.1):
+                check_cancel()
         check_cancel()
         return json.dumps(self.waiting, ensure_ascii=False)
 
