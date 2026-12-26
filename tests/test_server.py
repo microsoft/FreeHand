@@ -1884,3 +1884,25 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_repeated_sign_in_clicks_reuse_the_attempt_that_is_still_pending(client, monkeypatch):
+    from freehand.runtime import auth
+    calls: list = []
+    release = threading.Event()
+
+    def fake_login(store, *, open_browser=None, notify=None, timeout=600, **kwargs):
+        calls.append(1)
+        open_browser("http://127.0.0.1:1455/auth/callback?state=***")
+        release.wait(30)
+        return {"client_id": "oaiapp_test"}, False
+
+    monkeypatch.setattr(auth, "login", fake_login)
+    first = client.hub.sign_in()
+    second = client.hub.sign_in()
+    assert first["service"] == "chatgpt" and first["url"] == second["url"] and not second["done"]
+    assert len(calls) == 1                     # a second click reuses the pending attempt instead of starting one
+    release.set()
+    wait_until(lambda: client.hub.signin.get("done"), what="the sign-in to finish")
+    client.hub.sign_in()
+    assert len(calls) == 2                     # a finished attempt makes way for a new one

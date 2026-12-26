@@ -681,7 +681,7 @@ class Hub:
     def sign_in(self) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
-        state: dict[str, Any] = {"url": None, "error": None, "done": False}
+        state: dict[str, Any] = {"url": None, "error": None, "done": False, "service": "chatgpt"}
         ready = threading.Event()
 
         def opened(url: str) -> None:
@@ -696,7 +696,10 @@ class Hub:
                 state["error"] = str(exc) or exc.__class__.__name__
             ready.set()
 
-        self.signin = state
+        with self._signin_lock:
+            if self.signin.get("service") == "chatgpt" and not (self.signin.get("done") or self.signin.get("error")):
+                return {k: self.signin.get(k) for k in ("url", "error", "done", "code", "service")}
+            self.signin = state
         threading.Thread(target=run, name="freehand-signin", daemon=True).start()
         ready.wait(20)
         return {k: state.get(k) for k in ("url", "error", "done", "code", "service")}
