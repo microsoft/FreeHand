@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import threading
@@ -128,18 +129,30 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
         env = dict(os.environ)
         argv = osutil.bash_argv(bash, command, env, login=False)
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-    # Files, not pipes: run() waits for EOF on captured pipes, which a background process the hook started
+    # Reading captured pipes waits for EOF on captured pipes, which a background process the hook started
     # keeps open long after the hook itself exited, so the hook would be waited on until its timeout.
     with tempfile.TemporaryFile() as stdin, \
             tempfile.TemporaryFile() as stdout, \
             tempfile.TemporaryFile() as stderr:
         stdin.write(body)
         stdin.seek(0)
-        done = subprocess.run(
+        with subprocess.Popen(
             argv, shell=not osutil.WINDOWS, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            timeout=timeout_s, cwd=str(cwd) if cwd and cwd.is_dir() else None,
-        )
+            start_new_session=os.name == "posix", cwd=str(cwd) if cwd and cwd.is_dir() else None,
+        ) as done:
+            try:
+                done.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                try:
+                    if os.name == "posix":
+                        os.killpg(done.pid, signal.SIGKILL)
+                    else:
+                        done.kill()
+                except ProcessLookupError:
+                    pass
+                done.wait()
+                raise
         return done.returncode, _read_stream(stdout, strip=False), _read_stream(stderr, strip=True)
 
 
