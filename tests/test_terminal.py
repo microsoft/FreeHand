@@ -690,6 +690,50 @@ def test_diff_shows_what_the_files_changed_since_the_last_message(tmp_path):
     assert (work / "main.py").read_text() == "print('hello')\nprint('bye')\n"         # looking changes nothing
 
 
+@pytest.mark.parametrize("wayland,x11,ssh,failed,expected", [
+    (False, True, False, (), ["xclip"]),
+    (True, True, False, (), ["wl-copy"]),
+    (True, False, False, (), ["wl-copy"]),
+    (True, True, False, ("wl-copy",), ["wl-copy", "xclip"]),
+    (True, True, False, ("wl-copy", "xclip"), ["wl-copy", "xclip", "OSC52"]),
+    (False, False, False, (), ["OSC52"]),
+    (True, True, True, (), ["OSC52"]),
+])
+def test_copy_to_clipboard_uses_session_display(monkeypatch, wayland, x11, ssh, failed, expected):
+    import base64
+    import subprocess
+    from unittest.mock import Mock
+
+    for name, value in [("WAYLAND_DISPLAY", "wayland-1" if wayland else ""), ("DISPLAY", ":0" if x11 else ""),
+                        ("SSH_CONNECTION", "remote" if ssh else "")]:
+        if value:
+            monkeypatch.setenv(name, value)
+        else:
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("shutil.which", lambda name: name if name in ("xclip", "wl-copy") else None)
+    text = "Рельсы → поезд\n"
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd[0])
+        assert cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"])
+        assert kwargs["input"] == text.encode()
+        assert kwargs["stdout"] == subprocess.DEVNULL
+        assert kwargs["stderr"] == subprocess.DEVNULL
+        if cmd[0] in failed:
+            raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    output = Mock()
+    tui.copy_to_clipboard(text, output)
+    if output.write_raw.called:
+        calls.append("OSC52")
+        output.write_raw.assert_called_once_with("\x1b]52;c;" + base64.b64encode(text.encode()).decode() + "\x07")
+        output.flush.assert_called_once_with()
+    assert calls == expected
+
+
 def test_copy_puts_the_models_last_reply_on_the_clipboard(tmp_path, monkeypatch):
     copied = []
     monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))   # not the real one

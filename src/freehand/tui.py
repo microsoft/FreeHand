@@ -614,14 +614,29 @@ def copy_to_clipboard(text: str, output: Any) -> None:
     import shutil
     import subprocess
     windows = sys.platform == "win32"
-    for cmd in ([["clip"]] if windows else (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"])):
-        if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
-            try:
-                # clip reads the console's code page unless the text starts with a UTF-16 byte order mark
-                subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"), timeout=2, check=True)
-                return
-            except (OSError, subprocess.SubprocessError):
-                break
+    # XWayland exposes both displays; prefer the native clipboard, then fall back to X11.
+    commands = []
+    if not os.environ.get("SSH_CONNECTION"):
+        if windows:
+            commands.append(["clip"])
+        elif sys.platform == "darwin":
+            commands.append(["pbcopy"])
+        else:
+            if os.environ.get("WAYLAND_DISPLAY"):
+                commands.append(["wl-copy"])
+            if os.environ.get("DISPLAY"):
+                commands.append(["xclip", "-selection", "clipboard"])
+    for cmd in commands:
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            # clip reads the console's code page unless the text starts with a UTF-16 byte order mark
+            subprocess.run(cmd, input=text.encode("utf-16" if windows else "utf-8"),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=2, check=True)
+            return
+        except (OSError, subprocess.SubprocessError):
+            continue
     output.write_raw("\x1b]52;c;" + base64.b64encode(text.encode()).decode() + "\x07")
     output.flush()
 
