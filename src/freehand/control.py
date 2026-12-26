@@ -330,6 +330,7 @@ class Controller:
         self.pending_returns: dict[str, dict[str, Any]] = {}
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
+        self.starting_title = ""                          # first line before transcript.json is on disk
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self._reply_start = 0                             # journal offset before the current call
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
@@ -713,6 +714,8 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
+            if not self.starting_title:
+                self.starting_title = session.clip_title(text.splitlines()[0]) if text else ""
         self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
