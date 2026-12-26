@@ -128,3 +128,27 @@ def test_phone_starts_with_one_line_and_keeps_long_options_readable(tmp_path, is
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_multi_select_sends_ticked_and_typed_answers(tmp_path, isolated_home, chrome_page):
+    question = call("request_user_input", 1, wait=True,
+                    questions=[{"title": "Views?", "options": ["Grid", "List"], "multiSelect": True}])
+    srv = FakeResponses([[question], [say("Noted.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Add export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("!$('questions').hidden")
+        page.eval("document.querySelectorAll('.answer-choice input[type=checkbox]').forEach((box) => box.click())")
+        page.eval("document.querySelector('.custom-answer').focus()")
+        page.call("Input.insertText", {"text": "Chart"})
+        assert page.eval("document.querySelectorAll('.answer-choice input:checked').length") == 2
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Noted.')")
+        assert "Grid, List, Chart" in str(srv.requests[1]["input"])
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()

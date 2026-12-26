@@ -438,7 +438,8 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer. The reply goes to the model like a steering
+press F2 in the terminal. Choose an option or type your own answer. A `multiSelect` question (alias `multiple`)
+takes several options; in the terminal Tab ticks the highlighted one. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
 

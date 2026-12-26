@@ -26,6 +26,7 @@ SPEC = {
                     "properties": {
                         "title": {"type": "string", "description": "The complete question."},
                         "options": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+                        "multiSelect": {"type": "boolean", "description": "Allow several options. Default false."},
                     },
                     "required": ["title"], "additionalProperties": False,
                 },
@@ -43,14 +44,32 @@ def validate(args: dict[str, Any]) -> None:
     if not isinstance(questions, list) or not 1 <= len(questions) <= 3:
         raise ValueError("provide one to three questions")
     for q in questions:
-        if not isinstance(q, dict) or set(q) - {"title", "options"}:
-            raise ValueError("each question needs a title and optional options")
+        if not isinstance(q, dict) or set(q) - {"title", "options", "multiSelect", "multiple"}:
+            raise ValueError("each question needs a title and optional options and multiSelect")
+        if {"multiSelect", "multiple"} <= set(q) or not isinstance(q.get("multiSelect", q.get("multiple", False)), bool):
+            raise ValueError("multiSelect (or its alias multiple) must be one boolean")
         options = q.get("options", [])
         if not isinstance(options, list) or len(options) > 6:
             raise ValueError("provide at most six options per question")
         for text in [q.get("title"), *options]:
             if not isinstance(text, str) or not text.strip() or len(text) > 500 or not text.isprintable():
                 raise ValueError("use non-empty, single-line questions and options up to 500 characters each")
+
+
+def normalize(question: dict[str, Any]) -> dict[str, Any]:
+    if "multiple" not in question:
+        return question
+    rest = {k: v for k, v in question.items() if k != "multiple"}
+    return {**rest, "multiSelect": question["multiple"]}
+
+
+def joined(question: dict[str, Any], answer: Any) -> str:
+    """One answer as text; "" when it is missing. Only a multi-select question takes a list."""
+    values = answer if question.get("multiSelect") and isinstance(answer, list) else [answer]
+    if not all(isinstance(v, str) and v.strip() for v in values):
+        return ""
+    values = [v.strip() for v in values]
+    return ", ".join(values) if len(set(values)) == len(values) else ""
 
 
 def receipt(result: str) -> tuple[str, str]:
@@ -89,7 +108,7 @@ class Questions:
             if wait:
                 self.ready.clear()
                 self.waiting = None
-            self.pending[key] = {"id": key, "wait": wait, "questions": args["questions"]}
+            self.pending[key] = {"id": key, "wait": wait, "questions": [normalize(q) for q in args["questions"]]}
             self.changed()
         if not wait:
             return json.dumps({"status": "pending", "request_id": key})
@@ -99,7 +118,7 @@ class Questions:
         check_cancel()
         return json.dumps(self.waiting, ensure_ascii=False)
 
-    def answer(self, key: str, answers: list[str] | None) -> None:
+    def answer(self, key: str, answers: list[Any] | None) -> None:
         with self.lock:
             request = self.pending.get(key)
             if not request:
@@ -107,10 +126,11 @@ class Questions:
             questions = request["questions"]
             result: dict[str, Any] = {"status": "skipped" if answers is None else "answered", "request_id": key}
             if answers is not None:
-                if (not isinstance(answers, list) or len(answers) != len(questions)
-                        or not all(isinstance(a, str) and a.strip() for a in answers)):
+                texts = ([joined(q, a) for q, a in zip(questions, answers)]
+                         if isinstance(answers, list) and len(answers) == len(questions) else [])
+                if not all(texts) or not texts:
                     raise ValueError("Answer each question before submitting.")
-                result["answers"] = [{"question": q["title"], "answer": a.strip()} for q, a in zip(questions, answers)]
+                result["answers"] = [{"question": q["title"], "answer": a} for q, a in zip(questions, texts)]
             del self.pending[key]
             if request["wait"]:
                 self.waiting = result

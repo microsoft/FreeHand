@@ -2813,10 +2813,10 @@ function questionPage(q, index) {
   if (options.length >= 4) body.classList.add(options.length === 4 ? "four" : "many");
   const radios = options.map((text, i) => {
     const label = el("label", "answer-choice raw"), radio = el("input", "sr");
-    radio.type = "radio";
+    radio.type = q.multiSelect ? "checkbox" : "radio";
     radio.name = `question-${index}`;
     radio.value = text;
-    radio.onchange = () => { custom.value = ""; };
+    radio.onchange = () => { if (!q.multiSelect) custom.value = ""; };
     label.title = text;
     label.append(radio, el("span", "answer-number", i + 1), el("span", "answer-text", text), icon("check"));
     body.append(label);
@@ -2827,8 +2827,13 @@ function questionPage(q, index) {
   custom.setAttribute("aria-label", custom.placeholder);
   other.append(el("span", "answer-number", options.length ? options.length + 1 : ""), custom, icon("check"));
   body.append(other);
-  custom.oninput = () => { for (const radio of radios) radio.checked = false; };
-  const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
+  custom.oninput = () => { if (!q.multiSelect) for (const radio of radios) radio.checked = false; };
+  const read = () => {
+    const ticked = radios.filter((radio) => radio.checked).map((radio) => radio.value), typed = custom.value.trim();
+    if (!q.multiSelect || !options.length) return ticked[0] || typed;
+    const all = [...new Set(typed ? [...ticked, typed] : ticked)];
+    return all.length ? all : "";
+  };
   return { body, read, title: q.title };
 }
 
@@ -2872,7 +2877,7 @@ function questionForm(request, expanded) {
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Hide question" : current.title;
     if (title.textContent !== current.title) title.textContent = current.title;
-    const value = open ? "" : current.read();
+    const value = open ? "" : [current.read()].flat().join(", ");
     if (preview.textContent !== value) preview.textContent = value;
     pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
     if (count > 1) {

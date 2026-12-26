@@ -802,7 +802,8 @@ class InputArea:
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.answer = Buffer(multiline=False)
         self.question: dict[str, Any] | None = None
-        self.answers: list[str] = []
+        self.answers: list[str | list[str]] = []
+        self.picked: list[str] = []            # options ticked so far in a multi-select question
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
         self.found = (0, 0)                    # (which match, how many)
@@ -1065,10 +1066,17 @@ class InputArea:
         out = [("class:accent.bold", f" ◆ {heading}{number}  "), ("", q["title"])]
         if not self.question:
             return out + [("class:dim", "   F2 to answer")]
+        multi = q.get("multiSelect") and q.get("options")
         for text in q.get("options", []):
             active = self.answer.text == text
-            out.append(("class:accent" if active else "class:dim", ("\n   ● " if active else "\n   ○ ") + text))
+            if multi:
+                mark = (" › " if active else "   ") + ("[x] " if text in self.picked else "[ ] ")
+            else:
+                mark = "   ● " if active else "   ○ "
+            out.append(("class:accent" if active else "class:dim", "\n" + mark + text))
         hint = "↑↓ select or type" if q.get("options") else "Type your answer"
+        if multi:
+            hint = "↑↓ move · Tab tick · type to add your own"
         return out + [("class:dim", f"\n   {hint} · Enter confirm · F3 skip request · Esc back")]
 
     def _bindings(self) -> KeyBindings:
@@ -1087,6 +1095,7 @@ class InputArea:
             if requests:
                 self.question = requests[0]
                 self.answers = []
+                self.picked = []
                 self.answer.reset()
                 self.app.layout.focus(self.answer)
 
@@ -1105,14 +1114,32 @@ class InputArea:
                 text = choices[(pos + step) % len(choices)]
                 self.answer.document = Document(text, len(text))
 
+        @kb.add("tab", filter=answering)
+        def _(event: Any) -> None:
+            q = self.question["questions"][len(self.answers)]
+            text = self.answer.text
+            if q.get("multiSelect") and text in q.get("options", []):
+                if text in self.picked:
+                    self.picked.remove(text)
+                else:
+                    self.picked.append(text)
+
         @kb.add("enter", filter=answering)
         @kb.add("f3", filter=answering)
         def _(event: Any) -> None:
             skip = event.key_sequence[0].key == Keys.F3
             if not skip:
-                if not self.answer.text.strip():
+                q = self.question["questions"][len(self.answers)]
+                text = self.answer.text.strip()
+                if q.get("multiSelect") and self.picked:
+                    # A highlighted option that was not ticked is only where the cursor is, not a choice.
+                    extra = [text] if text and text not in q.get("options", []) else []
+                    self.answers.append(self.picked + extra)
+                elif text:
+                    self.answers.append(text)
+                else:
                     return
-                self.answers.append(self.answer.text.strip())
+                self.picked = []
                 self.answer.reset()
                 if len(self.answers) < len(self.question["questions"]):
                     return
