@@ -3,22 +3,20 @@
 Freehand runs natively on Windows 10 (1809 or later) and Windows 11. It can also run in Linux under WSL2, which
 behaves exactly like Linux; this page is about the native version.
 
-This preview runs from source. The published `freehand-ai` 0.1.6 on PyPI does not include Windows support.
-Choose [Desktop](#desktop-installation-x64) or [CLI and web](#cli-and-web-installation). You do not need to
-install both.
+Native Windows needs Freehand 0.2.0 or later. Install the [CLI and web interface](#cli-and-web-installation) from PyPI,
+or build the [desktop app](#desktop-installation-x64) from source. You do not need to install both.
 
 ## What you need
 
 - [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`). Freehand runs commands
   in Git Bash, not WSL, so they use your Windows files and tools.
-- [uv](https://docs.astral.sh/uv/) to set up Python and the project dependencies.
+- [uv](https://docs.astral.sh/uv/) to set up Python and Freehand.
 - **Desktop only:** [Node.js](https://nodejs.org/) 22.12 or later, including npm.
-
-Open PowerShell in the root of a Freehand checkout containing `install.ps1` and the `desktop` folder.
 
 ## Desktop installation (x64)
 
-Build the installer on Windows x64. It includes the CLI, so you can skip `install.ps1`.
+There is no official Windows installer yet. Build one on Windows x64 from the root of a Freehand checkout. It includes
+the CLI, so you can skip the CLI installation.
 
 ```powershell
 uv sync --locked
@@ -38,15 +36,17 @@ pull the latest changes, repeat the build from the repository root and run the n
 
 ## CLI and web installation
 
-In PowerShell at the repository root, install the CLI with Python 3.12, check Git Bash and sign in:
+In PowerShell, install the CLI with Python 3.12, check Git Bash and sign in:
 
 ```powershell
-.\install.ps1
+uv tool install --python 3.12 freehand-ai
 freehand doctor
 freehand login
 ```
 
 Change to your project folder and run `freehand` for the terminal interface or `freehand web` for the browser.
+
+To install from a checkout instead, run `.\install.ps1` in its root.
 
 ## Troubleshooting
 

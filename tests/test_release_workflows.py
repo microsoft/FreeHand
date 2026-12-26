@@ -262,11 +262,12 @@ def test_cross_platform_smoke_uses_an_isolated_home():
     assert 'await callService("/api/shutdown", {})' in main.split('if (SMOKE) {', 1)[1].split('if (!SMOKE)')[0]
 
 
-def test_every_install_guide_distinguishes_the_windows_preview_from_the_existing_wheel():
+def test_every_install_guide_names_the_first_release_with_windows_support():
     for suffix in ("", ".zh-CN", ".es", ".fr", ".ko", ".ja"):
         readme = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
         assert "docs/windows.md" in readme and "install.ps1" in readme, suffix
-        assert "0.1.6" in readme and "Git for Windows" in readme, suffix
+        assert "0.2.0" in readme and "0.1.6" not in readme and "Git for Windows" in readme, suffix
+        assert "uv tool install --python 3.12 freehand-ai" in readme, suffix
 
 
 def test_linux_bundle_starts_on_debian_12_before_packaging():

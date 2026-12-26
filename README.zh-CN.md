@@ -49,7 +49,7 @@ Freehand 得分最高、成本最低，平均耗时也最短。
 ## 动态
 
 - **[2026.12]** 🪟 **Freehand 原生 Windows 支持现已开放预览。** 无需 WSL，即可使用命令行、网页版和 x64 桌面版。
-  [查看源码安装指南](docs/windows.md)。
+  [查看安装指南](docs/windows.md)。
 - **[2026.12]** ⭐ 感谢每一位为 Freehand 点亮 star 的朋友！可在 [Stargazers 页面](https://microsoft.github.io/FreeHand/stargazers/)查看所有人。
 - **[2026.12]** 📄 发布 [Freehand 论文](https://arxiv.org/abs/2612.02442)，并在 [PyPI](https://pypi.org/project/freehand-ai/) 开源 `freehand-ai`。
 
@@ -71,11 +71,12 @@ pip install freehand-ai
 # 或：uv tool install freehand-ai
 ```
 
-**原生 Windows（预览版）：** PyPI 已发布的 0.1.6 不包含 Windows 支持。
+**原生 Windows（预览版）：** 需要 Freehand 0.2.0 或更高版本。
 
 - **桌面版：** [从源码构建 Windows x64 安装包](#windows-x64)，无需单独安装命令行工具。
 - **命令行和网页版：** 安装 [Git for Windows](https://git-scm.com/download/win) 和 [uv](https://docs.astral.sh/uv/)，
-  在仓库根目录打开 PowerShell，运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
+  在 PowerShell 中运行 `uv tool install --python 3.12 freehand-ai`，再用 `freehand doctor` 检查 Git Bash。
+  如需从源码安装，请在仓库根目录运行 `.\install.ps1`。
 
 更新方式与使用限制见 [Windows 指南](docs/windows.md)。
 
@@ -114,7 +115,7 @@ freehand web              # 在浏览器中打开同样的会话
 
 #### Windows x64
 
-Windows 预览版需要从源码构建。请安装 [Git for Windows](https://git-scm.com/download/win)、
+Windows 桌面版需要从源码构建。请安装 [Git for Windows](https://git-scm.com/download/win)、
 [uv](https://docs.astral.sh/uv/) 和 [Node.js](https://nodejs.org/) 22.12 或更高版本，在仓库根目录打开 PowerShell，依次运行：
 
 ```powershell

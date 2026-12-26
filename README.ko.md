@@ -51,7 +51,7 @@ DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높�
 ## 소식
 
 - **[2026.12]** 🪟 **Windows 네이티브 지원을 미리 사용해 보세요.** WSL 없이 CLI, 웹 인터페이스, x64 데스크톱 앱을 실행할 수 있습니다.
-  [소스에서 빌드하는 방법](docs/windows.md)을 확인하세요.
+  [설치 방법](docs/windows.md)을 확인하세요.
 - **[2026.12]** ⭐ Freehand에 스타를 눌러 주신 모든 분께 감사드립니다! [Stargazers 페이지](https://microsoft.github.io/FreeHand/stargazers/)에서 모두 확인할 수 있습니다.
 - **[2026.12]** 📄 [Freehand 논문](https://arxiv.org/abs/2612.02442)을 공개하고 `freehand-ai`를 [PyPI](https://pypi.org/project/freehand-ai/)에 오픈소스로 출시했습니다.
 
@@ -60,11 +60,12 @@ DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높�
 지원 플랫폼은 **macOS, Linux, Windows(미리 보기)**입니다. WSL2의 Linux에서도 실행됩니다. 데스크톱 빌드는
 macOS(Apple Silicon 및 Intel), Linux x64, Windows x64를 대상으로 합니다. [desktop/README.md](desktop/README.md)를 참고하세요.
 
-**네이티브 Windows:** PyPI에 게시된 0.1.6 버전은 Windows를 지원하지 않습니다.
+**네이티브 Windows(미리 보기):** Freehand 0.2.0 이상이 필요합니다.
 
 - **데스크톱 앱:** [Windows x64 앱을 소스에서 빌드](#windows-x64)하세요. CLI를 따로 설치할 필요가 없습니다.
 - **CLI 및 웹:** [Git for Windows](https://git-scm.com/download/win)와 [uv](https://docs.astral.sh/uv/)를 설치하세요.
-  저장소 루트에서 PowerShell을 열고 `.\install.ps1`을 실행한 뒤 `freehand doctor`로 Git Bash를 확인하세요.
+  PowerShell에서 `uv tool install --python 3.12 freehand-ai`를 실행한 뒤 `freehand doctor`로 Git Bash를 확인하세요.
+  소스에서 설치하려면 저장소 루트에서 `.\install.ps1`을 실행하세요.
 
 업데이트 방법과 제한 사항은 [Windows 가이드](docs/windows.md)를 참고하세요.
 
@@ -117,7 +118,7 @@ freehand web              # the same sessions in a browser window
 
 #### Windows x64
 
-Windows 미리 보기 버전은 소스에서 빌드합니다. [Git for Windows](https://git-scm.com/download/win),
+Windows 데스크톱 앱은 소스에서 빌드합니다. [Git for Windows](https://git-scm.com/download/win),
 [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 22.12 이상을 설치하세요.
 저장소 루트에서 PowerShell을 열고 다음 명령을 실행하세요.
 

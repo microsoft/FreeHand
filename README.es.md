@@ -53,7 +53,7 @@ modelo sabe tomarlas bien: con modelos menos potentes, los arneses tradicionales
 ## Novedades
 
 - **[2026.12]** 🪟 **Ya se puede probar Freehand de forma nativa en Windows.** Usa la CLI, la interfaz web y la
-  aplicación de escritorio x64 sin WSL. [Instrucciones para compilar desde el código fuente](docs/windows.md).
+  aplicación de escritorio x64 sin WSL. [Guía de instalación](docs/windows.md).
 - **[2026.12]** ⭐ ¡Gracias a todas las personas que han dado una estrella a Freehand! Puedes verlas todas en la [página de stargazers](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Publicamos el [artículo de Freehand](https://arxiv.org/abs/2612.02442) y lanzamos `freehand-ai` como código abierto en [PyPI](https://pypi.org/project/freehand-ai/).
 
@@ -63,11 +63,12 @@ Plataformas compatibles: **macOS, Linux y Windows (versión preliminar)**, inclu
 se puede compilar para macOS (Apple Silicon e Intel), Linux x64 y Windows x64; consulta
 [desktop/README.md](desktop/README.md).
 
-**Windows nativo:** La versión 0.1.6 de PyPI no es compatible con Windows.
+**Windows nativo (versión preliminar):** Requiere Freehand 0.2.0 o posterior.
 
 - **Escritorio:** [Compila la aplicación para Windows x64](#windows-x64). No necesitas instalar la CLI por separado.
 - **CLI y web:** Instala [Git for Windows](https://git-scm.com/download/win) y [uv](https://docs.astral.sh/uv/).
-  Abre PowerShell en la raíz del repositorio, ejecuta `.\install.ps1` y comprueba Git Bash con `freehand doctor`.
+  En PowerShell, ejecuta `uv tool install --python 3.12 freehand-ai` y comprueba Git Bash con `freehand doctor`.
+  Para instalar desde el código fuente, ejecuta `.\install.ps1` en la raíz del repositorio.
 
 Consulta la [guía de Windows](docs/windows.md) para conocer las opciones de actualización y las limitaciones.
 
@@ -121,7 +122,7 @@ Inicia sesión desde la aplicación o con `freehand login`. Encontrarás más in
 
 #### Windows x64
 
-La versión preliminar de Windows se compila desde el código fuente. Instala
+La aplicación de escritorio para Windows se compila desde el código fuente. Instala
 [Git for Windows](https://git-scm.com/download/win), [uv](https://docs.astral.sh/uv/) y
 [Node.js](https://nodejs.org/) 22.12 o posterior. Abre PowerShell en la raíz del repositorio y ejecuta:
 
