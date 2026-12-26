@@ -154,6 +154,7 @@ class Conversation:
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
             self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
+            self.summary = ""
         try:
             self.ctl.send(text, images)
         except Exception:
