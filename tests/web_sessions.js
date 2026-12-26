@@ -53,6 +53,8 @@ function browser(render = false) {
     addEventListener() {}, backlog: { at: -1 },
     // the page's motion, which this stand-in for it does without
     clipTitle: (text) => String(text || "").split("\n")[0], freshly() {}, settle: (change) => change(),
+    // what an overview that is shown goes on to draw
+    pickerName: () => "", loadCommands() {}, prefetchModels() {}, queueMicrotask, dispatchEvent() {}, Event: class {},
   });
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
   vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
@@ -224,6 +226,54 @@ const cases = {
     assert.equal(b.visible()[0], "B");
     assert.equal(b.streams.length, 1, "late history must not attach an orphan event stream");
     await first;
+  },
+  async overview_order() {
+    // #1083: on a slow machine requests for the overview overlap, and the first to answer has the new session
+    const b = browser();
+    const answer = (id) => ({ cwd: "/work", projects: [{ path: "/work", sessions: [{ id }] }] });
+    const top = () => b.view.overview?.projects[0].sessions[0].id;
+    const asked = () => b.requests.filter((r) => r.url === "/api/state?cwd=%2Fwork");
+    const sent = b.context.loadOverview(), relisted = b.context.loadOverview();
+    asked()[0].resolve(answer("accepted"));
+    await sent;
+    assert.equal(top(), "accepted", "an answer on its way when the page asked again must still be shown");
+    asked()[1].resolve(answer("on disk"));
+    await relisted;
+    assert.equal(top(), "on disk");
+    const early = b.context.loadOverview(), late = b.context.loadOverview();
+    asked()[3].resolve(answer("newest"));
+    await late;
+    asked()[2].resolve(answer("older"));
+    await early;
+    assert.equal(top(), "newest", "an answer older than the one shown must not replace it");
+    const left = b.context.loadOverview(), moved = b.context.loadOverview("/other");
+    asked()[4].resolve(answer("left"));
+    await left;
+    assert.equal(top(), "newest", "an answer about a folder the page has left must not be shown");
+    b.request("/api/state?cwd=%2Fother").resolve({ cwd: "/other", projects: [] });
+    await moved;
+    assert.equal(b.view.cwd, "/other");
+  },
+  async overview_poll() {
+    // a timer that asks every three seconds must not pile requests onto a server that takes longer to answer
+    const b = browser();
+    const asked = () => b.requests.filter((r) => r.url.startsWith("/api/state")).length;
+    const pending = b.context.loadOverview();
+    b.context.pollOverview();
+    assert.equal(asked(), 1, "the timer must not ask again while an answer is on its way");
+    b.requests[0].resolve({ cwd: "/work", projects: [] });
+    await pending;
+    b.context.pollOverview();
+    assert.equal(asked(), 2, "the timer asks again once the answer has arrived");
+    b.requests[1].reject(new Error("gone"));
+    await tick();
+    b.context.pollOverview();
+    assert.equal(asked(), 3, "a request that failed is not waited for");
+    b.context.pollOverview();
+    assert.equal(asked(), 3);
+    vm.runInContext(`Date.now = () => ${Date.now() + 31000}`, b.context);
+    b.context.pollOverview();
+    assert.equal(asked(), 4, "an answer that never comes must not stop the timer for good");
   },
   async project_race() {
     const b = browser();
