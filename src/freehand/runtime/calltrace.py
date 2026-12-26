@@ -13,6 +13,7 @@ removed, so the model must not be able to look it up there. Two files:
         {"kind": "edit", "ts": ..., "turn": 9, "when": "mid-turn", "removed": [h, ...], "added": [h, ...], "after": [...]}
                      and notes about a request, such as a streamed reasoning summary:
         {"n": 7, "kind": "summary", "ts": ..., "text": "**Checking the tests** ..."}
+        {"n": 7, "kind": "websocket", "ts": ..., "connection": "new", "handshake_s": 0.412}   (or "reused")
     A Claude request line may also carry "cache_points": [i, ...]: the items that were sent with a
     prompt-cache breakpoint on their last block. The items are stored unmarked, so a breakpoint that moves from call
     to call does not make an unchanged item look edited; body() puts the breakpoints back.

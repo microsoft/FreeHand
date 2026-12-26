@@ -28,6 +28,7 @@ import json
 import math
 import os
 import re
+import select
 import threading
 import time
 import urllib.error
@@ -203,6 +204,32 @@ def stall_timeout(agent: Any) -> float:
     return response_timeout(agent) * KEEPALIVE_GRACE
 
 
+# The WebSocket of one call is kept for the next one, saving its TCP, TLS and WebSocket handshakes. The service ends a
+# connection after 60 minutes; one older than this is not started on.
+WS_MAX_AGE_S = 55 * 60
+# Nobody reads a kept socket, so pings the service sends meanwhile go unanswered and it may drop the connection (and
+# a ping that did arrive makes the socket readable, so it is not reused anyway). Tool follow-ups come within seconds.
+WS_MAX_IDLE_S = 60.0
+
+
+def _ws_readable(ws: Any) -> bool:
+    """Whether a kept WebSocket has anything to read: the end of the connection or data nobody asked for. Either way
+    the next request does not go out on it."""
+    try:
+        pending = getattr(ws.sock, "pending", None)              # TLS data already decrypted is invisible to select
+        if ws._buf or (pending is not None and pending()):
+            return True
+        return bool(select.select([ws.sock], [], [], 0)[0])
+    except (OSError, ValueError):                                 # e.g. a socket cut by a cancel has no descriptor
+        return True
+
+
+def _trace_note(agent: Any, kind: str, **fields: Any) -> None:
+    trace = getattr(agent, "trace", None)
+    if trace is not None:
+        trace.note(getattr(agent, "_req", None), kind, **fields)
+
+
 image_mime = imagefiles.image_mime
 
 
@@ -233,6 +260,36 @@ class Responses:
     api_base = "https://api.openai.com/v1"
     api_key_env = "OPENAI_API_KEY"
     image_part = "an input_image part"
+
+    def __init__(self) -> None:
+        # The WebSocket kept for the next call: (socket, handshake key, opened, idle since), times from monotonic().
+        self._idle: tuple[Any, tuple[Any, ...], float, float] | None = None
+        self._idle_lock = threading.Lock()
+
+    def close(self) -> None:
+        with self._idle_lock:
+            idle, self._idle = self._idle, None
+        if idle is not None:
+            idle[0].close()
+
+    def _take_ws(self, key: tuple[Any, ...]) -> tuple[Any, float] | None:
+        """The kept WebSocket and when it was opened, if the next request can go out on it; otherwise it is closed."""
+        with self._idle_lock:
+            idle, self._idle = self._idle, None
+        if idle is None:
+            return None
+        ws, kept_key, opened, since = idle
+        t = time.monotonic()
+        if kept_key == key and t - opened < WS_MAX_AGE_S and t - since < WS_MAX_IDLE_S and not _ws_readable(ws):
+            return ws, opened
+        ws.close()
+        return None
+
+    def _keep_ws(self, ws: Any, key: tuple[Any, ...], opened: float) -> None:
+        with self._idle_lock:
+            old, self._idle = self._idle, (ws, key, opened, time.monotonic())
+        if old is not None:
+            old[0].close()
 
     def user(self, parts: list[dict[str, Any]]) -> dict[str, Any]:
         return {"type": "message", "role": "user", "content": parts}
@@ -402,6 +459,7 @@ class Responses:
                 agent._check_cancel()
                 # Corporate proxies or firewalls often block WebSocket upgrades or direct TCP; fall back to HTTP SSE.
                 agent.fallback_http(f"WebSocket connection failed ({exc}).")
+        self.close()                                          # a kept WebSocket has no use over HTTP
         agent._last_transport = "http"
         agent._response_started = False
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
@@ -434,21 +492,47 @@ class Responses:
         of its inbox), and the last one's status and usage (the earlier ones are counted here). A response that ends
         in a tool call is not continued by the service: what was steered at it stays in the inbox for the next call."""
         ws_mod = _wsclient()
+        ws_url = "ws" + url[len("http"):] if url.startswith("http") else url
+        u = urllib.parse.urlparse(ws_url)
+        # What the connection was opened with. A new token, session, address or proxy needs a new one.
+        key = (ws_url, tuple(sorted(headers.items())), ws_mod._proxy_for(u.scheme, u.hostname or ""))
+        keep = False                                          # the call ended cleanly: its socket serves the next
         with _SocketTracker(agent) as tracker:
             agent._last_transport = "websocket"
-            ws = ws_mod.WebSocket("ws" + url[len("http"):] if url.startswith("http") else url, headers,
-                                  timeout=response_timeout(agent), on_socket=tracker.track,
-                                  check_cancel=getattr(agent, "_check_cancel", None))
+
+            def connect() -> tuple[Any, float]:
+                t0 = time.monotonic()
+                opened = ws_mod.WebSocket(ws_url, headers, timeout=response_timeout(agent), on_socket=tracker.track,
+                                          check_cancel=getattr(agent, "_check_cancel", None))
+                _trace_note(agent, "websocket", connection="new", handshake_s=round(time.monotonic() - t0, 3))
+                return opened, t0
+
+            taken = self._take_ws(key)
+            reused = taken is not None                        # until it is replaced by a new connection
+            if taken is None:
+                ws, opened = connect()
+            else:
+                ws, opened = taken
+                try:
+                    tracker.track(ws.sock)                    # a cancel or stall of this call cuts it
+                    ws.sock.settimeout(response_timeout(agent))
+                except BaseException:
+                    ws.close()
+                    raise
+                _trace_note(agent, "websocket", connection="reused")
             agent._response_started = True
             request = {k: v for k, v in body.items() if k not in ("stream", "background")}
             request["type"] = "response.create"
             lock = threading.Lock()
-            state: dict[str, Any] = {"current": None, "pending": [], "accepted": [], "early": [], "open": True}
+            state: dict[str, Any] = {"current": None, "pending": [], "accepted": [], "early": [], "open": True,
+                                     "torn": False}
+            redialed = False
 
             def send_steer(text: str) -> bool:        # with the lock held
                 try:
                     ws.send_json({"type": "response.steer", "previous_response_id": state["current"], "input": text})
                 except Exception:  # noqa: BLE001  -- not steered: it waits in the inbox for the next call
+                    state["torn"] = True              # part of a frame may be out: the next request would follow it
                     return False
                 state["pending"].append(text)
                 return True
@@ -462,6 +546,21 @@ class Responses:
                         return True
                     return send_steer(text)
 
+            def redial() -> None:
+                """The same request again on a new connection, once per call. Only while nothing of a response has
+                arrived, so nothing steered is lost (it waits in "early"). Not a stream retry, and no evidence that
+                WebSocket mode is unsupported: a failure of the new connection is handled as any first one is."""
+                nonlocal ws, opened, reused, redialed
+                check = getattr(agent, "_check_cancel", None)
+                if check is not None:
+                    check()
+                ws.close()
+                reused, redialed = False, True
+                ws, opened = connect()
+                agent._resp = ws
+                ws.send_json(request)
+                watch.data()
+
             output: list[dict[str, Any]] = []
             consumed: list[str] = []
             items = _ResponseItems()
@@ -471,7 +570,12 @@ class Responses:
             watch = _StallWatch(tracker, stall_timeout(agent))     # recv_json answers pings without returning
             try:
                 agent._steer = steer                          # before the request: a message typed at once is not lost
-                ws.send_json(request)
+                try:
+                    ws.send_json(request)
+                except (ws_mod.Closed, OSError):
+                    if not reused:
+                        raise
+                    redial()                                  # the kept connection had died while idle
                 watch.start()
                 while True:
                     try:
@@ -479,12 +583,25 @@ class Responses:
                     except (ws_mod.Closed, OSError) as exc:
                         if watch.fired:       # like a silent socket: a retry here, not the fallback to HTTP
                             raise StreamInterrupted(f"the WebSocket stalled: {watch.error()}") from None
+                        if reused and state["current"] is None and not tracker._aborted:
+                            redial()
+                            continue
                         raise StreamInterrupted(f"the WebSocket closed before the response finished ({exc})") from None
                     watch.data()
                     if not isinstance(d, dict):
                         continue
                     kind = str(d.get("type") or "")
                     ended = False
+                    if (kind == "error" and not redialed and not output and not items.items
+                            and (d.get("code") or (d.get("error") or {}).get("code"))
+                            == "websocket_connection_limit_reached"):
+                        with lock:
+                            again = not (state["pending"] or state["accepted"])
+                            if again:
+                                state["current"] = None       # steers wait in "early" for the new response
+                        if again:
+                            redial()
+                            continue
                     if kind == "response.steer.accepted":
                         with lock:
                             if state["pending"]:
@@ -525,6 +642,9 @@ class Responses:
                         with lock:
                             calls = any(it.get("type") == "function_call" for it in last.get("output") or [])
                             if calls or not (state["pending"] or state["accepted"]):
+                                # A steer unanswered would have its answer arrive during the next call, and one
+                                # accepted but not continued here might be applied to the next response as well.
+                                keep = not (state["pending"] or state["accepted"] or state["torn"])
                                 state["current"], state["open"] = None, False   # what is left waits in the inbox
                                 break
                             # else a steer is still to be answered, or its continuation is still to come
@@ -534,7 +654,19 @@ class Responses:
                     state["open"] = False
                 agent._steer = None
                 agent._resp = None
-                ws.close()
+                if not keep:
+                    ws.close()
+            if keep:
+                with tracker._lock:
+                    # A cut (cancel or stall) leaves the socket shut but not marked closed. Once the tracker lets go
+                    # of the call's sockets, a cancel that comes late cannot cut the one kept for the next call.
+                    keep = not (watch.fired or tracker._aborted or ws.closed)
+                    if keep:
+                        tracker._socks.clear()
+                if not keep:
+                    ws.close()
+        if keep:
+            self._keep_ws(ws, key, opened)
         result = dict(last or {})
         result["output"] = output
         result["_steered"] = consumed
