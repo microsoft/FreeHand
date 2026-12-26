@@ -534,7 +534,6 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     import io
     import sys
     from freehand import cli
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(sys, "stdin", io.StringIO("ds-secret-key\n"))
     assert cli.main(["login", "deepseek"]) == 0
     assert "New sessions use DeepSeek" in capsys.readouterr().out
@@ -542,6 +541,30 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.deepseek.com/v1"
     assert cfg["api_key_env"] == "DEEPSEEK_API_KEY" and cfg["model"] == "deepseek-v4-pro"
     assert cfg["context_window"] == 1048576
+
+
+def test_isolated_home_clears_every_service_api_key_env():
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    import conftest
+    from freehand import cli
+
+    envs = conftest.service_api_key_envs()
+    assert {v[2] for v in cli.KEY_SERVICES.values()} <= set(envs)
+    assert all(name not in os.environ for name in envs)
+
+    leaked = {**os.environ, **{name: f"leaked-{name}" for name in envs}}
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests/test_providers.py::test_service_presets_configure_chat_sessions"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=leaked,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 def test_vendor_request_fields_and_thinking_switches():
