@@ -9,6 +9,14 @@ assert.ok(["darwin", "linux", "win32"].includes(platform));
 const badges = [], listeners = new Map(), sent = [], notices = [];
 let window, desktop;
 
+const nativeNotices = [];
+class FakeNotification extends EventEmitter {
+  static isSupported() { return true; }
+  constructor(options) { super(); this.options = options; this.shown = false; this.closed = false; nativeNotices.push(this); }
+  show() { this.shown = true; }
+  close() { this.closed = true; this.emit("close"); }
+}
+
 class FakeWindow extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -57,7 +65,7 @@ const context = vm.createContext({
   __dirname: root, URL, process: { env: {}, platform },
   require(name) {
     if (name === "electron") return {
-      app, BrowserWindow: FakeWindow, screen,
+      app, BrowserWindow: FakeWindow, Notification: FakeNotification, screen,
       ipcMain: { on: (channel, handler) => listeners.set(channel, handler), handle() {} },
     };
     if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
@@ -116,6 +124,38 @@ assert.equal(window.flashes.at(-1), false);
 (async () => {
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   window.focused = false;
+  if (platform === "linux") {
+    desktop.notify("Fix the build", "The model is done.", "s1", { ok: true, dark: true, lang: "zh-CN" });
+    assert.equal(notices.length, 0, "Linux uses the system notification daemon, not a custom window");
+    assert.equal(nativeNotices.length, 1);
+    const native = nativeNotices[0];
+    assert.equal(native.options.title, "Fix the build");
+    assert.equal(native.options.body, "The model is done.");
+    assert.ok(native.options.icon.endsWith(path.join("build", "icon.png")), "the app icon is shown");
+    assert.equal(native.shown, true);
+    const foreign = { sender: window.webContents, senderFrame: { url: "https://elsewhere.example/" } };
+    listeners.get("notify")(foreign, "Spoofed", "Ignored", "s9", {});
+    assert.equal(nativeNotices.length, 1, "untrusted IPC cannot show a system notification");
+    native.emit("click");
+    assert.equal(window.isFocused(), true, "clicking the notification brings the app forward");
+    assert.deepEqual(sent.filter(([to]) => to === window).at(-1).slice(1), ["command", "session", "s1"],
+      "and opens the session it is about");
+    window.focused = false;
+    desktop.notify("Second", "The model is done.", "s2", {});
+    assert.equal(nativeNotices.length, 2);
+    const second = nativeNotices[1];
+    window.focus();
+    assert.equal(second.closed, true, "returning to the app closes the system notification");
+    desktop.notify("In sight", "The model is done.", "s3", {});
+    assert.equal(nativeNotices.length, 2, "no notice while the app is in front");
+    window.focused = false;
+    desktop.notify("Third", "The model is done.", "s4", {});
+    assert.equal(nativeNotices.length, 3);
+    window.emit("closed");
+    assert.equal(nativeNotices[2].closed, true, "a notice must not outlive the app's window");
+    console.log("ok");
+    return;
+  }
   desktop.notify("Fix the build", "The model is done.", "s1", { ok: true, dark: true, lang: "zh-CN" });
   assert.equal(notices.length, 1, "the first notice opens its window");
   const card = notices[0];

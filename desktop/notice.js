@@ -11,7 +11,31 @@ const GAP = 6;                                        // from the work area's co
 // The window keeps one size and one place while it shows: a transparent window that is resized as its cards come
 // and go, or moved to a screen of another scale, can show a stale frame for a while (a card cut off at the bottom and
 // the side). Where no card is, the pointer passes through to what is under it.
-function createNotices({ BrowserWindow, screen, platform = process.platform, onOpen = () => {} }) {
+function createNotices({ BrowserWindow, screen, Notification, icon, platform = process.platform, onOpen = () => {} }) {
+  // On Linux the system daemon shows notifications without a signature, and a Wayland tiling compositor does not let
+  // a custom frameless window place itself or keep its shape. Use the platform notification there.
+  if (platform === "linux" && typeof Notification?.isSupported === "function" && Notification.isSupported()) {
+    const active = new Set();
+    const clear = () => {
+      for (const notice of [...active]) notice.close();
+      active.clear();
+    };
+    return {
+      show(note) {
+        const notice = new Notification({ title: note.title, body: note.body, ...(icon ? { icon } : {}) });
+        active.add(notice);
+        notice.on("click", () => { active.delete(notice); onOpen(String(note.id || "")); });
+        notice.on("close", () => active.delete(notice));
+        notice.show();
+      },
+      resized() {},
+      pointer() {},
+      clicked() {},
+      clear,
+      close: clear,
+      get window() { return null; },
+    };
+  }
   let win = null, ready = null;
 
   function place() {                                  // only while hidden: on the screen the person is using
