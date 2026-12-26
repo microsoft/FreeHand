@@ -606,15 +606,18 @@ def ask_trust(cwd: Path) -> bool | None:
     return pick == 0
 
 
-def startup_error(problem: str, code: str, as_json: bool) -> int:
+def startup_error(problem: str, code: str, as_json: bool, output: Any = None) -> int:
     print(problem, file=sys.stderr)
-    if as_json:
-        print(json.dumps({"type": "result", "status": "error", "error_code": code, "summary": problem}), flush=True)
+    event = {"type": "result", "status": "error", "error_code": code, "summary": problem}
+    if output:
+        output.emit(event)
+    elif as_json:
+        print(json.dumps(event), flush=True)
     return 2
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None, fork: bool = False) -> int:
+              resume: str | None = None, fork: bool = False, output: Any = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
     task is the next message of an earlier session; *fork* goes on in a copy of it; `-` reads the task from
     standard input."""
@@ -625,13 +628,14 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         task = sys.stdin.read()
     if not task.strip():
         return startup_error("No task: give it after -p, or use `-p -` and write it to standard input.",
-                             "empty_task", as_json)
+                             "empty_task", as_json, output)
     d: Path | None = None
     if resume:
         matches = session.matching_sessions(resume)
         if len(matches) != 1:
             return startup_error(f"No single session matches {resume!r} (see `freehand sessions --all`).",
-                                 "session_not_unique" if matches else "session_not_found", as_json)
+                                 "session_not_unique" if matches else "session_not_found", as_json,
+                                 output)
         d = matches[0]
     elif cont or resume is not None:
         found = session.for_cwd(cwd, interactive_only=False)
@@ -644,7 +648,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         d = session.fork(d)
         print(f"Forked {before} into {d.name}.", file=sys.stderr)
     console = Console(stderr=True, highlight=False)
-    json_out = sys.stdout if as_json else None
+    json_out = output.emit if output else (sys.stdout if as_json else None)
     if d is not None:
         bound = [k for k in ("provider", "api_base", "api_key_env") if k in overrides]
         if bound:                                    # a session keeps the API it was started with
@@ -665,7 +669,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             from freehand.runtime import calltrace
             shutil.rmtree(d, ignore_errors=True)
             shutil.rmtree(calltrace.trace_dir(d), ignore_errors=True)
-            return startup_error(problem, "credentials", as_json)
+            return startup_error(problem, "credentials", as_json, output)
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
@@ -678,7 +682,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     return rc
 
 
-VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env"}
+VALUE_OPTIONS = {"-p", "--print", "--model", "--effort", "--provider", "--api-base", "--api-key-env", "--run-dir"}
 
 
 def first_message(argv: list[str], commands: set[str]) -> tuple[list[str], str | None]:
@@ -1348,6 +1352,9 @@ def main(argv: list[str] | None = None) -> int:
                         "activity goes to stderr, the final summary to stdout. `-p -` reads TASK from standard input")
     parser.add_argument("--json", action="store_true", help="with -p: print one JSON event per line on stdout "
                         "(text, tool_start, tool_end, context_edit, ..., then result)")
+    parser.add_argument("--run-dir", type=Path, metavar="DIR",
+                        help="with -p: save events.jsonl, result.json and answer.txt in a new directory")
+    parser.add_argument("--a2ui", action="store_true", help="with -p: stream A2UI 1.0 progress and answer on stdout")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true",
                         help="continue the most recent session in this directory (with -p: TASK is its next message)")
     parser.add_argument("--resume", nargs="?", const="", metavar="SESSION",
@@ -1482,6 +1489,11 @@ def main(argv: list[str] | None = None) -> int:
     commands = set(sub.choices)
     rest, first = first_message(sys.argv[1:] if argv is None else list(argv), commands)
     args = parse(parser, rest)
+    if args.a2ui or args.run_dir is not None:
+        if args.task is None or args.command:
+            parser.error("--a2ui and --run-dir require -p without a subcommand")
+        if args.a2ui and args.json:
+            parser.error("choose --a2ui or --json for stdout, not both")
     args.first = first
     json_run = args.task is not None and args.json and not args.command
     if first is not None and args.task is not None:
@@ -1516,6 +1528,22 @@ def main(argv: list[str] | None = None) -> int:
                        f"The reasoning effort of {probe.get('model')} cannot be set.")
             return startup_error(problem, "invalid_request", json_run)
     if args.task is not None:
+        if args.a2ui or args.run_dir is not None:
+            from freehand.run_output import RunOutput
+            try:
+                output = RunOutput(args.run_dir, args.a2ui, args.json)
+                with contextlib.closing(output):
+                    rc = run_print(args.task, cwd, overrides, args.json, cont=args.cont,
+                                   resume=args.resume, fork=args.fork, output=output)
+                    if not output.finished:
+                        output.emit({"type": "result", "status": "interrupted" if rc == 130 else "error",
+                                     "summary": ""})
+                    if output.error:
+                        raise output.error
+                    return rc
+            except OSError as exc:
+                print(f"Headless run failed: {exc}", file=sys.stderr)
+                return 2
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume, fork=args.fork)
     return run_interactive(cwd, args, overrides)
 

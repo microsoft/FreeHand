@@ -3602,6 +3602,9 @@ class JsonEvents:
         self.out = out
 
     def emit(self, obj: dict[str, Any]) -> None:
+        if callable(self.out):
+            self.out(obj)
+            return
         self.out.write(json.dumps(obj, ensure_ascii=False) + "\n")
         self.out.flush()
 

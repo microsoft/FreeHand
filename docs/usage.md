@@ -344,6 +344,27 @@ another process is using the session.
 `schema` is 1. It goes up when an event changes its meaning or loses a field; new events and new fields do not
 change it, so ignore what you do not know.
 
+### Record one headless run or stream it to a dashboard
+
+```bash
+freehand -p "Summarize the changes" --json --run-dir job-42
+freehand -p "Check the tests" --a2ui --run-dir job-43
+```
+
+`--run-dir DIR` creates a new directory under an existing parent. Choose a different path for each worker
+and retry. It refuses existing directories. `events.jsonl` receives the native events as they happen, even
+when stdout uses a different format. On completion `result.json` holds the final event, including usage when
+available, and `answer.txt` holds its summary. Check the exit code and result status before using the answer.
+An abruptly killed process can leave a partial log. On resume the log covers this invocation only, but usage
+can include earlier turns. Keep these files private: they can contain reasoning, tool arguments and output.
+
+With `--run-dir` alone stdout carries the final summary, without the normal live terminal renderer.
+Use `--json` to keep the machine-readable stream on stdout, or `--a2ui` for one read-only
+[A2UI 1.0](https://a2ui.org/specification/v1.0-a2ui/) Basic Catalog surface per run. Do not combine the two.
+Feed each line to the renderer in order: `createSurface` defines the layout and `updateDataModel` changes
+the status and text. The preview shows the last 512 characters while streaming, then the full successful
+reply. It omits reasoning events, raw tool details and error diagnostics. Treat model text as untrusted.
+
 ## Trust and permissions
 
 Freehand has no sandbox and does not ask before a command runs. Every command the model runs, and every MCP server it
