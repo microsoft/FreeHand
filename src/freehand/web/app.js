@@ -92,8 +92,8 @@ const view = {
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
-  busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null,
+  busyIds: null, changes: null, retry: null, retryTimer: null, retrySettle: null, callNodes: new Set(),
+  assetTicket: "", assetTimer: null,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -925,9 +925,18 @@ function toolDescription(args) {
   return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
 }
 
+function waitingForAnswer() {
+  return Boolean(view.state?.questions?.some((q) => q.wait));
+}
+
 function liveDescription() {
-  if (view.state?.questions?.some((q) => q.wait)) return "Waiting for your answer";
+  if (waitingForAnswer()) return "Waiting for your answer";
   return toolDescription(view.tool?.args) || view.workDescription;
+}
+
+// What the model says it is doing is shown as written; the app's own words follow the interface language.
+function liveIsModelText() {
+  return Boolean(liveDescription() && !view.state?.stopping && !waitingForAnswer());
 }
 
 function liveLabel() {
@@ -943,15 +952,24 @@ function addTool(name, args) {
   }
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
-  const cmd = el("span", description ? "cmd description" : "cmd");
+  const asked = name === "request_user_input" ? { preview: el("span", "asked-preview raw"),
+    list: el("div", "asked-list") } : null;
+  const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
-  else if (name === "request_user_input") {
-    cmd.textContent = Array.isArray(args?.questions) ? args.questions.map((q) => q?.title).join(" · ") : "Question";
+  else if (asked) {
+    // The questions are sentences, not a command: the line says how many, and they are listed below it.
+    const count = Array.isArray(args?.questions) ? args.questions.length : 0;
+    cmd.textContent = count > 1 ? `Asked ${count} questions` : "Asked 1 question";
   } else cmd.textContent = `${name} ${JSON.stringify(args)}`;
-  const status = el("span", "status", "running");
+  const status = el("span", "status", asked ? "Waiting" : "running");
   summary.append(cmd, status);
   box.append(summary);
+  if (asked) {
+    box.classList.add("asked");
+    cmd.after(asked.preview);
+    box.append(asked.list);
+  }
   if (description) {
     box.dataset.description = description;
     summary.title = description;
@@ -965,8 +983,25 @@ function addTool(name, args) {
   output.tabIndex = 0;
   output.setAttribute("aria-label", "Command output");
   box.append(output);
-  box.open = !description;
-  return { box, output, status, args, command: String(args.command ?? name), started: Date.now(), live: "" };
+  box.open = !description && !asked;       // the questions wait above the composer, not in this line
+  const tool = { box, output, status, args, asked, command: String(args.command ?? name), started: Date.now(),
+    live: "" };
+  if (asked) drawAsked(tool, []);
+  return tool;
+}
+
+// One question to a line with its answer under it. Folded, the line shows the answers: they are what was decided.
+function drawAsked(tool, answers) {
+  const questions = Array.isArray(tool.args?.questions) ? tool.args.questions : [];
+  const pairs = answers.length ? answers
+    : questions.map((q) => ({ question: String(q?.title ?? ""), answer: "" }));
+  tool.asked.list.replaceChildren(...pairs.map((pair) => {
+    const item = el("div", "asked-item");
+    item.append(el("div", "asked-question raw", pair.question));
+    if (pair.answer) item.append(el("div", "asked-answer raw", pair.answer));
+    return item;
+  }));
+  tool.asked.preview.textContent = pairs.map((pair) => pair.answer).filter(Boolean).join(" · ");
 }
 
 function endTool(tool, data) {
@@ -974,6 +1009,15 @@ function endTool(tool, data) {
   const stopped = data.status === "stopped";
   tool.box.classList.toggle("stopped", stopped);
   tool.box.classList.toggle("failed", data.ok === false && !stopped);
+  if (tool.asked) {
+    const answers = Array.isArray(data.answers) ? data.answers : [];
+    drawAsked(tool, answers);
+    // "Asked" would repeat the line's own words. A service from before the answers came apart sends them as text.
+    tool.status.textContent = data.status === "Asked" ? "" : data.status || "";
+    tool.output.textContent = answers.length || ["Asked", "Skipped"].includes(data.status) ? "" : data.output || "";
+    tool.box.open = data.ok === false;
+    return;
+  }
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = data.ok === false;
@@ -1029,7 +1073,7 @@ function foldRun(nodes, took, live = false) {
     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");
   if (live) {
     label.dataset.label = liveLabel();
-    label.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+    label.classList.toggle("model-status", liveIsModelText());
   }
   head.replaceChildren(label);
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
@@ -1038,7 +1082,6 @@ function foldRun(nodes, took, live = false) {
   if (failed && !live) head.append(el("span", "n", `${failed} failed`));
   if (stopped) head.append(el("span", "n", `${stopped} stopped`));
   if (live) head.append(el("span", "took", view.turnStart ? duration((Date.now() - view.turnStart) / 1000) : ""));
-  if (live) drawRetry();
   return box;
 }
 
@@ -1081,19 +1124,21 @@ function ensureLive() {
 }
 
 // Keep diagnostics outside the folded work so an outage never looks like silent thinking.
+// A retried request that answers and fails again at once (a stream that opens, then reports the provider is
+// overloaded) used to take the box away and bring a new one back each time, too briefly to read. The box now
+// stays where it is until what the model says arrives, the turn ends, or this long passes without another failure.
+const RETRY_SETTLE_MS = 2000;
+
 function drawRetry() {
   clearTimeout(view.retryTimer);
-  const heads = log.querySelectorAll(".turn.live > summary");
-  const head = heads[heads.length - 1];
-  head?.querySelector(".retry")?.remove();
   let box = log.querySelector(".retry-status");
   if (!view.retry) { box?.remove(); return; }
   const r = view.retry;
-  const left = Math.max(0, Math.ceil((r.until - Date.now()) / 1000));
+  // rounded, not rounded up: a wait of a fraction of a second is "now", not "in 1s"
+  const left = Math.max(0, Math.round((r.until - Date.now()) / 1000));
   const label = r.waiting_for_network ? "Waiting for network" : r.layer === "request" ? "Retrying request"
     : r.layer === "empty" ? "Retrying empty reply" : "Reconnecting";
   const count = r.max_retries == null ? "" : ` ${r.attempt}/${r.max_retries}`;
-  if (head) head.append(el("span", "retry", label + count));
   if (!box) {
     box = el("div", "retry-status");
     const title = el("div", "retry-title");
@@ -1109,13 +1154,31 @@ function drawRetry() {
     box.append(title, el("div", "diagnostic"));
     add(box);
   }
-  const name = box.querySelector(".retry-label");
-  if (name.textContent !== label) name.textContent = label;
-  box.querySelector(".retry-count").textContent = count;
-  box.querySelector(".retry-countdown").textContent = left ? `Retrying in ${left}s` : "Retrying now";
+  // Written only when it changes: the same words again would be announced again and would drop a selection.
+  // What was written is remembered, since the text in the page may be its translation.
+  const write = (cls, text) => {
+    const node = box.querySelector(cls);
+    if (node._written !== text) { node._written = text; node.textContent = text; }
+  };
   const reason = r.status ? `HTTP ${r.status}` : r.reason || "";
-  box.querySelector(".diagnostic").textContent = reason + (r.detail && r.detail !== reason ? `: ${r.detail}` : "");
+  write(".retry-label", label);
+  write(".retry-count", count);
+  write(".retry-countdown", left ? `Retrying in ${left}s` : "Retrying now");
+  write(".diagnostic", reason + (r.detail && r.detail !== reason ? `: ${r.detail}` : ""));
   if (left) view.retryTimer = setTimeout(() => { if (view.retry === r) drawRetry(); }, 1000);
+}
+
+function clearRetry() {
+  clearTimeout(view.retrySettle);
+  view.retry = null;
+  drawRetry();
+}
+
+// The retried request has answered, with nothing said yet: keep the box, in case it fails the same way at once.
+function settleRetry() {
+  const r = view.retry;
+  clearTimeout(view.retrySettle);
+  view.retrySettle = setTimeout(() => { if (view.retry === r) clearRetry(); }, RETRY_SETTLE_MS);
 }
 
 function rollbackCall() {
@@ -1127,6 +1190,7 @@ function rollbackCall() {
 }
 
 function retryState(ev) {
+  clearTimeout(view.retrySettle);
   view.retry = { ...ev, attempt: ev.attempt || 1,
     until: ev.retry_at ? ev.retry_at * 1000 : Date.now() + (ev.wait_s || 0) * 1000 };
   ensureLive();
@@ -1219,13 +1283,16 @@ function tick() {
   const title = titles[titles.length - 1];
   if (title && title.dataset.label !== liveLabel()) {
     title.dataset.label = liveLabel();
-    title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+    title.classList.toggle("model-status", liveIsModelText());
     title.textContent = liveLabel();
   }
   const boxes = log.querySelectorAll(".turn.live > summary > .took");
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
-  if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  // a question is not running: it waits, however long the person takes
+  if (view.tool && !view.tool.asked) {
+    view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  }
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -1782,7 +1849,9 @@ function show(ev) {
     view.unseenContent = true;
     syncLatest();
   }
-  if (view.retry && CALL_THROUGH.has(ev.type)) { view.retry = null; drawRetry(); }
+  if (view.retry && CALL_THROUGH.has(ev.type)) {
+    if (ev.type === "retry_end" && !view.replaying) settleRetry(); else clearRetry();
+  }
   showEvent(ev);
   const busy = atWork(view.state);
   if ((ev.type === "user" || ev.type === "model_call") && (busy || ev.type === "model_call")) ensureLive();
@@ -1810,7 +1879,7 @@ function showEvent(ev) {
     case "hello":
     case "idle":
       setState(ev.state);
-      if (!ev.state?.retry) { view.retry = null; drawRetry(); }
+      if (!ev.state?.retry) clearRetry();
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
       if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
@@ -1893,8 +1962,7 @@ function showEvent(ev) {
     }
     case "model_call":
       view.callNodes = new Set();
-      view.retry = null;
-      drawRetry();
+      clearRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
       closeBlocks();
@@ -2281,6 +2349,7 @@ function drawHistory(history, busy = false, older = null, previews = [], arrivin
   view.replayed = history;
   backlog.at = -1;
   clearTimeout(view.retryTimer);
+  clearTimeout(view.retrySettle);
   view.waiting = [];
   syncOutbox();
   setWorking(false);
@@ -4198,6 +4267,7 @@ function clearSession(loading = false, going = null) {
   keep("freehand.lastSession", "");
   stopListening();
   clearTimeout(view.retryTimer);
+  clearTimeout(view.retrySettle);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null, replayed: null,
     text: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "" });

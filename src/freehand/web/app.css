@@ -103,6 +103,18 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .btn.ink { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .btn.ink:hover { opacity: .88; }
 .btn.danger { color: var(--red); }
+/* One checkbox everywhere. The system's own differs by platform and ignores the theme. */
+input[type="checkbox"] { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0;
+  padding: 0; border: 1.5px solid var(--edge); border-radius: var(--radius-xs); cursor: pointer;
+  background: transparent center / 12px 12px no-repeat;
+  transition: background-color .12s ease, border-color .12s ease; }
+input[type="checkbox"]:hover:not(:disabled) { border-color: var(--muted); }
+input[type="checkbox"]:checked { border-color: var(--accent); background-color: var(--accent);
+  background-image: url("data:image/svg+xml,\
+%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='1.8' \
+stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.6 6.3l2.3 2.3 4.5-5'/%3E%3C/svg%3E"); }
+input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 .quiet { color: var(--muted); font-size: var(--text-m); padding: 4px 8px; border-radius: var(--radius-s); }
 .quiet:hover { color: var(--ink); background: var(--hover); }
 .icon { width: 28px; height: 28px; border-radius: var(--radius-s); display: inline-flex; align-items: center;
@@ -508,8 +520,6 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 /* while it works: how long, right after the count */
 .turn > summary .took { color: var(--faint); font-variant-numeric: tabular-nums; }
 .turn > summary .took::before { content: "·"; margin-right: 8px; }
-.turn > summary .retry { color: var(--amber); }
-.turn > summary .retry::before { content: "·"; margin-right: 8px; }
 /* tinted as the notice above the composer is: the app marks trouble with a fill and a mark, not a bar down the side */
 .retry-status { padding: 9px 12px; margin: 12px 0; border-radius: var(--radius-l);
                 background: color-mix(in srgb, var(--amber) 13%, var(--bg)); }
@@ -571,6 +581,16 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
             white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
 .step pre:empty { display: none; }
 .step.shell::before { border-color: var(--ink); }
+/* A question to the person is a sentence, not a command. Folded, its line carries what they answered. */
+.step.asked .cmd { flex: none; max-width: 100%; }
+.step .asked-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-m); color: var(--ink); }
+.step.asked[open] .asked-preview { visibility: hidden; }
+.step .asked-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; }
+.step .asked-list:empty { display: none; }
+.step .asked-question { font-size: var(--text-s); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.step .asked-answer { margin-top: 2px; font-size: var(--text-m); line-height: 1.5; color: var(--ink);
+  overflow-wrap: anywhere; }
 .step .shared { font-size: var(--text-s); color: var(--faint); }
 
 /* where the model edited its own context: a rule across the conversation, with the logo's colours at its ends.
@@ -587,7 +607,13 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt, .note { font-size: var(--text-s); color: var(--faint); margin-top: 8px; margin-bottom: 8px; display: flex;
                   gap: 10px; align-items: center; flex-wrap: wrap; }
 .receipt.ok::before { content: "✓"; color: var(--ok); margin-right: -4px; }
-.receipt.err { color: var(--soft); align-items: flex-start; flex-wrap: nowrap; gap: 8px; line-height: 20px; }
+/* A turn that failed is the one line here the person must not miss. It is tinted as the retry before it was,
+   in red; the words stay the colour of text, since a paragraph of red is hard to read. */
+.receipt.err { color: var(--ink); align-items: flex-start; flex-wrap: nowrap; gap: 8px; line-height: 20px;
+  font-size: var(--text-m); padding: 9px 12px; margin: 12px 0; border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--red) 9%, var(--bg)); }
+.receipt.err .again { margin-left: auto; border-color: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink); }
 .receipt.err .mark { flex: none; display: grid; place-items: center; height: 20px; color: var(--red); }
 .receipt.err .mark svg.i { width: 15px; height: 15px; }
 .receipt.err .said { flex: 0 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -874,9 +900,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .rewind-close { color: var(--muted); flex: none; }
 .rewind-dialog form > p { margin: 18px 0 24px; font-size: var(--text-l); }
 .rewind-option { display: flex; align-items: center; gap: 10px; font-size: var(--text-l); cursor: pointer; }
-.rewind-option input { width: 17px; height: 17px; margin: 0; accent-color: #3478ed; flex: none; }
 .rewind-option:has(input:disabled) { color: var(--muted); cursor: default; }
-.rewind-option input:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
 .rewind-files { margin: 12px 0 0; max-height: min(280px, 35dvh); overflow-y: auto; overscroll-behavior: contain; }
 .rewind-files.not-restoring { opacity: .45; }
 .rewind-file { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; font-size: var(--text-l); }
@@ -893,7 +917,8 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .rewind-status .btn { margin: 8px 8px 0 0; display: inline-block; }
 .rewind-dialog .row { margin-top: 28px; gap: 12px; }
 .rewind-dialog .btn { padding: 8px 16px; border-radius: var(--radius-full); }
-.rewind-dialog .rewind-confirm { background: #3478ed; color: #fff; border-color: transparent; }
+.rewind-dialog .rewind-confirm { background: var(--ink); color: var(--bg); border-color: transparent; }
+.rewind-dialog .rewind-confirm:hover { background: var(--ink); opacity: .86; }
 .rewind-dialog .rewind-confirm.danger { background: var(--red); color: var(--bg); }
 .rewind-confirm kbd { color: inherit; opacity: .65; margin-left: 10px; font-size: var(--text-xl); }
 .card { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
@@ -1779,7 +1804,8 @@ dialog.settings .card .what .svc-line .state.ok { color: var(--ok); }
 /* an open connection's own rows: set in a little, on a slightly deeper ground, so they read as its */
 dialog.settings .card.conn-sub { padding-left: 70px; background: color-mix(in srgb, var(--ink) 2%, var(--set-card)); }
 dialog.settings .card.conn-sub .what b { font-weight: 500; }
-dialog.settings .card.conn-sub select, dialog.settings .card.conn-sub input { width: 240px; max-width: 100%; }
+dialog.settings .card.conn-sub select, dialog.settings .card.conn-sub input:not([type="checkbox"]) {
+  width: 240px; max-width: 100%; }
 dialog.settings .card.conn-sub.key-entry input { width: 220px; }
 dialog.settings .card.conn-links { min-height: 48px; justify-content: flex-start; gap: 4px; padding-left: 62px; }
 dialog.settings .back-link { margin: 0 0 14px -10px; color: var(--muted); }

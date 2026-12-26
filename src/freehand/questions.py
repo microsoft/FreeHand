@@ -65,6 +65,17 @@ def receipt(result: str) -> tuple[str, str]:
     return "Answered", "\n".join(f"{a['question']} → {a['answer']}" for a in data["answers"])
 
 
+def answered(result: str) -> list[dict[str, str]]:
+    """The questions with what the person answered, for a host that lays them out itself. Empty unless answered."""
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return []
+    answers = data.get("answers") if isinstance(data, dict) else None
+    return [{"question": str(a.get("question", "")), "answer": str(a.get("answer", ""))}
+            for a in answers or [] if isinstance(a, dict)]
+
+
 class Questions:
     spec = SPEC
 

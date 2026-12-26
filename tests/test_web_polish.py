@@ -183,6 +183,27 @@ def test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_
         == [["receipt", 0]]
 
 
+def test_a_failed_turn_is_tinted_as_the_retry_before_it_was_and_offers_to_try_again_in_chinese(page):
+    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); show({type:'turn_end', status:'error',"
+              " summary:'No answer from the service, still after retrying for 6s.'})")
+    page.wait_for("Boolean(log.querySelector('.receipt.err .again'))")
+    look = page.eval("""(() => {
+      const box = log.querySelector('.receipt.err'), style = getComputedStyle(box);
+      return {bar: style.borderLeftWidth, fill: style.backgroundColor, page: getComputedStyle(document.body)
+        .backgroundColor, round: parseFloat(style.borderTopLeftRadius), size: parseFloat(style.fontSize),
+        words: getComputedStyle(box.querySelector('.said')).color, ink: getComputedStyle($('input')).color};
+    })()""")
+    assert look["bar"] == "0px" and look["fill"] != look["page"] and look["round"] >= 8, look
+    assert look["words"] == look["ink"] and look["size"] >= 13, look
+    # the button is the interface's; what the service or the program said about the failure is left as it came
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("log.querySelector('.receipt.err .again').textContent === '重试'")
+    assert page.eval("log.querySelector('.receipt.err .again').title") == "把对话回退到你上一条消息之前，再重新发送"
+    assert page.eval("log.querySelector('.receipt.err .said').textContent") \
+        == "No answer from the service, still after retrying for 6s."
+    page.eval("freehandLanguage('en')")
+
+
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
     assert page.eval("$('send').classList.contains('empty')")
     page.eval("$('input').focus()")

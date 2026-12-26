@@ -43,6 +43,12 @@ def test_compact_rewind_confirmation_and_file_toggle(page, files):
     assert page.eval("dialog.querySelectorAll('.rewind-file').length") == 4
     assert page.eval("dialog.querySelector('[name=revert-files]').checked")
     assert page.eval("!dialog.querySelector('.choices') && dialog.textContent.includes('+38')")
+    # the checkbox and the filled button of every other page, not a blue of this dialog's own
+    assert page.eval("""(() => {
+      const css = (n) => getComputedStyle(n), box = dialog.querySelector('[name=revert-files]');
+      return [css(box).appearance, css(dialog.querySelector('.rewind-confirm')).backgroundColor
+        === css($('input')).color];
+    })()""") == ["none", True]
     for width, height in [(1440, 900), (390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert page.eval("dialog.scrollWidth === dialog.clientWidth && dialog.getBoundingClientRect().left >= 0")

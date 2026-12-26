@@ -1582,7 +1582,7 @@
           modelListDrafts.delete(p.id);
           if (active(body)) draw();
           toast(tr("Model list saved", "模型列表已保存"));
-        }, "ink");
+        }, "model-list-save");
         const useService = button(tr("Use the service's list", "使用服务列表"), async () => {
           await post("connection", { operation: "models", id: p.id, models: [] });
           await loadOverview();
@@ -1593,7 +1593,7 @@
           if (active(body)) draw();
           toast(tr("Saved list removed; pickers ask the service again",
             "已移除保存列表；选择器将重新询问服务"));
-        });
+        }, "model-list-reset");
         const updateSaveButton = () => {
           const draft = modelListDrafts.get(p.id);
           const checked = draft ? draft.checked : new Set(p.models || []);
@@ -1612,6 +1612,9 @@
           }
           saveList.disabled = Boolean(reason);
           saveList.title = reason;
+          // the one filled button of the row only while saving would change something
+          saveList.classList.toggle("ink", Boolean(draft) && !reason
+            && JSON.stringify(names) !== JSON.stringify(p.models || []));
           // button() re-enables its node after a run, so this must run on every draw, not before a click
           useService.disabled = !p.models?.length;
           useService.title = p.models?.length ? ""
@@ -1674,7 +1677,7 @@
           if (event.key === "Enter") { event.preventDefault(); addName.click(); }
         });
         const modelTools = el("div", "model-list-tools");
-        modelTools.append(modelFilter, addBox, addName, saveList, useService);
+        modelTools.append(modelFilter, addBox, addName, useService, saveList);
         modelsCard.append(modelTools, checklist);
         drawModelsList();
         const updateModels = (check) => {

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import control, session
+from freehand import control, questions, session
 from repl_driver import Driver, wait_until
 
 
@@ -70,6 +70,12 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
                                           {"question": "File name?", "answer": "demo.json"}]
         assert "Also add tests" in str(srv.requests[1]["input"])
         assert not ctl.busy and not ctl.state()["questions"]
+        # the page lays the pairs out itself, live and when the conversation is opened again
+        pairs = [{"question": "Export format?", "answer": "JSON"}, {"question": "File name?", "answer": "demo.json"}]
+        ended = next(e for e in ctl.buffer if e["type"] == "tool_end")
+        assert (ended["status"], ended["answers"]) == ("Answered", pairs)
+        drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
+        assert (drawn["status"], drawn["answers"]) == ("Answered", pairs)
     finally:
         srv.close()
 
@@ -157,3 +163,13 @@ def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated
         assert not ctl.state()["questions"]
     finally:
         srv.close()
+
+
+def test_only_an_answered_request_has_pairs_to_lay_out():
+    answered = questions.answered
+    assert answered(json.dumps({"status": "pending", "request_id": "k"})) == []
+    assert answered(json.dumps({"status": "skipped", "request_id": "k"})) == []
+    assert answered("Error: provide one to three questions") == []
+    assert answered(json.dumps({"status": "answered", "answers": [{"question": "Q?", "answer": "A"}]})) \
+        == [{"question": "Q?", "answer": "A"}]
+

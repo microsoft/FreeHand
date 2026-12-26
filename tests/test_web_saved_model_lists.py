@@ -110,6 +110,47 @@ def test_saving_follows_the_checklists_display_order(client, chrome_page, monkey
     assert session.read_settings()["connections"][cid]["models"] == ["def", "d-a", "d-c"]
 
 
+def test_the_list_has_a_line_for_its_title_and_the_apps_own_checkboxes(client, chrome_page):
+    cid = conn.add(client, name="Roomy", config={"provider": "openai-chat", "auth": "none", "model": "def",
+                                                 "api_base": "http://localhost:9000/v1"}, default=True)
+    save_list(client, cid, ["def", "saved-a", "saved-b", "saved-c"])
+    start(chrome_page, client, wb.create(client))
+    open_models(chrome_page)
+    open_connection(chrome_page, cid)
+    look = chrome_page.eval("""(() => {
+      const card = document.querySelector('.model-list-card'), rect = (n) => n.getBoundingClientRect();
+      const what = rect(card.querySelector('.what')), tools = rect(card.querySelector('.model-list-tools'));
+      const list = card.querySelector('.model-checklist'), status = card.querySelector('.model-list-status');
+      const boxes = [...list.querySelectorAll('input')], css = (n) => getComputedStyle(n);
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--accent)';
+      const accent = css(probe).color;
+      probe.remove();
+      return {what: what.width, tools: tools.width, below: tools.top >= what.bottom,
+        listBelow: rect(list).top >= tools.bottom,
+        oneLine: rect(status).height < 2 * parseFloat(css(status).lineHeight),
+        columns: css(list).gridTemplateColumns.split(' ').length, drawn: css(boxes[0]).appearance,
+        size: [css(boxes[0]).width, css(boxes[0]).height], ticked: css(boxes[0]).backgroundColor === accent,
+        mark: css(boxes[0]).backgroundImage.startsWith('url('), buttons: [...card.querySelectorAll('.btn')]
+          .map(b => [b.textContent, b.classList.contains('ink')])};
+    })()""")
+    # the title and what it means have the card's width: beside the tools they were a column a few words wide
+    assert look["what"] >= look["tools"] - 1 and look["below"] and look["listBelow"] and look["oneLine"], look
+    assert look["columns"] >= 2, look
+    # one checkbox everywhere, in the app's own colour, not the system's
+    assert look["drawn"] == "none" and look["size"] == ["16px", "16px"] and look["ticked"] and look["mark"], look
+    # nothing to save yet, so no button is the filled one; it is once a tick differs from what is saved
+    assert look["buttons"] == [["Add", False], ["Use the service's list", False], ["Save list", False]], look
+    chrome_page.eval("[...document.querySelectorAll('.model-checklist-row')]"
+                     ".find(r => r.querySelector('.model-checklist-name').textContent === 'saved-b')"
+                     ".querySelector('input').click()")
+    assert chrome_page.eval("document.querySelector('.model-list-save').classList.contains('ink')")
+    chrome_page.eval("[...document.querySelectorAll('.model-checklist-row')]"
+                     ".find(r => r.querySelector('.model-checklist-name').textContent === 'saved-b')"
+                     ".querySelector('input').click()")
+    assert not chrome_page.eval("document.querySelector('.model-list-save').classList.contains('ink')")
+
+
 def test_a_big_discovery_is_not_preticked_and_save_explains_the_limit(client, chrome_page, monkeypatch):
     names = [f"svc-{i:04d}" for i in range(1200)]
     monkeypatch.setattr(ui, "_fetch_models", lambda cfg: names)
