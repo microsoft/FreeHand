@@ -68,6 +68,39 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
 
 
+def test_the_response_records_the_model_the_service_named(tmp_path):
+    # A gateway can answer under a concrete model while the request frame asked
+    # for a routing alias. Keep the frame untouched for byte-exact rebuilds and
+    # record the served name on the outcome for anything reading usage later.
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n))
+            resp = reply(1, [say("hello")])
+            resp["model"] = "served-by-gateway"
+            if body.get("stream"):
+                send_sse(self, stream_events(resp))
+            else:
+                send_json(self, 200, resp)
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url)
+        mod = load_runtime(h)
+        assert mod.Agent(h).run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    r = calltrace.Reader(calltrace.trace_dir(h))
+    assert r.body(1)["model"] == "fake"
+    assert r.responses[1][0]["ok"] and r.responses[1][0]["model"] == "served-by-gateway"
+    assert r.check(1)
+
+
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):
     from freehand import cli, session
     from freehand.runtime.agent import Agent

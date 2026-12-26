@@ -1240,7 +1240,8 @@ class Agent:
         out["_latency_s"] = now() - t1
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
-                      **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
+                      **{k: out[k] for k in ("model", "incomplete_details", "refusal", "stop_reason")
+                         if out.get(k)})
         for summary in self._pending_summaries:
             self.journal("reasoning", text=summary)
         self._pending_summaries = []
