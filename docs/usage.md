@@ -262,7 +262,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   with ChatGPT or save an API key), Context, MCP servers (add, check, remove), Skills, Usage, Workspaces, Trash,
   Advanced (the defaults new conversations start with) and About.
 - **Projects.** The sidebar lists the folders you have worked in, each with its sessions. `+` beside "Projects"
-  adds a folder; `+` beside a project starts a session in it; its menu takes it off the list (the sessions stay,
+  adds a folder: in a browser, a dialog that walks the machine's folders — the folders of the one shown, `..` to go
+  up, and a box to type or paste a path — and adds the folder shown; the desktop app opens the system's folder
+  dialog instead. `+` beside a project starts a session in it; its menu takes it off the list (the sessions stay,
   and working there again brings it back). "New conversation" starts one in the project you are in.
 - **Sessions.** Search (the magnifier, across Conversations and Projects; it finds projects by name too), rename
   (F2, or Enter on the title), pin to the top, archive (off the list; the Conversations or project menu lists them,
