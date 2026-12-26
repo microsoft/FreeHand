@@ -445,6 +445,7 @@ name = "freehand-ai"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "markdown-it-py" },
     { name = "pillow", marker = "python_full_version >= '3.11'" },
     { name = "prompt-toolkit" },
     { name = "rich" },
@@ -466,6 +467,7 @@ vertex = [
 requires-dist = [
     { name = "anthropic", specifier = ">=1.13,<2" },
     { name = "google-auth", extras = ["requests"], marker = "extra == 'vertex'", specifier = ">=2,<3" },
+    { name = "markdown-it-py", specifier = ">=4.1" },
     { name = "microsoft-copilot-sdk", marker = "python_full_version >= '3.11' and extra == 'copilot'", specifier = "==2.0.6" },
     { name = "pillow", marker = "python_full_version >= '3.11'", specifier = ">=13.0.0" },
     { name = "prompt-toolkit", specifier = ">=3.0.43" },
