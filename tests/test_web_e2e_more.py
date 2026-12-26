@@ -734,6 +734,47 @@ def test_a_message_sent_while_a_chosen_project_loads_goes_there_and_its_conversa
         stop(httpd, srv)
 
 
+def test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading(tmp_path, isolated_home, page):
+    # The sidebar reloads on its own (every three seconds while a conversation works, when a turn ends) and names no
+    # folder. Sent while a chosen project was still loading, that reload asked for the project being left and, as the
+    # later request, was the only one applied: the page stayed in the old project and the next conversation was made
+    # there.
+    srv = FakeResponses([])
+    first, other, gone = tmp_path / "first", tmp_path / "other", tmp_path / "gone"
+    first.mkdir()
+    other.mkdir()
+    httpd, hub = serve(first, srv.url, page)
+    session.set_trust(other, True)
+
+    def asked():
+        return [os.path.realpath(p) for p in json.loads(page.eval("JSON.stringify(asked)"))]
+
+    try:
+        page.eval("window.asked = []; window.inFlight = 0; window.realApi = api; window.api = (path, body) => {"
+                  " if (!path.startsWith('/api/state?')) return realApi(path, body);"
+                  " const cwd = new URLSearchParams(path.split('?')[1]).get('cwd');"
+                  " asked.push(cwd); inFlight += 1;"
+                  " return new Promise((ok, no) => setTimeout(() => cwd.endsWith('gone') ? no(new Error('gone'))"
+                  " : ok(realApi(path, body)), 400)).finally(() => { inFlight -= 1; }); }")
+        page.eval(f"void openFolder({json.dumps(str(other))})")
+        page.eval("void loadOverview(undefined, undefined, false)")              # what the timer does
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert page.eval("document.querySelector('#log .welcome .where b').textContent") == "other"
+        # the reload is not dropped (a conversation may have ended meanwhile): it follows the project
+        assert asked() == [os.path.realpath(other)] * 2
+        # and a project that fails to load does not hold the reloads back
+        page.eval("asked.length = 0")
+        page.eval(f"void openFolder({json.dumps(str(gone))})")
+        page.eval("void loadOverview(undefined, undefined, false)")
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert asked() == [os.path.realpath(gone), os.path.realpath(other)]
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered(tmp_path, isolated_home, page):
     entered, release = threading.Event(), threading.Event()
 
