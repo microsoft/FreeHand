@@ -231,6 +231,7 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     osutil.replace(tmp, path)
+    _invalidate_models_cache(path)
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -249,12 +250,13 @@ def sync_connection(data: dict[str, Any]) -> None:
         profiles[cid]["config"] = {k: data[k] for k in CONNECTION_SETTINGS if k in data}
 
 
-def model_efforts(config: dict[str, Any], model: str | None = None) -> list[str]:
+def model_efforts(config: dict[str, Any], model: str | None = None, *,
+                  cached: dict[str, dict[str, str]] | None = None) -> list[str]:
     """The reasoning efforts to offer for *model* (default: the config's) at the config's service: those the service
     publishes, [] when it cannot be set, and every level but "none" when nothing is known (a gateway, say)."""
     name = str(model if model is not None else config.get("model") or "")
-    cached = modelmetadata.clean_efforts(models_cache().get("efforts"))
-    found = modelmetadata.efforts([cached, modelmetadata.bundled_efforts()], config.get("api_base"), name)
+    efforts = cached_efforts() if cached is None else cached
+    found = modelmetadata.efforts([efforts, modelmetadata.bundled_efforts()], config.get("api_base"), name)
     levels = list(modelmetadata.DEFAULT_EFFORTS) if found is None else found
     if supports_persistent({**config, "model": name}):
         return [*levels, "persistent"]
@@ -507,12 +509,84 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             "  freehand login anthropic   save an Anthropic API key and use Claude models")
 
 
-def models_cache() -> dict[str, Any]:
+_models_cache_lock = threading.Lock()
+_models_cache_state: tuple[tuple[Path, int, int, int, int, int], dict[str, Any],
+                           dict[str, dict[str, str]] | None] | None = None
+
+
+def _models_cache_stamp(path: Path) -> tuple[Path, int, int, int, int, int]:
+    st = path.stat()
+    return (path, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _drop_models_cache(path: Path) -> None:
+    global _models_cache_state
+    if _models_cache_state is not None and _models_cache_state[0][0] == path:
+        _models_cache_state = None
+
+
+def _invalidate_models_cache(path: Path) -> None:
+    if path.name != "models.json":
+        return
+    with _models_cache_lock:
+        _drop_models_cache(path)
+
+
+def _read_models_cache(path: Path) -> tuple[dict[str, Any], bool]:
     try:
-        data = json.loads(osutil.read_text((auth.home() / "models.json")))
-        return data if isinstance(data, dict) else {}
+        data = json.loads(osutil.read_text(path))
+        return (data, True) if isinstance(data, dict) else ({}, True)
     except (FileNotFoundError, ValueError):
+        return {}, False
+
+
+def models_cache() -> dict[str, Any]:
+    global _models_cache_state
+    path = auth.home() / "models.json"
+    with _models_cache_lock:
+        try:
+            stamp = _models_cache_stamp(path)
+        except FileNotFoundError:
+            _drop_models_cache(path)
+            return {}
+        except PermissionError:
+            # Windows can briefly deny stat during an atomic replace; fall back to osutil.read_text's retry loop.
+            _drop_models_cache(path)
+            return _read_models_cache(path)[0]
+        if _models_cache_state is not None and _models_cache_state[0] == stamp:
+            return dict(_models_cache_state[1])
+        data, ok = _read_models_cache(path)
+        if not ok:
+            _drop_models_cache(path)
+            return {}
+        try:
+            after = _models_cache_stamp(path)
+        except OSError:
+            _drop_models_cache(path)
+            return dict(data)
+        # Keep the parsed catalog only when the file did not change mid-read.
+        if after == stamp:
+            _models_cache_state = (stamp, data, None)
+        else:
+            _drop_models_cache(path)
+        return dict(data)
+
+
+def cached_efforts() -> dict[str, dict[str, str]]:
+    """Cleaned per-service reasoning efforts from models.json, reused while the file is unchanged."""
+    global _models_cache_state
+    raw = models_cache().get("efforts")
+    if not isinstance(raw, dict):
         return {}
+    with _models_cache_lock:
+        state = _models_cache_state
+        if state is not None and state[1].get("efforts") is raw:
+            if state[2] is None:
+                cleaned = modelmetadata.clean_efforts(raw)
+                _models_cache_state = (state[0], state[1], cleaned)
+                return cleaned
+            return state[2]
+    return modelmetadata.clean_efforts(raw)
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
@@ -532,7 +606,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             for m in data.get("data") or [] if isinstance(m, dict)
         ]
     with _settings_lock():
-        previous = models_cache()
+        previous = _read_models_cache(auth.home() / "models.json")[0]
         known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
         for m in models:
             if not m.get("slug"):
@@ -614,7 +688,7 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
     if not updates:
         return 0
     with _settings_lock():
-        cache = models_cache()
+        cache = _read_models_cache(auth.home() / "models.json")[0]
         known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
@@ -663,8 +737,8 @@ def sync_catalog_later() -> threading.Thread | None:
             if not done:
                 try:
                     with _settings_lock():
-                        _atomic_write_json(auth.home() / "models.json",
-                                           {**models_cache(), "catalog_tried": time.time()})
+                        path = auth.home() / "models.json"
+                        _atomic_write_json(path, {**_read_models_cache(path)[0], "catalog_tried": time.time()})
                 except OSError:
                     pass
 

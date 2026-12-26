@@ -3429,8 +3429,10 @@ def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
     """A model list for the browser (the connection's saved list when it has one), with the reasoning efforts each
     listed model takes at this service."""
     models = offered_models(cfg)
+    names = [name for name in models if isinstance(name, str)]
+    cached = session.cached_efforts() if names else {}
     return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
-            "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
+            "efforts": {name: session.model_efforts(cfg, name, cached=cached) for name in names}}
 
 
 def models_now(cfg: dict[str, Any]) -> list[str]:

@@ -1,11 +1,15 @@
 """Reasoning efforts per model and service, from the catalog's reasoning_options; no inference calls."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from freehand import cli, modelmetadata, session, ui
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from test_provider_conformance import _dummy_agent
+import test_connections as connections
 import test_workbench as wb
 
 client = wb.client
@@ -176,3 +180,93 @@ def test_mistral_medium_35_defaults_fit_without_changing_other_services(tmp_path
     assert cfg["reasoning_effort"] == "none"
     assert session.model_efforts({**cfg, "api_base": "https://gateway.example/v1"}) == list(ui.EFFORTS)
     assert session.model_efforts({**cfg, "api_base": "https://api.cortecs.ai/v1"}) == []
+
+
+def test_models_reply_reads_and_cleans_models_json_once(client, monkeypatch):
+    names = [f"m-{i}" for i in range(25)]
+    efforts = {"svc.example": {"m-0": "low max", "m-1": "none high", "m-2": "", "bad": "bogus"}}
+    session._atomic_write_json(auth.home() / "models.json", {"models": {}, "efforts": efforts})
+    cid = connections.add(client, "Saved", {"provider": "openai-chat", "api_base": "https://svc.example/v1",
+                                            "auth": "none", "model": "m-0"})
+    assert wb.post(client, "connection", operation="models", id=cid, models=names)[0] == 200
+
+    reads = cleans = 0
+    real_read, real_clean = osutil.read_text, modelmetadata.clean_efforts
+
+    def count_read(path):
+        nonlocal reads
+        if Path(path).name == "models.json":
+            reads += 1
+        return real_read(path)
+
+    def count_clean(value):
+        nonlocal cleans
+        cleans += 1
+        return real_clean(value)
+
+    monkeypatch.setattr(osutil, "read_text", count_read)
+    monkeypatch.setattr(modelmetadata, "clean_efforts", count_clean)
+
+    status, first = client.request(f"/api/models?connection={cid}")
+    assert status == 200
+    assert first["efforts"]["m-0"] == ["low", "max"]
+    assert first["efforts"]["m-1"] == ["none", "high"]
+    assert first["efforts"]["m-2"] == []
+    assert first["efforts"]["m-24"] == list(ui.EFFORTS)
+    assert reads == 1 and cleans == 1
+
+    # Reopening the picker while models.json is unchanged reuses the parsed catalog and cleaned efforts.
+    status, second = client.request(f"/api/models?connection={cid}")
+    assert status == 200 and second == first
+    assert reads == 1 and cleans == 1
+
+
+def test_models_cache_refreshes_on_write_corruption_removal_and_monkeypatch(monkeypatch):
+    path = auth.home() / "models.json"
+    cfg = {"api_base": "https://svc.example/v1"}
+    session._atomic_write_json(path, {"models": {"m": {"context_window": 1000}},
+                                      "efforts": {"svc.example": {"m": "low"}}})
+    assert session.model_efforts(cfg, "m") == ["low"]
+
+    # Mutating a caller's copy must not corrupt the cached top-level dict.
+    snapshot = session.models_cache()
+    snapshot["efforts"] = {}
+    snapshot["extra"] = True
+    assert "extra" not in session.models_cache()
+    assert session.model_efforts(cfg, "m") == ["low"]
+
+    # Same-size atomic update must invalidate even within one coarse filesystem timestamp tick.
+    session._atomic_write_json(path, {"models": {"m": {"context_window": 1000}},
+                                      "efforts": {"svc.example": {"m": "max"}}})
+    assert session.model_efforts(cfg, "m") == ["max"]
+
+    # Direct writes, corrupt JSON, recovery, and removal are all reflected.
+    path.write_text(json.dumps({"efforts": {"svc.example": {"m": "low medium high"}}}), encoding="utf-8")
+    assert session.model_efforts(cfg, "m") == ["low", "medium", "high"]
+    path.write_text("{broken", encoding="utf-8")
+    assert session.models_cache() == {} and session.model_efforts(cfg, "m") == list(ui.EFFORTS)
+    path.write_text(json.dumps({"efforts": {"svc.example": {"m": "none high"}}}), encoding="utf-8")
+    assert session.model_efforts(cfg, "m") == ["none", "high"]
+    path.unlink()
+    assert session.models_cache() == {} and session.model_efforts(cfg, "m") == list(ui.EFFORTS)
+
+    # Monkeypatching models_cache bypasses the file cache while models_reply still cleans efforts once.
+    cache_calls = clean_calls = 0
+    real_clean = modelmetadata.clean_efforts
+
+    def fake_cache():
+        nonlocal cache_calls
+        cache_calls += 1
+        return {"efforts": {"svc.example": {"m-0": "low max"}}}
+
+    def count_clean(value):
+        nonlocal clean_calls
+        clean_calls += 1
+        return real_clean(value)
+
+    monkeypatch.setattr(session, "models_cache", fake_cache)
+    monkeypatch.setattr(modelmetadata, "clean_efforts", count_clean)
+    monkeypatch.setattr(ui, "offered_models", lambda _cfg: [f"m-{i}" for i in range(10)])
+    reply = ui.models_reply(cfg)
+    assert reply["efforts"]["m-0"] == ["low", "max"] and reply["efforts"]["m-9"] == list(ui.EFFORTS)
+    assert cache_calls == 1 and clean_calls == 1
