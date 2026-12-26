@@ -235,6 +235,10 @@ class Http:
 class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
+        self._ids_lock = threading.Lock()    # guards n, _pending and the dispatcher's start
+        self._pending: dict[int, queue.Queue] = {}   # request id -> the slot waiting for its answer
+        self._send_lock = threading.Lock()   # one whole line written at a time
+        self._dispatch: threading.Thread | None = None
         self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
@@ -254,33 +258,104 @@ class Client:
     def __exit__(self, *exc: Any) -> None:
         self.transport.close()
 
-    def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        self.n += 1
-        wanted = self.n
-        self.transport.send({"jsonrpc": "2.0", "id": wanted, "method": method,
-                             **({"params": params} if params else {})})
+    def request(self, method: str, params: dict[str, Any] | None = None,
+                timeout: float | None = None) -> dict[str, Any]:
+        # A stdio server can be asked several things at once — the daemon serves one connection per thread —
+        # so every request owns a slot and the dispatcher routes each answer to the caller that asked for it.
+        # Reading answers off one shared queue and skipping ones that are not yours would drop the other
+        # caller's. An HTTP server answers inside send(); its inbox is read inline, as it always was.
+        slot: queue.Queue | None = None
+        with self._ids_lock:
+            self.n += 1
+            wanted = self.n
+            if isinstance(self.transport, Stdio):
+                slot = queue.Queue(maxsize=1)
+                self._pending[wanted] = slot
+                if self._dispatch is None:
+                    self._dispatch = threading.Thread(target=self._dispatch_loop, daemon=True)
+                    self._dispatch.start()
+        try:
+            with self._send_lock:
+                self.transport.send({"jsonrpc": "2.0", "id": wanted, "method": method,
+                                     **({"params": params} if params else {})})
+            if slot is not None:
+                message = slot.get(timeout=self.timeout if timeout is None else timeout)
+            else:
+                message = self._receive_until(wanted, timeout)
+        except queue.Empty:
+            waited = self.timeout if timeout is None else timeout
+            raise McpError(f"no answer from the server in {waited:g} seconds" + self.transport.said()) from None
+        finally:
+            if slot is not None:
+                with self._ids_lock:
+                    self._pending.pop(wanted, None)
+        if isinstance(message, BaseException):       # the transport died while we waited
+            raise message
+        if message.get("error"):
+            err = message["error"]
+            raise McpError(str(err.get("message") if isinstance(err, dict) else err))
+        result = message.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def _receive_until(self, wanted: int, timeout: float | None) -> dict[str, Any]:
+        """The HTTP path: the answer already sits in the transport's inbox, so pull the wanted one out of it,
+        answering the server's own requests on the spot, exactly as the single-threaded client always did."""
         while True:
-            message = self.transport.receive(self.timeout)
+            message = self.transport.receive(self.timeout if timeout is None else timeout)
             if "method" in message:                  # the server's own request or notification, not our answer
                 if "id" in message:
                     reply = ({"result": {}} if message["method"] == "ping" else
                              {"error": {"code": -32601, "message": "not supported by this client"}})
-                    self.transport.send({"jsonrpc": "2.0", "id": message["id"], **reply})
+                    with self._send_lock:
+                        self.transport.send({"jsonrpc": "2.0", "id": message["id"], **reply})
                 continue
             if message.get("id") != wanted:
                 continue
-            if message.get("error"):
-                err = message["error"]
-                raise McpError(str(err.get("message") if isinstance(err, dict) else err))
-            result = message.get("result")
-            return result if isinstance(result, dict) else {}
+            return message
 
-    def tools(self) -> list[dict[str, Any]]:
+    def _dispatch_loop(self) -> None:
+        """Route the server's messages to whoever asked: answers into their own slot, the server's own requests
+        answered on the spot, notifications dropped — nobody in this client listens for them."""
+        while True:
+            try:
+                message = self.transport.receive(self.timeout)
+            except McpError as exc:
+                if isinstance(self.transport, Stdio) and self.transport.alive():
+                    continue                         # a slow read; each caller's own timeout ends its wait
+                self._fail_pending(exc)              # the transport died: fail everyone waiting below
+                return
+            if "method" in message:
+                if "id" in message:                  # the server's own request, not an answer
+                    reply = ({"result": {}} if message["method"] == "ping" else
+                             {"error": {"code": -32601, "message": "not supported by this client"}})
+                    try:
+                        with self._send_lock:
+                            self.transport.send({"jsonrpc": "2.0", "id": message["id"], **reply})
+                    except McpError:
+                        self._fail_pending(McpError("the server stopped"))
+                        return
+                continue
+            wanted = message.get("id")
+            slot = self._pending.get(wanted) if isinstance(wanted, int) else None
+            if slot is not None:                     # an answer nobody waits for is dropped, as before
+                slot.put(message)
+
+    def _fail_pending(self, why: BaseException) -> None:
+        with self._ids_lock:
+            slots = list(self._pending.values())
+            self._pending.clear()
+        for slot in slots:
+            try:
+                slot.put_nowait(why)
+            except queue.Full:
+                pass
+
+    def tools(self, timeout: float | None = None) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         cursor = None
         cursors: set[str] = set()
         for _ in range(50):                          # pages; no real server has this many
-            page = self.request("tools/list", {"cursor": cursor} if cursor else None)
+            page = self.request("tools/list", {"cursor": cursor} if cursor else None, timeout=timeout)
             found += [t for t in page.get("tools") or [] if isinstance(t, dict) and t.get("name")]
             cursor = page.get("nextCursor")
             if not cursor:
@@ -292,8 +367,8 @@ class Client:
             raise McpError("the server's tool list exceeded 50 pages; the list is incomplete")
         return found
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return self.request("tools/call", {"name": tool, "arguments": arguments})
+    def call(self, tool: str, arguments: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+        return self.request("tools/call", {"name": tool, "arguments": arguments}, timeout=timeout)
 
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
@@ -362,7 +437,10 @@ def _unlink_socket(path: Path, ident: tuple[int, int] | None) -> None:
 
 
 def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S) -> int:
-    """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
+    """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds.
+
+    Connections are served one per thread, so a call parked for minutes does not block pings or other calls,
+    and the idle rule never counts a daemon that still has calls in flight."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
     sock_path = _socket_path(name, spec)
@@ -383,9 +461,17 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
         os.chmod(sock_path, 0o600)
     finally:
         os.umask(old_umask)
-    srv.listen(128)                    # calls wait here while another one runs
+    srv.listen(128)
     srv.settimeout(1.0)
-    lock = threading.Lock()
+    # One thread per connection: a call that takes minutes — an agent waiting on a form, a long-running tool —
+    # must not stop the daemon answering pings and other calls while it runs. #988 kept clients from forking
+    # over a busy daemon, but a queued send still cannot be served until the running call finishes, and a
+    # parked wait finishes only when a send resolves it — a deadlock until the wait times out. Serving each
+    # connection on its own thread lets the send through while the wait runs, and the idle rule below counts
+    # in-flight calls, so a parked call keeps the daemon alive too.
+    guard = threading.Condition()
+    active = 0
+    dying = False
     last_active = time.time()
 
     def _release_socket() -> None:
@@ -396,60 +482,85 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
         _unlink_socket(sock_path, sock_id)
         running.close()
 
+    def _serve(conn: socket.socket) -> None:
+        nonlocal active, dying, last_active
+        try:
+            with conn:
+                conn.settimeout(TIMEOUT_S)
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                try:
+                    req = json.loads(buf.decode("utf-8", "replace") or "{}")
+                    op = req.get("op")
+                    req_timeout = req.get("timeout")
+                    timeout = (float(req_timeout)
+                               if isinstance(req_timeout, (int, float))
+                               and not isinstance(req_timeout, bool)
+                               and 0 < req_timeout < float("inf")
+                               else TIMEOUT_S)
+                    if op == "ping":
+                        reply: dict[str, Any] = (
+                            {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
+                        )
+                    elif op == "tools":
+                        reply = {"tools": client.tools(timeout=timeout)}
+                    elif op == "call":
+                        reply = {"result": client.call(str(req.get("tool") or ""),
+                                                       dict(req.get("arguments") or {}), timeout=timeout)}
+                    elif op == "stop":
+                        _release_socket()
+                        conn.sendall(b'{"ok":true}\n')
+                        with guard:
+                            dying = True
+                            guard.notify_all()
+                        return
+                    else:
+                        reply = {"error": f"unknown op {op!r}"}
+                except Exception as exc:  # noqa: BLE001
+                    reply = {"error": str(exc) or exc.__class__.__name__}
+                dead = not _client_alive(client)
+                if dead:
+                    # Release the path before replying so the next call starts a fresh daemon right away.
+                    _release_socket()
+                try:
+                    conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+                if dead:
+                    with guard:
+                        dying = True
+                        guard.notify_all()
+        finally:
+            with guard:
+                active -= 1
+                last_active = time.time()
+                guard.notify_all()
+
     try:
         with Client(name, {**spec, "persistent": False}) as client:
-            while time.time() - last_active < idle_s and _client_alive(client):
+            while True:
+                with guard:
+                    if dying:
+                        break
                 try:
                     conn, _ = srv.accept()
                 except socket.timeout:
-                    continue
-                last_active = time.time()
-                with conn:
-                    conn.settimeout(TIMEOUT_S)
-                    buf = b""
-                    while not buf.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
+                    with guard:
+                        if dying or not _client_alive(client):
                             break
-                        buf += chunk
-                    try:
-                        req = json.loads(buf.decode("utf-8", "replace") or "{}")
-                        op = req.get("op")
-                        req_timeout = req.get("timeout")
-                        with lock:
-                            client.timeout = (float(req_timeout)
-                                              if isinstance(req_timeout, (int, float))
-                                              and not isinstance(req_timeout, bool)
-                                              and 0 < req_timeout < float("inf")
-                                              else TIMEOUT_S)
-                            if op == "ping":
-                                reply: dict[str, Any] = (
-                                    {"ok": True} if _client_alive(client) else {"error": "the server stopped"}
-                                )
-                            elif op == "tools":
-                                reply = {"tools": client.tools()}
-                            elif op == "call":
-                                reply = {"result": client.call(str(req.get("tool") or ""),
-                                                               dict(req.get("arguments") or {}))}
-                            elif op == "stop":
-                                _release_socket()
-                                conn.sendall(b'{"ok":true}\n')
-                                break
-                            else:
-                                reply = {"error": f"unknown op {op!r}"}
-                    except Exception as exc:  # noqa: BLE001
-                        reply = {"error": str(exc) or exc.__class__.__name__}
-                    dead = not _client_alive(client)
-                    if dead:
-                        # Release the path before replying so the next call starts a fresh daemon right away.
-                        _release_socket()
-                    try:
-                        conn.sendall((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
-                    except OSError:
-                        pass
-                    if dead:
-                        break
-                last_active = time.time()
+                        if active == 0 and time.time() - last_active >= idle_s:
+                            break
+                    continue
+                except OSError:
+                    break                             # the listener closed: a stop, or the server died
+                with guard:
+                    active += 1
+                    last_active = time.time()
+                threading.Thread(target=_serve, args=(conn,), daemon=True).start()
             _release_socket()          # closing the client can take seconds; a new call must not wait for this server
     finally:
         _release_socket()
