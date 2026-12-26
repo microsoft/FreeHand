@@ -387,13 +387,32 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | Key | Values | Default | Meaning |
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
-| `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (`on_session_start`, `on_session_end`, `pre_bash`, `post_bash`, `post_turn`); non-zero `pre_bash` blocks the command |
+| `hooks` | `{"<event>": [...]}` | none | User-only lifecycle hooks; non-zero `pre_bash` blocks the command |
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog read daily in the background and by `freehand models --sync` for context windows and pricing; `null` disables both |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
+
+The supported events are `on_session_start`, `on_session_end`, `pre_turn`, `pre_bash`, `post_bash` and `post_turn`.
 
 The interactive terminal sends `on_session_end` with the `session` ID and `cwd` it is leaving, before the next
 `on_session_start` on a switch and once on normal exit. The saved session can still be resumed. Finishing a turn
 does not send this event, and a forced process kill cannot guarantee delivery.
+
+`pre_turn` runs once when a user turn starts in the terminal, web/desktop, ACP or `freehand -p` (including
+resumed sessions). It runs after the session accepts the message and before budget checks, context compaction
+or the first model request. A provider timeout or error does not prevent it. Retries, tools and messages that
+steer an active turn do not trigger it again. A queued follow-up triggers it only when its own turn begins.
+Opening a session or rejecting a submission before the turn starts does not count.
+
+For example, in your `~/.freehand/config.json`:
+
+```json
+{"hooks": {"pre_turn": [{"command": "~/.freehand/hooks/turn-start.sh", "timeout_s": 2}]}}
+```
+
+The command receives one JSON object on stdin: `{"event":"pre_turn","session":"<id>","cwd":"<path>"}`.
+It receives no prompt or attachments. Its output, failure or timeout cannot change or veto the turn.
+Keep it short: the first request waits for it. This is a start signal, not a retry or completion event.
+For the outcome, use `post_turn` where emitted or the headless `--json` result.
 
 Freehand waits for a hook's own command; processes the hook starts in the background keep running after it exits.
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a

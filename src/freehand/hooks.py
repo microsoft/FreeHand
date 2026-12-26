@@ -3,6 +3,7 @@
 Hooks let the person wire notifications, audit logs or policy checks without changing the model's tools or prompt:
 
     {"hooks": {
+        "pre_turn":  ["~/.freehand/hooks/turn-start.sh"],
         "pre_bash":  [{"command": "~/.freehand/hooks/check.sh", "timeout_s": 10}],
         "post_bash": ["~/.freehand/hooks/log.sh"],
         "post_turn": ["~/.freehand/hooks/notify.sh"]
@@ -29,7 +30,7 @@ from typing import Any, Callable
 from freehand import session
 from freehand.runtime import osutil
 
-EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "on_session_end", "pre_turn", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
@@ -284,15 +285,19 @@ class StatusLineCommand:
 
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
     """Wire user hooks onto *agent* without making runtime/ depend on hooks.py."""
-    sid = session_dir.name
+    context = {"session": session_dir.name, "cwd": str(cwd)}
+
+    def pre_turn() -> None:
+        run_event("pre_turn", context, cwd=cwd, blocking=False)
 
     def pre_bash(command: str) -> str | None:
-        return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
+        return run_event("pre_bash", {**context, "command": command}, cwd=cwd, blocking=True)
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:
-        run_event("post_bash", {"session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,
+        run_event("post_bash", {**context, "command": command, "exit_code": exit_code,
                                 "duration_s": round(duration_s, 3)}, cwd=cwd, blocking=False)
 
+    agent.pre_turn_hook = pre_turn
     agent.pre_bash_hook = pre_bash
     agent.post_bash_hook = post_bash
-    run_event("on_session_start", {"session": sid, "cwd": str(cwd)}, cwd=cwd, blocking=False)
+    run_event("on_session_start", context, cwd=cwd, blocking=False)
