@@ -55,6 +55,7 @@ COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
+        "/rewind": "go back to before one of your messages",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
@@ -2547,6 +2548,8 @@ class Interactive:
             return "quit"
         if cmd == "/undo":
             self.undo()
+        elif cmd == "/rewind":
+            self.rewind()
         elif cmd == "/help":
             self.help()
         elif cmd in ("/add-dir", "/remove-dir"):
