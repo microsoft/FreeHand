@@ -66,6 +66,7 @@ TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
+BROWSE_MAX = 1000              # entries one folder of the project picker lists before it says there are more
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
@@ -757,6 +758,30 @@ class Hub:
                                    not os.path.basename(hit[1]).lower().startswith(q), len(hit[1])))
         return [shown for shown, _ in hits[:30]]
 
+    def browse(self, raw: Any) -> dict[str, Any]:
+        """One folder of this machine for the page's folder picker ("add a project" in a browser): the folder shown,
+        its parent (None at the top), and its entries, folders first. Read-only: names and kinds, never contents."""
+        target = Path(str(raw)).expanduser() if raw else Path.home()
+        if not target.exists():
+            raise ApiError(404, f"{target} does not exist.")
+        if not target.is_dir():
+            raise ApiError(400, f"{target} is not a folder.")
+        target = target.resolve()
+        try:
+            found = list(target.iterdir())
+        except OSError:
+            raise ApiError(403, f"{target} cannot be read.") from None
+        entries = []
+        for entry in found:
+            try:
+                kind = entry.is_dir()
+            except OSError:                        # a broken link, or a stat refused: not something to enter
+                kind = False
+            entries.append({"name": entry.name, "dir": kind, "hidden": entry.name.startswith(".")})
+        entries.sort(key=lambda e: (not e["dir"], e["name"].casefold()))
+        return {"path": str(target), "parent": str(target.parent) if target != target.parent else None,
+                "entries": entries[:BROWSE_MAX], "more": len(entries) > BROWSE_MAX}
+
     def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:
         """The slash commands that are messages (usercommands.py), for the page's `/` menu: the project's own only
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
@@ -1005,6 +1030,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "additional-directories"]:
             _, project = hub.file_search_location(query)
             self.json({"directories": [str(p) for p in session.additional_directories(project)] if project else []})
+        elif parts == ["api", "browse"]:           # the folders of this machine, for "add a project" in a browser
+            self.json(hub.browse(query.get("path", "")))
         elif len(parts) == 4 and parts[:2] == ["api", "mcp"] and parts[3] == "tools":
             spec = mcp.servers(session.load_settings()).get(parts[2])
             if spec is None:
