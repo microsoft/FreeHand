@@ -2630,8 +2630,9 @@ class Interactive:
                                  "was converted and earlier reasoning left out.", "dim")
             if arg:
                 effort = self.agent.cfg.get("reasoning_effort")
+                changes = session.model_changes(self.agent.cfg, arg)     # compares arg with the model in use
                 self.set_config("model", arg)
-                for key, value in session.model_changes(self.agent.cfg, arg).items():
+                for key, value in changes.items():
                     self.set_session_config(key, value)
                 self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
                 self.set_session_config("context_window", self.agent.cfg["context_window"])

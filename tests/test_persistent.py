@@ -163,6 +163,29 @@ def test_terminal_effort_selection(tmp_path, monkeypatch):
         terminal.quit()
 
 
+def test_terminal_model_switch_refits_persistent(tmp_path, monkeypatch):
+    from repl_driver import Driver, wait_until
+
+    monkeypatch.setattr(session, "credentials_problem", lambda cfg: None)
+    session.set_trust(tmp_path, True)
+    h = session.create(tmp_path, interactive=True,
+                       overrides={"model": MODEL, "auth": "api_key", "reasoning_effort": "persistent"})
+    terminal = Driver(h, tmp_path)
+    app = terminal.app
+    app.model_cache[(app.agent.provider.name, app.agent.cfg["api_base"])] = [MODEL, "gpt-6.1-sol"]
+    try:
+        terminal.send(f"/model {MODEL}\r")                       # the model in use: not a switch
+        wait_until(lambda: f"Model: {MODEL}" in terminal.out)
+        assert app.agent.cfg["reasoning_effort"] == "persistent"
+        terminal.send("/model gpt-6.1-sol\r")
+        wait_until(lambda: "Model: gpt-6.1-sol" in terminal.out)
+        assert "Reasoning effort: persistent → high" in terminal.out
+        saved = json.loads((h / "config.json").read_text(encoding="utf-8"))
+        assert app.agent.cfg["reasoning_effort"] == saved["reasoning_effort"] == "high"
+    finally:
+        terminal.quit()
+
+
 def test_explicit_persistent_is_not_downgraded_when_auth_changes(tmp_path, monkeypatch):
     session.save_setting("model", MODEL)
     session.save_setting("reasoning_effort", "persistent")
