@@ -78,7 +78,8 @@ Change to your project folder and run `freehand` for the terminal interface or `
 - **The terminal in the web interface and the desktop app** opens PowerShell (or `%ComSpec%`); set `SHELL` to a
   program's path to open something else, Git Bash included.
 - **Hooks** run in Git Bash, so a hook written for macOS or Linux works unchanged.
-- **Editor integration over ACP** (`freehand acp`) is not available natively yet; use WSL2 for it.
+- **Editor integration over ACP** (`freehand acp`) works natively using an authenticated loopback TCP socket for
+  session MCP connections.
 - **Persistent MCP servers** are started for each call instead of being kept running between calls.
 - **Updates:** Windows locks a running `freehand.exe`. Run `freehand update` for the PowerShell command for your
   installer, then close running sessions before upgrading. For a checkout, pull the changes and repeat
