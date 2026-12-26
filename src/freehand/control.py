@@ -195,20 +195,11 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
     asked = first
-    if records is None:
-        records = list(export.journal(d))
-    # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
-    # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d)[image_offset:])
-    pictures: dict[Any, list[str]] = {}
-    for ev in records:
-        if ev.get("kind") == "user" and int(ev.get("images") or 0):
-            pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d, records, first):
+    for e in export.timeline(d, records, first, image_offset=image_offset):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
-                     "at": e.get("ts"), "pictures": pictures.get(e.get("ts"), [])}
+                     "at": e.get("ts"), "pictures": [p.name for p in e["pictures"]]}
             if not e.get("queued"):
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
@@ -859,11 +850,12 @@ class Controller:
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
         pending, self.pending = self.pending, {}
+        connection = pending.pop("connection", None)
         for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value)
+                self.configure(key, value, connection if key == "model" else None)
             except ControlError as exc:
                 return str(exc)
         return None
@@ -905,9 +897,9 @@ class Controller:
 
         # Consecutive replies may finish before their checkpoints. Keep the records in message order without
         # delaying the next model call; commands still wait for their own checkpoint.
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+        gate = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
         parts = []
         for _, data in images:
             export.store_image(self.dir, data)
@@ -981,7 +973,7 @@ class Controller:
             finish_text()
         elapsed_s = round(time.time() - t0, 1)
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
-                   "elapsed_s": elapsed_s})
+                   "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
         if status in ("replied", "done") and not self.titling and session.auto_titles():
@@ -1297,9 +1289,7 @@ class Controller:
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)
-        journal = self.dir / "log" / "journal.jsonl"
-        if journal.exists():
-            shutil.copy2(journal, d / "log" / "journal.jsonl")
+        session.copy_journal(self.dir, d)
         if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
@@ -1353,9 +1343,28 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
-    def configure(self, key: str, value: Any) -> None:
+    def move(self, connection: Any, model: Any) -> None:
+        """Continue this conversation on *model* of another saved connection."""
+        from freehand import connections
+        from freehand.workbench import WorkbenchError
+        if not isinstance(model, str) or not model:
+            raise ControlError("model cannot be set here.")
+        try:
+            changes, removed = connections.session_route(
+                connection, model, Path(self.agent.cfg.get("workdir") or self.cwd),
+                self.agent.cfg.get("reasoning_effort"))
+            connections.move_session(self.agent, changes, removed)
+        except (WorkbenchError, ValueError) as exc:
+            raise ControlError(str(exc)) from None
+        connections.write_session_route(self.dir / "config.json", changes, removed)
+        self.mine()                                  # the move is journaled
+
+    def configure(self, key: str, value: Any, connection: Any = None) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
+        works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
+        *connection* moves this conversation there; the default for new conversations stays what it was."""
+        if key != "model" or connection == (self.agent.cfg.get("connection_id") or "current"):
+            connection = None
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
@@ -1376,8 +1385,15 @@ class Controller:
         with self.lock:
             if self.busy:
                 self.pending[key] = value
+                if key == "model":                   # the connection belongs to the model chosen last
+                    self.pending.pop("connection", None)
+                    if connection:
+                        self.pending["connection"] = connection
                 return
         self.suggestions.cancel()
+        if connection:
+            self.move(connection, value)
+            return
         changes: dict[str, Any] = {key: value}
         if key == "model":
             gw = self.agent.cfg.get("gateway")

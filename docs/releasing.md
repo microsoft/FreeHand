@@ -11,7 +11,7 @@ The shared checks include:
 
 - one quick gate for Python lint, JavaScript/workflow syntax, CI contracts, documentation assets and package builds;
 - non-browser tests on macOS, Linux and Windows, each on Python 3.10 and 3.14;
-- real-browser tests on both macOS and Linux, on Python 3.10, in three deterministic shards per OS;
+- real-browser tests on both macOS and Linux, on Python 3.10, in four and three shards respectively;
   Windows checks navigation, Git, the terminal and image copy/save in Chrome. On all three platforms
   Chrome is required, so a missing browser fails rather than silently skipping the suite;
 - standard-library runtime imports on Python 3.9;

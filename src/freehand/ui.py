@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shlex
 import subprocess
@@ -21,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from rich import box
 from rich._loop import loop_first
@@ -44,7 +46,7 @@ from freehand import (__version__, attachments, brand, cli, connections, export,
                       session, style, tui, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -366,6 +368,22 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        for token in self.parsed:
+            self._say_once(token.children or [])
+
+    inlines = Markdown.inlines | {"link"}
+
+    @staticmethod
+    def _say_once(tokens: list[Any]) -> None:
+        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
+        for i, token in enumerate(tokens):
+            if token.type != "link_open":
+                continue
+            end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            words = "".join(t.content for t in tokens[i + 1:end])
+            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
+                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
 
 
 class Deferred:
@@ -1372,6 +1390,8 @@ class Interactive:
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
+        if self.fresh and self.trusted():
+            warm_async(self.snaps.workdir)
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self.status_cmd.trigger()
@@ -1451,7 +1471,7 @@ class Interactive:
 
     def terminal_appearance(self, name: str) -> None:
         if self.theme_setting not in style.PALETTES:
-            style._asked[:] = [name]
+            style.terminal_background = name
             self.apply_theme(name)
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
@@ -1717,6 +1737,7 @@ class Interactive:
             sys.stdout.flush()
         self.banner()
         self.refresh_models_later()
+        session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
@@ -1727,7 +1748,10 @@ class Interactive:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
-                    self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    if self.theme_setting not in style.PALETTES:
+                        self.terminal_theme.set_auto(True)
+                        # A late OSC 11 reply must go through the parser, where it cannot cancel a picker.
+                        self.terminal_theme.refresh()
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()
@@ -2082,10 +2106,10 @@ class Interactive:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
+        gate = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
+                                           after=self._last_snap)
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
         parts = []
         for _, data in images or []:
             export.store_image(self.dir, data)
@@ -2135,7 +2159,7 @@ class Interactive:
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()
-        if self.snaps.disabled and not self.snap_warned:
+        if self.snaps.disabled and (gate.expired or not self.snap_warned):
             self.renderer.notice(self.snaps.disabled, "warn")
             self.snap_warned = True
         self.wait_stage()                                 # a context edit just before the end plays out first
@@ -2526,13 +2550,39 @@ class Interactive:
         elif cmd == "/model":
             if not arg:
                 models = self.models()
+                others = self.other_connection_models()
                 current = str(self.agent.cfg["model"])
-                if models:
-                    rows = [(m, "current" if m == current else "") for m in models]
+                if models or others:
+                    profiles = session.load_settings().get("connections") or {}
+                    own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
+                    rows = [(m, "current" if m == current else "") for m in models] + [(m, "") for _, _, m in others]
+                    # One list a connection, as the browser's picker has them: ←/→ move between them and a
+                    # search covers them all, so no model is a long way down a merged list.
+                    cids = list(dict.fromkeys(cid for cid, _, _ in others))
+                    tabs = [own or "This connection"] + [next(n for c, n, _ in others if c == cid) for cid in cids]
+                    here = "Used for this session and new ones · type a name the list does not have to use it"
+                    # A conversation that moves to another connection leaves the default for new sessions alone.
+                    there = ("Continues this conversation on {} · new sessions keep their default"
+                             if self.agent.items else "Starts this session on {} · the default for new ones too")
+                    found = ("A model of another connection continues this conversation there" if self.agent.items
+                             else "A model of another connection starts this session there")
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle="Used for this session and new ones · type a name the list "
-                                                "does not have to use it",
-                                       typed=("Use “{}”", "a name the service did not list"))
+                                       subtitle=[here, *(there.format(name) for name in tabs[1:]), found],
+                                       typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
+                                       tab_of=[0] * len(models) + [1 + cids.index(cid) for cid, _, _ in others],
+                                       across="All connections", keys="←→ connection" if others else "",
+                                       empty="no models listed here · type a name to use it" if others else "")
+                    if isinstance(pick, tuple):          # a name typed while another connection was in view
+                        pick = pick[0] if not pick[1] else (cids[pick[1] - 1], tabs[pick[1]], pick[0])
+                    elif isinstance(pick, int) and pick >= len(models):
+                        pick = others[pick - len(models)]
+                    if isinstance(pick, tuple):
+                        cid, name, model = pick
+                        if self.agent.items:             # a conversation moves; an unused session starts over there
+                            self.move_connection(cid, name, model)
+                        else:
+                            self.switch_connection(cid, model)
+                        return None
                     # a typed name was asked for as it is: not asked about again
                     arg = pick if isinstance(pick, str) else models[pick] if pick is not None else ""
                     if isinstance(pick, str):
@@ -3172,6 +3222,104 @@ class Interactive:
         self.model_cache[key] = list(got)
         return list(got)
 
+    def other_connection_models(self) -> list[tuple[str, str, str]]:
+        """Discover saved connections independently: one unavailable service must not hide the others."""
+        data = connections.materialize(session.read_settings())
+        profiles = [(cid, p) for cid, p in data["connections"].items()
+                    if cid != self.agent.cfg.get("connection_id")]
+        if not profiles:
+            return []
+
+        def fetch(entry: tuple[str, dict]) -> list[tuple[str, str, str]]:
+            cid, profile = entry
+            try:
+                config = profile["config"]
+                if config.get("provider") != providers.CHAT and not connections.credential(config)["ready"]:
+                    return []
+                cfg = connections.picker_config(cid, self.cwd)
+                return [(cid, profile["name"], m) for m in offered_models(cfg)]
+            except Exception:  # noqa: BLE001 -- third-party errors can contain credentials
+                return []
+
+        def fetch_all() -> list[tuple[str, str, str]]:
+            pending: queue.Queue = queue.Queue()
+            for i, profile in enumerate(profiles):
+                pending.put((i, profile))
+            rows: list[list[tuple[str, str, str]]] = [[] for _ in profiles]
+
+            def work() -> None:
+                while True:
+                    try:
+                        i, profile = pending.get_nowait()
+                    except queue.Empty:
+                        return
+                    rows[i] = fetch(profile)
+
+            # Esc leaves discovery to finish in the background, as tui.wait does; it must not delay quitting.
+            threads = [threading.Thread(target=work, name="freehand-models", daemon=True)
+                       for _ in range(min(8, len(profiles)))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            return [row for group in rows for row in group]
+
+        done, rows = self.wait("Listing other connections' models", fetch_all)
+        return rows if done else []
+
+    def move_connection(self, cid: str, name: str, model: str) -> None:
+        """Continue this conversation on a model of another saved connection; new sessions keep their default."""
+        if self.busy:
+            return
+        had, effort = self.agent.provider.name, self.agent.cfg.get("reasoning_effort")
+        try:
+            changes, removed = connections.session_route(cid, model, self.cwd, effort)
+            with self.agent._session_lock():
+                converted = connections.move_session(self.agent, changes, removed)
+                connections.write_session_route(self.dir / "config.json", changes, removed)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.model_cache.clear()
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        if converted:
+            now = changes["provider"]
+            self.say(f"Switched from the {providers.FORMAT_NAMES.get(had, had)} to the "
+                     f"{providers.FORMAT_NAMES.get(now, now)} API; the transcript was converted and earlier "
+                     "reasoning left out.", "dim")
+        self.say(f"Model: {model} · {name}")
+        self.status_cmd.trigger()
+
+    def switch_connection(self, cid: str, model: str) -> None:
+        # A connection owns its transcript format and credentials; only an unused session can give way to it.
+        if self.agent.items or self.busy:
+            return
+        try:
+            with self.agent._session_lock():
+                before = self.dir
+                # Another terminal or the browser may have used the session while the picker was open.
+                try:
+                    transcript = json.loads((before / "transcript.json").read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    transcript = {}
+                items = transcript.get("items", transcript) if isinstance(transcript, dict) else transcript
+                if items:
+                    self.say("This session has been used in another Freehand. /new starts a fresh session.", "err")
+                    return
+                connections.mutate({"operation": "activate", "id": cid, "model": model})
+                overrides = {k: v for k, v in self.overrides.items() if k not in session.CONNECTION_SETTINGS}
+                d = session.create(self.cwd, interactive=True, overrides={**overrides, **self.permissions()})
+                self.open(d)
+                self.overrides = overrides
+                self.model_cache.clear()
+                discard(before)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.forget_inputs()
+        self.start_over()
+        self.say(f"Model: {self.agent.cfg['model']}")
+
 
 def label_text(entry: dict[str, Any]) -> str:
     """A checkpoint's label (the start of the message it was taken for), with … where it was cut: labels written
@@ -3455,6 +3603,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                        "version": __version__, "resumed": message is not None})
     tidied: list[bool] = []
 
+    def startup_error(problem: str, code: str) -> tuple[int, str]:
+        console.print(Text(problem), soft_wrap=True)
+        if json_out is not None:
+            renderer.emit({"type": "result", "status": "error", "summary": problem, "session": str(session_dir),
+                           "error_code": code})
+        return 2, ""
+
     def stopped() -> None:
         # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
         # another process started on this session after the lock was let go.
@@ -3473,23 +3628,24 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             session.apply_run_overrides(agent.cfg, overrides or {})
             problem = session.credentials_problem(agent.cfg)
             if problem:
-                console.print(Text(problem))
-                if json_out is not None:
-                    renderer.emit({"type": "result", "status": "error", "summary": problem,
-                                   "session": str(session_dir)})
-                return 2, ""
+                return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+    except SessionBusy as exc:
+        return startup_error(str(exc), "session_busy")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
-        return 130, ""
-    renderer.settle()
-    renderer.close_line()
+        if json_out is None:
+            return 130, ""
+        rc, status, summary = 130, "interrupted", agent.meta["finish_summary"]
+    else:
+        renderer.settle()
+        renderer.close_line()
     meta = agent.meta
     if json_out is not None:
         renderer.emit({"type": "result", "status": status, "summary": summary,
