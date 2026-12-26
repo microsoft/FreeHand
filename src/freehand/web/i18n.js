@@ -13,6 +13,8 @@
     "Collapse queued message": "收起排队消息",
     "Waiting messages": "待发送消息", "Queued for after this turn": "排队中，当前轮结束后发送",
     "Waiting to be sent": "等待发送",
+    "Starting the conversation…": "正在开始会话…", "Go back": "回到那里",
+    "Message not sent. It is kept as a draft where you wrote it.": "消息未发送，已保存为原处的草稿。",
     ["This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough."]:
       "当前本地服务不支持排队到下一轮，消息尚未发送。请等待正在运行的任务结束后重启本地服务；仅刷新窗口不够。",

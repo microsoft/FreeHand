@@ -204,6 +204,10 @@ const saveBlob = (blob, name) => {
   saveURL(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
+// Where the page is. A project is the place from the moment it is chosen, before its sessions and state have come
+// (view.cwd follows when they do). A service that took seconds to answer left the page naming the project before,
+// as if the click had not been taken.
+const place = () => view.going ? view.going.cwd : view.cwd;
 const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.cwd };
 const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
@@ -3183,6 +3187,9 @@ function hint() {
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
+  // A refresh of where the page is (the timer's, an event's) waits for a project that is being opened, and reads
+  // that one. It used to take the newer number: the project's answer was then dropped as stale, and the click lost.
+  if (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
@@ -3539,7 +3546,7 @@ function drawSidebarPage(page) {
     const period = kind === "projects" ? "Recently active" : sidebarPeriod(item, today);
     if (period !== previous) list.append(el("div", "period", period));
     previous = period;
-    list.append(kind === "projects" ? projectHead(item, item.path === view.cwd, true)
+    list.append(kind === "projects" ? projectHead(item, item.path === place(), true)
       : sessionRow(item, when(item.updated)));
   }
   if (page.failed) {
@@ -3621,10 +3628,10 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  const shown = recent(projects, RECENT.projects, (p) => p.path === view.cwd);
+  const shown = recent(projects, RECENT.projects, (p) => p.path === place());
   for (const p of shown) {
     const open = !view.folded.has(p.path);
-    const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
+    const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
     list.append(box);
@@ -3850,10 +3857,13 @@ function welcome(still = false) {
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
-    where.title = view.cwd === null ? "Each conversation has its own local folder" : short(view.cwd);
+    const at = place();
+    where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
-    if (view.cwd === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
+    if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
+    if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
   }
@@ -3899,7 +3909,7 @@ function pickProject(anchor) {
     shown = projects.filter((p) => !q || `${p.name} ${p.path || ""}`.toLowerCase().includes(q));
     list.replaceChildren();
     shown.forEach((p, i) => {
-      const current = p.path === view.cwd;
+      const current = p.path === place();
       const row = el("button", (current ? "current" : "") + (p.path === null ? " loose" : ""));
       row.type = "button";
       row.tabIndex = -1;
@@ -3916,7 +3926,7 @@ function pickProject(anchor) {
       list.append(row);
     });
     if (!shown.length) list.append(el("p", "empty", "No project matches"));
-    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === view.cwd);
+    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === place());
     mark();
   };
   const keys = (event) => {
@@ -3987,7 +3997,7 @@ function restoreImageURLs(images) {
   }
 }
 for (const images of Object.values(draftImages)) restoreImageURLs(images);
-const draftKey = () => view.session || `new:${view.cwd || ""}`;
+const draftKey = () => view.session || `new:${place() || ""}`;
 let draftTimer = 0;
 let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -4100,9 +4110,12 @@ function putInInput(text) {
 
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
-function clearSession(loading = false) {
+// *going*: the project being opened (openFolder). The draft before is kept where it was written, and from here the
+// page is on the project: the welcome names it, and its draft is the one brought.
+function clearSession(loading = false, going = null) {
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  if (going) view.going = going;
   keep("freehand.lastSession", "");
   stopListening();
   clearTimeout(view.retryTimer);
@@ -4310,7 +4323,8 @@ async function createSession() {
 async function ensureSession(onOpen) {
   if (view.session) return true;
   const load = sessionLoad;
-  if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
+  // the project just chosen, not the one before it; if it does not open the message is given back, not sent there
+  if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (load !== sessionLoad) return false;                 // navigation while waiting must not redirect this send
   const id = await createSession();
   if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
@@ -4816,6 +4830,16 @@ function waitingNode(entry) {
   return node;
 }
 
+// A message on its way to a conversation that is not made yet, shown with the messages that wait. It is not in a
+// queue of the service's, so there is nothing to take back.
+function startingNode(text, files, images) {
+  const node = el("div", "note queued starting");
+  const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
+  node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
+  node.setAttribute("role", "status");
+  return node;
+}
+
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
@@ -4892,7 +4916,9 @@ async function send(mode = "steer") {
       drawThumbs();
       return;
     }
-    // Navigation must not put a failed message into another conversation's composer.
+    // Navigation must not put a failed message into another conversation's composer. It is kept as the draft of
+    // where it was written, and the page says so: a new conversation's draft shows nowhere else, and the message
+    // looked lost.
     if (text) {
       drafts[key] = text + (drafts[key] ? "\n\n" + drafts[key] : "");
       draftsTouched.add(key);
@@ -4901,14 +4927,29 @@ async function send(mode = "steer") {
     if (files.length) (draftFiles[key] ||= []).unshift(...files);
     saveDrafts();
     if (view.overview) drawSessions();
+    const back = key.startsWith("new:") ? () => openFolder(key.slice(4) || null) : () => guard(openSession)(key);
+    toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  // The first message of a new conversation waits for its project to load and for the conversation to be made. The
+  // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
+  const starting = view.session ? null : startingNode(text, files, images);
+  const started = () => {
+    if (!starting) return;
+    const i = view.waiting.indexOf(starting);
+    if (i !== -1) view.waiting.splice(i, 1);
+    starting.remove();
+    syncOutbox();
+  };
+  if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession((id) => { key = id; }))) { giveBack(); return; }
+    const made = await ensureSession((id) => { key = id; });
+    started();
+    if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
@@ -4937,6 +4978,7 @@ async function send(mode = "steer") {
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
+    started();
     view.sending = false;
   }
 }
@@ -7014,23 +7056,58 @@ $("title").addEventListener("click", () => {
   title.addEventListener("blur", () => finish(true), { once: true });
 });
 
-// A project chosen takes a moment to load (its sessions, its state). A message sent meanwhile waits for it and goes
-// there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
-// Before, the message went to the project before, and the page went back to the new one's start, empty.
+// A project chosen takes a moment to load (its sessions, its state), and seconds when the service is busy. The page is
+// on it from the click (place): the welcome names it and the input holds its draft, so what is typed meanwhile is its
+// draft too. Nothing is written into the input when the answer comes: that used to put back what had been typed, in
+// the middle of a word being composed with an input method, which then entered it a second time.
+// A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
+// left open.
 let folderLoad = 0;
 const openFolder = guard(async (folder) => {
   const load = ++folderLoad;
-  clearSession();
-  const shown = input.value;
+  clearSession(false, { cwd: folder });
+  const key = draftKey(), brought = input.value;
   const loading = view.opening = loadOverview(folder);
-  try { await loading; } finally { if (view.opening === loading) view.opening = null; }
-  if (load !== folderLoad) return;                    // another project was chosen since
-  if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next time
-  if (view.session || view.sending) return;           // a message sent meanwhile: its conversation is the page
-  const typed = input.value !== shown ? input.value : null;
-  clearSession(true);                                 // again: the welcome names the folder, its draft back
-  if (typed !== null) setInput(typed);
+  let failed = null;
+  try { await loading; } catch (error) { failed = error; }
+  if (view.opening === loading) view.opening = null;
+  if (load !== folderLoad) {                          // another project was chosen since
+    if (failed) throw failed;
+    return;
+  }
+  view.going = null;
+  if (!failed && desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next
+  // a message sent meanwhile is the page, unless the project did not open: the page is back where it was
+  if (!view.session && (failed || !view.sending)) arrive(key, brought, !failed);
+  if (failed) throw failed;
 });
+
+// The project chosen has answered, and the page is still its welcome. Nearly always it is the place the page already
+// shows: the welcome is drawn again with what the service says of it, and the input is not touched.
+// It is another place when the project did not open (the page is back where it was) or when the service spells its
+// path otherwise (a link). An input left as it was takes the draft of that place. One typed in stays as it is, for
+// it is what is being written, and the draft that was brought is its project's as before.
+function arrive(key, brought, opened) {
+  const here = draftKey();
+  if (here !== key && (view.sending || input.value === brought)) bringDraft();
+  else if (here !== key) {
+    if (brought) drafts[key] = brought; else delete drafts[key];
+    draftsTouched.add(key);
+    if (!opened && hasDraft(here)) {
+      // The one time the input is written: a draft was here already, and comes back after what was typed. A word
+      // being composed is ended first, or the input method enters it again.
+      if (document.activeElement === input) { input.blur(); input.focus(); }
+      const typed = input.value;
+      bringDraft();
+      putInInput(typed);
+    }
+    keepDraft();
+  }
+  log.replaceChildren(welcome(true));
+  toBottom();
+  setState(null);
+  if (view.cwd && view.overview?.trust === true) api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
+}
 const newConversation = () => {
   $("app").classList.remove("nav");
   drawSideButtons();
