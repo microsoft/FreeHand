@@ -377,6 +377,14 @@ def test_no_git_bash_cannot_fall_back_to_cmd(monkeypatch, tmp_path):
     assert hooks.run_event('post_bash', {}, tmp_path) is None
 
 
+@pytest.mark.parametrize('tag', [0x8000001B, 0x9000001A, 0xA0000003, 0xA000000C, 0])
+def test_is_link_only_treats_name_surrogate_reparse_points_as_links(tag, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(osutil, 'WINDOWS', True)
+    monkeypatch.setattr(Path, 'lstat', lambda path: SimpleNamespace(st_reparse_tag=tag))
+    assert osutil.is_link(Path('example')) is bool(tag & 0x20000000)
+
+
 def test_git_bash_pasted_drive_path(tmp_path, monkeypatch):
     from freehand import inputs
     paths = []

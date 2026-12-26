@@ -12,8 +12,11 @@ class OutsideRoot(OSError):
     """The path is not, without following links, a real entry under its root."""
 
 
+_IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
 def _is_link(info: os.stat_result) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0))
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & _IO_REPARSE_TAG_NAME_SURROGATE)
 
 
 def check_within(root: Path, path: Path, *, allow_root: bool = False) -> Path:
