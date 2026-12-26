@@ -813,7 +813,7 @@ const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; se
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, budget: 0, closed: false };
+  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, closed: false };
   view.paced.add(p);
   return p;
 }
@@ -867,8 +867,16 @@ function paceFrame(now) {
       p.end();
       continue;
     }
-    if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw.slice(0, p.shown)); }
-    more ||= p.shown < p.raw.length;
+    if (p.shown !== p.drawn && now >= p.due) {
+      const began = performance.now();
+      p.drawn = p.shown;
+      p.draw(p.raw.slice(0, p.shown));
+      // A draw goes over all of the text so far, so on a long reply or a slow machine it would fill every frame and
+      // leave none for scrolling or typing: it waits three times as long as it took, a quarter of the time at most.
+      const ended = performance.now();
+      p.due = ended + 3 * (ended - began);
+    }
+    more ||= p.shown < p.raw.length || p.shown !== p.drawn;
   }
   if (stick) toBottom(); else syncLatest();
   if (more) pace(); else pacedAt = 0;
