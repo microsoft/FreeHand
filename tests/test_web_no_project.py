@@ -144,19 +144,26 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
         assert page.eval("getComputedStyle(document.querySelector('#projects .row')).paddingLeft") == "24px"
         # An old folded 'No project' preference must not hide the independent Conversations list.
         page.eval("view.folded.add(null); drawSessions()")
-        assert page.eval(f"{rows}.length") == 6
+        assert page.eval(f"{rows}.length") == 3
         page.eval("document.querySelector('#conversations .all').click()")
+        rows = "document.querySelectorAll('#history-list .row')"
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        assert page.eval("$('history-find').placeholder") == "Search conversations"
+        page.eval("$('history-find').focus()")
+        page.call("Input.insertText", {"text": "conversation 00"})
+        page.wait_for(f"{rows}.length === 1 && {rows}[0].innerText.includes('conversation 00')")
+        e2e._press(page, "Escape", 27)
+        assert page.eval("$('sidebar-history').hidden && document.querySelectorAll('#conversations .row').length === 3")
+        page.eval("document.querySelector('#conversations .all').click()")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
         page.wait_for(f"{rows}.length === {count}")
-        assert page.eval("view.overview.no_project.sessions.length") == count
-        page.eval("document.querySelector('#conversations .all').click()")
-        assert page.eval(f"{rows}.length") == 6
-        page.eval("document.querySelector('#conversations .all').click()")
-        page.wait_for(f"{rows}.length === {count}")
+        assert page.eval("view.overview.no_project.sessions.length") == server.MAX_LISTED
         page.eval(menu)
         page.eval(pick % "Pin to the top")
-        page.wait_for("document.querySelector('#conversations .row.pinned .name')?.textContent === "
+        page.wait_for("document.querySelector('#history-list .row.pinned .name')?.textContent === "
                       "'Shared conversation 00'")
-        assert page.eval("document.querySelector('#conversations .row .name').textContent") == "Shared conversation 00"
+        assert page.eval(f"{rows}[0].querySelector('.name').textContent") == "Shared conversation 00"
         assert "project" not in page.eval("$('toasts').textContent")
         page.eval(menu)
         page.eval(pick % "Archive")
@@ -192,8 +199,7 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
         page.eval("search(false)")
         assert page.eval("!$('conversations').hidden && !$('projects').hidden && $('session-search').hidden")
         assert page.eval("document.querySelectorAll('#projects .row.current').length") == 1
-        page.eval("document.querySelector('#conversations .all').click()")
-        assert page.eval(f"{rows}.length") == 6
+        assert page.eval("document.querySelectorAll('#conversations .row').length") == 3
         page.eval("document.querySelector('#conversations .row:last-of-type').focus()")
         e2e._press(page, "ArrowDown", 40)
         assert page.eval("document.activeElement.closest('#projects') !== null")
