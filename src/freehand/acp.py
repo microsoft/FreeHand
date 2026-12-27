@@ -197,6 +197,8 @@ class Conversation:
                     else:
                         reply = {"error": {"code": -32603,
                                            "message": "The Freehand turn failed or reached a usage limit."}}
+                    # After the worker finishes all follow-ups, leftover steers belong only to this prompt.
+                    self.ctl.agent.take_pending()
                     self.active = False
                     finish(rid, reply)
                     return

@@ -504,6 +504,7 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
             ctl.work = work
             with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
                 fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                server.sessions[sid].steer([{"type": "text", "text": "only for the unsent prompt"}])
                 work(*args)
 
         ctl.work = taken_first
@@ -514,6 +515,7 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         assert [e for e in control.history(ctl.dir) if e["type"] == "user"] == []
         ctl.worker.join(5)
         assert ask(4, "session/prompt", prompt)["result"] == {"stopReason": "end_turn"}
+        assert "only for the unsent prompt" not in json.dumps(srv.requests[0]["input"])
         assert [e["text"] for e in control.history(ctl.dir) if e["type"] == "user"] == ["never recorded"]
     finally:
         server.close()
