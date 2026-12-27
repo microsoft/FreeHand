@@ -9,6 +9,9 @@ All notable changes to Freehand are recorded here. The format follows
 ## [0.2.1] - 2026-12-27
 
 ### Added
+- Rename a project in the browser or desktop sidebar without moving its folder. Search by the new name or the
+  original folder name. Projects with identical folder names show enough of the path to tell them apart
+  (#1097, #1165).
 - Set the number of recent conversations, sessions per project and projects in the sidebar with
   `web_sidebar_limits`. Open your settings file from **Settings → About** and add the optional
   [JSON Schema](docs/config.md#editor-completion-and-validation) for editor suggestions and validation (#1161).
@@ -49,6 +52,8 @@ All notable changes to Freehand are recorded here. The format follows
 - `/undo` no longer treats existing ignored files such as `.env` as new files to delete when a turn changes
   `.gitignore` or switches branches. Only checkpoints made with this version or later record the excluded paths.
   Ignored file contents are still not backed up (#1096, #1098).
+- The macOS installer places the app and Applications icons higher so Finder's bars leave room for their labels.
+  Even with hidden files visible, the background image no longer appears beside the app (#1164).
 - Freehand retries Anthropic streams interrupted by read errors, timeouts or protocol errors. Unexpected turn
   failures remain visible after reopening the conversation (#1152).
 - A slow local service no longer causes Freehand to lose the last project choice or first message. Submitting

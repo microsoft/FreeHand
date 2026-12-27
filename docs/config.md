@@ -437,7 +437,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
-| `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
+| `web_projects` | object | none | added and hidden folders and custom [project names](#sidebar-lists) |
 | `web_sidebar_limits` | object | 8 per list | recent [sidebar lists](#sidebar-lists) on web and desktop |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | varies by interface | see below |
@@ -462,6 +462,11 @@ repository, and the model never sees its output. The boolean `status_line` of a 
 (the note the model sees after every turn) is a different setting and is left unchanged.
 
 ### Sidebar lists
+
+In the web and desktop sidebar, choose **Rename…** from a project's menu or focus the project and press F2.
+Press Enter to save, Escape to cancel, or clear the name to restore the folder label. Search accepts both the
+custom name and the folder name. `web_projects.names` maps absolute folder paths to display names; renaming
+never moves a folder or changes where a conversation runs. `added` and `hidden` remain lists of folder paths.
 
 `web_sidebar_limits` controls how many recent items the sidebar shows before **View all**:
 

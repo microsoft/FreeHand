@@ -29,11 +29,15 @@
       "description": "Web and desktop appearance.", "enum": ["dark", "light", "system"], "default": "dark"
     },
     "web_projects": {
-      "description": "Project folders added to or hidden from the web and desktop sidebar.",
+      "description": "Project folders and display names in the web and desktop sidebar.",
       "type": "object",
       "properties": {
         "added": { "$ref": "#/definitions/strings" },
-        "hidden": { "$ref": "#/definitions/strings" }
+        "hidden": { "$ref": "#/definitions/strings" },
+        "names": {
+          "description": "Custom project display names keyed by absolute folder path.",
+          "type": "object", "additionalProperties": { "type": "string" }
+        }
       }
     },
     "theme": { "description": "Terminal appearance.", "enum": ["dark", "light", "auto"] },

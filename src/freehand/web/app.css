@@ -229,6 +229,8 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .proj-head > .fold-mark { flex: none; width: 15px; height: 15px; color: var(--muted); }
 .proj-head:hover > .fold-mark, .proj.here .proj-head > .fold-mark { color: var(--soft); }
 .proj-head .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-head input { flex: 1; min-width: 0; background: var(--raised); border: 1px solid var(--muted);
+  padding: 1px 4px; margin: -2px 0; border-radius: var(--radius-s); box-shadow: var(--ring); }
 .proj-head .tools { display: none; margin: -3px -5px -3px auto; }
 .proj-head:hover .tools, .proj-head:focus-within .tools, .proj-head .tools:has(.open) { display: flex; }
 .proj .none, #conversation-list .none, #project-list > .none {

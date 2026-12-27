@@ -99,9 +99,16 @@ and `UV_PYTHON=3.12` before syncing the environment and building.
 npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
 
+The macOS disk image opens as a window with the slogan above `Freehand.app` and the `Applications` link. The slogan
+is the background picture, `build/dmg-background.tiff`, and Finder gives the window the picture's size. The picture
+is a dot file in the volume, so `dmg.contents` also gives it a place below the window: a Finder that shows hidden
+files would otherwise lay it out beside the application. The volume has no icon of its own for the same reason.
+The two icons sit high enough to stay in view when Finder adds its tab, path and status bars to the window.
+
 `build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
 icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
-larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
+larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`, and the disk image's background
+from the welcome page's lettering, `src/freehand/web/welcome-tagline.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
 
 For signed distribution, supply your Developer ID and notarization credentials and run the explicit release
