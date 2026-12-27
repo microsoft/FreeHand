@@ -16,7 +16,7 @@ from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.selection import SelectionState
 
-from fakes import say, send_json, send_sse, stream_events
+from fakes import say, send_json, send_sse, stand_in_editor, stream_events
 from freehand import session, style, tui
 from repl_driver import Driver, wait_until
 from test_runtime import serve
@@ -61,7 +61,7 @@ def test_typing_inside_a_collapsed_paste_preserves_the_original_and_the_new_text
 
 
 def test_editor_receives_the_pasted_body_to_edit_not_its_placeholder(tmp_path, monkeypatch):
-    monkeypatch.setenv("VISUAL", "sh -c 'printf EDITED >> \"$0\"'")
+    monkeypatch.setenv("VISUAL", stand_in_editor(tmp_path, 'open(path, "ab").write(b"EDITED")'))
     srv, drv = started(tmp_path, [[say("received")]])
     try:
         body = "\n".join(f"line {i}" for i in range(30))
@@ -108,14 +108,14 @@ def test_cutting_a_partial_selection_copies_the_whole_token_for_yank():
 
 
 @pytest.fixture
-def input_mouse(monkeypatch):
+def input_mouse(monkeypatch, request):
     copied = []
     monkeypatch.setattr(tui, "copy_to_clipboard", lambda text, output: copied.append(text))
     with create_pipe_input() as inp:
         area = tui.InputArea(host(footer_parts=lambda: ("m", None, "")), commands={}, files=None,
                              history=InMemoryHistory(), style=style.pt_style(DARK), input=inp,
                              output=Sized(80), log=tui.ScreenLog())
-        area.buffer.reset(Document("hello world", 0))
+        area.buffer.reset(Document(getattr(request, "param", "hello world"), 0))
         with set_app(area.app):
             renderer = area.app.renderer
 
@@ -126,8 +126,8 @@ def input_mouse(monkeypatch):
             asyncio.run(render())
             origin = renderer.last_rendered_screen.get_cursor_position(area.input_window)
 
-            def mouse(kind, col, button=MouseButton.LEFT, *, log=False):
-                at = Point(x=origin.x + col, y=0 if log else origin.y)
+            def mouse(kind, col, button=MouseButton.LEFT, *, row=0, log=False):
+                at = Point(x=origin.x + col, y=0 if log else origin.y + row)
                 event = MouseEvent(position=at, event_type=kind, button=button, modifiers=frozenset())
                 renderer.mouse_handlers.mouse_handlers[at.y][at.x](event)
 
@@ -144,6 +144,20 @@ def test_input_drag_then_quick_click_does_not_replace_the_copy(input_mouse):
     mouse(MouseEventType.MOUSE_DOWN, 8)
     mouse(MouseEventType.MOUSE_UP, 8)
     assert copied == ["hello"] and buffer.selection_state is None
+
+
+@pytest.mark.parametrize("input_mouse, row, expected", [
+    ("say hello\nworld today", 1, "hello\nworld"),
+    ("say [Pasted text #1 +30 lines] today", 0, "[Pasted text #1 +30 lines]"),
+], indirect=["input_mouse"])
+def test_input_drag_preserves_newlines_and_whole_paste_tokens(input_mouse, row, expected):
+    mouse, buffer, copied = input_mouse
+    draft = buffer.text
+    mouse(MouseEventType.MOUSE_DOWN, 4)
+    mouse(MouseEventType.MOUSE_MOVE, 5, row=row)
+    assert copied == []
+    mouse(MouseEventType.MOUSE_UP, 5, row=row)
+    assert copied == [expected] and buffer.text == draft
 
 
 def test_only_two_clicks_on_the_same_cell_copy_a_word(input_mouse):

@@ -52,14 +52,25 @@ modifications](CHANGELOG.md)
 
 ## Actualités
 
+- **[2026.12]** 🪟 **Freehand fonctionne désormais en mode natif sous Windows (préversion).** Utilisez la CLI,
+  l’interface web et l’application de bureau x64 sans WSL. [Guide d’installation](docs/windows.md).
 - **[2026.12]** ⭐ Merci à toutes celles et ceux qui ont mis une étoile à Freehand ! Retrouvez-les tous sur la [page des stargazers](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Publication de [l'article Freehand](https://arxiv.org/abs/2612.02442) et mise en open source de `freehand-ai` sur [PyPI](https://pypi.org/project/freehand-ai/).
 
 ## Installation
 
-Plateformes prises en charge : **macOS et Linux**. La CLI et l'interface web fonctionnent aussi sous Linux dans WSL2.
-**Windows natif : bientôt disponible.** Les versions de bureau ciblent macOS (Apple Silicon et Intel) et Linux (x64) ;
-consultez [desktop/README.md](desktop/README.md) pour les détails de compilation.
+Plateformes prises en charge : **macOS, Linux et Windows (préversion)**, y compris Linux sous WSL2. Les versions
+pour ordinateur ciblent macOS (Apple Silicon et Intel), Linux x64 et Windows x64 ; voir
+[desktop/README.md](desktop/README.md).
+
+**Windows natif (préversion) :** Nécessite Freehand 0.2.0 ou une version ultérieure.
+
+- **Bureau :** [Installez l’application pour Windows x64](#windows-x64). Inutile d’installer la CLI séparément.
+- **CLI et web :** Installez [Git for Windows](https://git-scm.com/download/win) et [uv](https://docs.astral.sh/uv/).
+  Dans PowerShell, exécutez `uv tool install --python 3.12 freehand-ai`, puis `freehand doctor` pour vérifier
+  Git Bash. Pour installer à partir des sources, exécutez `.\install.ps1` à la racine du dépôt.
+
+Consultez le [guide Windows](docs/windows.md) pour les mises à jour et les limites de cette préversion.
 
 Sur macOS ou Linux :
 
@@ -67,7 +78,8 @@ Sur macOS ou Linux :
 curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
 ```
 
-Ou installez depuis [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
+Sur macOS ou Linux, vous pouvez aussi installer Freehand depuis
+[PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
 
 ```bash
 pip install freehand-ai
@@ -106,6 +118,19 @@ Toutes les commandes, touches, commandes slash et paramètres sont décrits dans
 L'application de bureau est facultative : les fichiers, les modifications, Git et un terminal sont affichés à côté de
 la conversation, et elle partage ses sessions et ses paramètres avec le terminal.
 
+Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
+[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
+
+#### Windows x64
+
+Installez [Git for Windows](https://git-scm.com/download/win), puis téléchargez et lancez `Freehand-Setup-*.exe` depuis
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Ouvrez **Freehand** depuis le menu Démarrer. L’application
+inclut la CLI. L’installeur de préversion n’est pas signé : si SmartScreen le bloque, vérifiez le fichier avec
+`SHA256SUMS-desktop.txt`, puis choisissez **Informations complémentaires** et **Exécuter quand même**. Vous pouvez aussi
+[compiler l’application à partir des sources](docs/windows.md#build-the-desktop-app).
+
+#### macOS et Linux
+
 Des installeurs d'aperçu non signés (macOS Apple Silicon `.dmg`/`.zip` et Linux `.AppImage`, `.deb` et `.rpm`) sont
 disponibles sur [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Les versions macOS signées et
 notariées n'étant pas encore publiées, glissez **Freehand.app** dans **Applications** puis supprimez une fois
@@ -123,9 +148,6 @@ git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
-
-Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
-[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
 
 ## L'idée
 
@@ -214,7 +236,7 @@ Pour l'installation et la configuration, consultez [Exécuter les benchmarks](do
 |---|---|
 | OpenAI (par défaut) | `freehand login`, avec un abonnement ChatGPT Plus ou Pro, ou `freehand login openai` avec une clé API |
 | Anthropic | `freehand login anthropic`, puis `freehand --provider anthropic` |
-| Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | Une passerelle comme LiteLLM, pour GPT, Claude et Gemini derrière une seule clé | [docs/gateway.md](docs/gateway.md) |
 
 Dans une session en cours, `/model` change de modèle, et de fournisseur avec lui.
