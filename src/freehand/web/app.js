@@ -92,6 +92,7 @@ const view = {
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
+  asks: new Map(),                 // what each request that did not wait asked, by its id: see lateReply
   busyIds: null, changes: null, retry: null, retryTimer: null, retrySettle: null, callNodes: new Set(),
   assetTicket: "", assetTimer: null,
 };
@@ -1076,14 +1077,33 @@ function settleAsked(tool, reply, askedAt) {
 // A question that did not wait is answered later in a message the app writes for the model ("Reply to <id>:", then
 // each question over its answer). The model reads it as written; the person sees their answers.
 function lateReply(text) {
-  const found = /^Reply to [0-9a-f]{12}:\n([\s\S]+)$/.exec(String(text || ""));
+  const found = /^Reply to ([0-9a-f]{12}):\n([\s\S]+)$/.exec(String(text || ""));
   if (!found) return null;
-  const lines = found[1].split("\n");
-  if (lines.length === 1 && lines[0] === "Skipped.") return { pairs: [], skipped: true };
+  const titles = view.asks.get(found[1]) || [], body = found[2];
+  if (body === "Skipped.") return { pairs: titles.map((question) => ({ question, answer: "" })), skipped: true };
+  // The questions say where each answer starts and ends, so a question or an answer of several lines stays whole.
+  const known = [];
+  let rest = body;
+  for (let i = 0; i < titles.length; i++) {
+    const from = titles[i].length + 1;
+    const end = i + 1 < titles.length ? rest.indexOf("\n" + titles[i + 1] + "\n", from) : rest.length;
+    if (!rest.startsWith(titles[i] + "\n") || end <= from) break;
+    known.push({ question: titles[i], answer: rest.slice(from, end) });
+    rest = rest.slice(end + 1);
+  }
+  if (titles.length && known.length === titles.length) return { pairs: known, skipped: false };
+  // The step that asked is not on the page (an old or cut-down conversation): a line each is the best reading.
+  const lines = body.split("\n");
   if (lines.length % 2) return null;
   const pairs = [];
   for (let i = 0; i < lines.length; i += 2) pairs.push({ question: lines[i], answer: lines[i + 1] });
   return { pairs, skipped: false };
+}
+
+// A request that went on without waiting: what it asked, kept under its id for the reply that names it.
+function noteAsked(tool, data) {
+  const questions = Array.isArray(tool.args?.questions) ? tool.args.questions : [];
+  if (data.request && questions.length) view.asks.set(data.request, questions.map((q) => String(q?.title ?? "")));
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -2089,6 +2109,7 @@ function showEvent(ev) {
       }
       break;
     case "tool_end": {
+      if (view.tool) noteAsked(view.tool, ev);
       const reply = view.tool ? askedReply(view.tool, ev) : null;
       if (reply) settleAsked(view.tool, reply);
       else if (view.tool) endTool(view.tool, ev);
@@ -2103,6 +2124,7 @@ function showEvent(ev) {
       view.workDescription = toolDescription(ev.args) || view.workDescription;
       {
         const tool = addTool(ev.name, ev.args);
+        noteAsked(tool, ev);
         const reply = askedReply(tool, ev);
         if (reply) settleAsked(tool, reply, ev.asked_at ? ev.asked_at * 1000 : 0);
         else endTool(tool, ev);
@@ -2292,7 +2314,8 @@ function withLinks(node, text) {
 function replay(history, busy, root) {
   if (root !== log) {
     Object.assign(view, { retry: null, callNodes: new Set(), text: null, tool: null, group: null, editing: null,
-      workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], asked: null, clock: 0 });
+      workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], asked: null, clock: 0,
+      asks: new Map() });
   }
   view.replayRoot = root;
   view.replaying = true;
@@ -4358,7 +4381,7 @@ function clearSession(loading = false, going = null) {
   clearTimeout(view.retrySettle);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null, replayed: null,
     text: null, tool: null, group: null, waiting: [],
-                       userMessages: new Set(), sent: [], workDescription: "" });
+                       userMessages: new Set(), sent: [], workDescription: "", asks: new Map() });
   bringDraft();
   setWorking(false);
   closeDrawer();
@@ -5007,7 +5030,10 @@ function waitingNode(entry) {
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
   const message = splitMessageFiles(entry.text);
-  const preview = message.text.split("\n")[0]
+  // An answer to a question of the model's reads as the answer, here as in the conversation.
+  const late = lateReply(message.text);
+  const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
+  const preview = said || message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
   summary.append(el("span", "queue-preview", preview));
   summary.setAttribute("aria-label", how + ": " + preview);
@@ -5015,7 +5041,8 @@ function waitingNode(entry) {
     summary.setAttribute("aria-label", details.open ? "Collapse queued message" : how + ": " + preview);
   });
   details.append(summary);
-  const body = el("div", "queue-body", message.text);
+  const body = el("div", "queue-body", late ? "" : message.text);
+  if (late) body.append(replyBubble(late.pairs, late.skipped));
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");

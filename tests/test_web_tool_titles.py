@@ -215,6 +215,29 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     # what only looks like one stays a message as written
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Reply to them:\nyes", "n": 0}]) + ")")
     assert reply(page) is None and page.eval("log.querySelector('.you .text').textContent") == "Reply to them:\nyes"
+    # the step that asked says which request it was, so the reply is cut at its questions: an answer of several
+    # lines stays whole, a later skip still says what was asked, and the row above the input reads the same way
+    titles = [q["title"] for q in QUESTIONS]
+    step = {"type": "tool", "name": "request_user_input", "args": {"wait": False, "questions": QUESTIONS},
+            "done": True, "ok": True, "status": "Asked", "output": "Sent to the conversation", "answers": [],
+            "request": "0123456789ab"}
+    late = f"Reply to 0123456789ab:\n{titles[0]}\nAn original one\nwith a dark theme\n{titles[1]}\nReminders"
+    page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, step,
+                                           {"type": "user", "text": late, "n": 1}]) + ")")
+    assert reply(page)["pairs"] == [[titles[0], "An original one\nwith a dark theme"], [titles[1], "Reminders"]]
+    row = page.eval("(() => { const n = waitingNode({id: 'q1', mode: '', text: " + json.dumps(late) + "});"
+                    " return {preview: n.querySelector('.queue-preview').textContent,"
+                    " label: n.querySelector('summary').getAttribute('aria-label'),"
+                    " body: [...n.querySelectorAll('.queue-body .asked-pair')].map(i => i.textContent),"
+                    " raw: n.querySelector('.queue-body').textContent.includes('Reply to')}; })()")
+    said = "An original one · Reminders"
+    assert row == {"preview": said, "label": "Waiting to be sent: " + said, "raw": False,
+                   "body": [titles[0] + "An original one\nwith a dark theme", titles[1] + "Reminders"]}
+    page.eval("show(" + json.dumps({"type": "user", "text": "Reply to 0123456789ab:\nSkipped.", "n": 2}) + ")")
+    assert page.eval("(() => { const n = [...log.querySelectorAll('.you.reply')].pop(); return {"
+                     "skipped: n.querySelector('.asked-skipped').textContent,"
+                     " asked: [...n.querySelectorAll('.asked-question')].map(q => q.textContent)}; })()") \
+        == {"skipped": "Skipped", "asked": titles}
     # as history draws it, skipped: the questions, and that the person passed on them
     entry = {"type": "tool", "name": "request_user_input", "args": {"questions": QUESTIONS[1:]}, "done": True,
              "ok": True, "status": "Skipped", "output": "Skipped", "answers": []}

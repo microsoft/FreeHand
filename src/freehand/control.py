@@ -241,6 +241,7 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
                 entry["answers"] = questions.answered(r["result"])
+                entry["request"] = questions.pending_id(r["result"])
                 entry["asked_at"] = e.get("called")          # the wait for an answer is not the model's work
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
@@ -613,6 +614,7 @@ class Controller:
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
                 event["answers"] = questions.answered(output)
+                event["request"] = questions.pending_id(output)
                 status, output = questions.receipt(output)
                 ok = bool(status)
             self.emit({**event, "output": clip(output), "ok": ok, "status": status})

@@ -43,6 +43,10 @@ def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path
         assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "request_user_input"]
         request, = ctl.state()["questions"]
         assert result(srv) == {"status": "pending", "request_id": request["id"]}
+        # the page keeps what was asked under this id, for the reply that will name it
+        ended = next(e for e in ctl.buffer if e["type"] == "tool_end")
+        drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
+        assert ended["request"] == drawn["request"] == request["id"]
         ctl.answer(request["id"], ["CSV", "report.csv"])
         ctl.worker.join(5)
         assert ctl.state()["questions"] == []
@@ -78,6 +82,7 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
         assert (ended["status"], ended["answers"]) == ("Answered", pairs)
         drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
         assert (drawn["status"], drawn["answers"]) == ("Answered", pairs)
+        assert ended["request"] == drawn["request"] == ""       # answered in place: no later reply to match
         assert 0 < drawn["asked_at"] <= answered_at              # so the wait is not counted as the model's work
     finally:
         srv.close()
@@ -166,6 +171,14 @@ def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated
         assert not ctl.state()["questions"]
     finally:
         srv.close()
+
+
+def test_only_a_request_that_did_not_wait_names_itself_for_a_later_reply():
+    pending_id = questions.pending_id
+    assert pending_id(json.dumps({"status": "pending", "request_id": "0123456789ab"})) == "0123456789ab"
+    assert pending_id(json.dumps({"status": "skipped", "request_id": "0123456789ab"})) == ""
+    assert pending_id(json.dumps({"status": "answered", "request_id": "0123456789ab", "answers": []})) == ""
+    assert pending_id("Error: provide one to three questions") == "" and pending_id("[]") == ""
 
 
 def test_only_an_answered_request_has_pairs_to_lay_out():

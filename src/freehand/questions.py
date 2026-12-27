@@ -65,6 +65,15 @@ def receipt(result: str) -> tuple[str, str]:
     return "Answered", "\n".join(f"{a['question']} → {a['answer']}" for a in data["answers"])
 
 
+def pending_id(result: str) -> str:
+    """The id of a request that went on without waiting, which the later "Reply to <id>:" message names. Else ""."""
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return ""
+    return str(data.get("request_id") or "") if isinstance(data, dict) and data.get("status") == "pending" else ""
+
+
 def answered(result: str) -> list[dict[str, str]]:
     """The questions with what the person answered, for a host that lays them out itself. Empty unless answered."""
     try:

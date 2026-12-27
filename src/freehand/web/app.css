@@ -2077,6 +2077,11 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox details[open] .queue-preview { display: none; }
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
+/* A queued answer to the model's questions opens to the same pairs as its bubble, without the bubble. */
+#outbox .asked-reply { display: grid; gap: 8px; white-space: normal; }
+#outbox .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--muted); }
+#outbox .asked-answer { white-space: pre-wrap; }
+#outbox .asked-skipped { color: var(--muted); }
 #outbox .link { flex-shrink: 0; }
 #outbox .starting { align-items: center; }
 #outbox .starting .queue-preview { flex: 1; min-width: 0; padding-left: 18px; }
