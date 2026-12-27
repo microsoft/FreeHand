@@ -72,12 +72,15 @@ def test_a_dropped_continuation_rolls_back_the_steer_then_delivers_it_once(tmp_p
     console = Console(file=log, width=80, color_system=None)
     renderer = Renderer(console, live=True, draw_spinner=False)
     renderer.logc = tui.LogConsole(console, log)
+    screen = io.StringIO()
+    plain = Renderer(Console(file=screen, width=80), live=True, draw_spinner=False)
     retries = []
 
     def observe(kind, data):
         if kind == "retry":
             retries.append("\n".join(log.lines))
         renderer(kind, data)
+        plain(kind, data)
 
     try:
         h, agent = steerable_agent(tmp_path, srv.url, stream_max_retries=1)
@@ -96,6 +99,9 @@ def test_a_dropped_continuation_rolls_back_the_steer_then_delivers_it_once(tmp_p
     shown = "\n".join(log.lines)
     assert "Cut short." not in shown and shown.count("change direction") == 1
     assert shown.index("change direction") < shown.index("Final reply.")
+    output = screen.getvalue()
+    assert output.count("change direction") == 1
+    assert output.index("change direction") < output.index("Cut short.") < output.index("Final reply.")
 
 
 def test_a_message_steered_at_a_tool_call_waits_for_the_next_call(tmp_path):
