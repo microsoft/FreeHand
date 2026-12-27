@@ -43,7 +43,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
-                      session, style, tui, updates, usercommands)
+                      session, style, terminal_mods, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
@@ -1357,6 +1357,7 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.mods: terminal_mods.TerminalMods | None = None
         self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
                                                    idle=lambda: not self.busy)
         self.open(session_dir)
@@ -1491,6 +1492,8 @@ class Interactive:
         if not self.stopping:
             parts.append("esc to interrupt")
         doing = "Stopping" if self.stopping else r.doing()
+        if self.mods and self.mods.spinner and not self.stopping:
+            doing += self.mods.spinner
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
             parts.pop()                                   # what is being done comes before the key and the count
         tail = "  " + " · ".join(parts)
@@ -1645,7 +1648,17 @@ class Interactive:
                              vim=settings.get("editor_mode") == "vim")
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
+        paths = settings.get("terminal_mods")
+        if self.log is not None and isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths):
+            self.mods = terminal_mods.TerminalMods(paths, self.refresh)
+            area.app.before_render += self.update_mods
         return area
+
+    def update_mods(self, app: Any) -> None:
+        if self.mods is None or self.prompt is None:
+            return
+        self.mods.update(app.output.get_size().columns, self.busy, self.dir.name, self.agent.meta.get("tool_calls", 0))
+        self.prompt.set_mod_rows(self.mods.above, self.mods.beside)
 
     def banner(self) -> None:
         """The welcome at the top of a clean page, then the resumed conversation if there is one."""
@@ -1760,6 +1773,8 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            if self.mods is not None:
+                self.mods.close()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
