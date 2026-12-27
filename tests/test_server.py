@@ -88,6 +88,22 @@ def project(tmp_path):
     c.close()
 
 
+def test_the_overview_only_passes_valid_sidebar_limits_to_the_page(client):
+    def limits():
+        status, data = client.request("/api/state")
+        assert status == 200
+        return data["sidebar_limits"]
+
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", [2, 3, 4])
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "projects": server.MAX_LISTED, "other": 5})
+    assert limits() == {"conversations": 1, "projects": server.MAX_LISTED}
+    for invalid in (None, True, 0, -1, 1.5, "3", server.MAX_LISTED + 1):
+        session.save_setting("web_sidebar_limits", {"conversations": invalid, "sessions": 3})
+        assert limits() == {"sessions": 3}
+
+
 def test_the_overview_asks_git_once_where_a_folder_is(tmp_path, client, monkeypatch):
     """Trust, the project's key and whether there is a repository all follow from one answer. Each question is a
     git process, which an old Windows machine takes a third of a second to start, on every sidebar refresh (#1083)."""

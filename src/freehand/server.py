@@ -82,6 +82,14 @@ KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"]
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
 
+def sidebar_limits(value: Any) -> dict[str, int]:
+    """The recent lists cannot show more rows than the first page of the overview."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: n for key, n in value.items() if key in ("conversations", "sessions", "projects")
+            and type(n) is int and 1 <= n <= MAX_LISTED}
+
+
 class ApiError(Exception):
     def __init__(self, status: int, message: str, code: str = "error", **extra: Any) -> None:
         super().__init__(message)
@@ -515,6 +523,7 @@ class Hub:
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
                 "projects": projects, "projects_total": total, "pinned": pinned,
+                "sidebar_limits": sidebar_limits(settings.get("web_sidebar_limits")),
                 "trust": session.trust(cwd, project) if cwd else None, "project": project,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",

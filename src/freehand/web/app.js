@@ -3615,8 +3615,6 @@ async function loadCommands(cwd = view.cwd) {
   if (request === commandRequest) view.commands = data?.commands || [];
 }
 
-const RECENT = { conversations: 8, sessions: 8, projects: 8 };
-
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
 const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
@@ -3821,7 +3819,8 @@ function projectHead(p, open, browse = false) {
 }
 
 // Keep the selected item in a short list without expanding every row before it.
-function recent(items, limit, selected) {
+function recent(items, kind, selected) {
+  const limit = view.overview?.sidebar_limits?.[kind] ?? 8;
   const rows = items.slice(0, limit);
   const current = items.find(selected);
   if (current && !rows.includes(current)) rows[limit - 1] = current;
@@ -3830,7 +3829,7 @@ function recent(items, limit, selected) {
 
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
-  const rows = recent(orderSessions(group.sessions), RECENT[kind], (s) => s.id === view.session);
+  const rows = recent(orderSessions(group.sessions), kind, (s) => s.id === view.session);
   for (const s of rows) box.append(sessionRow(s));
   if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   if (group.count > rows.length) box.append(viewAll(kind, group));
@@ -4020,7 +4019,7 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  const shown = recent(projects, RECENT.projects, (p) => p.path === place());
+  const shown = recent(projects, "projects", (p) => p.path === place());
   for (const p of shown) {
     const open = !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
@@ -7095,6 +7094,13 @@ async function openSettings(tab = null, adding = null) {
           button.addEventListener("click", () => copy(path, "path copied"));
           const row = card(label, short(path), button);
           row.querySelector(".what span")?.classList.add("mono");
+          if (path === data.paths.config) {
+            const docs = el("a", "", "Configuration reference");
+            docs.href = "https://github.com/microsoft/FreeHand/blob/main/docs/config.md";
+            docs.target = "_blank";
+            docs.rel = "noopener noreferrer";
+            row.querySelector(".what").append(docs);
+          }
           pane.append(row);
         }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "
