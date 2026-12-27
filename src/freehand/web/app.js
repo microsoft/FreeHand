@@ -3550,7 +3550,11 @@ function browseSidebar(kind, group) {
   if (!find.parentNode.hidden) search(false);
   const parent = view.sidebar, scroll = $("sessions").scrollTop;
   const total = group?.count ?? view.overview.projects_total;
-  view.sidebar = { kind, group, parent, scroll, query: "", rows: [], total };
+  // The overview already carries the first page. Show it while checking for edits from another window.
+  const rows = kind === "projects" ? view.overview.projects
+    : sessionGroups(view.overview).find((p) => p.path === group.path)?.sessions || [];
+  if (parent) parent.request = null;
+  view.sidebar = { kind, group, parent, scroll, query: "", rows, total, matches: rows.length ? total : undefined };
   showSidebarPage();
   loadSidebarPage();
 }
@@ -3583,18 +3587,26 @@ function showSidebarPage() {
 
 async function loadSidebarPage(more = false) {
   const page = view.sidebar;
+  // A slow response is still useful. Collapse refreshes into one follow-up rather than discarding every answer.
+  if (page.request) {
+    page.request.refresh = true;
+    return;
+  }
   const { kind, group, rows, query } = page;
   const params = new URLSearchParams({ kind, q: query });
   if (group?.path) params.set("path", group.path);
   if (more) params.set("offset", rows.length);
   else if (page.pages) params.set("pages", page.pages);
   const request = page.request = {};
+  const retry = page.failed;
   page.failed = false;
   try {
     const path = `/api/sidebar?${params}`;
     const data = await api(kind === "projects" ? withCwd(path) : path);
     if (page !== view.sidebar || page.request !== request) return;
     page.pages = more ? page.pages + 1 : page.pages || 1;
+    request.unchanged = !more && !retry && page.total === data.total && page.matches === data.matches
+      && JSON.stringify(rows) === JSON.stringify(data.rows);
     page.rows = more ? rows.concat(data.rows) : data.rows;
     page.matches = data.matches;
     page.total = data.total;
@@ -3603,7 +3615,9 @@ async function loadSidebarPage(more = false) {
     page.failed = true;
   }
   page.request = null;
-  drawSessions();
+  if (!request.unchanged) drawSessions();
+  if (request.refresh) loadSidebarPage();
+  if (request.scrolled) loadMoreSidebar();
 }
 
 function sidebarPeriod(s, today) {
@@ -7001,11 +7015,15 @@ $("latest").addEventListener("click", () => {
 const historyFind = $("history-find");
 historyFind.before(icon("search"));
 $("history-back").addEventListener("click", backSidebar);
-$("sessions").addEventListener("scroll", () => {
+function loadMoreSidebar() {
   const page = view.sidebar, root = $("sessions");
-  if (!page || page.request || page.failed || page.rows.length >= (page.matches ?? 0)) return;
-  if (root.scrollHeight - root.clientHeight - root.scrollTop < 160) loadSidebarPage(true);
-}, { passive: true });
+  if (!page || page.failed || page.rows.length >= (page.matches ?? 0)) return;
+  if (root.scrollHeight - root.clientHeight - root.scrollTop >= 160) return;
+  // The person can reach the bottom of the cached page before its refresh finishes.
+  if (page.request) page.request.scrolled = true;
+  else loadSidebarPage(true);
+}
+$("sessions").addEventListener("scroll", loadMoreSidebar, { passive: true });
 let historyTimer;
 historyFind.addEventListener("input", () => {
   const page = view.sidebar;

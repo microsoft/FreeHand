@@ -30,9 +30,10 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, snapshots, ui,
                       usercommands, workbench)
@@ -238,6 +239,10 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
 
 
+def _interactive(s: dict[str, Any]) -> bool:
+    return bool(s.get("interactive"))
+
+
 class Hub:
     """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
 
@@ -246,6 +251,7 @@ class Hub:
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
         self.controllers: dict[str, Controller] = {}
+        self.sidebar_index = session.SidebarIndex()
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
         self.signin: dict[str, Any] = {}             # the ChatGPT sign-in under way, if any: its address, how it ended
@@ -328,20 +334,21 @@ class Hub:
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd), user_input=True)
             return self.controllers[sid]
 
-    def listed_sessions(self) -> list[dict[str, Any]]:
-        found = session.all_sessions()
+    def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
+        # Activity and usage need all runs and their metadata. Sidebar lists need only matching summaries.
+        found = self.sidebar_index.read(include) if include else session.all_sessions()
         known = {s["id"] for s in found}
         with self.lock:                     # a first message being set up (snapshot, files) is not on disk yet
             starting = [c for c in self.controllers.values() if c.busy and c.dir.name not in known]
         for c in starting:
-            s = session.info(c.dir)
+            s = session.info(c.dir, include=include)
             if s:
                 found.append({**s, "asked": c.asked_at or s["asked"]})
         found.sort(key=lambda s: s["asked"], reverse=True)
         return found
 
     def projects(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (),
-                 found: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                 found: list[dict[str, Any]] | None = None, *, sessions: bool = True) -> list[dict[str, Any]]:
         """The sidebar's projects, each a folder with its sessions: every folder an interactive session was started
         in and every folder added by hand, less the ones taken off the list. *cwd*, the folder being looked at, is
         always there. Folders with sessions come first, the one written to last at the top (a session that is working
@@ -350,7 +357,8 @@ class Hub:
         come first in their project, and archived ones are left out (search finds them)."""
         saved = session.load_settings().get("web_projects") or {}
         rows: dict[str, list[dict[str, Any]]] = {}
-        found = self.listed_sessions() if found is None else found
+        if found is None:
+            found = self.listed_sessions(lambda s: _interactive(s) and bool(session.project_path(s)))
         archived: dict[str, int] = {}
         for s in found:
             folder = session.project_path(s)
@@ -359,9 +367,7 @@ class Hub:
                     archived[folder] = archived.get(folder, 0) + 1
                     rows.setdefault(folder, [])
                     continue
-                rows.setdefault(folder, []).append(self.row(s))
-        for listed in rows.values():
-            listed.sort(key=lambda r: not r["pinned"])         # stable: pinned first, each part newest first
+                rows.setdefault(folder, []).append(s)
         fresh = [p for p in dict.fromkeys(([str(cwd)] if cwd else []) + list(reversed(saved.get("added") or [])))
                  if p not in rows and Path(p).is_dir()]
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
@@ -369,12 +375,19 @@ class Hub:
         shown = [p for p in list(rows) + fresh if p not in hidden]
         # two folders of one name (~/a/proj, ~/b/proj) read as two "proj": the one above tells them apart
         names = [Path(p).name or p for p in shown]
-        twice = {n for n in names if names.count(n) > 1}
-        return [{"path": p, "name": f"{Path(p).parent.name}/{n}" if n in twice and Path(p).parent.name else n,
-                 "missing": not Path(p).is_dir(),
-                 "sessions": rows.get(p, []) if p in every else rows.get(p, [])[:MAX_LISTED],
-                 "count": len(rows.get(p, [])), "archived": archived.get(p, 0)}
-                for p, n in list(zip(shown, names))[:max(limit, 1)]]
+        counts = Counter(names)
+        projects = []
+        for p, name in zip(shown[:max(limit, 1)], names):
+            if counts[name] > 1 and Path(p).parent.name:
+                name = f"{Path(p).parent.name}/{name}"
+            listed = rows.get(p, [])
+            project = {"path": p, "name": name, "missing": not Path(p).is_dir(),
+                       "count": len(listed), "archived": archived.get(p, 0)}
+            if sessions:
+                listed.sort(key=lambda s: not s.get("pinned"))  # stable: pinned first, each part newest first
+                project["sessions"] = [self.row(s) for s in (listed if p in every else listed[:MAX_LISTED])]
+            projects.append(project)
+        return projects
 
     def row(self, s: dict[str, Any]) -> dict[str, Any]:
         """A session as the sidebar lists it."""
@@ -402,7 +415,7 @@ class Hub:
         session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
-    def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
+    def search(self, q: str, limit: int = 40, found: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """The sessions whose name, project or conversation (the person's messages and the replies) has *q* in it,
         newest first, with the line it is in: the sidebar's search, which otherwise only sees the names it lists.
         Archived sessions are found too, and say so."""
@@ -410,12 +423,13 @@ class Hub:
         if not needle:
             return []
         hits: list[dict[str, Any]] = []
-        for s in session.all_sessions():
+        for s in self.listed_sessions(_interactive) if found is None else found:
             if not (s.get("interactive") and s.get("cwd")):
                 continue
             title = s.get("title") or ""
             line = ""
-            project = self.row(s)["project"]
+            folder = session.project_path(s)
+            project = Path(folder).name if folder else "No project"
             if needle not in title.lower() and needle not in project.lower():
                 d = session.sessions_dir() / s["id"]
                 try:
@@ -447,26 +461,27 @@ class Hub:
                                               "hidden": hidden if listed else hidden + [path]})
         return path
 
-    def found_projects(self, q: str, cwd: Path | None) -> list[dict[str, Any]]:
+    def found_projects(self, q: str, cwd: Path | None,
+                       found: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """The sidebar's projects whose folder name has *q* in it, for the search to offer them."""
         needle = q.strip().lower()
         if not needle:
             return []
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
-                for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
+                for p in self.projects(cwd, limit=10**6, found=found, sessions=False)
+                if needle in p["name"].lower() and not p["missing"]][:10]
 
     def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
         """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
         kind = query.get("kind")
         needle = query.get("q", "").strip().casefold()
         if kind == "projects":
-            projects = self.projects(self.location(query), limit=10**6)
-            rows = [{k: p[k] for k in ("name", "path", "count", "missing", "archived")} for p in projects]
+            rows = self.projects(self.location(query), limit=10**6, sessions=False)
         elif kind == "conversations" or (kind == "sessions" and query.get("path")):
             project = query["path"] if kind == "sessions" else None
-            rows = [self.row(s) for s in self.listed_sessions() if s.get("interactive") and not s.get("archived")
-                    and session.project_path(s) == project]
-            rows.sort(key=lambda r: not r["pinned"])
+            rows = self.listed_sessions(
+                lambda s: _interactive(s) and not s.get("archived") and session.project_path(s) == project)
+            rows.sort(key=lambda s: not s.get("pinned"))
         else:
             raise ApiError(400, "Choose a sidebar list.")
         key = "name" if kind == "projects" else "title"
@@ -474,17 +489,19 @@ class Hub:
         offset = int(query["offset"]) if query.get("offset", "").isdecimal() else 0
         pages = int(query["pages"]) if query.get("pages", "").isdecimal() else 1
         page = matches[offset:offset + max(pages, 1) * MAX_LISTED]
+        if kind != "projects":
+            page = [self.row(s) for s in page]
         return {"rows": page, "total": len(rows), "matches": len(matches)}
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
-        found = self.listed_sessions()
+        found = self.listed_sessions(_interactive)
         projects = self.projects(cwd, limit=10**6, every=every, found=found)
         listed = {p["path"] for p in projects}           # a project taken off the sidebar takes its pins with it
         loose = [s for s in found if s.get("interactive") and session.project_path(s) is None]
         archived = sum(bool(s.get("archived")) for s in loose)
-        loose = sorted((self.row(s) for s in loose if not s.get("archived")), key=lambda r: not r["pinned"])
+        loose = sorted((s for s in loose if not s.get("archived")), key=lambda s: not s.get("pinned"))
         no_project = {"path": None, "name": "No project", "missing": False,
-                      "sessions": loose if None in every else loose[:MAX_LISTED],
+                      "sessions": [self.row(s) for s in (loose if None in every else loose[:MAX_LISTED])],
                       "count": len(loose), "archived": archived}
         # every pinned conversation, from any project or none, also above both lists: newest first, as found is
         pinned = [self.row(s) for s in found if s.get("interactive") and s.get("pinned") and not s.get("archived")
@@ -999,8 +1016,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(hub.sidebar(query))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
-            self.json({"hits": [hub.row(s) for s in session.all_sessions()
-                                if s.get("archived") and s.get("interactive") and session.project_path(s) == project]})
+            archived = hub.listed_sessions(lambda s: _interactive(s) and bool(s.get("archived"))
+                                           and session.project_path(s) == project)
+            self.json({"hits": [hub.row(s) for s in archived]})
         elif parts == ["api", "commands"]:
             sid = str(query.get("session") or "")
             self.json({"commands": hub.commands(hub.location(query), hub.controller(sid) if sid else None)})
@@ -1008,7 +1026,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(hub.settings(hub.location(query)))
         elif parts == ["api", "search"]:
             q = str(query.get("q") or "")[:200]
-            self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})
+            found = hub.listed_sessions(_interactive) if q.strip() else []
+            self.json({"hits": hub.search(q, found=found),
+                       "projects": hub.found_projects(q, hub.location(query), found)})
         elif parts == ["api", "files"]:
             cwd, project = hub.file_search_location(query)
             self.json({"files": hub.files(cwd, query.get("q", ""), project) if cwd else []})
