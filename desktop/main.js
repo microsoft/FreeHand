@@ -121,7 +121,7 @@ function startServer(bin) {
 function keepServer(bin) {
   let misses = 0, checking = false;
   setInterval(async () => {
-    if (!address || !win || restarting || checking) return;
+    if (!address || !win || restarting || checking || applyingUpdate) return;
     checking = true;
     try {
       let replace = false;
@@ -356,6 +356,18 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
+  // A normal window close can precede before-quit. Keep the renderer alive until its drafts are flushed.
+  win.on("close", (event) => {
+    if (applyingUpdate) { event.preventDefault(); return; }
+    if (!backgroundUpdates?.ready()) return;
+    event.preventDefault();
+    applyingUpdate = true;
+    win.setEnabled(false);
+    backgroundUpdates.apply().finally(() => {
+      applyingUpdate = false;
+      app.quit();
+    });
+  });
   win.on("closed", () => { win = null; notices.close(); });
 }
 
@@ -486,7 +498,7 @@ async function launchWithRecovery() {
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
-        if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
+        if (!DEVELOPMENT && !SMOKE) setTimeout(() => startBackgroundUpdates(), 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
@@ -536,27 +548,65 @@ ipcMain.handle("ack-ui-state", (event, changes) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   recovery.ack(recoveryPath(), changes);
 });
-let installedUpdates = null;
+let installedUpdates = null, backgroundUpdates = null, applyingUpdate = false;
+function updateOptions() {
+  const metadata = require("./package.json");
+  let packageType = process.env.APPIMAGE ? "AppImage" : "";
+  if (process.platform === "linux" && !packageType) {
+    try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
+    catch { /* unpacked Linux builds use manual downloads */ }
+  }
+  return { currentVersion: app.getVersion(), channel: metadata.freehandUpdateChannel,
+    macSigned: metadata.freehandMacSigned === true,
+    platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
+    callService, saveDrafts: async () => {
+      if (!win || win.isDestroyed()) throw new Error("No window to save");
+      await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+    } };
+}
+
+const automaticUpdates = () => readState().automaticUpdates !== false;
+function startBackgroundUpdates() {
+  if (DEVELOPMENT || SMOKE || installedUpdates || !automaticUpdates()) return;
+  const options = updateOptions();
+  if (options.platform === "darwin" && options.macSigned) return checkUpdates();
+  backgroundUpdates ??= require("./background-updates").createBackground({ ...options,
+    directory: path.join(app.getPath("userData"), "updates"),
+    enabled: () => !installedUpdates && !restarting && automaticUpdates(),
+    reveal: (file) => shell.showItemInFolder(file),
+    showMac: async (version) => {
+      if (!win || win.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(win, { type: "info", message: `Freehand ${version} downloaded`,
+        detail: "Quit Freehand, then open the disk image and drag Freehand to Applications to finish installing.",
+        buttons: ["Show in Finder", "Later"], cancelId: 1 });
+      return answer.response === 0;
+    },
+  });
+  return backgroundUpdates.check();
+}
+
+ipcMain.handle("automatic-updates", (event, value) => {
+  assertTrusted(event);
+  if (value !== undefined) {
+    if (typeof value !== "boolean") throw new Error("Invalid update preference");
+    remember({ automaticUpdates: value });
+    if (automaticUpdates() !== value) throw new Error("Could not save update preference");
+    if (value) startBackgroundUpdates(); else backgroundUpdates?.clear();
+  }
+  return automaticUpdates();
+});
+
 async function checkUpdates() {
   if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
+  if (await backgroundUpdates?.showDownloaded()) return { message: "Open the downloaded disk image to install." };
+  if (backgroundUpdates?.ready()) return { message: "Update downloaded. Quit Freehand when idle to install it." };
   if (!installedUpdates) {
-    const metadata = require("./package.json");
-    let packageType = process.env.APPIMAGE ? "AppImage" : "";
-    if (process.platform === "linux" && !packageType) {
-      try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
-      catch { /* unpacked Linux builds use manual downloads */ }
-    }
     const { createUpdates, prepareMacInstall } = require("./updates");
-    installedUpdates = createUpdates({ currentVersion: app.getVersion(),
-      channel: metadata.freehandUpdateChannel, macSigned: metadata.freehandMacSigned === true,
-      platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
+    installedUpdates = createUpdates({ ...updateOptions(),
       getUpdater: () => require("electron-updater").autoUpdater,
       showDialog: (options) => dialog.showMessageBox(win, options), openExternal: (url) => shell.openExternal(url),
-      callService, prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
-      recoverService: () => restartService(false), saveDrafts: async () => {
-        if (!win || win.isDestroyed()) throw new Error("No window to save");
-        await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage?.flush()");
-      },
+      prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
+      recoverService: () => restartService(false),
     });
   }
   return installedUpdates();

@@ -49,7 +49,7 @@ try {
 }
 if ((Get-FileHash $demo -Algorithm SHA256).Hash -ne $before) { throw 'Uninstalling altered the settings' }
 
-# The publishing job accepts only the bytes that passed. The app does not read this file: Windows updates are manual.
+# The publishing job accepts only the bytes that passed. The app uses the GitHub asset digest.
 $sha512 = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($setup)))
 @("version: '$version'", 'files:', "  - url: $name", "    sha512: $sha512", "    size: $((Get-Item $setup).Length)") |
     Set-Content -Encoding utf8NoBOM desktop/dist/windows-installer.yml
