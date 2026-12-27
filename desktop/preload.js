@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("freehandDesktop", {
   lastFolder: () => ipcRenderer.invoke("last-folder"),
   rememberFolder: (folder) => ipcRenderer.send("folder", folder === null ? null : String(folder)),
   attention: () => ipcRenderer.send("attention"),
+  // Windows: the window's buttons are drawn over the page, in the colour of the page's text
+  setTitleBar: (symbolColor) => ipcRenderer.send("title-bar", String(symbolColor || "")),
   focus: () => ipcRenderer.send("focus"),
   notify: (title, body, id, look) => ipcRenderer.send("notify", String(title || ""), String(body || ""),
     String(id || ""), { ok: Boolean(look?.ok), dark: Boolean(look?.dark), lang: String(look?.lang || "") }),

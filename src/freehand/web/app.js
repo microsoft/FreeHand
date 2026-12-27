@@ -447,6 +447,14 @@ function fitEffort(effort, offered) {
 function applyTheme(theme = "dark") {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
+  syncTitleBar();
+}
+
+// The desktop app on Windows has no title bar: the window's three buttons are drawn over the page's top right
+// corner, in the colour of the page's text.
+function syncTitleBar() {
+  if (desktop?.platform !== "win32" || !desktop.setTitleBar) return;
+  desktop.setTitleBar(getComputedStyle(document.documentElement).getPropertyValue("--ink").trim());
 }
 
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
@@ -6846,7 +6854,12 @@ $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;
 $("new").querySelector("kbd").textContent = NEW_KEY;
-if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
+if (desktop) {
+  document.documentElement.classList.add("desktop",
+    { darwin: "mac", win32: "win" }[desktop.platform] || "other");
+  syncTitleBar();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTitleBar);   // the theme "system"
+}
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);

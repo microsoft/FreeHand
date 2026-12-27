@@ -146,6 +146,18 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
 .desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
+/* on Windows there is no title bar or menu bar either: the window's three buttons sit over the top right corner,
+   above the conversation and the drawer, the sidebar runs to the top, and the strip beside them is what the window
+   is dragged by. Its height follows the window's buttons, which do not grow with the page's zoom. */
+.window-drag { display: none; }
+.desktop.win { --title-bar: env(titlebar-area-height, 32px); }
+.desktop.win #app { grid-template-rows: var(--title-bar) minmax(0, 1fr); }
+.desktop.win #side { grid-row: 1 / 3; padding-top: calc(var(--title-bar) + 8px); }
+.desktop.win main, .desktop.win #drawer { grid-row: 2; }
+.desktop.win .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--title-bar);
+                            pointer-events: none; -webkit-app-region: drag; }
+.desktop.win:has(dialog[open]) .window-drag, .desktop.win:has(body > .pop) .window-drag {
+  -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
 .brand-tools { display: flex; gap: 2px; }
 .logo { display: block; line-height: 0; }
@@ -962,7 +974,8 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
                              z-index: 15; transform: translateX(-100%); transition: transform .2s; }
   #app.nav #side { transform: none; box-shadow: var(--shadow); }
   #app.nav #scrim, #app.drawer #scrim { display: block; }
-  #drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); z-index: 12; box-shadow: var(--shadow); }
+  #drawer { position: fixed; inset: var(--title-bar, 0px) 0 0 auto; width: min(640px, 100vw); z-index: 12;
+            box-shadow: var(--shadow); }
   #menu { display: inline-flex; }
   #head, #log, #dock { padding-left: 14px; padding-right: 14px; }
   .desktop.mac #head { padding-left: 84px; }          /* clear of the window's buttons */

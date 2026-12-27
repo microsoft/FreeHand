@@ -165,8 +165,27 @@ async function pickFolder() {
   return picked.filePaths[0];
 }
 
+// The window's own top edge. macOS: no title bar, the window's buttons sit in the sidebar. Windows: no title bar and
+// no menu bar (its shortcuts still work), only the three window buttons over the page's top strip: the system's light
+// title bar and a white menu bar sat on a dark page. Linux keeps what its desktop draws.
+// The buttons have no background of their own, so the page shows behind them, dimmed with it under a dialog; a
+// colour of theirs stayed a bright block in the corner.
+const TITLE_BAR_HEIGHT = 32, TITLE_BAR_CLEAR = "#00000000";
+function titleBarColors(dark) {
+  return { color: TITLE_BAR_CLEAR, symbolColor: dark ? "#ededef" : "#18181b" };
+}
+function windowChrome(platform, dark) {
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset" };
+  if (platform !== "win32") return {};
+  return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
+}
+
 function buildMenu() {
   const mac = process.platform === "darwin";
+  // Electron's zoomIn answers to Ctrl+Plus, which a keyboard types as Ctrl+Shift+=: zooming out worked and zooming in
+  // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
+  const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
+    ["zoomOut", "CmdOrCtrl+numsub"]].map(([role, accelerator]) => ({ role, accelerator, visible: false }));
   const shortcuts = readState().shortcuts || {};
   const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
   const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
@@ -198,7 +217,7 @@ function buildMenu() {
         click: () => tell("sidebar") },
                                { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" },
                                { type: "separator" },
-                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
+                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, ...zoomKeys,
                                { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
     { label: "Help", submenu: [
@@ -243,8 +262,7 @@ function createWindow(url) {
     // resized, the window is the colour of the system's appearance
     minHeight: 480, show: false, title: "Freehand", icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
-    // on macOS the page draws its own top edge and the window's buttons sit in the sidebar
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
+    ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
                       sandbox: true, backgroundThrottling: !SMOKE },
   });
@@ -520,6 +538,13 @@ async function checkUpdates() {
 ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   return checkUpdates();
+});
+
+// The page's theme can differ from the system's: the window's buttons on Windows are drawn in the page's ink.
+ipcMain.on("title-bar", (event, symbolColor) => {
+  if (!trusted(event) || process.platform !== "win32" || typeof symbolColor !== "string"
+    || !/^#[0-9a-f]{6}$/i.test(symbolColor)) return;
+  win.setTitleBarOverlay({ color: TITLE_BAR_CLEAR, symbolColor, height: TITLE_BAR_HEIGHT });
 });
 
 ipcMain.handle("set-shortcuts", (event, keys) => {
