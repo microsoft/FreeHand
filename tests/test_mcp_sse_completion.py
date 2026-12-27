@@ -11,7 +11,8 @@ from freehand import mcp
 
 
 @pytest.mark.parametrize("failed", [False, True])
-def test_http_returns_the_matching_reply_before_a_long_lived_stream_closes(failed):
+@pytest.mark.parametrize("content_type", ["text/event-stream", "Text/Event-Stream; charset=utf-8"])
+def test_http_returns_the_matching_reply_before_a_long_lived_stream_closes(failed, content_type):
     release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -21,7 +22,7 @@ def test_http_returns_the_matching_reply_before_a_long_lived_stream_closes(faile
         def do_POST(self):
             message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Type", content_type)
             self.end_headers()
             reply = {"error": {"code": -32603, "message": "tool failed"}} if failed else {"result": {"ok": True}}
             events = [{"jsonrpc": "2.0", "method": "notifications/progress"},

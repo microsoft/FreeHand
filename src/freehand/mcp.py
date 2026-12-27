@@ -217,7 +217,7 @@ class Http:
         try:
             with _OPENER.open(req, timeout=self.timeout) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
-                kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
+                kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if kind == "text/event-stream":
                     data: list[str] = []
                     wanted = message.get("id") if "method" in message else None
