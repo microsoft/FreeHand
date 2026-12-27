@@ -144,7 +144,7 @@ def reply(page):
       const node = {REPLY};
       return node && {{skipped: Boolean(node.querySelector('.asked-skipped')),
         bubbles: node.querySelectorAll(':scope > .text').length,
-        pairs: [...node.querySelectorAll('.asked-item')].map(
+        pairs: [...node.querySelectorAll('.asked-pair')].map(
           i => [...i.querySelectorAll('.asked-question, .asked-answer')].map(n => n.textContent))}};
     }})()""")
 
@@ -163,7 +163,7 @@ def test_a_question_waits_as_a_sentence_and_its_answer_is_the_persons_reply(page
     # what the person said is theirs: it leaves the model's steps and stands on their side, each question quoted
     # over its answer, nothing said twice
     assert not page.eval(f"Boolean({ASKED})")
-    assert reply(page) == {"skipped": False, "bubbles": 2, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    assert reply(page) == {"skipped": False, "bubbles": 1, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
     look = page.eval(f"""(() => {{
       const mine = document.querySelector('#log > .you:not(.reply) .text'), said = {REPLY}.querySelector('.text');
       const css = (n) => getComputedStyle(n);
@@ -210,7 +210,7 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     # the answer then comes in a message the app writes for the model; the person reads their answers, not its form
     late = "Reply to 0123456789ab:\n" + "\n".join(f"{a['question']}\n{a['answer']}" for a in ANSWERS)
     page.eval("show(" + json.dumps({"type": "user", "text": late, "n": 1}) + ")")
-    assert reply(page) == {"skipped": False, "bubbles": 2, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    assert reply(page) == {"skipped": False, "bubbles": 1, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
     assert "Reply to" not in page.eval(f"{REPLY}.textContent")
     # what only looks like one stays a message as written
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Reply to them:\nyes", "n": 0}]) + ")")
@@ -245,26 +245,29 @@ def test_waiting_for_an_answer_is_said_in_the_language_of_the_interface(page):
     page.eval("freehandLanguage('en')")
 
 
-def test_each_answer_is_a_bubble_that_quotes_a_long_question_on_two_lines(page):
+def test_the_answers_are_one_bubble_that_shows_two_lines_of_a_long_question(page):
     long = "Which of the three rollout plans should the checkout redesign follow? " * 6
     ask(page)
     page.eval("show(" + json.dumps({"type": "tool_end", "name": "request_user_input", "ok": True, "status": "Answered",
                                     "answers": [{"question": long, "answer": "The second"},
                                                 {"question": "And the date?", "answer": "Friday"}]}) + ")")
     look = page.eval(f"""(() => {{
-      const node = {REPLY}, [first, second] = node.querySelectorAll(':scope > .text');
+      const node = {REPLY}, bubbles = node.querySelectorAll(':scope > .text');
+      const [first, second] = bubbles[0].querySelectorAll('.asked-pair'), box = (n) => n.getBoundingClientRect();
       const quote = first.querySelector('.asked-question'), line = parseFloat(getComputedStyle(quote).lineHeight);
-      const folded = quote.getBoundingClientRect().height / line;
+      const folded = box(quote).height / line;
       quote.click();
-      return {{folded, open: quote.getBoundingClientRect().height / line, hint: quote.title,
-        apart: second.getBoundingClientRect().top - first.getBoundingClientRect().bottom,
-        narrow: second.getBoundingClientRect().width < first.getBoundingClientRect().width,
-        right: Math.abs(first.getBoundingClientRect().right - second.getBoundingClientRect().right)}};
+      return {{folded, open: box(quote).height / line, hint: quote.title, bubbles: bubbles.length,
+        rule: parseFloat(getComputedStyle(second).borderTopWidth),
+        top: parseFloat(getComputedStyle(first).borderTopWidth),
+        across: [box(second).left - box(bubbles[0]).left, box(bubbles[0]).right - box(second).right],
+        below: box(second).top - box(first).bottom}};
     }})()""")
     # the question is there to say what the answer is to: two lines of it, all of it on a click and in the hint
     assert look["folded"] <= 2.1 < look["open"] and look["hint"] == long
-    # a bubble each, as wide as what it says, in one column on the person's side
-    assert look["apart"] > 0 and look["narrow"] and look["right"] < 1
+    # answered in one go, so one bubble: a hairline from edge to edge sets one question apart from the next
+    assert look["bubbles"] == 1 and look["rule"] >= 1 and look["top"] == 0
+    assert max(look["across"]) < 2 and abs(look["below"]) < 1
 
 
 def test_a_long_sentence_from_the_model_gives_way_to_the_clock_beside_it(page):

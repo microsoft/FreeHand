@@ -396,18 +396,23 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you > .text { max-width: 80%; padding: 8px 14px; border: 1px solid transparent; border-radius: var(--radius-xl);
                background: color-mix(in srgb, var(--ink) 7%, var(--bg)); white-space: pre-wrap; }
 .you.queued > .text { border: 1px dashed color-mix(in srgb, var(--ink) 24%, transparent); }
-/* an answer to the model's question: a bubble each, the question quoted in it as a reply quotes a message */
-.you.reply { gap: 6px; }
-.you.reply > .text { display: flex; flex-direction: column; gap: 6px; max-width: min(80%, 36em);
-                     padding: 9px 14px 9px 12px; white-space: normal; }
-.you.reply .asked-question { padding-left: 9px; border-left: 2px solid color-mix(in srgb, var(--ink) 24%, transparent);
-  font-size: var(--text-s); line-height: 1.45; color: var(--muted); cursor: default;
+/* An answer to the model's questions is one bubble, as it was one reply: each question in small print over what was
+   said to it, a hairline between one question and the next. */
+.you.reply > .text { display: flex; flex-direction: column; max-width: min(80%, 34em); padding: 0; overflow: hidden;
+                     white-space: normal; }
+.you.reply .asked-pair { padding: 10px 14px 11px; }
+.you.reply .asked-pair + .asked-pair, .you.reply .asked-skipped {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
+.you.reply .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--muted); cursor: default;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .you.reply .asked-question.full { display: block; }
-.you.reply .asked-answer { padding-left: 2px; white-space: pre-wrap; }
-.you.reply .asked-skipped { padding-left: 2px; color: var(--muted); }
+.you.reply .asked-answer { margin-top: 3px; white-space: pre-wrap; }
+/* Nothing was said to any of them, so skipped questions run together over the one word. */
+.you.reply .skipped .asked-pair { padding: 10px 14px 0; border: 0; }
+.you.reply .skipped .asked-pair + .asked-pair { padding-top: 6px; }
+.you.reply .asked-skipped { margin-top: 10px; padding: 8px 14px 9px; font-size: var(--text-m); color: var(--muted); }
 .you .tag { display: block; margin-bottom: -4px; font-size: var(--text-s); color: var(--faint); }
-@media (max-width: 600px) { .you > .text { max-width: 92%; } }
+@media (max-width: 600px) { .you > .text, .you.reply > .text { max-width: 92%; } }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
                  object-position: top left;

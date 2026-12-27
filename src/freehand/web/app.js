@@ -1012,27 +1012,22 @@ function endTool(tool, data) {
   tool.box.open = data.ok === false;
 }
 
-// What the person answered is theirs to read back, not a step of the model's work: a bubble on their side that
-// quotes each question over the answer, as a reply does in a chat.
+// What the person answered is theirs to read back, not a step of the model's work: one bubble on their side, as
+// they answered in one go, with each question in small print over what they said to it.
 function replyBubble(pairs, skipped) {
-  // Quoted as a reply quotes the message it answers: two lines of the question, the rest on a click.
-  const quote = (text) => {
-    const q = el("div", "asked-question", text);
-    q.title = text;
+  const bubble = el("div", "text asked-reply" + (skipped ? " skipped" : ""));
+  for (const pair of pairs) {
+    const item = el("div", "asked-pair");
+    // Two lines of a long question are enough to say which one this is; the rest is a click away.
+    const q = el("div", "asked-question", pair.question);
+    q.title = pair.question;
     q.addEventListener("click", () => q.classList.toggle("full"));
-    return q;
-  };
-  if (skipped) {
-    const bubble = el("div", "text asked-item skipped");
-    bubble.append(...pairs.map((pair) => quote(pair.question)), el("div", "asked-skipped", "Skipped"));
-    return [bubble];
+    item.append(q);
+    if (pair.answer) item.append(el("div", "asked-answer", pair.answer));
+    bubble.append(item);
   }
-  return pairs.map((pair) => {
-    const bubble = el("div", "text asked-item");
-    bubble.append(quote(pair.question));
-    if (pair.answer) bubble.append(el("div", "asked-answer", pair.answer));
-    return bubble;
-  });
+  if (skipped) bubble.append(el("div", "asked-skipped", "Skipped"));
+  return bubble;
 }
 
 // The questions of a finished request_user_input with what came back, or null while there is nothing from the
@@ -1060,7 +1055,7 @@ function settleAsked(tool, reply, askedAt) {
   endGroup();
   foldPart(asked);
   const mine = el("div", "you reply");
-  mine.append(...replyBubble(reply.pairs, reply.skipped));
+  mine.append(replyBubble(reply.pairs, reply.skipped));
   add(mine);
   mine.dataset.at = view.clock;
   mine.dataset.asked = asked;
@@ -1474,7 +1469,7 @@ function userNode(ev) {
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
     const late = lateReply(message.text);
     if (late) node.classList.add("reply");
-    node.append(...(late ? replyBubble(late.pairs, late.skipped) : [el("span", "text", message.text)]));
+    node.append(late ? replyBubble(late.pairs, late.skipped) : el("span", "text", message.text));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
