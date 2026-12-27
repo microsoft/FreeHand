@@ -157,3 +157,40 @@ def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated
         assert not ctl.state()["questions"]
     finally:
         srv.close()
+
+
+def test_multi_select_takes_a_list_of_labels_under_either_name(tmp_path, isolated_home):
+    questions = [{"title": "Views?", "options": ["Grid", "List"], "multiple": True},
+                 {"title": "When?", "options": ["Daily", "Weekly"], "multiSelect": True}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions, wait=True)], [say("Done.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        wait_until(lambda: ctl.state()["questions"])
+        request, = ctl.state()["questions"]
+        assert [q["multiSelect"] for q in request["questions"]] == [True, True]
+        with pytest.raises(control.ControlError):
+            ctl.answer(request["id"], [["Grid", "Grid"], "Daily"])
+        ctl.answer(request["id"], [["Grid"], ["Daily", "Weekly"]])
+        ctl.worker.join(5)
+        assert [a["answer"] for a in result(srv)["answers"]] == ["Grid", "Daily, Weekly"]
+    finally:
+        srv.close()
+
+
+def test_terminal_ticks_several_options(tmp_path, isolated_home):
+    questions = [{"title": "Views?", "options": ["Grid", "List"], "multiSelect": True}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=questions, wait=True)], [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("Add export\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        drv.send("\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        drv.send("\x1b[B\t\x1b[B\t\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"][0]["answer"] == "Grid, List"
+        drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
