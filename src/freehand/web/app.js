@@ -1350,6 +1350,7 @@ function tick() {
     title.dataset.label = liveLabel();
     title.classList.toggle("model-status", liveIsModelText());
     title.textContent = liveLabel();
+    title.parentNode.title = liveIsModelText() ? liveLabel() : "";
   }
   const boxes = log.querySelectorAll(".turn.live > summary > .took");
   const took = boxes[boxes.length - 1];

@@ -1592,13 +1592,18 @@
         const saveModels = async (names) => {
           const reason = limitReason(names);
           if (reason) { toast(reason); drawModelsList(); return; }
+          const before = p.models;
+          p.models = names;                // the switch answers the click at once; the save follows
+          drawModelsList();
           try {
             await post("connection", { operation: "models", id: p.id, models: names });
-            p.models = names;
             await loadOverview();
             view.models = null;            // the composer's next open starts from the new list, not the old one
             if (!view.session) drawModel();
             data = await request("connections");
+          } catch (error) {
+            if (p.models === names) p.models = before;      // not saved: the card shows what the file still holds
+            throw error;
           } finally {
             if (active(body)) {              // in place: the search, the focus and the scroll stay
               const selected = picker.value;

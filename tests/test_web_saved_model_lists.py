@@ -137,9 +137,35 @@ def test_the_chosen_list_follows_the_display_order(client, chrome_page, monkeypa
     wait_saved(cid, ["def", "d-a", "d-c"])
     # a model turned off stays in the list to be turned on again
     chrome_page.eval(f"{switch_of('d-c')}.click()")
+    assert rows(chrome_page) == [["def", True], ["d-a", True], ["d-b", False], ["d-c", False]]   # at the click
     wait_saved(cid, ["def", "d-a"])
     # nor does a row move when it is turned on or off
     assert rows(chrome_page) == [["def", True], ["d-a", True], ["d-b", False], ["d-c", False]]
+
+
+def test_a_switch_answers_the_click_before_the_save_and_goes_back_when_the_save_fails(client, chrome_page, monkeypatch):
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: ["d-a", "d-b"])
+    cid = conn.add(client, name="Slow", config={"provider": "openai-chat", "auth": "none", "model": "def",
+                                                "api_base": "http://localhost:9000/v1"}, default=True)
+    start(chrome_page, client, wb.create(client))
+    open_models(chrome_page)
+    open_connection(chrome_page, cid)
+    chrome_page.wait_for("document.querySelector('.connection-check-status')?.textContent"
+                         ".includes('2 models found')")
+    choose_mode(chrome_page, "Only chosen")
+    wait_saved(cid, ["def"])
+    # the save is held on its way out, as on a slow machine: the switch does not wait for it
+    chrome_page.eval("(() => { const real = window.fetch; window.fetch = (url, options) => "
+                     "String(url).split('?')[0].endsWith('/api/workbench/connection') "
+                     "? new Promise((_, fail) => { window.failSave = () => fail(new TypeError('offline')); }) "
+                     ": real(url, options); return true; })()")
+    chrome_page.eval(f"{switch_of('d-b')}.click()")
+    assert rows(chrome_page) == [["def", True], ["d-a", False], ["d-b", True]]
+    # and a save that fails leaves the card showing what the settings file still holds
+    chrome_page.eval("window.failSave()")
+    chrome_page.wait_for(f"{switch_of('d-b')}.getAttribute('aria-checked') === 'false'")
+    assert rows(chrome_page) == [["def", True], ["d-a", False], ["d-b", False]]
+    assert session.read_settings()["connections"][cid].get("models") == ["def"]
 
 
 def test_the_card_names_its_two_states_and_uses_the_apps_own_switches(client, chrome_page):

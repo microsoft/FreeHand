@@ -271,6 +271,7 @@ def test_the_answers_are_one_bubble_that_shows_two_lines_of_a_long_question(page
 
 
 def test_a_long_sentence_from_the_model_gives_way_to_the_clock_beside_it(page):
+    page.set_viewport(640, 800)             # narrower than the sentence in any font, however wide its letters are
     start(page, description="Run checks")
     ui.click(page, ".turn.live > summary")                                    # folded again: the one line
     measure = """(() => {
@@ -288,6 +289,8 @@ def test_a_long_sentence_from_the_model_gives_way_to_the_clock_beside_it(page):
     look = page.eval(measure)
     # the sentence is what is cut, with all the app keeps of it in the hint: the clock keeps its one line and the
     # row its height
-    assert look["cut"] and look["hint"] == long[:120] and look["inside"]
+    assert look["cut"], look
+    assert look["hint"] == long[:120]
+    assert look["inside"], look
     assert (look["clock"], look["tall"], look["row"]) == ("1m 33s", short["tall"], short["row"])
 
