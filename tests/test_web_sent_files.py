@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 
 from browser_ui import click, review_screenshots
-from fakes import say
+from fakes import call, say
+from freehand.runtime.agent import Agent, ModelError
 import test_web_attachments as attach
 from test_web_images import attach_images
 
@@ -30,8 +31,17 @@ def assert_message(page, text="我测试一下", name=NAME):
         assert page.eval("!document.querySelector('.you > .text')")
 
 
-def test_sent_file_and_text_are_separate_live_after_reload_and_reopening(attachments):
+def test_sent_file_and_text_are_separate_live_after_reload_and_reopening(attachments, monkeypatch):
     page, model = attachments
+    model.script[0].append(call("bash", 1, command="echo checked"))
+    original_call = Agent.call_model
+
+    def fail_after_tool(agent):
+        if model.requests:
+            raise ModelError(502, "Offline")
+        return original_call(agent)
+
+    monkeypatch.setattr(Agent, "call_model", fail_after_tool)
     sent(page)
     assert_message(page)
     original = f"我测试一下\n\n{PREFIX}{NAME}"
@@ -62,7 +72,8 @@ def test_sent_file_and_text_are_separate_live_after_reload_and_reopening(attachm
         review_screenshots(page, f'sent-file-{width}')
     page.set_viewport(1440, 900)
     model.script.append([say("Retried with file")])
-    page.eval(f"tryAgain(0, {json.dumps(original)})")
+    monkeypatch.setattr(Agent, "call_model", original_call)
+    click(page, ".receipt .again")
     page.wait_for("document.body.textContent.includes('Retried with file') && !view.state.busy")
     assert_message(page)
     assert model.requests[-1]['input'][0]['content'][0]['text'].endswith(original)

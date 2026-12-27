@@ -21,7 +21,7 @@ from typing import Any, Callable, NamedTuple
 
 from freehand import attachments, export, hooks, inputs, questions, session, ui
 from freehand.runtime import imagefiles, osutil
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
+from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
@@ -223,8 +223,11 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             out.append({"type": "interrupt", "at": e.get("ts")})
         elif k == "refusal":
             out.append({"type": "turn_end", "status": "stopped_refusal", "summary": ""})
+        elif k == "turn_resume":
+            out.append({"type": k, "at": e.get("ts")})
         elif k == "turn_end":
-            out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
+            out.append({"type": k, "status": e["status"], "summary": e["summary"], "at": e.get("ts"),
+                        "turn": e.get("turn")})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
         elif k in ("bash", "apply_patch", "view_image", "request_user_input"):
@@ -618,7 +621,7 @@ class Controller:
                 status, output = questions.receipt(output)
                 ok = bool(status)
             self.emit({**event, "output": clip(output), "ok": ok, "status": status})
-        elif kind == "compaction_start":
+        elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
@@ -683,17 +686,23 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
-        text = text.strip()
-        if not text and not images:
-            raise ControlError("The message is empty.")
-        text = text or "(see the image)"
+        if isinstance(text, str):
+            text = text.strip()
+            if not text and not images:
+                raise ControlError("The message is empty.")
+            text = text or "(see the image)"
         with self.lock:
-            if self.busy:
+            if isinstance(text, Resume):
+                self.idle()  # A second click must never be queued as user input.
+                self.agent.sync()
+                if not self.agent.can_resume(text.turn):
+                    raise ControlError("This failed request is no longer current.")
+            elif self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
                                for name, data in images or []]
@@ -719,7 +728,8 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
+        if isinstance(text, str):
+            self.emit({"type": "user", "text": text, "images": len(images or []), "n": self.asked_count()})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -778,10 +788,10 @@ class Controller:
         """How many messages the person sent as turns, without rebuilding the timeline."""
         return export.asked_count(self.dir)
 
-    def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+    def work(self, text: str | Resume, images: list[tuple[str, bytes]]) -> None:
         finished = False
         try:
-            message: str | None = text
+            message: str | Resume | None = text
             while message:
                 if not self.turn(message, images):
                     break
@@ -876,9 +886,11 @@ class Controller:
                 return str(exc)
         return None
 
-    def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+    def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
-        asked, at, sent = text, len(self.agent.items), time.time()
+        resuming = isinstance(text, Resume)
+        asked = text if isinstance(text, str) else "Try again"
+        at, sent = len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
         slot: int | None = None
@@ -887,14 +899,17 @@ class Controller:
         def record(commit: str | None) -> None:
             with self.lock:
                 snap["commit"] = commit
-                records = self.messages()
+                # A retry has its own file boundary for offline edits, but no new rewindable message.
                 if slot is None:
-                    self.save_messages(records + [{**entry, "commit": commit}])
+                    if not resuming:
+                        self.save_messages(self.messages() + [{**entry, "commit": commit}])
                     return
                 # The reply finished first. Only fill in its own placeholder, never a later message's.
-                if commit and slot < len(records) and records[slot] == entry:
-                    records[slot]["commit"] = commit
-                    self.save_messages(records)
+                if commit and not resuming:
+                    records = self.messages()
+                    if slot < len(records) and records[slot] == entry:
+                        records[slot]["commit"] = commit
+                        self.save_messages(records)
             if commit:
                 self.snaps.finish(commit, commit)
 
@@ -906,7 +921,8 @@ class Controller:
                     # Session ordering and rewind need this message as soon as the reply goes idle.
                     records = self.messages()
                     slot = len(records)
-                    self.save_messages(records + [entry])
+                    if not resuming:
+                        self.save_messages(records + [entry])
                 commit = snap.get("commit")
             if commit:
                 self.snaps.finish(commit, commit)
@@ -920,13 +936,14 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
-            trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
-            self.fresh = False
-        elif self.mcp_refresh is not None:
-            text = self.mcp_refresh + "\n\n" + text
-        self.mcp_refresh = None
+        if isinstance(text, str):
+            if self.fresh:
+                trusted = self.agent.cfg.get("project_instructions", True) is not False
+                text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+                self.fresh = False
+            elif self.mcp_refresh is not None:
+                text = self.mcp_refresh + "\n\n" + text
+            self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
@@ -971,7 +988,8 @@ class Controller:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
-            self.emit({"type": "turn_end", "status": "error", "not_sent": [asked], "give_back": [asked],
+            unsent = [] if resuming else [asked]
+            self.emit({"type": "turn_end", "status": "error", "not_sent": unsent, "give_back": unsent,
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False
@@ -988,7 +1006,8 @@ class Controller:
         else:
             finish_text()
         elapsed_s = round(time.time() - t0, 1)
-        self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
+        self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
+                   "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
@@ -1233,6 +1252,7 @@ class Controller:
                 self.agent.cut_items(cut)
                 self.agent.save_transcript()
                 self.questions.clear()
+                self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()

@@ -393,7 +393,9 @@ def test_older_turns_prepend_without_moving_the_reader_or_disturbing_a_live_repl
     assert page.eval("Math.abs(first.getBoundingClientRect().top - startTop) < 2")
     assert page.eval("work.isConnected && work.open && reply === view.text && reply.node.isConnected")
     page.eval("show({type:'text',delta:' more'}); show({type:'block_end'})")
-    assert page.eval("reply.raw === 'Streaming more' && view.asked.n === 75 && !view.stuck")
+    assert page.eval("reply.raw === 'Streaming more' && !view.stuck")
+    assert page.eval("[...log.querySelectorAll('.you')].at(-1).dataset.n === '75' && "
+                     "view.sent.at(-1) === 'Question 75'")
     page.eval("document.querySelector('.timeline-mark').click()")
     page.wait_for("document.activeElement?.dataset.n === '0'")
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>Number(n.dataset.n))") == list(range(76))

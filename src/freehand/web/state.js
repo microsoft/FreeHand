@@ -56,7 +56,7 @@
         const body = JSON.stringify({ changes, client, seq: sent, returns: receipts });
         const response = await fetch("/api/workbench/state", { method: "POST",
           headers: { "Content-Type": "application/json", ...window.freehandAuthHeaders() }, body,
-          signal: abort.signal,
+          signal: abort.signal, priority: "high",
           // keepalive has a shared byte quota, not a JavaScript character limit (notably for Chinese drafts).
           keepalive: leaving === true && new Blob([body]).size < 50000 });
         if (!response.ok) throw new Error((await response.json()).error || "Draft storage unavailable");

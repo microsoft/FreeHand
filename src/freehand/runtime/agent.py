@@ -42,7 +42,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, NamedTuple
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
@@ -695,6 +695,11 @@ def network_error(exc: BaseException) -> bool:
 
 class Cancelled(Exception):
     """The person stopped the turn (Agent.cancel from another thread)."""
+
+
+class Resume(NamedTuple):
+    """Retry this failed model call, not a new message from the person."""
+    turn: int
 
 
 class SessionBusy(RuntimeError):
@@ -1900,10 +1905,13 @@ class Agent:
             if self.edited_pending:
                 self.save_meta()
 
-    def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
+    def can_resume(self, turn: int) -> bool:
+        return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
+
+    def submit(self, text: str | Resume, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
-        """Add the person's message (and any images) and run one turn. Returns (status, summary or reply
-        text). A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
+        """Submit a new message or resume a failed call. Returns (status, summary or reply text).
+        A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
         with self._session_lock():
             try:
@@ -1912,9 +1920,16 @@ class Agent:
                     self.reset_cancel()
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
+                # Another process may have advanced the session since the button was clicked.
+                if isinstance(text, Resume) and not self.can_resume(text.turn):
+                    raise ValueError("This failed request is no longer current.")
                 self.flush_notes()
-                self._append_user(text, images)
-                self.journal("user", text=text, images=len(images or []))
+                if isinstance(text, Resume):
+                    self.journal("turn_resume")
+                    self.observe("turn_resume")
+                else:
+                    self._append_user(text, images)
+                    self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
                 if self.edited_pending:
@@ -1983,7 +1998,8 @@ class Agent:
                 message = self._append_user(text, images)
                 if rollback is not None:  # A message arrived while the forced summary was running.
                     rollback[0].append(message.copy())
-            if pending and self.edited_pending:
+            # Once a message is shown as delivered, a failed request must be resumable even after a restart.
+            if pending:
                 self.save_transcript()
                 self.save_meta()
             for text, images in pending:

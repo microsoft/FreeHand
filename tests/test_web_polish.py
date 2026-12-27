@@ -162,7 +162,8 @@ def test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation
 
 
 def test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_a_button(page):
-    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); show({type:'turn_end', status:'error',"
+    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); "
+              "show({type:'turn_end', turn:1, status:'error',"
               " summary:'The model service refused the request. See https://status.example.com/now for more.'})")
     page.wait_for("Boolean(log.querySelector('.receipt.err .again'))")
     look = page.eval("""(() => {

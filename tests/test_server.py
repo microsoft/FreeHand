@@ -220,6 +220,44 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
 
 
+def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+        original = controller.agent.call_model
+        duplicates = []
+
+        def offline():
+            if controller.agent.meta["turn"] == 2:
+                duplicates.append(project.request(at + "/resume", {"turn": 1})[0])
+            raise ModelError(502, "Offline")
+
+        monkeypatch.setattr(controller.agent, "call_model", offline)
+        assert project.request(at + "/resume", {})[0] == 400
+        assert project.request(at + "/resume", {"turn": 0})[0] == 409
+        assert project.request(at + "/message", {"text": "check this"})[0] == 200
+        wait_until(lambda: not controller.busy, what="the first failure")
+        assert project.request(at + "/resume", {"turn": 1}) == (200, {"result": "started"})
+        wait_until(lambda: not controller.busy, what="the second failure")
+        assert duplicates == [409] and not controller.queued
+        assert project.request(at + "/resume", {"turn": 1})[0] == 409
+        monkeypatch.setattr(controller.agent, "call_model", original)
+        assert project.request(at + "/resume", {"turn": 2})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert project.request(at + "/resume", {"turn": 2})[0] == 409
+        assert len(srv.requests) == 1
+        assert len(controller.messages()) == controller.asked_count() == 1
+        assert project.request(at + "/rewind", {"n": 0, "what": "conversation"})[1]["history"] == []
+    finally:
+        srv.close()
+
+
 def test_newly_trusted_folder_can_warm_without_a_conversation(project):
     from freehand import snapshots
     work = project.hub.cwd

@@ -7,7 +7,8 @@ checkpoints (snapshots.json), so a second session in a folder adds what changed,
 In a git repository the private one borrows the project's object store (objects/info/alternates): files the project
 has committed are already there and are not stored again. Nothing is ever written
 to the project's own repository, index or branches. Files the project's .gitignore excludes are not snapshotted (and
-so not restored). Sessions from before this keep their own <session>/snapshots.git.
+so not restored); a checkpoint lists them, so that undo does not take one for a new file once the rules change.
+Sessions from before this keep their own <session>/snapshots.git.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
 from freehand import gitpaths, safepath, session
@@ -41,6 +42,7 @@ ALWAYS_LEFT_OUT = ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", 
                    ".ruff_cache/", ".tox/", ".DS_Store"]
 # The project's own .git/config is read by rev-parse here, and core.fsmonitor there would run a command it names.
 GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false")   # paths as they are: 说明.md, not "\350…"
+LEFT_OUT = "left out: "                          # the last line of a checkpoint's message, before a JSON list of paths
 IDENTITY = ["-c", "user.name=freehand", "-c", "user.email=freehand@localhost", "-c", "commit.gpgsign=false"]
 
 
@@ -260,7 +262,7 @@ class _Store:
         if gate and gate.expired:
             raise SnapshotTimeout(SKIPPED)
 
-    def _git(self, *args: str, check: bool = True, warm: bool = False) -> str:
+    def _git(self, *args: str, check: bool = True, warm: bool = False, stdin: str | None = None) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         if warm:
             env["GIT_INDEX_FILE"] = str(self.git_dir.resolve() / "warm-index")
@@ -270,7 +272,7 @@ class _Store:
                 out = subprocess.run(
                     self._command(*args),
                     cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-                    env=env)
+                    env=env, input=stdin)
             except FileNotFoundError:
                 self._permanent_disabled = True
                 raise SnapshotError("git is not installed") from None
@@ -282,7 +284,8 @@ class _Store:
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
 
-    def _stage(self, *, warm: bool = False) -> None:
+    def _stage(self, *, warm: bool = False) -> list[str]:
+        """Bring the index up to the files now. Returns the nested repositories it had to skip."""
         if not (self.git_dir / "HEAD").exists():
             self._git("init", "-q")
             (self.git_dir / "info").mkdir(exist_ok=True)
@@ -295,6 +298,7 @@ class _Store:
             pending = self._reuse_index()
         skip = self._skipped_paths(warm, pending)
         self._git("add", "-A", "--", ".", *(f":(exclude,literal){p.rstrip('/')}" for p in skip), warm=warm)
+        return skip
 
     def _reuse_index(self) -> str | None:
         # Git add refreshes edited files itself. Only newly ignored or oversized files must leave the index.
@@ -372,6 +376,7 @@ class Snapshots(_Store):
         super().__init__(workdir, own if (own / "HEAD").exists() else store_for(workdir))
         self.index = session_dir / "snapshots.json"
         self._consecutive_timeouts = 0
+        self._left_out_at: dict[str, set[str]] = {}
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
 
     def entries(self) -> list[dict[str, Any]]:
@@ -404,11 +409,33 @@ class Snapshots(_Store):
                 tmp.unlink()
             raise
 
-    def _commit(self, message: str) -> str:
+    def _commit(self, message: str, list_left_out: bool = False) -> str:
         with self._locked():
-            self._stage()
-            self._git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
+            skipped = self._stage()
+            if list_left_out:
+                message += f"\n\n{LEFT_OUT}{json.dumps(self._ignored() + skipped)}"
+            self._git("commit", "-q", "--allow-empty", "--no-verify", "-F", "-", stdin=message)
             return self._git("rev-parse", "HEAD").strip()
+
+    def _ignored(self) -> list[str]:
+        """The ignored files, and as "name/" the folders ignored as a whole. Unlike `ls-files --directory`, this does
+        not name a folder that only happens to hold nothing but ignored files: a turn may add others there."""
+        rows = self._git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching",
+                         "--ignore-submodules=all").split("\0")
+        return [row[3:] for row in rows if row.startswith("!! ")]
+
+    def _left_out(self, commit: str) -> set[str]:
+        """What was there at checkpoint *commit* but not saved in it; empty for a checkpoint from before this list."""
+        if commit not in self._left_out_at:
+            last = self._git("show", "-s", "--format=%B", commit).strip().rpartition("\n")[2]
+            self._left_out_at[commit] = set(json.loads(last[len(LEFT_OUT):]) if last.startswith(LEFT_OUT) else [])
+        return self._left_out_at[commit]
+
+    def _was_left_out(self, commit: str, path: str) -> bool:
+        """Whether *path*, absent from checkpoint *commit*, may be older than it. The rules that ignored it can change
+        during the turn (an edited .gitignore, another branch); it then looks like a file the turn added."""
+        left_out = self._left_out(commit)
+        return path in left_out or any(f"{folder}/" in left_out for folder in PurePosixPath(path).parents)
 
     def checkpoint_async(self, label: str, then: Any, *, after: threading.Event | None = None) -> CheckpointGate:
         gate = CheckpointGate(self, then)
@@ -445,7 +472,7 @@ class Snapshots(_Store):
             return None
         gate = getattr(self._worker, "gate", None)
         try:
-            commit = self._commit(f"before: {label[:200]}")
+            commit = self._commit(f"before: {label[:200]}", list_left_out=True)
         except SnapshotError as exc:
             with gate.lock if gate else contextlib.nullcontext():
                 if gate and gate.expired:
@@ -530,7 +557,7 @@ class Snapshots(_Store):
             how, source = "restore", now
             for entry in reversed(entries):
                 before, after = trees[entry["commit"]].get(path), trees[entry["end"]].get(path)
-                if before == after:
+                if before == after or before is None and self._was_left_out(entry["commit"], path):
                     continue
                 if result == after:
                     result, source = before, entry["commit"]
@@ -624,11 +651,10 @@ class Snapshots(_Store):
 
     def changes_since(self, commit: str, now: str | None = None) -> list[tuple[str, str]]:
         """(status, path) for every file that differs between *commit* and the files now: A added, M modified,
-        D deleted since the checkpoint."""
+        D deleted since the checkpoint. A file the checkpoint left out is not one that was added."""
         now = now or self._commit("now")
-        out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now)
-        parts = [p for p in out.split("\0") if p]
-        return [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+        pairs = self._pairs(self._git("diff", "--name-status", "--no-renames", "-z", commit, now))
+        return [(status, path) for status, path in pairs if status != "A" or not self._was_left_out(commit, path)]
 
     def diff(self, commit: str, to: str | None = None, max_chars: int = 400_000, path: str = "",
              paths: list[str] | None = None) -> dict[str, Any]:

@@ -34,7 +34,7 @@
     --add: #10291a; --del: #33181c; --select: rgba(164, 139, 255, .28);
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
     --fill: rgba(255, 255, 255, .07); --fill-strong: rgba(255, 255, 255, .12); --thumb: #3b3b42;
-    --accent: #4f8cff;
+    --accent: #4f8cff; --asks-tint: 16%;
   }
 }
 :root[data-theme="dark"] {
@@ -47,7 +47,7 @@
   --add: #10291a; --del: #33181c; --select: rgba(164, 139, 255, .28);
   --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
   --fill: rgba(255, 255, 255, .07); --fill-strong: rgba(255, 255, 255, .12); --thumb: #3b3b42;
-  --accent: #4f8cff;
+  --accent: #4f8cff; --asks-tint: 16%;
 }
 
 * { box-sizing: border-box; }
@@ -158,6 +158,18 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
 .desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
+/* on Windows there is no title bar or menu bar either: the window's three buttons sit over the top right corner,
+   above the conversation and the drawer, the sidebar runs to the top, and the strip beside them is what the window
+   is dragged by. Its height follows the window's buttons, which do not grow with the page's zoom. */
+.window-drag { display: none; }
+.desktop.win { --title-bar: env(titlebar-area-height, 32px); }
+.desktop.win #app { grid-template-rows: var(--title-bar) minmax(0, 1fr); }
+.desktop.win #side { grid-row: 1 / 3; padding-top: calc(var(--title-bar) + 8px); }
+.desktop.win main, .desktop.win #drawer { grid-row: 2; }
+.desktop.win .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--title-bar);
+                            pointer-events: none; -webkit-app-region: drag; }
+.desktop.win:has(dialog[open]) .window-drag, .desktop.win:has(body > .pop) .window-drag {
+  -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
 .brand-tools { display: flex; gap: 2px; }
 .logo { display: block; line-height: 0; }
@@ -242,6 +254,10 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
   #sessions .row .x { display: inline-flex; position: static; flex: none; }
   #sessions .row .meta { display: none; }
 }
+/* questions wait for the person: a label of its own colour, where the other rows have their time */
+#sessions .row .meta.asks { align-self: center; padding: 1.5px 7px; border-radius: var(--radius-full);
+                            font-size: var(--text-xs); font-weight: 500; line-height: 15px; color: var(--pink);
+                            background: color-mix(in srgb, var(--pink) var(--asks-tint, 12%), transparent); }
 #sessions .row:hover .meta, #sessions .row:focus-within .meta, #sessions .row:has(.x.open) .meta { visibility: hidden; }
 #sessions .empty { color: var(--faint); font-size: var(--text-m); padding: 8px; }
 #sessions .row.hit { flex-wrap: wrap; row-gap: 1px; }
@@ -268,7 +284,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #history-find { height: 32px; padding-left: 29px; }
 #history-list .period { color: var(--muted); font-size: var(--text-s); font-weight: 500; margin: 14px 8px 4px; }
 #sessions #history-list .row { padding-left: 8px; scroll-margin-top: 76px; }
-#sessions #history-list .row:is(.busy,.unread,.drafted) { padding-left: 24px; }
+#sessions #history-list .row:is(.busy,.unread,.drafted,[aria-busy]) { padding-left: 24px; }
 #sessions .row.folder { align-items: center; gap: 9px; padding: 7px 8px; width: 100%; text-align: left; }
 #history-list .folder:has(.tools .open) .meta, #history-list .folder:is(:hover,:focus-within) .meta { display: none; }
 @media (hover: none) { #history-list .folder .tools { display: flex; } }
@@ -1024,7 +1040,8 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
                              z-index: 15; transform: translateX(-100%); transition: transform .2s; }
   #app.nav #side { transform: none; box-shadow: var(--shadow); }
   #app.nav #scrim, #app.drawer #scrim { display: block; }
-  #drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); z-index: 12; box-shadow: var(--shadow); }
+  #drawer { position: fixed; inset: var(--title-bar, 0px) 0 0 auto; width: min(640px, 100vw); z-index: 12;
+            box-shadow: var(--shadow); }
   #menu { display: inline-flex; }
   #head, #log, #dock { padding-left: 14px; padding-right: 14px; }
   .desktop.mac #head { padding-left: 84px; }          /* clear of the window's buttons */
@@ -1161,10 +1178,21 @@ a, .file-open { color: var(--link); }
 .code-bar { padding: 4px 8px 0 14px; min-height: 32px; }
 .code-tools { display: inline-flex; align-items: center; gap: 2px; }
 .code-bar button { opacity: .7; }
-.code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code.wrap > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-bar button[data-md-view] { padding-inline: 8px; opacity: 1; }
+.code-bar:has([data-md-view]) { flex-wrap: wrap; gap: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--hair); }
+.md-preview { padding: 14px; }
+.md-preview > :first-child { margin-top: 0; }
+.md-preview > :last-child { margin-bottom: 0; }
 .step .cmd > .i { vertical-align: -.2em; margin-right: 7px; color: var(--muted); }
 #latest { box-shadow: var(--shadow); padding: 6px 12px; }
-#sessions .row[aria-busy] { background: var(--hover); cursor: progress; }
+#sessions .row[aria-busy] > :is(.dot, .draft) { visibility: hidden; }
+#sessions .row[aria-busy]::before { content: ""; position: absolute; left: 6px; top: 50%; margin-top: -6px;
+  width: 12px; height: 12px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; }
+@keyframes opening-session { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  #sessions .row[aria-busy]::before { animation: opening-session .8s linear infinite; }
+}
 #sessions .row.current { box-shadow: none; }
 #sessions .row.unread > .name { font-weight: 600; }
 #sessions .row:focus-visible { outline-offset: -2px; }

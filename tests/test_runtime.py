@@ -101,6 +101,33 @@ def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
     assert (h / "log" / "outputs" / "t004_c1.txt").exists()
 
 
+def test_resume_after_restart_keeps_delivered_input_without_another_user_message(tmp_path, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        runtime = load_runtime(h)
+        agent = runtime.Agent(h)
+        agent.start()
+        agent.queue_message("include the report")
+
+        def offline():
+            raise runtime.ModelError(502, "Offline")
+
+        monkeypatch.setattr(agent, "call_model", offline)
+        assert agent.submit("check this")[0] == "error"
+        retry = runtime.Resume(agent.meta["turn"])
+        reopened = runtime.Agent(h)
+        reopened.start()
+        assert reopened.submit(retry) == ("replied", "Recovered.")
+        with pytest.raises(ValueError, match="no longer current"):
+            reopened.submit(retry)
+        assert len(srv.requests) == 1
+        users = [i["content"][0]["text"] for i in srv.requests[0]["input"] if i.get("role") == "user"]
+        assert users == ["check this", "include the report"]
+    finally:
+        srv.close()
+
+
 def test_max_turns_resets_for_each_submission_without_restarting(tmp_path):
     srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 5)] + [[say("done")]])
     try:
