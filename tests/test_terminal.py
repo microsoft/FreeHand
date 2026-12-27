@@ -750,6 +750,19 @@ def test_local_links_show_unicode_paths_in_live_and_resumed_replies(replay):
     assert "Web 模板 (./模板仓库/template-python-web/README.md#L1) 和 Batch (../模板/批次.md#L2)" in buf.getvalue()
 
 
+def test_copying_a_wrapped_unicode_link_keeps_the_local_path_intact():
+    log = tui.ScreenLog()
+    r = ui.Renderer(Console(file=log, force_terminal=True, width=25, highlight=False))
+    r.reply("[docs](./%E6%A8%A1%E6%9D%BF仓库/template-python-web/使用说明/README.md#L1)")
+    log.view(40)
+    first = next(i for i in range(len(log.lines)) if "./" in log.plain(i))
+    last = next(i for i in range(len(log.lines)) if "#L1" in log.plain(i))
+    assert first < last
+    log.press(first, 0)
+    log.drag(last, 25)
+    assert log.selected() == "docs (./模板仓库/template-python-web/使用说明/README.md#L1)"
+
+
 def test_unicode_link_shows_a_matching_path_once_and_decodes_only_the_displayed_path():
     r, buf = renderer()
     r.reply("[中.md](%E4%B8%AD.md) and [docs](./%E4%B8%AD.md?q=%E4%B8%AD#%E4%B8%AD)")
