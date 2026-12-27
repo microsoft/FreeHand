@@ -62,7 +62,7 @@ let bridge, sent;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "desktop", "preload.js"), "utf8"), {
   process: { platform: "win32" },
   require: () => ({ contextBridge: { exposeInMainWorld: (_, value) => { bridge = value; } }, webUtils: {},
-                    ipcRenderer: { send: (...args) => { sent = args; } } }),
+                    ipcRenderer: { on() {}, send: (...args) => { sent = args; } } }),
 });
 bridge.setTitleBar("#ededef");
 assert.deepEqual(JSON.parse(JSON.stringify(sent)), ["title-bar", "#ededef"]);

@@ -22,7 +22,7 @@ const SCRIPTS = "https://raw.githubusercontent.com/microsoft/FreeHand/main";
 const INSTALL = process.platform === "win32" ? ".\\install.ps1 (in the Windows Beta source folder)"
   : `curl -LsSf ${SCRIPTS}/install.sh | sh`;
 let win = null;
-let unseenTurns = 0;
+let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
@@ -273,9 +273,11 @@ function createWindow(url) {
   win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
   win.on("focus", () => {
     notices.clear();
-    unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
-    win.flashFrame(false);
+    else if (process.platform === "win32") {
+      if (unseenTurns) win.setIcon(ICON);
+    } else win.flashFrame(false);
+    unseenTurns = 0;
   });
   win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
     if (isEditable) {
@@ -387,7 +389,18 @@ ipcMain.on("notice-pointer", (event, over) => notices.pointer(event.sender, over
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
-  if (app.dock) app.dock.setBadge(String(unseenTurns)); else win.flashFrame(true);
+  if (app.dock) app.dock.setBadge(String(unseenTurns));
+  else if (process.platform === "win32") {
+    // Windows fixes native overlays at the lower right. Compose the window icon for an upper-right count.
+    taskbarArt ??= nativeImage.createFromPath(ICON).resize({ width: 128 }).toDataURL();
+    win.webContents.send("taskbar-badge", unseenTurns, taskbarArt);
+  } else win.flashFrame(true);
+});
+ipcMain.on("taskbar-badge", (event, count, png) => {
+  // Drawing in the renderer takes a round trip. A focus change or another turn can supersede it.
+  if (process.platform !== "win32" || !trusted(event) || !win || win.isFocused() || !unseenTurns) return;
+  if (count !== unseenTurns || typeof png !== "string" || !png.startsWith("data:image/png;base64,")) return;
+  win.setIcon(nativeImage.createFromDataURL(png));
 });
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
