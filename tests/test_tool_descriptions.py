@@ -17,7 +17,8 @@ from freehand.runtime.agent import tool_specs
 def test_interactive_protocol_requires_description_and_returns_fresh_specs():
     specs = tool_specs("someone")
     params = specs[0]["parameters"]
-    assert set(params["properties"]) == {"command", "timeout_s", "description"}
+    assert set(params["properties"]) == {"command", "timeout_s", "description", "background"}
+    assert params["properties"]["background"]["type"] == "boolean"
     assert params["required"] == ["command", "description"]
     description = params["properties"]["description"]
     assert description["type"] == "string"
@@ -70,7 +71,8 @@ def test_headless_runs_omit_description_even_with_progress_updates(tmp_path, pro
             tool = request["tools"][0]
             tool = tool.get("function", tool)
             schema = tool.get("parameters", tool.get("input_schema"))
-            assert set(schema["properties"]) == {"command", "timeout_s"}
+            assert set(schema["properties"]) == {"command", "timeout_s", "background"}
+            assert schema["properties"]["background"]["type"] == "boolean"
             assert schema["required"] == ["command"]
             assert "bash -lc" in tool["description"]
     finally:
