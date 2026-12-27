@@ -462,8 +462,6 @@
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
     "Asked 1 question": "问了 1 个问题", "Waiting": "等待回答", "Skipped": "已跳过", "stopped": "已停止",
     "no result": "没有结果",
-    "Rewind the conversation to before your last message and send it again":
-      "把对话回退到你上一条消息之前，再重新发送",
     ["Another session overlapped this turn in the same folder. Authorship is ambiguous; review the diff and "
       + "restore individual changes in Git, or use separate worktrees for parallel work."]:
       "另一个会话在同一目录里与这一轮同时改过文件，无法确定哪些改动属于谁。"
