@@ -58,8 +58,11 @@ Every setting is in [config.md](config.md).
 The conversation scrolls up: your messages, the model's replies as rendered Markdown, a run of commands as one line
 ("Read 2 files, ran 3 shell commands"), and a line whenever the model edits its own context. A command that failed
 stays under that line with how it ended and the end of its output; Ctrl-O shows every command with all of its output.
-While the model works, a line above the input names the command that is running and for how long. Below sit the
-input and a footer with the model, context use and cost.
+
+As soon as a command starts, its name and elapsed time appear above the input. In full-screen mode, the summary
+counts only completed commands. With commands folded, the latest line of output appears in the space below the
+running command without moving the conversation. Outside full-screen mode, you see up to four lines of output.
+The footer below the input shows the model, context use and cost.
 
 | Key | What it does |
 |---|---|
