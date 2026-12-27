@@ -157,9 +157,9 @@ Standard requests `default`, Fast requests `priority`, and Ultrafast requests `u
 restore the connection default, which omits the field if unspecified. This also clears an unsupported selection.
 
 For Responses the override lives in `model_options[model].service_tier`. Chat Completions uses
-`model_options[model].request_extra.service_tier` and keeps the other extra parameters. As with any per-model
-`request_extra`, this object replaces the connection's extra parameters. Anthropic and Copilot use other protocols
-and these commands leave them unchanged.
+`model_options[model].request_extra.service_tier`. A speed-only override inherits the connection's other extra
+parameters. A per-model `request_extra` with other fields still replaces the connection's extra parameters.
+Anthropic and Copilot use other protocols and these commands leave them unchanged.
 
 ### Responses processing tier
 

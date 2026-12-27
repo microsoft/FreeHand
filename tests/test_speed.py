@@ -70,6 +70,21 @@ def test_picker_and_reset_preserve_model_options_and_inherited_speed(tmp_path, m
     assert session.speed_tier(app.agent.cfg) == "default"
 
 
+def test_chat_speed_keeps_inheriting_connection_parameters(tmp_path):
+    app = terminal(tmp_path, provider=providers.CHAT, api_base="http://localhost:9000/v1",
+                   request_extra={"temperature": 0.3, "service_tier": "flex"})
+    app.handle("/fast")
+    updated = {"temperature": 0.7, "top_p": 0.9, "service_tier": "auto"}
+    session.save_setting("request_extra", updated)
+    assert session.new_config(tmp_path, interactive=True)["request_extra"] == {**updated, "service_tier": "priority"}
+    app.open(app.dir)
+    assert app.agent.cfg["request_extra"] == {"temperature": 0.3, "service_tier": "priority"}
+    app.handle("/speed reset")
+    assert app.agent.cfg["request_extra"] == {"temperature": 0.3, "service_tier": "flex"}
+    assert session.new_config(tmp_path, interactive=True)["request_extra"] == updated
+    assert "model_options" not in session.read_settings()
+
+
 def test_speed_changes_merge_with_latest_profile_without_changing_session_snapshot(tmp_path):
     app = terminal(tmp_path, provider=providers.CHAT, api_base="http://localhost:9000/v1",
                    model_options={"one": {"request_extra": {"temperature": 0.1}}})
