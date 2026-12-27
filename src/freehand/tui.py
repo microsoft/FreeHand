@@ -817,7 +817,9 @@ class InputArea:
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.answer = Buffer(multiline=False)
         self.question: dict[str, Any] | None = None
-        self.answers: list[str] = []
+        self.answers: list[str] = []            # what is typed so far, one per question of the request below
+        self.answers_for: str | None = None
+        self.at = 0                             # the question in view
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
         self.found = (0, 0)                    # (which match, how many)
@@ -1067,24 +1069,66 @@ class InputArea:
         self.question = None
         self.app.layout.focus(self.buffer)
 
+    def _drafts(self, request: dict[str, Any]) -> list[str]:
+        """The answers typed so far for *request*. Leaving the panel keeps them; another request starts empty."""
+        if self.answers_for != request["id"] or len(self.answers) != len(request["questions"]):
+            self.answers_for, self.answers, self.at = request["id"], [""] * len(request["questions"]), 0
+        return self.answers
+
+    def _show_question(self, index: int) -> None:
+        self.answers[self.at] = self.answer.text
+        self.at = index
+        self.answer.document = Document(self.answers[index], len(self.answers[index]))
+
+    def _picked(self) -> bool:
+        """Whether the answer line holds nothing the person typed: it is empty, or it is one of the choices."""
+        text = self.answer.text
+        return not text or text in self.question["questions"][self.at].get("options", [])
+
     def _question_text(self) -> Fragments:
         pending = self._pending_questions()
         if not pending:
             return []
         request = self.question or pending[0]
-        index = len(self.answers) if self.question else 0
-        questions = request["questions"]
-        q = questions[index]
-        number = f" {index + 1}/{len(questions)}" if len(questions) > 1 else ""
-        heading = "Waiting for your answer" if request["wait"] else "Question for you"
-        out = [("class:accent.bold", f" ◆ {heading}{number}  "), ("", q["title"])]
+        questions, drafts = request["questions"], self._drafts(request)
+        q, width = questions[self.at], max(self._width() - 4, 16)
+        typed = [d.strip() for d in drafts]
+        if self.question:
+            typed[self.at] = self.answer.text.strip()
+        # The activity line above already says when the model waits for this; the card only says what it is.
+        out: Fragments = [("class:accent.bold", " ◆ Question for you")]
+        if len(questions) > 1:
+            cells = [f" {i + 1}{' ✓' if text else ''} " for i, text in enumerate(typed)]
+            if get_cwidth("".join(cells)) + 30 <= width:           # which are answered, and which one this is
+                out.append(("", "  "))
+                out += [("class:suggest.selected class:band" if i == self.at else "class:ok" if typed[i]
+                         else "class:dim", cell) for i, cell in enumerate(cells)]
+            else:
+                out.append(("class:dim", f"  {self.at + 1} of {len(questions)}"))
         if not self.question:
-            return out + [("class:dim", "   F2 to answer")]
-        for text in q.get("options", []):
-            active = self.answer.text == text
-            out.append(("class:accent" if active else "class:dim", ("\n   ● " if active else "\n   ○ ") + text))
-        hint = "↑↓ select or type" if q.get("options") else "Type your answer"
-        return out + [("class:dim", f"\n   {hint} · Enter confirm · F3 skip request · Esc back")]
+            out.append(("class:dim", " · F2 to answer"))
+        lines = [line for part in str(q["title"]).splitlines() for line in wrap(part, width)] or [""]
+        if not self.question and len(lines) > 3:                   # in passing it is a notice, not the whole card
+            lines = lines[:2] + [fit(lines[2] + " …", width)]
+        out += [("class:title", "\n   " + line) for line in lines]
+        if not self.question:
+            return out
+        options = q.get("options", [])
+        if options:
+            out.append(("", "\n"))
+        for text in options:
+            sel = self.answer.text == text
+            band = " class:band" if sel else ""
+            first, *more = wrap(text, width - 2)
+            style = ("class:suggest.selected" if sel else "class:suggest") + band
+            out += [("", "\n"), ("class:suggest.mark" + band, "   ❯ ") if sel else ("", "     "),
+                    (style, pad(first, width - 2) if sel else first)]
+            out += [(style, "\n" + (pad("     " + line, width + 3) if sel else "     " + line)) for line in more]
+        left = [i for i, text in enumerate(typed) if not text and i != self.at]
+        hint = (["←→ question"] if len(questions) > 1 else []) + [
+            "↑↓ choose or type your own" if options else "type your answer",
+            "enter next" if left else "enter send", "f3 skip all" if len(questions) > 1 else "f3 skip", "esc back"]
+        return out + [("class:dim", "\n\n   " + fit(" · ".join(hint), width))]
 
     def _bindings(self) -> KeyBindings:
         kb = KeyBindings()
@@ -1101,24 +1145,40 @@ class InputArea:
             requests = self._pending_questions()
             if requests:
                 self.question = requests[0]
-                self.answers = []
-                self.answer.reset()
+                drafts = self._drafts(self.question)
+                self.answer.document = Document(drafts[self.at], len(drafts[self.at]))
                 self.app.layout.focus(self.answer)
 
         @kb.add("escape", filter=answering, eager=True)
         @kb.add("f2", filter=answering)
         def _(event: Any) -> None:
+            self.answers[self.at] = self.answer.text         # F2 comes back to what was typed
             self._close_question()
 
         @kb.add("up", filter=answering)
         @kb.add("down", filter=answering)
         def _(event: Any) -> None:
-            choices = self.question["questions"][len(self.answers)].get("options", [])
+            choices = self.question["questions"][self.at].get("options", [])
             if choices:
                 step = 1 if event.key_sequence[0].key == Keys.Down else -1
                 pos = choices.index(self.answer.text) if self.answer.text in choices else (-1 if step == 1 else 0)
                 text = choices[(pos + step) % len(choices)]
                 self.answer.document = Document(text, len(text))
+
+        # An arrow moves between the questions unless it has somewhere to go in what the person typed; Tab always
+        # moves, as it does between the lists of a picker.
+        at_start = Condition(lambda: self._picked() or self.answer.cursor_position == 0)
+        at_end = Condition(lambda: self._picked() or self.answer.cursor_position == len(self.answer.text))
+
+        @kb.add("left", filter=answering & at_start)
+        @kb.add("s-tab", filter=answering)
+        @kb.add("right", filter=answering & at_end)
+        @kb.add("tab", filter=answering)
+        def _(event: Any) -> None:
+            step = 1 if event.key_sequence[0].key in (Keys.Right, Keys.Tab) else -1
+            index = self.at + step
+            if 0 <= index < len(self.answers):
+                self._show_question(index)
 
         @kb.add("enter", filter=answering)
         @kb.add("f3", filter=answering)
@@ -1126,15 +1186,19 @@ class InputArea:
             skip = event.key_sequence[0].key == Keys.F3
             if not skip:
                 if not self.answer.text.strip():
+                    self.flash("Choose or type an answer; F3 skips the request")
                     return
-                self.answers.append(self.answer.text.strip())
-                self.answer.reset()
-                if len(self.answers) < len(self.question["questions"]):
+                self.answers[self.at] = self.answer.text
+                count = len(self.answers)                    # the next one without an answer, the earlier ones last
+                left = [i % count for i in range(self.at + 1, self.at + count) if not self.answers[i % count].strip()]
+                if left:
+                    self._show_question(left[0])
                     return
             try:
-                self.host.questions.answer(self.question["id"], None if skip else self.answers)
+                self.host.questions.answer(self.question["id"], None if skip else [a.strip() for a in self.answers])
             except ValueError as exc:
                 self.flash(str(exc))
+            self.answers_for = None
             self._close_question()
         operator = create_operator_decorator(kb)
 
@@ -1440,7 +1504,12 @@ class InputArea:
                                                                       ("class:dim", "search: ")])
         finding = Condition(lambda: self.finding is not None)
         answering = Condition(lambda: self.question is not None)
-        answer = Window(BufferControl(buffer=self.answer), height=1,
+        def answer_placeholder() -> Fragments:
+            choices = self.question and self.question["questions"][self.at].get("options")
+            return [("class:placeholder", "Choose above, or type your own answer" if choices else "Type your answer")]
+
+        answer = Window(BufferControl(buffer=self.answer, input_processors=[ConditionalProcessor(
+            AfterInput(answer_placeholder), filter=Condition(lambda: not self.answer.text))]), height=1,
                         get_line_prefix=lambda line, wrap: [("class:accent.bold", " › ")])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
@@ -1528,7 +1597,7 @@ class InputArea:
 
     def _hints(self) -> Fragments:
         if self.question:
-            return [("class:dim", "enter confirms answer")]
+            return [("class:dim", "esc returns to your message")]
         if self.finding:
             which, count = self.found
             got = (f"{which} of {count}" if count else "no match") if self.find.text else "type to search"
