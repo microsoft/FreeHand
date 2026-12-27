@@ -116,13 +116,13 @@ const readResponse = async (response) => {
   return data;
 };
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const headers = { ...window.freehandAuthHeaders() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const options = body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) };
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(path, { ...options, signal });
   } catch {                                           // the browser's "Failed to fetch" says nothing to act on
     throw Object.assign(new Error(GONE), { code: "gone" });
   }
@@ -2631,6 +2631,8 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
+  let timer, request;
+  const cancel = () => { clearTimeout(timer); request?.abort(); };
   openDialog((box, done) => {
     box.setAttribute("aria-label", "Quick switcher");
     box.append(el("h2", "", "Go anywhere"));
@@ -2649,7 +2651,7 @@ function commandPalette() {
     results.setAttribute("aria-label", "Quick switcher results");
     const status = el("p", "lede");
     status.setAttribute("role", "status");
-    let choices = [], at = 0, generation = 0, timer;
+    let choices = [], at = 0, generation = 0;
     let pressing = false, redraw = false, pendingFound = null;
     results.addEventListener("pointerdown", () => { pressing = true; });
     const release = () => {
@@ -2732,13 +2734,14 @@ function commandPalette() {
     };
     search.addEventListener("input", () => {
       const mine = ++generation, q = search.value.trim();
-      clearTimeout(timer);
+      cancel();
       draw();
       if (!q) return;
       status.textContent = "Searching conversations…";
       timer = setTimeout(async () => {
         try {
-          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
+          request = new AbortController();
+          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`), undefined, request.signal);
           if (mine === generation && box.open && search.isConnected) draw(found);
         } catch (err) { if (mine === generation && search.isConnected) status.textContent = err.message; }
       }, 160);
@@ -2755,7 +2758,7 @@ function commandPalette() {
     box.append(search, results, status);
     draw();
     setTimeout(() => search.focus());
-  }, "palette");
+  }, "palette").finally(cancel);
 }
 
 function initPanelResize() {
@@ -7038,6 +7041,7 @@ function search(on) {
   if (on && view.sidebar) { view.sidebar = null; drawSessions(); }
   find.parentNode.hidden = !on;
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
+  cancelSearch();
   find.value = view.filter = "";
   drawSessions();
 }
@@ -7045,16 +7049,22 @@ const filterSessions = () => search(true);
 $("quick").replaceChildren(icon("search"), el("span", "", "Search"), el("kbd", "", `${MOD}K`));
 $("quick").title = `Sessions, projects and actions (${MOD}K)`;
 $("quick").addEventListener("click", commandPalette);
-let searchTimer = 0;
+let searchTimer = 0, searchRequest;
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+}
 find.addEventListener("input", () => {
   view.filter = find.value;
   drawSessions();
-  clearTimeout(searchTimer);
+  cancelSearch();
   const q = find.value.trim().toLowerCase();
   if (!q) return;
   searchTimer = setTimeout(async () => {
     try {
-      const { hits, projects } = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
+      searchRequest = new AbortController();
+      const path = withCwd(`/api/search?q=${encodeURIComponent(q)}`);
+      const { hits, projects } = await api(path, undefined, searchRequest.signal);
       if (view.filter.trim().toLowerCase() !== q) return;      // typed on meanwhile
       view.found = { q, hits, projects: projects || [] };
       drawSessions();

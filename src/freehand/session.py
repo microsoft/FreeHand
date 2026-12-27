@@ -784,12 +784,12 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+def info(d: Path, *, interactive_only: bool = False) -> dict[str, Any]:
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
         return {}
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or (interactive_only and not data.get("interactive")):
         return {}
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))

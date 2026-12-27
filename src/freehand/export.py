@@ -99,13 +99,17 @@ _KIND_JOURNAL = re.compile(
     rb'\A\s*\{\s*"ts"\s*:\s*[^,}\s]+\s*,\s*(?:"turn"\s*:\s*[^,}\s]+\s*,\s*)?"kind"\s*:\s*"([^"\\]*)"')
 
 
+def journal_kind(raw: bytes) -> bytes | None:
+    """Skip huge records without decoding them when their kind is written up front."""
+    m = _KIND_JOURNAL.match(raw) or _KIND_FIRST.match(raw)
+    return m.group(1) if m else None
+
+
 def asked_count(d: Path) -> int:
     """How many messages the person sent as turns, without rebuilding the timeline."""
     count = 0
     for raw in _journal_lines(d):
-        # Skip huge tool/reply records without parsing them when their kind is written up front.
-        m = _KIND_JOURNAL.match(raw) or _KIND_FIRST.match(raw)
-        if m and m.group(1) not in (b"user", b"rewind"):
+        if journal_kind(raw) not in (None, b"user", b"rewind"):
             continue
         try:
             ev = json.loads(raw.decode("utf-8"))

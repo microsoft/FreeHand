@@ -220,8 +220,8 @@ def test_slow_attachment_survives_switch_away_and_back_before_completion(page):
 
 def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.eval("view.overview.projects = [{name:'Garden',path:'/garden',sessions:[{id:'one',title:'Plant trees'}]}]; "
-              "window.realApi=api; window.queries=[]; api=(url,body) => url.startsWith('/api/search') "
-              "? new Promise(resolve=>queries.push({url,resolve})) : realApi(url,body); commandPalette()")
+              "window.realApi=api; window.queries=[]; api=(url,body,signal) => url.startsWith('/api/search') "
+              "? new Promise(resolve=>queries.push({url,resolve,signal})) : realApi(url,body); commandPalette()")
     page.wait_for("document.activeElement.classList.contains('palette-search')")
     assert page.eval("[...document.querySelectorAll('.palette .model-heading')].map(n=>n.textContent)") \
         == ["Sessions", "Projects", "Actions"]
@@ -229,6 +229,7 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.wait_for("queries.length===1")
     page.eval("document.activeElement.value='second'; document.activeElement.dispatchEvent(new Event('input'))")
     page.wait_for("queries.length===2")
+    assert page.eval("queries[0].signal?.aborted && !queries[1].signal.aborted")
     page.eval("queries[1].resolve({hits:[{id:'two',title:'Second result'}],projects:[]}); "
               "queries[0].resolve({hits:[{id:'one',title:'Stale result'}],projects:[]})")
     page.wait_for("document.querySelector('.palette-results').textContent.includes('Second result')")
@@ -241,6 +242,22 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     e2e._press(page, "Enter", 13)
     assert not page.eval("dialog.open")
     assert page.eval("view.session") is None  # /new uses the existing UI action; nothing is sent to a model
+
+
+def test_closing_either_search_aborts_the_pending_fetch(page):
+    page.eval("window.realFetch=fetch; window.pendingSearch=[]; fetch=(path,opts) => "
+              "String(path).startsWith('/api/search?') ? new Promise(() => pendingSearch.push(opts.signal)) "
+              ": realFetch(path,opts); commandPalette()")
+    page.wait_for("document.activeElement.matches('.palette-search')")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===1")
+    e2e._press(page, "Escape", 27)
+    page.wait_for("pendingSearch[0].aborted")
+    page.eval("search(true)")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===2")
+    page.eval("search(false)")
+    assert page.eval("pendingSearch[1].aborted")
 
 
 def test_model_favorites_keep_effort_and_custom_names(page):
