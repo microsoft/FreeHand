@@ -3390,7 +3390,7 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta) {
+function sessionRow(s, meta, project = false) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const unread = unreadRow(s);
   const drafted = !s.busy && !unread && hasDraft(s.id);
@@ -3440,7 +3440,7 @@ function sessionRow(s, meta) {
     info.textContent = `${s.question_count} ?`;
     info.title = "Questions for you";
     info.classList.add("question-label");
-  }
+  } else if (project && meta !== "No project") info.classList.add("raw");
   row.append(name, info, more);
   const open = async () => {
     $("app").classList.remove("nav");
@@ -3756,14 +3756,14 @@ function drawSessionLists() {
       : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => (s.title || "").toLowerCase().includes(q)
         || projectMatches(p, q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
-      const row = results.appendChild(sessionRow(s, name));
+      const row = results.appendChild(sessionRow(s, name, true));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
     }
     if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
     drawActivity();
     return;
   }
-  for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
+  for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project, true));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
   const shown = recent(projects, RECENT.projects, (p) => p.path === place());

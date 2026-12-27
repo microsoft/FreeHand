@@ -293,12 +293,14 @@ def test_rename_project_from_menu_and_keyboard_keeps_the_open_conversation(page,
     assert page.eval("document.activeElement.value") == "Settings"
     ui.key(page, "Enter")
     page.wait_for("$('crumb').textContent === 'Settings'")
+    page.eval("flagSession(view.session, 'pinned', true)")
     page.eval("search(true)")
     page.call("Input.insertText", {"text": "settings"})
     page.wait_for("view.found?.q === 'settings'")
     page.eval("freehandLanguage('zh')")  # user labels aren't interface strings
     assert page.eval("document.querySelector('#session-search .row:not(.project) .meta').textContent") == "Settings"
-    page.eval("search(false)")
+    page.eval("search(false); freehandLanguage('zh')")
+    assert page.eval("document.querySelector('#pinned-list .meta').textContent") == "Settings"
     assert page.eval("$('crumb').textContent") == "Settings"
     assert page.eval("$('crumb').title") == str(tmp_path.resolve())
     assert page.eval(f"document.querySelector('{head} .name').textContent") == "Settings"
