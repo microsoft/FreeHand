@@ -22,6 +22,7 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.clipboard import ClipboardData
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import EditingMode
+from prompt_toolkit.filters import emacs_insert_mode, vi_insert_mode
 from prompt_toolkit.filters import Condition, vi_navigation_mode, vi_waiting_for_text_object_mode
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import History
@@ -1177,6 +1178,14 @@ class InputArea:
         scrolled = Condition(lambda: self.log is not None and self.log.offset > 0)
         # vi: Esc in insert mode goes to normal mode, as in vi; in normal mode it does what Esc does here
         vi_insert = Condition(lambda: self.vim and self.app.vi_state.input_mode == InputMode.INSERT)
+
+        inserting = typing & (emacs_insert_mode | vi_insert_mode)
+
+        @kb.add("left", filter=inserting)
+        @kb.add("right", filter=inserting)
+        def _(event: Any) -> None:
+            step = -1 if event.key_sequence[0].key == Keys.Left else 1
+            self.buffer.cursor_position += step * event.arg
 
         @kb.add("enter", filter=menu & typing)
         def _(event: Any) -> None:
