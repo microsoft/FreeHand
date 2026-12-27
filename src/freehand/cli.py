@@ -1279,6 +1279,17 @@ def cmd_update(args: argparse.Namespace) -> int:
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         print("This CLI ships with Freehand Desktop. Check for updates in Desktop, or rebuild a local build.")
         return 0
+    from freehand import managed
+    rollback = getattr(args, "rollback", False)
+    if managed.layout() is not None:
+        if managed.upgrade(rollback=rollback):
+            print("Freehand updated. Start a new session to use it.")
+            return 0
+        print("Update skipped or failed; the existing launcher was not replaced.", file=sys.stderr)
+        return 1
+    if rollback:
+        print("Rollback requires a managed install.sh installation.", file=sys.stderr)
+        return 1
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
     if cmd is None:
@@ -1469,8 +1480,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
     p.set_defaults(func=cmd_gc)
-    sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
-        func=cmd_update)
+    p = sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)")
+    p.add_argument("--rollback", action="store_true", help="restore the previous managed installation")
+    p.set_defaults(func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
     p.add_argument("--provider", default=argparse.SUPPRESS, choices=list(providers.PROVIDERS))

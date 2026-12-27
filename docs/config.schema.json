@@ -59,6 +59,10 @@
     "update_check": {
       "description": "Check for newer releases at terminal startup.", "type": "boolean", "default": true
     },
+    "auto_update": {
+      "description": "Install updates in the background on new default install.sh installations only.",
+      "type": "boolean", "default": true
+    },
     "progress_updates": {
       "description": "Brief progress reports. On by default in interactive sessions, off in headless runs.",
       "type": "boolean"
