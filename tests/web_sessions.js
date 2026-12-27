@@ -16,7 +16,8 @@ function browser(render = false) {
   const classList = { add() {}, remove() {}, toggle() {} };   // the page marks what just arrived, for the motion
   const node = { focus() {}, classList };
   const context = vm.createContext({
-    view, input, console, setTimeout, clearTimeout, changedTimer: 0, window: {freehandAuthHeaders: () => ({})},
+    view, input, console, setTimeout, clearTimeout, AbortController, changedTimer: 0,
+    window: {freehandAuthHeaders: () => ({})},
     authURL: (path) => `${path}?ticket=test-ticket`, scheduleAssetTicket() {},
     localStorage: { getItem() { return null; }, setItem() {} },
     $: (id) => id === "input" ? input : node,
@@ -97,7 +98,7 @@ const cases = {
   async status_order() {
     const context = vm.createContext({
       localStorage: { getItem() { return null; }, setItem() {} },
-      view: { session: null }, document: { hidden: false },
+      view: { session: null }, document: { hidden: false }, queueMicrotask, keep() {},
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });

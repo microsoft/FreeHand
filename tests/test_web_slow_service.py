@@ -173,3 +173,79 @@ def test_a_message_does_not_go_to_the_project_before_when_the_chosen_one_does_no
         assert page.eval("input.value") == ""
     finally:
         page.eval("api = realApi")
+
+
+def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(page):
+    page.eval("""
+        view.session = 'live';
+        const live = {id: 'live', title: 'Draft release notes', updated: 100, busy: false};
+        view.overview.no_project.sessions = [{id: 'old', title: 'Older', updated: 100}, live];
+        view.overview.pinned = [{...live, pinned: true}];
+        view.overview.projects = [{path: '/demo', name: 'Demo', sessions: [
+            {id: 'other', title: 'Build', updated: 100, busy: true}
+        ]}];
+        setState({id: 'live', project: null, busy: false}); drawSessions();
+        setState({...view.state, busy: true});
+    """)
+    status = """[Boolean(document.querySelector('#conversation-list .row:first-child.current .dot.working')),
+                 Boolean(document.querySelector('#pinned-list .current .dot.working')),
+                 document.querySelector('#inbox .running').textContent]"""
+    assert page.eval(status) == [True, True, '2']
+    page.eval("drawSessions()")  # a late idle overview must not clear a live turn
+    assert page.eval(status) == [True, True, '2']
+    page.eval("view.overview.no_project.sessions[1].busy = view.overview.pinned[0].busy = true; "
+              "drawSessions(); setState({...view.state, busy: false})")
+    assert page.eval(status) == [False, False, '1']
+    page.eval("setState({...view.state, elsewhere: true}); view.sectionsFolded.add('conversations'); drawSessions()")
+    assert page.eval("!!document.querySelector('#conversations .side-head .dot.working')")
+    assert page.eval("document.querySelector('#inbox .running').textContent") == '2'
+
+
+def test_sidebar_batches_seen_updates_instead_of_saving_the_whole_list_per_row(page):
+    page.eval("""
+        window.writes = 0;
+        const save = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key === 'freehand.seen') writes++;
+            return save.call(this, key, value);
+        };
+        view.overview.no_project.sessions = Array.from({length: 50}, (_, i) => ({id: `row${i}`, updated: 123}));
+        view.session = 'row0'; drawSessions(); drawSessions();
+    """)
+    assert page.eval('writes') == 1
+    assert page.eval("JSON.parse(localStorage.getItem('freehand.seen')).row1") == 123
+
+
+def test_event_burst_leaves_room_for_saving_and_refreshes_again_afterwards(page):
+    page.eval(HOLD % "path.startsWith('/api/state')")
+    page.eval("view.state = {project: null}; "
+              "for (let i = 0; i < 12; i++) show({type: 'title', title: `Update ${i}`})")
+    assert page.eval('held.length') == 1
+    assert page.eval("setInput('Keep this draft'); keepDraft(); saveDrafts(); freehandStorage.flush()")
+    page.eval('release()')
+    page.wait_for('held.length === 1')
+    page.eval('release()')
+    page.wait_for('!loadOverview.waiting.size')
+    assert page.eval("asked.filter(path => path.startsWith('/api/state')).length") == 2
+
+
+def test_leaving_an_opening_session_releases_its_connection_for_a_draft(page):
+    page.eval("""
+        const sendRequest = window.fetch;
+        window.fetch = (path, options) => {
+            if (path === '/api/sessions/slow?history=recent') {
+                window.capturedRequest = options;
+                return new Promise((resolve, reject) => options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('Cancelled', 'AbortError'));
+                }));
+            }
+            if (path === '/api/workbench/state') window.savePriority = options.priority;
+            return sendRequest(path, options);
+        };
+        window.openingSlow = openSession('slow');
+        clearSession();
+    """)
+    assert page.eval('Boolean(capturedRequest.signal?.aborted)')
+    assert not page.eval('openingSlow')
+    assert page.eval("setInput('Latest'); keepDraft(); saveDrafts(); freehandStorage.flush()")
+    assert page.eval('savePriority') == 'high'
