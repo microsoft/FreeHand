@@ -86,8 +86,9 @@ input and a footer with the model, context use and cost.
 | `?` | list the shortcuts |
 
 The terminal tab shows `𝓯` and the session name. Until the session has a name, the tab shows the first line you sent.
-A spinning arc means Freehand is working; `?` marks a question or picker. In Windows Terminal, a progress ring replaces
-the tab icon while Freehand works so you can hover over the tab to read the title.
+A spinning arc means Freehand is working (`*` over SSH or in tmux or screen); `?` marks a question or picker.
+In Windows Terminal, a progress ring replaces the tab icon while Freehand works so you can hover over the tab to read
+the title. On exit, Freehand restores the original title in terminals that support saving it.
 Set `"terminal_title": false` in `~/.freehand/config.json` to leave the tab alone, including on exit.
 
 Type `/` for commands and `@` for files (the model reads a file itself if it wants to). A long paste is shown
@@ -113,8 +114,7 @@ sharing.
 | `/export` | save the session as a self-contained web page |
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
 | `/new` (or `/clear`) | start a fresh session in the same folder, as trusted as this one |
-| `/rename TITLE` | name this session, even while the model works |
-| `/rename` | ask the model for a new name based on recent messages (one request); Esc keeps the old name |
+| `/rename` | name this session with `/rename TITLE`, even while the model works |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
 | `/login` | continue with ChatGPT or paste an API key (typed unseen) |
 | `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |

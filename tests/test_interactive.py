@@ -532,9 +532,8 @@ def test_rename_without_messages_keeps_an_existing_name(tmp_path):
     session.set_title(d, "Original name")
     out = io.StringIO()
     app = ui.Interactive(d, tmp_path, console=Console(file=out))
-    app.wait = lambda label, work: (True, work())
     app.handle("/rename")
-    assert "Could not generate a name" in out.getvalue()
+    assert "Usage: /rename <title>" in out.getvalue()
     assert session.info(d)["title"] == "Original name"
 
 

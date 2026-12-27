@@ -44,6 +44,13 @@ def titles(term):
     return re.findall(r"\x1b\]2;([^\x07]*)\x07", term.raw)
 
 
+def assert_title_restored(term):
+    save, restore = "\x1b[22;0t", "\x1b[23;0t"
+    assert term.raw.count(save) == term.raw.count(restore) == 1
+    assert term.raw.index(save) < term.raw.index("\x1b]2;") <= term.raw.rindex("\x1b]2;") < term.raw.index(restore)
+    assert "" not in titles(term)
+
+
 def test_terminal_title_tracks_work_questions_and_session_switches(tmp_path, isolated_home):
     gate = threading.Event()
     srv = FakeResponses([lambda body: gate.wait(15) and [say("Here it is.")], [say("Проверка индексов")]])
@@ -51,7 +58,8 @@ def test_terminal_title_tracks_work_questions_and_session_switches(tmp_path, iso
     session.save_setting("auth", "none")
     session.set_trust(tmp_path, True)
     env = environment(tmp_path, isolated_home)
-    env.pop("WT_SESSION", None)
+    for key in ("WT_SESSION", "SSH_CONNECTION", "SSH_TTY", "TMUX", "STY"):
+        env.pop(key, None)
     term = Pty([], tmp_path, env)
     try:
         term.wait_for("Ask anything")
@@ -73,7 +81,8 @@ def test_terminal_title_tracks_work_questions_and_session_switches(tmp_path, iso
         wait_until(lambda: titles(term)[-1].startswith("𝓯 Query plan"), what="resumed title")
         term.send("\x04")
         assert term.wait_exit() == 0
-        assert titles(term)[-1] == ""
+        assert titles(term)[-1].startswith("𝓯 Query plan")
+        assert_title_restored(term)
         assert "\x1b]9;4;" not in term.raw
         assert len(srv.requests) == 2
     finally:
@@ -114,7 +123,8 @@ def test_windows_terminal_animates_the_tab_icon_instead_of_the_title(tmp_path, i
             term.send("\x04")
         assert term.wait_exit() == 0
         assert term.raw.count(stop) == 2
-        assert titles(term)[-2:] == ["𝓯 Query plan", ""]
+        assert titles(term)[-1] == "𝓯 Query plan"
+        assert_title_restored(term)
     finally:
         gate.set()
         term.close()
@@ -123,7 +133,7 @@ def test_windows_terminal_animates_the_tab_icon_instead_of_the_title(tmp_path, i
 
 @pytest.mark.parametrize("option, enabled", [("-n", True), ("--name", False)])
 def test_start_named_and_optionally_leave_the_terminal_alone(tmp_path, isolated_home, option, enabled):
-    srv = FakeResponses([[say("Done.")], [say("A different name")]])
+    srv = FakeResponses([[say("Done.")]])
     session.save_setting("api_base", srv.url)
     session.save_setting("auth", "none")
     session.save_setting("terminal_title", enabled)
@@ -134,17 +144,19 @@ def test_start_named_and_optionally_leave_the_terminal_alone(tmp_path, isolated_
         term.wait_for("Worked for")
         term.wait_for("Ask anything")
         assert session.for_cwd(tmp_path)[0]["title"] == "My project"
-        term.send("/rename\r")
+        term.send("/ren\rA different name\r")  # Enter completes the command and leaves room for the name.
         term.wait_for("Renamed: A different name")
         term.send("\x04")
         assert term.wait_exit() == 0
         assert session.for_cwd(tmp_path)[0]["title"] == "A different name"
-        assert "fix tests" in str(srv.requests[0]["input"]) and len(srv.requests) == 2
+        assert "fix tests" in str(srv.requests[0]["input"]) and len(srv.requests) == 1
         if enabled:
             assert titles(term)[0].endswith(" My project")
-            assert titles(term)[-2:] == ["𝓯 A different name", ""]
+            assert titles(term)[-1] == "𝓯 A different name"
+            assert_title_restored(term)
         else:
             assert titles(term) == []
+            assert "\x1b[22;0t" not in term.raw and "\x1b[23;0t" not in term.raw
             assert "\x1b]9;4;" not in term.raw
     finally:
         term.close()
@@ -164,7 +176,7 @@ def test_resumed_terminal_title_is_one_plain_line(tmp_path, isolated_home):
     session.save_setting("auth", "none")
     session.save_setting("api_base", "http://127.0.0.1:1")
     d = session.create(tmp_path, interactive=True)
-    session.set_title(d, "\x1b[31mPlan\x1b[0m\nA\x07\x9c")
+    session.set_title(d, "\x1b[31mPlan\x1b[0m\n\u202eA\u2069\x07\x9c")
     term = Pty(["--resume", d.name], tmp_path, environment(tmp_path, isolated_home))
     try:
         term.wait_for("Ask anything")

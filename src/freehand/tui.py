@@ -798,8 +798,9 @@ class InputArea:
     waiting_for_input = Condition(lambda: False)  # The normal prompt never blocks a running turn.
 
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
-                 input: Any = None, output: Any = None, log: "ScreenLog | None" = None, vim: bool = False) -> None:
-        self.host, self.commands, self.files = host, commands, files
+                 needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
+                 log: "ScreenLog | None" = None, vim: bool = False) -> None:
+        self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
         self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.answer = Buffer(multiline=False)
@@ -1168,13 +1169,18 @@ class InputArea:
 
         @kb.add("enter", filter=menu & typing)
         def _(event: Any) -> None:
-            before = self.buffer.document.text_before_cursor
-            if self._accept_menu().startswith("/"):
-                if len(before) > len(before.split()[-1]):
+            insert = self.menu[self.menu_at][0]
+            if insert.startswith("/"):
+                before = self.buffer.document.text_before_cursor
+                if insert in self.needs_arg or len(before) > len(before.split()[-1]):
+                    self._accept_menu()
                     if not self.buffer.document.text_after_cursor[:1].isspace():
                         self.buffer.insert_text(" ")
                     return
+                self._accept_menu()
                 self._submit()
+            else:
+                self._accept_menu()
 
         @kb.add("enter", filter=~menu & typing)
         def _(event: Any) -> None:

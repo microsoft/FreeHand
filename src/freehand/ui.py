@@ -64,7 +64,7 @@ COMMAND_GROUPS = [
     ("Session", {
         "/new": "start a new session in this directory",
         "/resume": "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)",
-        "/rename": "name this session (/rename TITLE), or generate a name from the conversation",
+        "/rename": "give this session a title",
         "/status": "model, credentials, context and cost of this session",
         "/quit": "leave (Ctrl-D also works)",
     }),
@@ -87,6 +87,7 @@ COMMAND_GROUPS = [
     }),
 ]
 COMMANDS = {name: about for _, group in COMMAND_GROUPS for name, about in group.items()}
+NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
@@ -1330,6 +1331,7 @@ class Interactive:
         self.title_changed = threading.Event()
         self.last_title = ""
         self.windows_terminal = bool(os.environ.get("WT_SESSION"))
+        self.static_activity = any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_TTY", "TMUX", "STY"))
         self.progress_ring = False
         if self.log is not None and settings.get("terminal_title", True) is not False:
             self.log.on_render = self.update_title
@@ -1648,7 +1650,7 @@ class Interactive:
         settings = session.load_settings()
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
-                             input=self.pt_input, output=self.pt_output, log=self.log,
+                             needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
@@ -1672,11 +1674,13 @@ class Interactive:
         if waiting:
             prefix += " ?"
         elif working and not self.windows_terminal:
-            prefix += " " + FRAMES[int(time.monotonic() * 3) % len(FRAMES)]
+            prefix += " *" if self.static_activity else " " + FRAMES[int(time.monotonic()) % len(FRAMES)]
         name = " ".join(clean(self.session_title).split())
-        name = re.sub(r"[\x80-\x9f]", "", name)
+        name = re.sub(r"[\x80-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", name)
         title = f"{prefix} {session.clip_title(name) or brand.NAME}"
         if title != self.last_title:
+            if not self.last_title:
+                self.pt_output.write_raw("\x1b[22;0t")  # Save the original title once, before the first change.
             self.pt_output.set_title(title)
             self.last_title = title
 
@@ -1802,7 +1806,7 @@ class Interactive:
             if self.log is not None:
                 if self.last_title:
                     self.set_progress_ring(False)
-                    self.pt_output.clear_title()
+                    self.pt_output.write_raw("\x1b[23;0t")  # Restore rather than blank the shell's title.
                     self.pt_output.flush()
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -2791,17 +2795,12 @@ class Interactive:
         elif cmd == "/resume":
             self.resume()
         elif cmd == "/rename":
-            if not arg:
-                directory = self.dir
-                done, arg = self.wait("Naming this session", lambda: session.generate_title(directory, recent=True))
-                if not done:
-                    return None
-                if not arg:
-                    self.say("Could not generate a name. Use /rename <title> to name this session.", "err")
-                    return None
-            session.set_title(self.dir, arg)
-            self.session_title = arg
-            self.say(f"Renamed: {arg}", "dim")
+            if arg:
+                session.set_title(self.dir, arg)
+                self.session_title = arg
+                self.say(f"Renamed: {arg}", "dim")
+            else:
+                self.say("Usage: /rename <title>", "dim")
         elif cmd == "/export":
             target = Path(arg).expanduser() if arg else self.cwd / f"freehand-{self.dir.name}.html"
             text = session.export_markdown(self.dir) if target.suffix.lower() in (".md", ".markdown") else export.export_html(self.dir)

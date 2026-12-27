@@ -249,6 +249,23 @@ def input_area(columns, footer, busy=False, commands=None, log=None):
                          log=log)
 
 
+@pytest.mark.parametrize("variable", ["SSH_CONNECTION", "TMUX"])
+def test_remote_or_multiplexed_title_only_changes_with_activity(tmp_path, monkeypatch, variable):
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    monkeypatch.setenv(variable, "test")
+    titles = []
+    output = DummyOutput()
+    output.set_title = titles.append
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, console=Console(file=io.StringIO()),
+                         pt_output=output)
+    app.busy = True
+    for second in range(3):
+        monkeypatch.setattr(ui, "time", SimpleNamespace(monotonic=lambda: second))
+        app.update_title(waiting=False)
+    app.update_title(waiting=True)
+    assert titles == ["𝓯 * Freehand", "𝓯 ? Freehand"]
+
+
 def test_input_area_reports_when_a_running_turn_needs_input():
     log = tui.ScreenLog()
     states = []

@@ -1108,24 +1108,18 @@ def auto_title(d: Path) -> str | None:
     return None
 
 
-def generate_title(d: Path, *, recent: bool = False) -> str | None:
-    """Suggest a title without saving it: /rename can be cancelled while the request is in flight."""
+def generate_title(d: Path) -> str | None:
+    """Suggest a name from the first exchange without holding the settings lock during the request."""
     import tempfile
 
     from freehand import export
     from freehand.runtime.agent import Agent
     entries = list(export.timeline(d))
-    if recent:
-        messages = [e for e in entries if e["kind"] in ("user", "assistant") and e["text"].strip()]
-        if not messages:
-            return None
-        text = "\n\n".join(f"{e['kind']}: {e['text'][:750]}" for e in messages[-4:])
-    else:
-        asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
-        said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-        if not asked:
-            return None
-        text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
+    asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
+    said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
+    if not asked:
+        return None
+    text = f"The person wrote:\n{asked[:2000]}" + (f"\n\nThe reply began:\n{said[:1000]}" if said else "")
     cfg = json.loads(osutil.read_text(d / "config.json"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
         h = Path(td) / "title"
