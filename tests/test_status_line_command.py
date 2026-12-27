@@ -1,9 +1,12 @@
 """Tests for a user status-line command shown above the terminal footer (issue #697)."""
 from __future__ import annotations
 
+import asyncio
 import json
+import shlex
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from prompt_toolkit.data_structures import Size
@@ -27,6 +30,10 @@ class Screen(DummyOutput):
 
     def get_size(self) -> Size:
         return Size(rows=self.rows, columns=self.columns)
+
+
+def _command(script: Path) -> str:
+    return shlex.join([Path(sys.executable).as_posix(), script.as_posix()])
 
 
 def test_status_line_config_parsing(tmp_path):
@@ -66,11 +73,22 @@ def test_status_line_config_parsing(tmp_path):
                                            "max_lines": hooks.DEFAULT_STATUS_MAX_LINES}
 
 
-def test_max_lines_defaults_to_five_and_is_clamped_between_one_and_ten():
-    for raw, expected in ((None, 5), (1, 1), (3, 3), (0, 1), (-4, 1), (10, 10), (50, 10), ("4", 4), ("bad", 5),
-                          (True, 5), (2.9, 2)):
+def test_max_lines_defaults_to_one_and_is_clamped_between_one_and_ten():
+    for raw, expected in ((None, 1), (1, 1), (3, 3), (0, 1), (-4, 1), (10, 10), (50, 10), ("4", 4), ("bad", 1),
+                          (True, 1), (2.9, 2)):
         session.save_setting("status_line", {"command": "echo ok"} | ({} if raw is None else {"max_lines": raw}))
         assert hooks.status_line_command()["max_lines"] == expected, raw
+
+
+def test_single_row_keeps_only_the_first_line_even_when_blank(tmp_path):
+    script = tmp_path / "line.py"
+    spec = {"command": _command(script), "timeout_s": hooks.DEFAULT_FOOTER_TIMEOUT_S}
+    script.write_text("print('first')\nprint('second')\n")
+    assert hooks.run_status_line_command(spec, {}, tmp_path) == "first"
+    script.write_text("print()\nprint('second')\n")
+    assert hooks.run_status_line_command(spec, {}, tmp_path) is None
+    assert hooks.run_status_line_command(spec | {"max_lines": 1}, {}, tmp_path) is None
+    assert hooks.run_status_line_command(spec | {"max_lines": 2}, {}, tmp_path) == "second"
 
 
 def test_periodic_status_refresh_has_a_one_second_floor():
@@ -112,7 +130,7 @@ def test_status_line_keeps_its_lines_up_to_max_lines_and_clears_on_error_or_time
         "    time.sleep(2.0)\n"
         "    print('too late')\n"
     )
-    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 0.2, "max_lines": 3})
+    session.save_setting("status_line", {"command": _command(script), "timeout_s": 5.0, "max_lines": 3})
 
     payload = {"model": "gpt-6.1-sol", "last_context_tokens": 1234}
     updates: list[int] = []
@@ -136,6 +154,7 @@ def test_status_line_keeps_its_lines_up_to_max_lines_and_clears_on_error_or_time
         runner.trigger()
         wait_until(lambda: runner.line() == want, what="restored status line")
 
+        session.save_setting("status_line", {"command": _command(script), "timeout_s": 0.2})
         state_file.write_text("slow")
         t0 = time.monotonic()
         runner.trigger()
@@ -143,9 +162,8 @@ def test_status_line_keeps_its_lines_up_to_max_lines_and_clears_on_error_or_time
         wait_until(lambda: runner.line() is None, what="cleared on timeout")
 
         state_file.write_text("empty")
-        runner.trigger()
-        time.sleep(0.2)
-        assert runner.line() is None
+        spec = {"command": _command(script), "timeout_s": 5.0}
+        assert hooks.run_status_line_command(spec, payload, tmp_path) is None
     finally:
         runner.close()
 
@@ -161,7 +179,7 @@ def test_status_line_refreshes_while_idle_and_not_during_a_turn(tmp_path):
         "p.write_text(str(n))\n"
         "print(f'tick-{n}')\n"
     )
-    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 2.0,
+    session.save_setting("status_line", {"command": _command(script), "timeout_s": 2.0,
                                          "refresh_s": 0.12})
     busy = {"on": False}
     runner = hooks.StatusLineCommand(lambda: {"session": "s"}, cwd=tmp_path, idle=lambda: not busy["on"])
@@ -179,6 +197,11 @@ def test_status_line_refreshes_while_idle_and_not_during_a_turn(tmp_path):
 
 
 def test_tui_status_row_preserves_ansi_and_truncates_to_width():
+    # Measuring wrapped input lets prompt_toolkit start loading the buffer history.
+    asyncio.run(_check_status_rows())
+
+
+async def _check_status_rows():
     row = "\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x07 \x1b[1;34m中文测试row\x1b[0m extra"
     host = SimpleNamespace(
         busy=False, palette=style.PALETTES["dark"],
@@ -211,12 +234,25 @@ def test_tui_status_row_preserves_ansi_and_truncates_to_width():
 
     # A short terminal shows fewer rows rather than pushing the input box up
     host.status_line_text = lambda: "\n".join(f"row-{n}" for n in range(1, 9))
+    host.activity = lambda: [("", "Working…\nQueued message")]
     short = tui.InputArea(
         host, commands={"/help": "help"}, files=None, history=InMemoryHistory(),
         style=style.pt_style(style.PALETTES["dark"]),
         input=create_pipe_input().__enter__(), output=Screen(20, rows=10),
     )
+    short.buffer.set_document(Document("hello"))
     assert plain(short._status_row()).split("\n") == [f"row-{n}" for n in range(1, 5)]
+
+    short.buffer.set_document(Document("first\nsecond\nthird"))
+    assert plain(short._status_row()) == "row-1\nrow-2"
+    short.buffer.set_document(Document("x" * 45))  # three visual rows, even without newlines
+    assert plain(short._status_row()) == "row-1\nrow-2"
+    host.busy = True
+    assert short._status_row() == []
+    host.busy = False
+    short.app.output.rows = 6
+    short.buffer.set_document(Document("hello"))
+    assert short._status_row() == []
 
     # With no status line the row is empty
     host.status_line_text = lambda: None
@@ -237,7 +273,7 @@ def test_interactive_status_line_runs_on_start_and_post_turn_without_model_visib
         "print(f\"\\x1b[36m{p['model']}\\x1b[0m {p['status']} tok={p['last_context_tokens']}\")\n"
         "print('second line also shown')\n"
     )
-    session.save_setting("status_line", {"command": f"{sys.executable} {script}", "timeout_s": 5.0})
+    session.save_setting("status_line", {"command": _command(script), "timeout_s": 5.0, "max_lines": 2})
 
     srv = FakeResponses([[say("all good")]])
     try:

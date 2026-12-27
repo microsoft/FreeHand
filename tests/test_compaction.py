@@ -104,6 +104,104 @@ def test_anthropic_continues_after_compaction_without_stale_thinking(tmp_path):
         server.close()
 
 
+@pytest.mark.parametrize("rejected", ["image", "reasoning"])
+def test_recover_compacted_tail_once_across_three_messages(tmp_path, rejected):
+    provider = providers.RESPONSES if rejected == "image" else providers.CHAT
+    a, mod = agent(tmp_path, provider=provider, max_turns=4)
+    if rejected == "image":
+        a.items[-1]["content"].append({"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="})
+        marker, error = "input_image", "Invalid image: could not process image"
+    else:
+        a.items.append({"role": "assistant", "content": "recent progress", "reasoning_content": "stale"})
+        marker, error = "reasoning_content", "Invalid reasoning signature"
+    original = copy.deepcopy(a.items)
+    a.save_transcript()
+    requests = []
+
+    def respond():
+        if a._compacting:
+            requests.append("summary")
+        elif marker in json.dumps(a.items):
+            requests.append("rejected")
+            raise mod.ModelError(400, error)
+        else:
+            requests.append("reply")
+        output = [say("ok")] if provider == providers.RESPONSES else {"role": "assistant", "content": "ok"}
+        return {"status": "completed", "output": output, "usage": {"input_tokens": 100}}
+
+    a.call_model = respond
+    replies = []
+    for i in range(3):
+        if i:
+            a.queue_message(f"follow up {i}")
+        replies.append(a.run_turn(interactive=True)[0])
+    assert requests == ["summary", "rejected", "reply", "reply", "reply"]
+    assert replies == ["replied"] * 3
+    assert marker not in json.dumps(transcript(a.h))
+    assert "recent request" in json.dumps(a.items) and "follow up 2" in json.dumps(a.items)
+    archive, = a.out_dir.glob("compaction-*.json")
+    assert json.loads(archive.read_text())["items"] == original
+
+
+def test_compaction_changes_only_old_responses_reasoning_not_tool_history(tmp_path):
+    server = FakeResponses([[say("earlier")], [say("checkpoint")], [call("bash", 2, command="true")], [say("ok")]])
+    try:
+        a, _ = agent(tmp_path, server.url)
+        old = {"type": "reasoning", "summary": [], "encrypted_content": "old prefix"}
+        tool = call("bash", 1, command="echo progress")
+        tail = [say("progress"), tool, a.provider.tool_result(tool["call_id"], "result" * 200)]
+        a.items.extend([old, *tail])
+        a.save_transcript()
+        assert a.run_turn(interactive=True) == ("replied", "ok")
+        first, second = [request["input"] for request in server.requests if request.get("tools")]
+        assert all(item["type"] != "reasoning" for item in first)
+        assert transcript(a.h)[1:4] == tail
+        assert [item["encrypted_content"] for item in second if item["type"] == "reasoning"] == ["enc2"]
+        archive, = a.out_dir.glob("compaction-*.json")
+        assert json.loads(archive.read_text())["items"][-4:] == [old, *tail]
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("switch_model", [False, True])
+def test_failed_repair_keeps_images_and_skips_only_the_same_summary_on_resume(tmp_path, switch_model):
+    a, mod = agent(tmp_path, max_turns=4)
+    a.items[-1]["content"].append({"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="})
+    a.save_transcript()
+    original = copy.deepcopy(a.items)
+    seen = []
+
+    def reject():
+        if a._compacting:
+            seen.append("summary")
+            return {"status": "completed", "output": [say("checkpoint")]}
+        if "input_image" in json.dumps(a.items):
+            seen.append("image")
+            raise mod.ModelError(400, "Invalid image")
+        seen.append("other")
+        raise mod.ModelError(400, "messages.1.content: invalid type")
+
+    a.call_model = reject
+    assert a.run_turn(interactive=True)[0] == "error"
+    assert seen == ["summary", "image", "other"]
+    assert transcript(a.h) == original
+    resumed = mod.Agent(a.h)
+    assert resumed.start()
+    resumed.queue_message("try again")
+    if switch_model:
+        resumed.cfg["model"] = "other-model"
+    calls = []
+
+    def reply():
+        calls.append(resumed._compacting)
+        return {"status": "completed", "output": [say("ok")], "usage": {"input_tokens": 100}}
+
+    resumed.call_model = reply
+    assert resumed.run_turn(interactive=True) == ("replied", "ok")
+    assert calls == ([True, False] if switch_model else [False])
+    assert "rejected_compaction" not in resumed.meta
+
+
 @pytest.mark.parametrize("mode", ["threshold", "fallback", "overflow"])
 def test_rejected_compaction_restores_history_and_stops_before_paying_again(tmp_path, mode):
     a, mod = agent(tmp_path, max_turns=4, compaction={"enabled": mode == "threshold"})

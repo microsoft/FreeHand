@@ -3,11 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[3], "utf8");
+const sessionStatus = app.indexOf("const seen =");
+assert.ok(sessionStatus > 0, "the session status code is not where it was");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function browser(render = false) {
   const requests = [], streams = [], shown = [];
-  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], unfolded: new Set(), state: null,
+  const view = { session: null, cwd: "/work", images: [], files: [], commands: [], sidebar: null, state: null,
                  stream: null, overview: null };
   let visible = [], hash = "";
   const input = { value: "", focus() {} };
@@ -35,13 +37,14 @@ function browser(render = false) {
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
-    closeBlocks() {}, endGroup() {}, foldTurn() {}, toBottom() {}, ensureLive() {}, foldLive() {},
+    closeBlocks() {}, endGroup() {}, foldTurn() {}, foldPart() {}, toBottom() {}, ensureLive() {}, foldLive() {},
     nearBottom: () => true, syncLatest() {}, syncOutbox() {}, removeWaiting() {}, pendingAttachments: () => [],
     add(node) { (view.replayRoot?.children || visible).push(node); return node; },
     userNode(event) { return { ...event, dataset: {}, classList }; },
     setState(state) { view.state = state; }, syncModels() {},
     setChanges(data) { view.changes = data; },
     setStopping(on) { if (view.state) view.state = { ...view.state, stopping: Boolean(on && view.state.busy) }; },
+    findAgain() {},
     drawHistory(events) { visible = Array.from(events); },
     show(event) { shown.push(event); visible.push(event); if (event.state) view.state = event.state; },
     document: { querySelector() { return null; },
@@ -50,9 +53,12 @@ function browser(render = false) {
     addEventListener() {}, backlog: { at: -1 },
     // the page's motion, which this stand-in for it does without
     clipTitle: (text) => String(text || "").split("\n")[0], freshly() {}, settle: (change) => change(),
+    // what an overview that is shown goes on to draw
+    pickerName: () => "", loadCommands() {}, prefetchModels() {}, queueMicrotask, dispatchEvent() {}, Event: class {},
   });
+  vm.runInContext(app.slice(app.indexOf("const place ="), app.indexOf("const locationBody =")), context);
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
-  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), app.indexOf("const SHOWN =")), context);
+  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
   vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
@@ -95,7 +101,7 @@ const cases = {
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });
-    vm.runInContext(app.slice(app.indexOf("const SHOWN ="), app.indexOf("function sessionRow(")), context);
+    vm.runInContext(app.slice(sessionStatus, app.indexOf("function sessionRow(")), context);
     vm.runInContext(`
       const rows = ["quiet", "draft", "working1", "fresh", "spaces", "working2", "image", "file", "new"]
         .map((id) => ({ id, updated: 100, busy: id.startsWith("working") }));
@@ -221,6 +227,68 @@ const cases = {
     assert.equal(b.visible()[0], "B");
     assert.equal(b.streams.length, 1, "late history must not attach an orphan event stream");
     await first;
+  },
+  async overview_order() {
+    // #1083: on a slow machine requests for the overview overlap, and the first to answer has the new session
+    const b = browser();
+    const answer = (id) => ({ cwd: "/work", projects: [{ path: "/work", sessions: [{ id }] }] });
+    const top = () => b.view.overview?.projects[0].sessions[0].id;
+    const asked = () => b.requests.filter((r) => r.url === "/api/state?cwd=%2Fwork");
+    const sent = b.context.loadOverview(), relisted = b.context.loadOverview();
+    asked()[0].resolve(answer("accepted"));
+    await sent;
+    assert.equal(top(), "accepted", "an answer on its way when the page asked again must still be shown");
+    asked()[1].resolve(answer("on disk"));
+    await relisted;
+    assert.equal(top(), "on disk");
+    const early = b.context.loadOverview(), late = b.context.loadOverview();
+    asked()[3].resolve(answer("newest"));
+    await late;
+    asked()[2].resolve(answer("older"));
+    await early;
+    assert.equal(top(), "newest", "an answer older than the one shown must not replace it");
+    const left = b.context.loadOverview(), moved = b.context.loadOverview("/other");
+    asked()[4].resolve(answer("left"));
+    await left;
+    assert.equal(top(), "newest", "an answer about a folder the page has left must not be shown");
+    b.request("/api/state?cwd=%2Fother").resolve({ cwd: "/other", projects: [] });
+    await moved;
+    assert.equal(b.view.cwd, "/other");
+  },
+  async overview_poll() {
+    // a timer that asks every three seconds must not pile requests onto a server that takes longer to answer
+    const b = browser();
+    const asked = () => b.requests.filter((r) => r.url.startsWith("/api/state")).length;
+    const pending = b.context.loadOverview();
+    b.context.pollOverview();
+    assert.equal(asked(), 1, "the timer must not ask again while an answer is on its way");
+    b.requests[0].resolve({ cwd: "/work", projects: [] });
+    await pending;
+    b.context.pollOverview();
+    assert.equal(asked(), 2, "the timer asks again once the answer has arrived");
+    b.requests[1].reject(new Error("gone"));
+    await tick();
+    b.context.pollOverview();
+    assert.equal(asked(), 3, "a request that failed is not waited for");
+    b.context.pollOverview();
+    assert.equal(asked(), 3);
+    const start = Date.now();
+    vm.runInContext(`Date.now = () => ${start + 31000}`, b.context);
+    b.context.pollOverview();
+    assert.equal(asked(), 4, "an answer that never comes must not stop the timer for good");
+    // the third request is never answered: the timer must not go on waiting for it once a later one has been
+    b.requests[3].resolve({ cwd: "/work", projects: [], theme: "later" });
+    await tick();
+    vm.runInContext(`Date.now = () => ${start + 34000}`, b.context);
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "one request that hangs must not slow every later tick down to its wait");
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "the request just made is waited for like any other");
+    b.requests[2].resolve({ cwd: "/work", projects: [], theme: "hung" });
+    await tick();
+    assert.equal(b.view.overview.theme, "later", "the answer that came at last must not replace a later one");
+    b.context.pollOverview();
+    assert.equal(asked(), 5, "nor does it end the wait for the request after it");
   },
   async project_race() {
     const b = browser();
