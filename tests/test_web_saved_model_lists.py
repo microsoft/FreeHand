@@ -369,6 +369,45 @@ def test_all_from_the_service_goes_back_to_discovery_and_remembers_the_choice(cl
     assert chrome_page.eval(ROWS) == ["live-a", "live-b"]
 
 
+@pytest.mark.parametrize("failure", [False, True], ids=["saved", "save-failed"])
+def test_reopening_during_a_list_save_cannot_reuse_the_previous_reply(client, chrome_page, monkeypatch, failure):
+    page = chrome_page
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: ["live-a", "live-b"])
+    cid = conn.add(client, name="Slow", config={"provider": "openai-chat", "auth": "none", "model": "live-a",
+                                                "api_base": "http://localhost:9000/v1"}, default=True)
+    save_list(client, cid, ["live-a", "saved-x"])
+    start(page, client, wb.create(client))
+    page.wait_for("!view.modelsLoading && view.models?.includes('saved-x')")
+    # The first picker has its reply, but the browser has not applied it yet. Hold the edit before it reaches disk.
+    page.eval("""window.originalApi = api;
+        api = async (path, body, signal) => {
+          if (body?.operation === 'models') await new Promise((go, fail) => {
+            window.saveList = go;
+            window.failSave = () => fail(new TypeError('offline'));
+          });
+          const reply = await originalApi(path, body, signal);
+          if (path.endsWith('/models') && !window.finishOld) await new Promise(go => { window.finishOld = go; });
+          return reply;
+        }; pickModelAndEffort(); window.oldList = view.modelsLoading; void 0""")
+    page.wait_for("typeof window.finishOld === 'function'")
+    assert page.eval(ROWS) == ["live-a", "saved-x"]
+    page.eval("closeMenus()")
+    open_models(page)
+    open_connection(page, cid)
+    choose_mode(page, "All from the service")
+    page.wait_for("typeof window.saveList === 'function'")
+    page.eval("document.querySelector('[aria-label=\"Close settings\"]').click()")
+    page.wait_for("!document.querySelector('dialog[open]')")
+    page.eval("pickModelAndEffort()")
+    assert page.eval(ROWS) == []
+    page.eval("finishOld(); oldList")
+    assert page.eval(ROWS) == []
+    page.eval("failSave()" if failure else "saveList()")
+    wait_saved(cid, ["live-a", "saved-x"] if failure else None)
+    page.wait_for("!view.modelsLoading")
+    assert page.eval(ROWS) == ["live-a", "saved-x" if failure else "live-b"]
+
+
 def test_the_models_card_speaks_chinese(client, chrome_page):
     cid = conn.add(client, name="中文", config={"provider": "openai-chat", "auth": "none", "model": "my-model",
                                                 "api_base": "http://localhost:9000/v1"}, default=True)

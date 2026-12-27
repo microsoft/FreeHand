@@ -1596,9 +1596,9 @@
           p.models = names;                // the switch answers the click at once; the save follows
           drawModelsList();
           try {
-            await post("connection", { operation: "models", id: p.id, models: names });
+            const save = post("connection", { operation: "models", id: p.id, models: names });
+            await trackModelListSave(p.id, save);
             await loadOverview();
-            view.models = null;            // the composer's next open starts from the new list, not the old one
             if (!view.session) drawModel();
             data = await request("connections");
           } catch (error) {
