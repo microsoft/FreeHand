@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import sys
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -25,10 +27,11 @@ NAMES = [type(exc).__name__ for exc, _ in EARLY_EXITS]
 
 def record_post_turn(tmp_path):
     log_file = tmp_path / "post_turn.log"
-    script = tmp_path / "post_turn.py"
-    script.write_text(f"import sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n")
-    session.save_setting("hooks", {"post_turn": [f"{sys.executable} {script}"]})
-    return lambda: [json.loads(line) for line in log_file.read_text().splitlines()] if log_file.exists() else []
+    script = tmp_path / "post turn.py"
+    script.write_text(f"import sys\nopen({str(log_file)!r}, 'ab').write(sys.stdin.buffer.read())\n", encoding="utf-8")
+    command = shlex.join([Path(sys.executable).as_posix(), script.as_posix()])
+    session.save_setting("hooks", {"post_turn": [command]})
+    return lambda: [json.loads(line) for line in log_file.read_bytes().splitlines()] if log_file.exists() else []
 
 
 def terminal(tmp_path, url):
@@ -149,7 +152,7 @@ def follow_up_during_slow_hook(tmp_path, first_replies, end_early):
 def test_a_message_sent_while_a_slow_hook_hears_of_a_stop_is_a_turn_of_its_own(tmp_path):
     def stop(c):
         c.send("start")
-        wait_until(lambda: c._turn_tools, what="the command to start")
+        wait_until(lambda: (c.doing or {}).get("kind") == "command", what="the command to start")
         c.interrupt()
 
     statuses, requests = follow_up_during_slow_hook(tmp_path, [[call("bash", 1, command="sleep 10")]], stop)
