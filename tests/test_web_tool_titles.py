@@ -248,7 +248,8 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     page.wait_for("!$('questions').hidden")
     card = "$('questions').querySelector('form')"
     assert page.eval("backTitle") == "Back to the question, before the model reads it"
-    assert page.eval("calls") == [["unqueue", {"text": late, "queue_id": "q1"}]]
+    # only what taking back sends: the page also reads in the background (the model's icon, the Git summary)
+    assert page.eval("calls.filter(c => c[0] === 'unqueue')") == [["unqueue", {"text": late, "queue_id": "q1"}]]
     assert page.eval(f"({{input: $('input').value, focus: document.activeElement.className, id: {card}.dataset.id,"
                      f" picked: {card}.querySelector('input[type=radio]:checked').value,"
                      f" typed: [...{card}.querySelectorAll('.custom-answer')].map(i => i.value)}})") \
