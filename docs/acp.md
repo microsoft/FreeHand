@@ -97,10 +97,11 @@ per prompt; the selected model must also support images.
 
 Clients that see `agentCapabilities._meta.freehandTextSteer` may explicitly send `_freehand/steer` with the
 running `sessionId` and a `prompt` array of text blocks. This is a Freehand extension, not a second ACP turn.
-`{"queued": true}` means queued, not heard. It does not interrupt the current request or command. The agent loads
-transcript edits, appends the queued input and saves `transcript.json` before the next model call. If the response
-finishes first, the controller processes a follow-up. Cancellation can discard pending input. An idle session
-returns `-32000` without queuing. Do not resubmit on a lost response.
+`{"queued": true}` means queued, not heard. It does not interrupt the current request or command. Before the next
+model call, the agent loads any transcript edits and appends queued messages in order. If the response finishes
+first, the controller processes a follow-up. Cancellation can discard pending input. If the prompt has just ended
+or the session is idle, `-32000` means nothing was queued: send a new `session/prompt` once the previous prompt
+resolves. Do not resubmit on a lost response.
 
 Different sessions can run concurrently in one process. A second prompt in an already-busy session is rejected, not
 silently turned into a steering message. One ACP process owns each session's client MCP binding at a time. Closing

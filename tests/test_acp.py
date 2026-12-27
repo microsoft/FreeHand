@@ -1,6 +1,7 @@
 """ACP is tested through its real stdio entry point, with offline providers and MCP servers."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -12,7 +13,10 @@ import time
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import session
+from freehand import export, session
+from freehand.runtime.agent import Agent
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="ACP is not available on Windows yet")
 
 
 class Peer:
@@ -238,6 +242,26 @@ def test_image_and_embedded_context_survive_reload(peers, tmp_path):
         srv.close()
 
 
+def test_load_replays_original_images_with_each_message(peers, tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    images = [b"\x89PNG\r\n\x1a\n" + bytes([i]) * 32 for i in range(4)]
+    for data in images:
+        export.store_image(d, data)
+    (d / "images" / "0001.png").unlink()
+    agent.journal("user", text="First", images=2, ts=1)
+    agent.journal("user", text="Discarded", images=1, ts=1)
+    agent.journal("rewind", users=1)
+    agent.journal("user", text="Replacement", images=1, ts=1)
+
+    peer = peers()
+    peer.initialize()
+    peer.request("session/load", {"sessionId": d.name, "cwd": str(tmp_path), "mcpServers": []})
+    chunks = [u["content"] for u in updates(peer, "user_message_chunk")]
+    assert [c["text"] if c["type"] == "text" else base64.b64decode(c["data"]) for c in chunks] == [
+        "First", images[1], "Replacement", images[3]]
+
+
 def test_load_refreshes_only_session_mcp_names(peers, tmp_path):
     srv = FakeResponses([[say("First")], [say("Second")], [say("Third")]])
     configure(srv)
@@ -419,10 +443,15 @@ def test_cancel_while_waiting_for_model_response(peers, tmp_path):
         sid = peer.new(tmp_path)
         rid = peer.prompt(sid, "wait for model")
         assert entered.wait(3)
+        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "discard this steer"}]}
+        assert peer.request("_freehand/steer", params) == {"queued": True}
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"]["stopReason"] == "cancelled"
+        assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
         release.set()
         assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
+        assert len(srv.requests) == 2
+        assert "discard this steer" not in json.dumps(srv.requests[1]["input"])
     finally:
         release.set()
         srv.close()
@@ -593,10 +622,14 @@ def test_steer_while_finishing_becomes_follow_up(peers, tmp_path):
         assert in_flight.wait(12)
         params = {"sessionId": sid, "prompt": [{"type": "text", "text": "one more"}]}
         assert peer.request("_freehand/steer", params) == {"queued": True}
+        second = {"sessionId": sid, "prompt": [{"type": "text", "text": "last detail"}]}
+        assert peer.request("_freehand/steer", second) == {"queued": True}
         release.set()
         assert peer.response(rid)["result"] == {"stopReason": "end_turn"}
         assert len(srv.requests) == 2
         assert json.dumps(srv.requests[1]["input"]).count("one more") == 1
+        texts = [p.get("text") for m in srv.requests[1]["input"] if m.get("role") == "user" for p in m["content"]]
+        assert texts[-2:] == ["one more", "last detail"] and texts.count("last detail") == 1
         assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
     finally:
         release.set()
