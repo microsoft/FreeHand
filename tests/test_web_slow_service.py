@@ -249,3 +249,69 @@ def test_leaving_an_opening_session_releases_its_connection_for_a_draft(page):
     assert not page.eval('openingSlow')
     assert page.eval("setInput('Latest'); keepDraft(); saveDrafts(); freehandStorage.flush()")
     assert page.eval('savePriority') == 'high'
+
+
+def test_switch_keeps_the_visible_chat_live_and_cancels_superseded_reads(page):
+    first, slow, last = [timeline.long_session(1) for _ in range(3)]
+    for sid in (first, slow, last):
+        (session.sessions_dir() / sid / "messages.json").write_text('[{"time": 1}]', encoding="utf-8")
+    page.eval(f'openSession("{first}")')
+    page.eval('loadOverview().then(() => true)')
+    page.eval("window.oldStream = view.stream; window.reads = []; window.realFetch = fetch; "
+              "window.fail = null; fetch = (path, options) => { "
+              f"if (!String(path).includes('/{slow}?history=recent')) return realFetch(path, options); "
+              "reads.push(options.signal); return new Promise((resolve, reject) => { "
+              "window.fail = () => reject(Error('offline')); options.signal?.addEventListener('abort', fail); }); }")
+    row = f'''document.querySelector('[data-menu="session:{slow}"]').closest('.row')'''
+    page.eval(f"{row}.click(); drawSessions(); {row}.click(); drawSessions()")
+    assert page.eval("reads.length") == 1
+    assert page.eval(f"{row}.getAttribute('aria-busy')") == "true"
+    assert page.eval("view.stream === oldStream && oldStream.readyState === EventSource.OPEN")
+    page.eval("fail()")
+    page.wait_for("!$('notice').hidden")
+    assert page.eval(f"!{row}.hasAttribute('aria-busy') && view.stream === oldStream")
+    page.eval(f"{row}.click(); openSession('{last}')")
+    assert page.eval("reads[1].aborted && oldStream.readyState === EventSource.CLOSED")
+    assert page.eval("view.session") == last
+    assert page.eval("$('notice').hidden && !document.querySelector('#sessions [aria-busy]')")
+
+
+def test_live_replies_do_not_wait_for_a_project_overview(page):
+    sid = timeline.long_session(1)  # outside the project the page started in
+    page.eval(HOLD % "path.startsWith('/api/state?no_project=')")
+    page.eval(f"void openSession('{sid}')")
+    page.wait_for("held.length === 1")
+    try:
+        page.wait_for("view.stream?.readyState === EventSource.OPEN", timeout=3)
+    finally:
+        page.eval("release()")
+    page.wait_for("view.cwd === null")
+    assert page.eval("asked.filter(p => p.startsWith('/api/commands?')).length") == 1
+
+
+def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):
+    first, last = timeline.long_session(1), timeline.long_session(1)
+    page.eval(HOLD % f"path.startsWith('/api/commands?') && path.includes('{first}')")
+    page.eval("const original = loadCommands; window.lists = []; "
+              "loadCommands = (...args) => { const list = original(...args); lists.push(list); return list; }")
+    page.eval(f"openSession('{first}')")
+    page.wait_for("held.length > 0")
+    page.eval(f"openSession('{last}')")
+    page.eval("lists.at(-1)")
+    page.eval("window.currentList = view.commands; release()")
+    page.eval("Promise.all(lists)")
+    assert page.eval("view.commands === currentList")
+
+
+def test_history_timeout_keeps_the_previous_session_and_allows_retry(page):
+    first, slow = timeline.long_session(1), timeline.long_session(1)
+    page.eval(f"openSession('{first}')")
+    page.eval("window.realTimer = setTimeout; window.realFetch = fetch; "
+              "setTimeout = (fn, ms, ...args) => ms === 30000 ? (window.expire = fn, 0) : realTimer(fn, ms, ...args); "
+              "fetch = (url, options) => !String(url).includes('?history=recent') ? realFetch(url, options) : "
+              "new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(Error())));")
+    page.eval(f"const waiting = guard(openSession)('{slow}'); expire(); waiting")
+    assert page.eval("$('notice').textContent.includes('too long') && !historyRequest")
+    assert page.eval("view.session") == first
+    page.eval(f"setTimeout = realTimer; fetch = realFetch; openSession('{slow}')")
+    assert page.eval("view.session") == slow

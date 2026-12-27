@@ -14,7 +14,7 @@ function browser(render = false) {
   let visible = [], hash = "";
   const input = { value: "", focus() {} };
   const classList = { add() {}, remove() {}, toggle() {} };   // the page marks what just arrived, for the motion
-  const node = { focus() {}, classList };
+  const node = { focus() {}, classList, querySelectorAll: () => [] };
   const context = vm.createContext({
     view, input, console, setTimeout, clearTimeout, AbortController, changedTimer: 0,
     window: {freehandAuthHeaders: () => ({})},
@@ -295,11 +295,14 @@ const cases = {
     const b = browser();
     const first = b.context.openSession("A");
     await b.answer("A", "/other");
+    const refresh = b.context.loadOverview();
     await b.open("B");
     b.request("/api/state?cwd=%2Fother").resolve({ cwd: "/other" });
-    await tick();
+    b.request("/api/state?cwd=%2Fother").resolve({ cwd: "/other" });
+    await refresh;
     assert.equal(b.view.cwd, "/work", "a stale project lookup must not move the sidebar");
-    assert.equal(b.streams.length, 1, "a lookup completed after switching must not attach A's stream");
+    assert.equal(b.streams.length, 2, "A must listen without waiting for its project list");
+    assert.equal(b.streams[0].closed, true, "A must stop listening when B takes its place");
     assert.equal(b.view.session, "B");
     await first;
   },
@@ -323,7 +326,7 @@ const cases = {
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(refreshed, false, "switching must cancel A's pending changes refresh before B loads");
     old.emit({ type: "tool_start", args: { command: "from A while B loads" } });
-    assert.equal(b.shown.length, 1, "old events must be ignored as soon as switching starts");
+    assert.equal(b.shown.length, 2, "A is still visible while B loads and must keep receiving events");
     await b.answer("B");
     b.greet(b.streams.at(-1), "B");
     await pending;

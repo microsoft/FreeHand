@@ -256,7 +256,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #history-find { height: 32px; padding-left: 29px; }
 #history-list .period { color: var(--muted); font-size: var(--text-s); font-weight: 500; margin: 14px 8px 4px; }
 #sessions #history-list .row { padding-left: 8px; scroll-margin-top: 76px; }
-#sessions #history-list .row:is(.busy,.unread,.drafted) { padding-left: 24px; }
+#sessions #history-list .row:is(.busy,.unread,.drafted,[aria-busy]) { padding-left: 24px; }
 #sessions .row.folder { align-items: center; gap: 9px; padding: 7px 8px; width: 100%; text-align: left; }
 #history-list .folder:has(.tools .open) .meta, #history-list .folder:is(:hover,:focus-within) .meta { display: none; }
 @media (hover: none) { #history-list .folder .tools { display: flex; } }
@@ -1102,7 +1102,13 @@ a, .file-open { color: var(--link); }
 .code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .step .cmd > .i { vertical-align: -.2em; margin-right: 7px; color: var(--muted); }
 #latest { box-shadow: var(--shadow); padding: 6px 12px; }
-#sessions .row[aria-busy] { background: var(--hover); cursor: progress; }
+#sessions .row[aria-busy] > :is(.dot, .draft) { visibility: hidden; }
+#sessions .row[aria-busy]::before { content: ""; position: absolute; left: 6px; top: 50%; margin-top: -6px;
+  width: 12px; height: 12px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; }
+@keyframes opening-session { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  #sessions .row[aria-busy]::before { animation: opening-session .8s linear infinite; }
+}
 #sessions .row.current { box-shadow: none; }
 #sessions .row.unread > .name { font-weight: 600; }
 #sessions .row:focus-visible { outline-offset: -2px; }
