@@ -10,12 +10,16 @@ from typing import Any, Callable
 SPEC = {
     "type": "function",
     "name": "request_user_input",
+    # Responses may otherwise require request_id even when asking a new question.
+    "strict": False,
     "description": (
-        "Send one to three questions. By default this returns immediately; continue independent work. "
-        "Replies arrive as user messages unless you wait for them as a tool result. Requests without a draft expire "
-        "when you finish the turn. If you need an answer, pass only request_id and wait=true before finishing "
-        "instead of asking again. While questions are pending, use append=true only for "
-        "new, independent questions. Options are suggestions; free text is always available. Silence is not consent."
+        "Ask the user for missing information, preferences, clarification, or approval. "
+        "Send one to three short, self-contained questions together. Each question accepts one option or a "
+        "free-text answer. By default this returns immediately; continue independent work. "
+        "Replies arrive as user messages unless you wait for them as a tool result. "
+        "Requests without a draft expire when you finish the turn. If you need an answer, pass only "
+        "request_id and wait=true before finishing instead of asking again. While questions are pending, "
+        "use append=true only for new, independent questions. Silence is not consent."
     ),
     "parameters": {
         "type": "object",
@@ -25,11 +29,31 @@ SPEC = {
             "append": {"type": "boolean", "description": "Ask a separate group without replacing pending questions."},
             "questions": {
                 "type": "array", "minItems": 1, "maxItems": 3,
+                "description": (
+                    "Present independent questions together in display order. "
+                    "Do not combine separate facts or decisions to ask fewer questions."
+                ),
                 "items": {
                     "type": "object",
                     "properties": {
-                        "title": {"type": "string", "description": "The complete question."},
-                        "options": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+                        "title": {
+                            "type": "string",
+                            "description": (
+                                "One clear, concise question about a single fact or decision. "
+                                "Include the context needed to answer it."
+                            ),
+                        },
+                        "options": {
+                            "type": "array", "items": {"type": "string"}, "maxItems": 6,
+                            "description": (
+                                "Suggested single-select answers. Each must directly answer the question. "
+                                "Keep choices concise, meaningful, and mutually exclusive. "
+                                "Do not combine independent decisions or add assumptions. "
+                                "Offer common answers when useful; omit options when free text alone is "
+                                "more appropriate. Do not include Other or a free-text placeholder. "
+                                "The UI provides free-text input automatically."
+                            ),
+                        },
                     },
                     "required": ["title"], "additionalProperties": False,
                 },
