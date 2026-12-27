@@ -249,6 +249,21 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
 
 
+def open_settings_file() -> None:
+    path = session.settings_path()
+    # Open even malformed settings for repair. Exclusive creation never overwrites a concurrent save.
+    try:
+        with path.open("x", encoding="utf-8") as file:
+            file.write("{}\n")
+    except FileExistsError:
+        pass
+    except OSError:
+        raise ApiError(409, "Could not create config.json. Check the settings folder permissions.") from None
+    if not path.is_file():
+        raise ApiError(409, "The settings path is not a regular file.")
+    linked_file_action(path.resolve(), "open")
+
+
 def _interactive(s: dict[str, Any]) -> bool:
     return bool(s.get("interactive"))
 
@@ -1292,6 +1307,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
             return {"directories": [str(p) for p in directories]}
+        if parts == ["api", "settings", "open"]:
+            open_settings_file()
+            return {"ok": True}
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]

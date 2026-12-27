@@ -7095,6 +7095,16 @@ async function openSettings(tab = null, adding = null) {
           const row = card(label, short(path), button);
           row.querySelector(".what span")?.classList.add("mono");
           if (path === data.paths.config) {
+            const open = el("button", "btn", "Open file");
+            open.type = "button";
+            open.addEventListener("click", async () => {
+              open.disabled = true;
+              try { await api("/api/settings/open", {}); }
+              catch (err) { toast(err.message); }
+              finally { open.disabled = false; }
+            });
+            row.classList.add("config-path");
+            button.before(open);
             const docs = el("a", "", "Configuration reference");
             docs.href = "https://github.com/microsoft/FreeHand/blob/main/docs/config.md";
             docs.target = "_blank";

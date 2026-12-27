@@ -25,8 +25,11 @@ replaced by defaults and never written over.
 
 ### Editor completion and validation
 
-In the web or desktop app, **Settings → About** shows the path to your user `config.json` and links to this
-reference. To get suggestions, descriptions and value checks in an editor such as VS Code, add the optional
+In the web or desktop app, go to **Settings → About → Open file** to open your user `config.json` with the default
+app for JSON files on the computer running Freehand. If the file does not exist, Freehand creates it with `{}`.
+**Copy path** and a link to this reference are in the same row.
+
+To get suggestions, descriptions and value checks in an editor such as VS Code, add the optional
 `$schema` key to that file. For example, these settings also customize the [sidebar](#sidebar-lists):
 
 ```json

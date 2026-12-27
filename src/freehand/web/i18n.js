@@ -545,6 +545,10 @@
     "From this project": "来自此项目", "Instructions for every conversation": "每个会话的说明",
     "Where things are": "文件位置",
     "Configuration reference": "配置参考文档",
+    "Open file": "打开文件",
+    "Could not create config.json. Check the settings folder permissions.":
+      "无法创建 config.json，请检查设置目录权限。",
+    "The settings path is not a regular file.": "设置路径不是常规文件。",
     "The terminal has the same conversations: freehand -c continues the latest one here, freehand --resume picks one.":
       "终端里是同样的会话：freehand -c 继续最近的一个，freehand --resume 选择一个。",
     "No changes yet": "还没有改动", "Nothing changed": "没有改动", "Changes are not tracked here": "这里不跟踪改动",
