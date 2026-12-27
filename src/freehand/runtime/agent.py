@@ -1914,6 +1914,7 @@ class Agent:
         A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
         with self._session_lock():
+            started = False
             try:
                 self.sync()                 # first, so that a stop before the turn began tidies the session as it is
                 if clear_cancel:
@@ -1934,6 +1935,7 @@ class Agent:
                 self.save_transcript()
                 if self.edited_pending:
                     self.save_meta()
+                started = True
                 status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
@@ -1942,6 +1944,11 @@ class Agent:
                 # from here after that would put this process's older transcript over that turn's.
                 (on_cancel or self.interrupted)()
                 raise
+            except Exception as exc:
+                if not started:  # A stale resume or failed setup must not overwrite the previous turn's outcome.
+                    raise
+                # A live error alone disappears on reload. Never persist arbitrary SDK diagnostics in history.
+                status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
             if status == "error":

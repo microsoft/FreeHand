@@ -39,6 +39,19 @@ const cases = {
     assert.equal(p.drawn.length, 60, "a draw that costs little is made on every frame");
   },
 
+  long_burst() {
+    const p = page(0.5);
+    const raw = "word ".repeat(12000);
+    p.context.feed(p.text, raw);
+    p.frame();
+    assert.ok(p.text.shown > 0 && p.text.shown < raw.length, "a live burst still moves");
+    while (p.clock.now < 2000 && p.frame()) {}
+    assert.equal(p.drawn.at(-1).raw.length, raw.length, "a large burst cannot take a minute to catch up");
+    p.context.feed(p.text, "more text");
+    p.frame();
+    assert.ok(p.text.shown < p.text.raw.length, "the next small delta returns to normal speed");
+  },
+
   slow_draws() {
     const p = page(12);
     p.context.feed(p.text, "word ".repeat(600));

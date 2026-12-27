@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
@@ -250,9 +251,8 @@ def sync_connection(data: dict[str, Any]) -> None:
 
 
 def synced_efforts() -> dict[str, dict[str, str]]:
-    """The levels a catalog sync stored. Reading them parses all of models.json, megabytes once the catalog is
-    synced: who asks about many models reads them once and hands them to model_efforts."""
-    return modelmetadata.clean_efforts(models_cache().get("efforts"))
+    """The levels a catalog sync stored, validated once per version of the catalog."""
+    return models_cache().get("efforts", {})
 
 
 def model_efforts(config: dict[str, Any], model: str | None = None, *,
@@ -515,12 +515,33 @@ def credentials_problem(cfg: dict[str, Any]) -> str | None:
             "  freehand login anthropic   save an Anthropic API key and use Claude models")
 
 
-def models_cache() -> dict[str, Any]:
+def _read_models(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(osutil.read_text((auth.home() / "models.json")))
+        data = json.loads(osutil.read_text(path))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
+
+
+_models_lock = threading.Lock()
+
+
+@lru_cache(maxsize=1)
+def _models_at(path: Path, stamp: tuple[int, ...]) -> dict[str, Any]:
+    data = _read_models(path)
+    if "efforts" in data:
+        data["efforts"] = modelmetadata.clean_efforts(data["efforts"])
+    return data
+
+
+def models_cache() -> dict[str, Any]:
+    """Read-only snapshot. Writers read their own copy under the settings lock, never editing this one."""
+    path = auth.home() / "models.json"
+    # Creation, history and the live greeting all need the same multi-megabyte catalog. Serialize cache
+    # misses too: a sidebar refresh can be reading it at the same time as a new conversation.
+    with _models_lock:
+        stamp = _stamp(path)
+        return _models_at(path, stamp) if stamp is not None else {}
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
@@ -540,7 +561,7 @@ def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSE
             for m in data.get("data") or [] if isinstance(m, dict)
         ]
     with _settings_lock():
-        previous = models_cache()
+        previous = _read_models(auth.home() / "models.json")
         known = previous.get("models") or {}               # one cache for every provider: keep the others' entries
         for m in models:
             if not m.get("slug"):
@@ -622,7 +643,7 @@ def sync_catalog(url: str | None = None, timeout: float = 15.0) -> int:
     if not updates:
         return 0
     with _settings_lock():
-        cache = models_cache()
+        cache = _read_models(auth.home() / "models.json")
         known = cache.get("models") if isinstance(cache.get("models"), dict) else {}
         for slug, entry in updates.items():
             prev = known.get(slug) if isinstance(known.get(slug), dict) else {}
