@@ -1602,6 +1602,9 @@ class Interactive:
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
             first = text.splitlines()[0] if text else ""
+            reply = reply_pairs(text, r.asked)
+            if reply:                  # answers to the model's questions read as what was said, not as the form sent
+                first = " · ".join(a.splitlines()[0] for _, a in reply[0] if a) or reply[1]
             note = " · at the next step"
             if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
                 note += " · ↑ takes it back"
