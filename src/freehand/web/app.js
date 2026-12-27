@@ -1839,6 +1839,8 @@ function showEvent(ev) {
       break;
     case "user":
       if (!view.replaying) log.querySelector(".welcome")?.remove();
+      const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
+      if (preview) preview.remove();
       closeBlocks();
       endGroup();
       if (!view.replaying) removeWaiting(ev);
@@ -1856,7 +1858,7 @@ function showEvent(ev) {
       view.sent.push(ev.text);
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
-      if (!view.replaying) {                          // just sent: it settles into place; history is simply there
+      if (!view.replaying && !preview) {              // the first message is already in place
         mine.classList.add("fresh");
         setTimeout(() => mine.classList.remove("fresh"), 400);
       }
@@ -2318,6 +2320,10 @@ function drawHistory(history, busy = false, older = null, previews = [], arrivin
   const fragment = document.createDocumentFragment();
   replay(history, busy, fragment);
   if (older) fragment.prepend(earlierButton(older, previews));
+  // Opening the newly created session must not flash its empty welcome over the first message.
+  if (!history.length && view.session && log.querySelector(".you.pending-first")?.dataset.session === view.session) {
+    return;
+  }
   log.replaceChildren(fragment);
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
@@ -4166,6 +4172,7 @@ function stopListening() {
   view.reconnecting = false;
   if (view.stream) view.stream.close();
   view.stream = null;
+  view.sentPics = null;
   view.sessionProject = null;
 }
 
@@ -5028,16 +5035,6 @@ function waitingNode(entry) {
   return node;
 }
 
-// A message on its way to a conversation that is not made yet, shown with the messages that wait. It is not in a
-// queue of the service's, so there is nothing to take back.
-function startingNode(text, files, images) {
-  const node = el("div", "note queued starting");
-  const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
-  node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
-  node.setAttribute("role", "status");
-  return node;
-}
-
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
@@ -5106,7 +5103,27 @@ async function send(mode = "steer") {
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
   const images = view.images, files = view.files;
   let key = draftKey();
+  const message = withFiles(text, files), pics = images.length ? images.map((i) => i.url) : null;
+  // Show the first message immediately, but leave history, actions and turn numbers to the service's echo.
+  const first = view.session ? null : userNode({ text: message, pics });
+  let delay;
+  if (first) {
+    first.classList.add("pending-first");
+    log.replaceChildren(first);
+    toBottom();
+    delay = setTimeout(() => {
+      if (!first.isConnected) return;
+      const status = el("span", "starting shimmer", "Starting the conversation…");
+      status.setAttribute("role", "status");
+      first.append(status);
+      if (nearBottom()) toBottom();
+    }, 800);
+  }
   const giveBack = () => {
+    if (first?.isConnected) {
+      first.remove();
+      if (!log.childElementCount) log.append(welcome(true));
+    }
     if (draftKey() === key) {
       view.images.unshift(...images);
       view.files.unshift(...files);
@@ -5128,33 +5145,22 @@ async function send(mode = "steer") {
     const back = key.startsWith("new:") ? () => openFolder(key.slice(4) || null) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
-  // The first message of a new conversation waits for its project to load and for the conversation to be made. The
-  // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
-  const starting = view.session ? null : startingNode(text, files, images);
-  const started = () => {
-    if (!starting) return;
-    const i = view.waiting.indexOf(starting);
-    if (i !== -1) view.waiting.splice(i, 1);
-    starting.remove();
-    syncOutbox();
-  };
-  if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    const made = await ensureSession((id) => { key = id; });
-    started();
+    const made = await ensureSession((id) => { key = id; first.dataset.session = id; });
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
-    view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
+    view.sentPics = pics;
+    const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
     if (result === "queued") {
+      first?.remove();
       view.sentPics = null;
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
       // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
@@ -5176,7 +5182,8 @@ async function send(mode = "steer") {
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
-    started();
+    clearTimeout(delay);
+    first?.querySelector(".starting")?.remove();
     view.sending = false;
   }
 }
@@ -6562,7 +6569,7 @@ async function openSettings(tab = null, adding = null) {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
         draw();
-        loadOverview().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
+        loadOverview().then(() => { if (!view.session && !view.sending) log.replaceChildren(welcome(true)); });
         return true;
       } catch (err) {
         toast(err.message);

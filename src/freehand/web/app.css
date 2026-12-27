@@ -394,6 +394,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
        margin-top: 28px; margin-bottom: 30px; font-size: var(--text-l); overflow-wrap: anywhere; }
 .you:first-child { margin-top: 10px; }
+.you > .starting { align-self: flex-start; font-size: var(--text-s); }
 .you > .text { max-width: 80%; padding: 8px 14px; border: 1px solid transparent; border-radius: var(--radius-xl);
                background: color-mix(in srgb, var(--ink) 7%, var(--bg)); white-space: pre-wrap; }
 .you.queued > .text { border: 1px dashed color-mix(in srgb, var(--ink) 24%, transparent); }
@@ -1996,9 +1997,6 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
 #outbox .link { flex-shrink: 0; }
-#outbox .starting { align-items: center; }
-#outbox .starting .queue-preview { flex: 1; min-width: 0; padding-left: 18px; }
-#outbox .starting .shimmer { flex-shrink: 0; font-size: var(--text-s); }
 #outbox .pics img { height: 64px; }
 
 /* Connection explanations need a full line on a phone, not a narrow column beside a fixed-width input. */
