@@ -304,14 +304,31 @@ def test_rename_project_from_menu_and_keyboard_keeps_the_open_conversation(page,
     assert page.eval("$('crumb').textContent") == "Settings"
     assert page.eval("$('crumb').title") == str(tmp_path.resolve())
     assert page.eval(f"document.querySelector('{head} .name').textContent") == "Settings"
-    for key in ("F2", "Enter"):
+    for finish in ("Escape", "Enter"):
         page.eval(f"document.querySelector('{head}').focus()")
-        ui.key(page, key)
+        ui.key(page, "F2")
         assert page.eval("document.activeElement.value") == "Settings"
         page.eval("document.activeElement.value = ''")
-        ui.key(page, "Escape" if key == "F2" else "Enter")
+        ui.key(page, finish)
     page.wait_for(f"$('crumb').textContent === {json.dumps(tmp_path.name)}")
     assert page.eval("view.session") == d.name
+
+
+def test_enter_activates_a_project_row_in_the_sidebar_and_all_projects(page):
+    page.eval("document.querySelector('#project-list .proj-head').focus()")
+    ui.key(page, "Enter")
+    assert page.eval("document.querySelector('#project-list .proj:not(.open)') !== null")
+    ui.key(page, "Enter")
+    assert page.eval("document.querySelector('#project-list .proj.open') !== null")
+
+    page.eval("browseSidebar('projects')")
+    page.wait_for("Boolean(document.querySelector('#history-list .proj-head'))")
+    page.eval("document.querySelector('#history-list .proj-head').focus()")
+    ui.key(page, "F2")
+    assert page.eval("document.activeElement.matches('#history-list .proj-head input')")
+    ui.key(page, "Escape")
+    ui.key(page, "Enter")
+    assert page.eval("view.sidebar.kind") == "sessions"
 
 
 def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):

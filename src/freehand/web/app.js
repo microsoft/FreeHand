@@ -3571,7 +3571,7 @@ function projectHead(p, open, browse = false) {
   });
   head.addEventListener("keydown", (event) => {
     if (event.target !== head || composing(event)) return;
-    if (!p.missing && (event.key === "F2" || event.key === "Enter")) {
+    if (!p.missing && event.key === "F2") {
       event.preventDefault();
       renameProject(p);
     } else if (event.key === " " || event.key === "Enter") { event.preventDefault(); fold(); }
