@@ -2110,12 +2110,17 @@ function showEvent(ev) {
   }
 }
 
+function replyNotificationsEnabled(mode) {
+  // Only a loaded, unset preference defaults on. Do not notify before the saved preference arrives.
+  return mode === "system" || (mode === null && Boolean(desktop?.notify));
+}
+
 // A turn ended in session *id*: while the person is elsewhere the Dock (or taskbar) says so, and with notifications
 // on, the system does; a click on it brings the window up on that session.
 function ended(id, title, body) {
   const away = document.hidden || !document.hasFocus();
   if (away && desktop && desktop.attention) desktop.attention();
-  if (view.notify !== "system") return;
+  if (!replyNotificationsEnabled(view.notify)) return;
   if (!away) {                                        // in sight: only one the person is not looking at is said
     if (id !== view.session) {
       toast(`“${title || "a session"}” is done`, ["Open", () => guard(openSession)(id)], "done");
@@ -6690,9 +6695,10 @@ async function openSettings(tab = null, adding = null) {
           notifyNote = blocked;
         }
         pane.append(card("When a reply is ready", "A notification, while you are in another window or conversation",
-          toggle(v.notify === "system", async (on) => {
+          toggle(replyNotificationsEnabled(v.notify), async (on) => {
             notifyNote = "";
-            if (on && !web) set("notify", "system");
+            // An explicit bell keeps the terminal default without re-enabling desktop cards on restart.
+            if (!web) set("notify", on ? "system" : "bell");
             else if (on) {
               if (!window.Notification) { notifyNote = "This browser cannot show notifications."; draw(); return; }
               const answer = Notification.permission === "default" ? await Notification.requestPermission()

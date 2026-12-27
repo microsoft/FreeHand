@@ -143,6 +143,28 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_reply_notifications_default_to_desktop_only(tmp_path, isolated_home, page, desktop):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for("view.notify === null")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("__desk.length") == 1
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == str(desktop).lower()
+        assert "notify" not in session.load_settings()
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -153,7 +175,17 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
+        page.wait_for("view.notify === 'bell'")
+        assert session.load_settings()["notify"] == "bell"
+        page.call("Page.reload")
+        page.wait_for("typeof view !== 'undefined' && view.notify === 'bell'")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__desk.length") == 0
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
