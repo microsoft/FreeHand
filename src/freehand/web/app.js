@@ -3446,9 +3446,11 @@ function sessionRow(s, meta) {
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   const info = el("span", "meta", s.archived ? `archived · ${meta}` : meta);
   if (s.question_count && s.id !== view.session) {
-    info.textContent = `${s.question_count} ?`;
-    info.title = "Questions for you";
-    info.classList.add("question-label");
+    // a label in the time's place: the conversation goes nowhere until its questions are answered
+    const many = s.question_count > 1;
+    info.textContent = many ? `${s.question_count} to answer` : "To answer";
+    info.title = many ? `${s.question_count} questions for you` : "1 question for you";
+    info.classList.add("asks");
   }
   row.append(name, info, more);
   const open = () => {

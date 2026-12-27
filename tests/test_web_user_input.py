@@ -128,3 +128,38 @@ def test_phone_starts_with_one_line_and_keeps_long_options_readable(tmp_path, is
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_sidebar_badges_a_conversation_that_waits_for_answers(tmp_path, isolated_home, chrome_page):
+    one = [{"title": "Format?", "options": ["CSV", "JSON"]}]
+    two = one + [{"title": "File name?"}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=one)], [say("Ready.")],
+                         [call("request_user_input", 2, questions=two)], [say("Ready.")], [say("Hello.")]])
+    page = chrome_page
+    httpd = e2e._serve_page(tmp_path, srv, page)
+    badges = "[...document.querySelectorAll('#sessions .row .asks')].map((b) => [b.innerText.trim(), b.title])"
+    try:
+        for ready in ("!$('questions').hidden", "!$('questions').hidden", "document.body.innerText.includes('Hello.')"):
+            e2e._type(page, "Add export")
+            e2e._press(page, "Enter", 13)
+            page.wait_for("view.state && !view.state.busy && " + ready)
+            page.eval("document.getElementById('new').click()")
+            page.wait_for("view.session === null")
+        page.wait_for(f"{badges}.length === 2")
+        assert sorted(page.eval(badges)) == [["2 to answer", "2 questions for you"],
+                                             ["To answer", "1 question for you"]]
+        assert "?" not in page.eval("document.getElementById('sessions').innerText")
+        # the open conversation shows its questions itself: its row goes back to its time
+        page.eval("document.querySelector('#sessions .row .asks').closest('.row').click()")
+        page.wait_for(f"!$('questions').hidden && {badges}.length === 1 && "
+                      "!document.querySelector('#sessions .row.current .asks')")
+        page.eval("document.getElementById('new').click()")
+        page.wait_for(f"view.session === null && {badges}.length === 2")
+        page.eval("freehandLanguage('zh')")
+        page.wait_for(f"{badges}.map((b) => b.join(' / ')).sort().join(' | ') === "
+                      "'2 个待回答 / 2 个问题等你回答 | 待回答 / 1 个问题等你回答'")
+        assert not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
