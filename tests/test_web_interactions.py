@@ -73,6 +73,33 @@ def test_tab_leaves_menu_instead_of_leaving_a_stale_popup(ui, trigger):
         assert ui.eval(f"document.querySelector({json.dumps(trigger)}).getAttribute('aria-expanded')") == "false"
 
 
+def test_a_choice_in_a_menu_is_ticked_at_its_end_and_a_long_heading_does_not_stretch_the_menu(ui):
+    ui.eval("popMenu($('more'), ['x'.repeat(40) + ' ' + 'a-very-long-file-name-'.repeat(8) + '.csv', "
+            "['One', () => {}, '', '', false], ['Two', () => {}, '', '', true], ['Plain', () => {}]])")
+    ui.wait_for("document.activeElement.matches('.pop')")
+    rows = ui.eval("[...document.querySelectorAll('.pop button')].map(b => [b.textContent, b.getAttribute('role'), "
+                   "b.getAttribute('aria-checked'), Boolean(b.querySelector('.menu-tick svg'))])")
+    assert rows == [["One", "menuitemradio", "false", False], ["Two", "menuitemradio", "true", True],
+                    ["Plain", "menuitem", None, False]]
+    # the labels of a choice start and end in line whether ticked or not
+    assert ui.eval("new Set([...document.querySelectorAll('.pop .menu-tick')].map(t => "
+                   "Math.round(t.getBoundingClientRect().right))).size") == 1
+    assert ui.eval("document.querySelector('.pop').getBoundingClientRect().width") <= 345
+    key(ui, "ArrowDown")
+    key(ui, "ArrowDown")
+    assert ui.eval("document.activeElement.textContent") == "Two"
+    key(ui, "Escape")
+    # the menus that offer a choice all say it this way
+    ui.eval("openFind(); $('findscope').click()")
+    ui.wait_for("document.activeElement.matches('.find-scopes')")
+    assert ui.eval("[...document.querySelectorAll('.find-scopes button')].map(b => "
+                   "[b.textContent, Boolean(b.querySelector('.menu-tick svg'))])") == [
+                       ["Conversation", True], ["Include agent work", False]]
+    key(ui, "Escape")
+    ui.eval("closeFind()")
+    click(ui, "#input")
+
+
 def test_menu_keyboard_navigation_does_not_type_into_the_draft(ui):
     click(ui, ".workspace-menu")
     ui.wait_for("document.activeElement.matches('.pop')")

@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import test_web_e2e as e2e
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
 from freehand import server, session
 from freehand.runtime.agent import Agent
@@ -143,6 +144,28 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_reply_notifications_default_to_desktop_only(tmp_path, isolated_home, page, desktop):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for("view.notify === null")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("__desk.length") == 1
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == str(desktop).lower()
+        assert "notify" not in session.load_settings()
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -153,7 +176,17 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
+        page.wait_for("view.notify === 'bell'")
+        assert session.load_settings()["notify"] == "bell"
+        page.call("Page.reload")
+        page.wait_for("typeof view !== 'undefined' && view.notify === 'bell'")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__desk.length") == 0
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
@@ -376,8 +409,12 @@ def test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it(tmp_path, is
     assert "Half of a reply" in json.dumps(srv.requests[1]["input"])
 
 
-def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home, page):
+@pytest.mark.parametrize("after_tool", [False, True])
+def test_try_again_keeps_images_and_completed_steps(tmp_path, isolated_home, page, after_tool, monkeypatch):
     bodies = []
+    answer = "Build #42 passed." if after_tool else "answer 2"
+    if after_tool:
+        monkeypatch.setattr(Agent, "_retry_limit", lambda self, key: 0)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -385,11 +422,18 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 
         def do_POST(self):
             bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            if len(bodies) == 1:
-                send_json(self, 401, {"error": {"message": "bad key"}})
+            if len(bodies) == (2 if after_tool else 1):
+                if after_tool:
+                    send_json(self, 502, {"error": {"message": "Bad Gateway"}})
+                else:
+                    send_json(self, 401, {"error": {"message": "bad key"}})
                 return
+            output = [say(answer)]
+            if after_tool and len(bodies) == 1:
+                output = [call("bash", 1, command="echo checkpoint-42; echo done >> progress.txt",
+                               description="Check the latest build")]
             send_sse(self, stream_events({"id": "r", "status": "completed", "model": "fake",
-                                          "output": [say(f"answer {len(bodies)}")], "usage": {}}))
+                                          "output": output, "usage": {}}))
     fake = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     project = tmp_path / "project"
@@ -398,10 +442,26 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     try:
         page.eval(f"view.images.push({{name: 'dot.png', data: {base64.b64encode(PNG).decode()!r}, "
                   "url: 'data:image/png;base64,' + " + repr(base64.b64encode(PNG).decode()) + "}); drawThumbs()")
-        send(page, "what is in it")
+        send(page, "Check the latest build for this change." if after_tool else "what is in it")
         page.wait_for("Boolean(document.querySelector('.receipt.err .again'))", timeout=20)
+        if after_tool:
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && Boolean(document.querySelector('.again'))")
+            review_screenshots(page, "try-again-error")
         page.eval("document.querySelector('.receipt.err .again').click()")
-        page.wait_for(f"{IDLE} && document.body.innerText.includes('answer 2')", timeout=20)
+        page.wait_for(f"{IDLE} && document.body.innerText.includes('{answer}')", timeout=20)
+        if after_tool:
+            review_screenshots(page, "try-again-resumed")
+            assert any(i.get("type") == "function_call_output" and "checkpoint-42" in i["output"]
+                       for i in bodies[-1]["input"])
+            assert (project / "progress.txt").read_text().splitlines() == ["done"]
+            controller = hub.controller(page.eval("view.session"))
+            assert len(controller.messages()) == controller.asked_count() == 1
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && document.body?.innerText.includes('{answer}')")
+            assert not page.eval("Boolean(document.querySelector('.again'))")
         assert page.eval("document.querySelectorAll('.you').length") == 1
         assert page.eval("document.querySelectorAll('.you .pics img').length") == 1
         assert not page.exceptions, page.exceptions
@@ -409,7 +469,9 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
         stop(httpd)
         fake.shutdown()
         fake.server_close()
-    assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert len(bodies) == (3 if after_tool else 2)
+    assert all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert bodies[-1]["input"] == bodies[-2]["input"]
 
 
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
@@ -457,6 +519,31 @@ def _listed(d, title, asked):
     (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
 
 
+def test_sidebar_limits_apply_independently_without_limiting_history(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    for i in range(4):
+        folder = tmp_path / f"project-{i}"
+        folder.mkdir()
+        _listed(session.create(None, interactive=True), f"Conversation {i}", 1000 + i)
+        for j in range(3):
+            _listed(session.create(folder, interactive=True), f"Session {j}", 2000 + i * 10 + j)
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "sessions": 2, "projects": 3})
+    httpd, hub = serve(folder, srv.url, page)
+    try:
+        counts = "['#conversation-list .row', '#project-list .here .row', '#project-list .proj']" \
+                 ".map(s => document.querySelectorAll(s).length)"
+        assert page.eval(counts) == [1, 2, 3]
+        page.eval("document.querySelector('#conversation-list .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 4")
+        page.eval("$('history-back').click()")
+        assert page.eval(counts) == [1, 2, 3]
+        session.save_setting("web_sidebar_limits", {"projects": 1, "sessions": 0})
+        page.eval("void loadOverview()")
+        page.wait_for(f"JSON.stringify({counts}) === '[4,3,1]'")
+    finally:
+        stop(httpd, srv)
+
+
 def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(tmp_path, isolated_home, page):
     srv = FakeResponses([])
     here = (tmp_path / "here").resolve()
@@ -468,17 +555,17 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
     crowded = (tmp_path / "proj-00").resolve()
     for i in range(server.MAX_LISTED):
         _listed(session.create(crowded, interactive=True), f"more {i}", 500.0 + i)
-    for i in range(7):
+    for i in range(9):
         _listed(session.create(here, interactive=True), f"recent {i}", 3000.0 + i)
     httpd, hub = serve(here, srv.url, page)
     try:
         page.set_viewport(1280, 540)
         assert page.eval("document.querySelector('#conversations h2').textContent") == "Conversations"
-        assert page.eval("document.querySelectorAll('#sessions .proj').length") == 4
-        assert page.eval("document.querySelectorAll('#project-list .proj.here .row').length") == 6
+        assert page.eval("document.querySelectorAll('#sessions .proj').length") == 8
+        assert page.eval("document.querySelectorAll('#project-list .proj.here .row').length") == 8
         assert page.eval("document.querySelectorAll('#project-list .proj .all').length") == 1
         page.eval("document.querySelector('#project-list .proj.here .all').click()")
-        page.wait_for("document.querySelectorAll('#history-list .row').length === 7")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 9")
         assert page.eval("document.querySelector('#history-list .period').textContent") == "Earlier"
         page.eval("$('history-back').click()")
         page.eval("document.querySelector('#project-list .proj.here .proj-head').click()")

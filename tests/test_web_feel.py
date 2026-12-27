@@ -256,6 +256,37 @@ def test_a_reply_flows_in_at_a_pace_a_person_can_read(page, tmp_path):
     assert page.eval(f"{reply}.textContent.includes('THE END') && !view.paced.size")
 
 
+def test_a_finished_turn_shows_the_whole_reply_before_the_next_frame(page, tmp_path):
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    session(page, tmp_path)
+    for n, changes in enumerate((False, True)):
+        # A changes receipt can close the text block before turn_end arrives.
+        result = page.eval("""(() => {
+          show({type: 'user', n: %d, text: 'Please explain'});
+          show({type: 'text', delta: 'word '.repeat(1200) + 'THE END'});
+          show({type: 'block_end'});
+          if (%s) show({type: 'changes', files: [{path: 'demo.txt', added: 1}]});
+          show({type: 'turn_end', status: 'replied'});
+          const reply = [...log.querySelectorAll('.say.final')].at(-1);
+          return [view.paced.size, reply.textContent.includes('THE END'), !!reply.querySelector('.chip.files')];
+        })()""" % (n, json.dumps(changes)))
+        assert result == [0, True, changes]
+
+
+def test_returning_to_a_live_reply_skips_only_the_accumulated_text(page, tmp_path):
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    session(page, tmp_path)
+    page.call("Target.createTarget", {"url": "about:blank"})
+    page.wait_for("document.hidden")
+    page.eval("show({type:'text', delta:'word '.repeat(1200) + 'SO FAR'}); true")
+    page.call("Page.bringToFront")
+    page.wait_for("!document.hidden")
+    assert page.eval("new Promise(resolve => requestAnimationFrame(() => "
+                     "resolve(view.text.node.textContent.includes('SO FAR'))))")
+    assert page.eval("show({type:'text', delta:'more '.repeat(240)}); "
+                     "view.text.shown < view.text.raw.length && !view.text.closed")
+
+
 DRAG = """((type) => {
   const transfer = new DataTransfer();
   transfer.items.add(new File(['bytes'], 'notes.txt', {type: 'text/plain'}));

@@ -68,6 +68,10 @@ function harness(first) {
     require(name) {
       if (name === "electron") return {
         app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
+        Menu: { buildFromTemplate: items => ({ popup({ window }) {
+          assert.equal(window, h.window);
+          h.menu = Array.from(items, item => item.role ? [item.role, item.enabled !== false] : item.type);
+        } }) },
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
       };
       if (name === "node:fs") return { readFileSync(file) {
@@ -120,6 +124,30 @@ function harness(first) {
 }
 
 async function check() {
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    const rightClick = (isEditable, selectionText, flags) => {
+      h.menu = null;
+      const editFlags = { canUndo: false, canRedo: false, canCut: false, canCopy: false,
+        canPaste: false, canSelectAll: false, ...flags };
+      h.window.webContents.emit("context-menu", {}, { isEditable, selectionText, editFlags });
+      return h.menu;
+    };
+    assert.deepEqual(rightClick(true, "", { canPaste: true }), [
+      ["undo", false], ["redo", false], "separator", ["cut", false], ["copy", false],
+      ["paste", true], "separator", ["selectAll", false],
+    ]);
+    const selected = { canUndo: true, canCut: true, canCopy: true, canSelectAll: true };
+    assert.deepEqual(rightClick(true, "draft", selected), [
+      ["undo", true], ["redo", false], "separator", ["cut", true], ["copy", true],
+      ["paste", false], "separator", ["selectAll", true],
+    ]);
+    assert.deepEqual(rightClick(false, "reply", { canCopy: true }), [["copy", true]]);
+    assert.equal(rightClick(false, "reply", {}), null);
+    assert.equal(rightClick(false, "", { canCopy: true }), null);
+  }
+
   {
     const h = harness();
     const blank = { resize: () => ({ toBitmap: () => Buffer.from([15, 15, 17, 255, 15, 15, 17, 255]) }) };

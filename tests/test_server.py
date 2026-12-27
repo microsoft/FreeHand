@@ -88,6 +88,22 @@ def project(tmp_path):
     c.close()
 
 
+def test_the_overview_only_passes_valid_sidebar_limits_to_the_page(client):
+    def limits():
+        status, data = client.request("/api/state")
+        assert status == 200
+        return data["sidebar_limits"]
+
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", [2, 3, 4])
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "projects": server.MAX_LISTED, "other": 5})
+    assert limits() == {"conversations": 1, "projects": server.MAX_LISTED}
+    for invalid in (None, True, 0, -1, 1.5, "3", server.MAX_LISTED + 1):
+        session.save_setting("web_sidebar_limits", {"conversations": invalid, "sessions": 3})
+        assert limits() == {"sessions": 3}
+
+
 def test_the_overview_asks_git_once_where_a_folder_is(tmp_path, client, monkeypatch):
     """Trust, the project's key and whether there is a repository all follow from one answer. Each question is a
     git process, which an old Windows machine takes a third of a second to start, on every sidebar refresh (#1083)."""
@@ -218,6 +234,75 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert len(srv.requests) == 3 and "no final answer" in end["summary"]
         saved = next(e for e in data["history"] if e["type"] == "turn_end")
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
+
+
+def test_unexpected_model_failure_survives_history_reload_and_can_resume(project, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+
+        def fail():
+            raise RuntimeError("private provider diagnostic")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller.agent, "call_model", fail)
+            assert project.request(at + "/message", {"text": "check this"})[0] == 200
+            wait_until(lambda: not controller.busy, what="the failed turn")
+        live, = [e for e in controller.buffer if e["type"] == "turn_end"]
+        saved, = [e for e in project.request(at)[1]["history"] if e["type"] == "turn_end"]
+        meta = json.loads((controller.dir / ".state" / "meta.json").read_text())
+        assert saved["status"] == live["status"] == meta["status"] == "error"
+        assert saved["summary"] == live["summary"] == meta["finish_summary"]
+        assert "RuntimeError" in saved["summary"] and "private provider diagnostic" not in saved["summary"]
+        assert saved["turn"] == live["turn"] == meta["turn"] == 1
+        assert project.request(at + "/resume", {"turn": saved["turn"]})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert len(srv.requests) == 1 and controller.asked_count() == 1
+        assert controller.agent.meta["status"] == "idle"
+    finally:
+        srv.close()
+
+
+def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+        original = controller.agent.call_model
+        duplicates = []
+
+        def offline():
+            if controller.agent.meta["turn"] == 2:
+                duplicates.append(project.request(at + "/resume", {"turn": 1})[0])
+            raise ModelError(502, "Offline")
+
+        monkeypatch.setattr(controller.agent, "call_model", offline)
+        assert project.request(at + "/resume", {})[0] == 400
+        assert project.request(at + "/resume", {"turn": 0})[0] == 409
+        assert project.request(at + "/message", {"text": "check this"})[0] == 200
+        wait_until(lambda: not controller.busy, what="the first failure")
+        assert project.request(at + "/resume", {"turn": 1}) == (200, {"result": "started"})
+        wait_until(lambda: not controller.busy, what="the second failure")
+        assert duplicates == [409] and not controller.queued
+        assert project.request(at + "/resume", {"turn": 1})[0] == 409
+        monkeypatch.setattr(controller.agent, "call_model", original)
+        assert project.request(at + "/resume", {"turn": 2})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert project.request(at + "/resume", {"turn": 2})[0] == 409
+        assert len(srv.requests) == 1
+        assert len(controller.messages()) == controller.asked_count() == 1
+        assert project.request(at + "/rewind", {"n": 0, "what": "conversation"})[1]["history"] == []
+    finally:
+        srv.close()
 
 
 def test_newly_trusted_folder_can_warm_without_a_conversation(project):

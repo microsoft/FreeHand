@@ -7,6 +7,7 @@ const root = path.join(__dirname, "..", "desktop");
 const platform = process.argv[2];
 assert.ok(["darwin", "linux", "win32"].includes(platform));
 const badges = [], listeners = new Map(), sent = [], notices = [];
+const renderer = new EventEmitter();
 let window, desktop;
 
 class FakeWindow extends EventEmitter {
@@ -18,7 +19,10 @@ class FakeWindow extends EventEmitter {
     this.minimized = false;
     this.flashes = [];
     this.webContents = new EventEmitter();
-    this.webContents.send = (...args) => sent.push([this, ...args]);
+    this.webContents.send = (channel, ...args) => {
+      sent.push([this, channel, ...args]);
+      if (this === window) renderer.emit(channel, {}, ...args);
+    };
     this.visible = false;
     this.bounds = null;
     this.webContents.setWindowOpenHandler = () => {};
@@ -28,6 +32,10 @@ class FakeWindow extends EventEmitter {
   restore() { this.minimized = false; }
   show() {}
   focus() { this.focused = true; this.emit("focus"); }
+  setIcon(image) {
+    assert.equal(platform, "win32");
+    badges.push(image);
+  }
   flashFrame(value) { this.flashes.push(value); }
   loadURL() {}
   loadFile(file) { this.file = file; }
@@ -58,6 +66,10 @@ const context = vm.createContext({
   require(name) {
     if (name === "electron") return {
       app, BrowserWindow: FakeWindow, screen,
+      nativeImage: {
+        createFromPath: (file) => ({ resize: () => ({ toDataURL: () => file }) }),
+        createFromDataURL: (url) => url,
+      },
       ipcMain: { on: (channel, handler) => listeners.set(channel, handler), handle() {} },
     };
     if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
@@ -74,11 +86,37 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(path.join(root, "main.js"), "utf8"), context, { timeout: 1000 });
 vm.runInNewContext(fs.readFileSync(path.join(root, "preload.js"), "utf8"), {
   process: { platform },
+  Image: class {
+    set src(value) { this.file = value; this.onload(); }
+  },
+  document: { createElement(tag) {
+    assert.equal(tag, "canvas");
+    let label, corner, size;
+    const canvas = {
+      getContext: () => ({
+        drawImage(image, x, y, width) {
+          assert.equal(image.file, window.options.icon);
+          size = width;
+          corner = [x + width, y];
+        },
+        arc(x, y, radius) {
+          assert.equal(radius / size, 15 / 64, "match the Dock badge diameter relative to the artwork");
+          assert.deepEqual([corner[0] - x, y - corner[1]], [size * 9 / 64, size * 8 / 64],
+            "the badge sits mostly inside the artwork with a small overhang on both edges");
+          assert.ok(x + radius > corner[0] && y - radius < corner[1]);
+          assert.ok(x + radius <= canvas.width && y >= radius, "the full badge must fit inside the bitmap");
+        },
+        save() {}, restore() {}, fill() {}, fillText(text) { label = text; },
+      }),
+      toDataURL: () => `data:image/png;base64,${label}`,
+    };
+    return canvas;
+  } },
   require(name) {
     assert.equal(name, "electron");
     return {
       contextBridge: { exposeInMainWorld: (_, value) => { desktop = value; } }, webUtils: {},
-      ipcRenderer: { send(channel, ...args) {
+      ipcRenderer: { on: renderer.on.bind(renderer), send(channel, ...args) {
         listeners.get(channel)({ sender: window?.webContents,
           senderFrame: { url: "http://127.0.0.1:8123/" } }, ...args);
       } },
@@ -90,28 +128,40 @@ desktop.attention();
 desktop.focus();
 assert.deepEqual(badges, [], "no window means no notification badge");
 vm.runInContext("createWindow('http://127.0.0.1:8123/')", context, { timeout: 1000 });
-for (let count = 1; count <= 12; count++) {
+function checkAttention(count) {
+  if (platform === "win32") {
+    assert.deepEqual(window.flashes, [], "Windows should only show a badge, never flash the taskbar");
+    const label = count > 99 ? "99+" : String(count);
+    assert.equal(badges.at(-1), count ? `data:image/png;base64,${label}` : window.options.icon);
+  } else if (app.dock) {
+    assert.equal(badges.at(-1), count ? String(count) : "", "the Dock shows the full count or no badge");
+  } else {
+    assert.equal(window.flashes.at(-1), Boolean(count), "keep Linux taskbar attention behavior");
+  }
+}
+for (let count = 1; count <= 100; count++) {
   desktop.attention();
-  if (app.dock) assert.equal(badges.at(-1), String(count), "show the count, including multiple digits, not a dot");
-  else assert.equal(window.flashes.at(-1), true, "keep other platforms' taskbar attention behavior");
+  checkAttention(count);
 }
 window.focus();
-if (app.dock) assert.equal(badges.at(-1), "", "returning to the app clears the badge instead of showing zero");
-assert.equal(window.flashes.at(-1), false);
+checkAttention(0);
 const badgeCalls = badges.length, flashCalls = window.flashes.length;
 desktop.attention();
 assert.equal(badges.length, badgeCalls, "foreground completions must not add unseen notifications");
 assert.equal(window.flashes.length, flashCalls);
 window.focused = false;
 desktop.attention();
-if (app.dock) assert.equal(badges.at(-1), "1", "a later background completion starts a fresh count");
-else assert.equal(window.flashes.at(-1), true);
+checkAttention(1); // A later background completion starts a fresh count.
+if (platform === "win32") {
+  // A previous drawing arrived after the window regained and lost focus.
+  renderer.emit("taskbar-badge", {}, 100, window.options.icon);
+  checkAttention(1);
+}
 window.minimized = true;
 desktop.focus();
 assert.equal(window.minimized, false, "clicking a notification restores the minimized app");
 assert.equal(window.isFocused(), true);
-if (app.dock) assert.equal(badges.at(-1), "");
-assert.equal(window.flashes.at(-1), false);
+checkAttention(0);
 // Freehand's own notice: a card in the corner, never taking focus, that opens its session when clicked.
 (async () => {
   const tick = () => new Promise((resolve) => setImmediate(resolve));

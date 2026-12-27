@@ -13,9 +13,9 @@ def test_show_skipped_snapshot_for_a_completed_command(tmp_path, isolated_home, 
     release = threading.Event()
     real = snapshots.Snapshots._commit
 
-    def blocked(self, message):
+    def blocked(self, message, list_left_out=False):
         release.wait(30)
-        return real(self, message)
+        return real(self, message, list_left_out=list_left_out)
 
     monkeypatch.setattr(snapshots.Snapshots, "_commit", blocked)
     monkeypatch.setattr(snapshots, "TOOL_WAIT_S", 2.0)

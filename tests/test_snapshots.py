@@ -319,6 +319,7 @@ def turns(tmp_path, files):
     work.mkdir()
     sess.mkdir(parents=True)
     for path, text in files.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
         (work / path).write_text(text)
     snaps = Snapshots(sess, work)
 
@@ -600,13 +601,13 @@ def test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout(tmp_path, m
         real = app.snaps._commit
         workers = []
 
-        def slow(message):
+        def slow(message, **kwargs):
             if message.startswith("before: first"):
                 workers.append(threading.current_thread())
                 blocked.set()
                 release.wait(15)
                 returned.set()
-            return real(message)
+            return real(message, **kwargs)
 
         monkeypatch.setattr(app.snaps, "_commit", slow)
         try:
@@ -768,7 +769,7 @@ def test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn(tmp_path, monke
         if warm:
             started.set()
             release.wait(10)
-        stage(self, warm=warm)
+        return stage(self, warm=warm)
 
     def record(label):
         entered.set()
@@ -906,3 +907,55 @@ def test_undo_does_not_delete_an_empty_folder_where_a_deleted_file_was(tmp_path)
     assert (work / "foo").is_dir()
     snaps.restore_to(c1, require_end=True, force=True)
     assert (work / "foo").read_text() == "original\n"
+
+
+@pytest.mark.parametrize("rules", ["*.log\n", None])
+def test_undo_keeps_files_that_were_ignored_when_the_turn_started(tmp_path, rules):
+    work, snaps, turn = turns(tmp_path, {".gitignore": ".env\nnotes/\n", ".env": "KEY=1\n", "notes/todo.md": "mine\n"})
+    c1 = turn("change the rules", {".gitignore": rules, "new.txt": "agent\n"})
+    assert snaps.changes_since(c1) == [("M" if rules else "D", ".gitignore"), ("A", "new.txt")]
+    assert [f["path"] for f in snaps.preview_restore_to(c1)] == [".gitignore", "new.txt"]
+    snaps.undo(require_end=True)
+    assert (work / ".gitignore").read_text() == ".env\nnotes/\n" and not (work / "new.txt").exists()
+    assert (work / ".env").read_text() == "KEY=1\n" and (work / "notes" / "todo.md").read_text() == "mine\n"
+
+
+def test_going_back_several_turns_restores_a_formerly_ignored_file_as_far_as_it_is_known(tmp_path):
+    work, snaps, turn = turns(tmp_path, {".gitignore": ".env\n", ".env": "KEY=1\n"})
+    c1 = turn("change the rules", {".gitignore": "*.log\n"})
+    turn("remove it", {".env": None})
+    snaps.restore_to(c1, require_end=True)
+    assert (work / ".gitignore").read_text() == ".env\n" and (work / ".env").read_text() == "KEY=1\n"
+
+
+def test_undo_without_a_recorded_turn_end_and_a_single_file_revert_keep_formerly_ignored_files(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (tmp_path / "session").mkdir()
+    snaps = Snapshots(tmp_path / "session", work)
+    (work / ".gitignore").write_text(".env\n")
+    (work / ".env").write_text("KEY=1\n")
+    commit = snaps.checkpoint("change the rules")
+    (work / ".gitignore").write_text("")
+    snaps.restore_paths(commit, [".env"])
+    assert (work / ".env").read_text() == "KEY=1\n"
+    snaps.undo()
+    assert (work / ".gitignore").read_text() == ".env\n" and (work / ".env").read_text() == "KEY=1\n"
+
+
+def test_undo_still_removes_new_files_beside_ignored_ones(tmp_path):
+    work, snaps, turn = turns(tmp_path, {".gitignore": "*.log\n", "logs/old.log": "mine\n"})
+    turn("add files", {".gitignore": "", "logs/new.txt": "agent\n", "logs/new.log": "agent\n"})
+    snaps.undo(require_end=True)
+    assert [p.name for p in (work / "logs").iterdir()] == ["old.log"]
+    assert (work / "logs" / "old.log").read_text() == "mine\n"
+
+
+def test_undo_keeps_the_files_of_a_repository_without_a_commit_whose_git_folder_was_removed(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a\n", "inner/work.py": "mine\n"})
+    git(work / "inner", "init", "-q")
+    commit = snaps.checkpoint("remove .git")
+    (work / "inner" / ".git").rename(tmp_path / "removed")
+    snaps.finish(commit, snaps._commit("end"))
+    snaps.undo(require_end=True)
+    assert (work / "inner" / "work.py").read_text() == "mine\n"

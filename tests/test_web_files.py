@@ -237,6 +237,47 @@ def test_invalid_missing_outside_and_symlink_paths_are_refused(client, launches)
     assert not launches
 
 
+def test_open_settings_only_launches_the_user_config_on_request(client, launches):
+    path = session.settings_path()
+    path.unlink()
+    endpoint = "/api/settings/open"
+    assert client.request(endpoint)[0] == 404
+    assert client.request(endpoint, {}, token=False)[0] == 403
+    assert client.request(endpoint, {}, headers={"Origin": "https://other.example"})[0] == 403
+    assert not launches and not path.exists()
+    assert client.request(endpoint, {}) == (200, {"ok": True})
+    assert path.read_text(encoding="utf-8").strip() == "{}"
+    assert launches[0][0] == ["/usr/bin/open", str(path.resolve())]
+
+    # A malformed file must still open for repair, without being parsed or rewritten.
+    path.write_bytes(b'{"web_theme":')
+    assert client.request(endpoint, {"path": str(client.hub.cwd), "action": "reveal"}) == (200, {"ok": True})
+    assert launches[1][0] == launches[0][0]
+    assert path.read_bytes() == b'{"web_theme":'
+    path.unlink()
+    path.mkdir()
+    assert client.request(endpoint, {})[0] == 409
+    assert len(launches) == 2
+
+
+def test_about_opens_the_user_config_without_an_active_session(client, launches, chrome_page):
+    chrome_page.navigate(server.address(client.httpd, client.hub))
+    chrome_page.wait_for("Boolean(view.overview)")
+    chrome_page.eval("void openSettings('about')")
+    chrome_page.wait_for("Boolean(document.querySelector('#dialog .about-hero'))")
+    buttons = "[...document.querySelectorAll('#dialog .pane > .card button')]"
+    assert chrome_page.eval(f"{buttons}.map(b => b.textContent)") == ["Open file", "Copy path", "Copy path"]
+    assert not launches
+    chrome_page.eval(f"{buttons}[0].click()")
+    wait_until(lambda: len(launches) == 1, what="open the user settings file")
+    assert launches[0][0] == ["/usr/bin/open", str(session.settings_path().resolve())]
+    assert chrome_page.eval("$('dialog').open")
+    chrome_page.set_viewport(375, 812)
+    chrome_page.eval("freehandLanguage('zh')")
+    assert chrome_page.eval(f"{buttons}[0].textContent") == "打开文件"
+    assert chrome_page.eval(f"{buttons}.every(b => b.getBoundingClientRect().right <= innerWidth)")
+
+
 def test_native_actions_are_authenticated_post_only_and_use_argv(client, launches):
     sid = client.request("/api/sessions", {})[1]["id"]
     file = client.hub.cwd / "a ; $(touch nope) '中文'.pdf"

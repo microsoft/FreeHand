@@ -36,6 +36,36 @@ def preview(page, files=None):
     page.wait_for("!dialog.querySelector('.rewind-confirm').disabled")
 
 
+def test_rewind_rows_keep_the_file_name_and_line_up_what_happens_to_each(page):
+    deep = "src/components/checkout/discounts/rounding/and/a/folder/that/goes/on/for/a/while/longer/than/the/dialog/"
+    page.set_viewport(420, 800)
+    hold_requests(page, "path.includes('/rewind-preview?')")
+    preview(page, [
+        {"path": deep + "apply_discount.py", "status": "M", "added": 12, "deleted": 3, "conflict": True},
+        {"path": "README.md", "status": "M", "added": 2, "deleted": 1031},
+        {"path": "docs/decision.md", "status": "A"},
+    ])
+    rows = page.eval("""[...dialog.querySelectorAll('.rewind-file')].map(row => {
+      const box = (css) => row.querySelector(css)?.getBoundingClientRect();
+      const dir = row.querySelector('.file-dir'), base = row.querySelector('.file-base');
+      return {right: Math.round(box('.rewind-effect').right), name: row.querySelector('.file-name').title,
+              lines: Math.round(box('.file-name').height / parseFloat(getComputedStyle(base).lineHeight)),
+              dirCut: dir.scrollWidth > dir.clientWidth, baseCut: base.scrollWidth > base.clientWidth,
+              under: !box('.rewind-conflict') || box('.rewind-conflict').top >= box('.file-name').bottom - 1};
+    })""")
+    # the folders give way, never the file's own name, and the whole path is a pointer away
+    assert [(r["lines"], r["dirCut"], r["baseCut"]) for r in rows] == [(1, True, False), (1, False, False),
+                                                                      (1, False, False)]
+    assert rows[0]["name"] == deep + "apply_discount.py"
+    # what happens to each file is one column, clear of the list's scrollbar; a word on the person's changes sits
+    # under the path instead of squeezing it
+    assert len({r["right"] for r in rows}) == 1 and all(r["under"] for r in rows)
+    assert page.eval("""(() => { const list = dialog.querySelector('.rewind-files').getBoundingClientRect();
+      return list.right - dialog.querySelector('.rewind-effect').getBoundingClientRect().right; })()""") >= 10
+    review_screenshots(page, "rewind-long-paths")
+    key(page, "Escape")
+
+
 @pytest.mark.parametrize("files", [True, False])
 def test_compact_rewind_confirmation_and_file_toggle(page, files):
     hold_requests(page, "path.includes('/rewind-preview?')")
@@ -43,6 +73,12 @@ def test_compact_rewind_confirmation_and_file_toggle(page, files):
     assert page.eval("dialog.querySelectorAll('.rewind-file').length") == 4
     assert page.eval("dialog.querySelector('[name=revert-files]').checked")
     assert page.eval("!dialog.querySelector('.choices') && dialog.textContent.includes('+38')")
+    # the checkbox and the filled button of every other page, not a blue of this dialog's own
+    assert page.eval("""(() => {
+      const css = (n) => getComputedStyle(n), box = dialog.querySelector('[name=revert-files]');
+      return [css(box).appearance, css(dialog.querySelector('.rewind-confirm')).backgroundColor
+        === css($('input')).color];
+    })()""") == ["none", True]
     for width, height in [(1440, 900), (390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert page.eval("dialog.scrollWidth === dialog.clientWidth && dialog.getBoundingClientRect().left >= 0")

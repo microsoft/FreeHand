@@ -540,6 +540,67 @@ def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
 Text.wrap = _wrap  # type: ignore[method-assign]
 
 
+def banded(console: Console, mark: Text, body: Text) -> Text:
+    """*body* beside *mark* on a shaded band across the full width: what the person sent, set apart from the thread."""
+    band = Text(style="band")
+    for i, line in enumerate(gutter(console, mark, body).split("\n")):
+        line.pad_right(max(console.width - line.cell_len, 0))
+        band.append_text(Text("\n") + line if i else line)
+    return band
+
+
+REPLY = re.compile(r"Reply to ([0-9a-f]{12}):\n")
+
+
+class Answered:
+    """Questions and what the person answered, under *head*: each question dim, its answer below it beside the
+    person's mark and wrapped in its own column, so a long answer does not run back under the question."""
+
+    def __init__(self, head: str, pairs: list[tuple[str, str | None]], after: str = "") -> None:
+        self.head, self.pairs, self.after = head, pairs, after
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        # a copy of an answer starts after its mark, as one of a message does
+        start = tui.TEXT_START if isinstance(console.file, tui.ScreenLog) else ""
+        yield Text(self.head, style="dim")
+        for question, answer in self.pairs:
+            yield Text(clean(question), style="dim")
+            if answer is None:
+                continue
+            for i, line in enumerate(Text(clean(answer), style="bold").wrap(console, max(options.max_width - 2, 8))):
+                yield Text.assemble(("  " if i else "› ", "accent.bold"), start, line)
+        if self.after:
+            yield Text.assemble(("› ", "dim"), (self.after, "dim"))
+
+
+def reply_pairs(text: str, asked: dict[str, list[str]]) -> tuple[list[tuple[str, str | None]], str] | None:
+    """A message that answers questions the model left open, as (question, answer) pairs and a closing word, or
+    None when *text* is not one. The message is made in questions.Questions.answer: the request's id, then each
+    question followed by its answer."""
+    m = REPLY.match(text)
+    if not m:
+        return None
+    body, titles = text[m.end():], asked.get(m.group(1))
+    if body.strip() == "Skipped.":
+        return [(q, None) for q in titles or []], "Skipped"
+    pairs: list[tuple[str, str | None]] = []
+    for i, title in enumerate(titles or []):            # the titles say where each answer starts and ends
+        if not body.startswith(title + "\n"):
+            return None
+        body = body[len(title) + 1:]
+        end = body.find("\n" + titles[i + 1] + "\n") if i + 1 < len(titles) else len(body)
+        if end < 0:
+            return None
+        pairs.append((title, body[:end]))
+        body = body[end + 1:]
+    if titles is None:                                  # asked in a session this one does not remember
+        lines = body.split("\n")
+        if len(lines) % 2:
+            return None
+        pairs = list(zip(lines[::2], lines[1::2]))
+    return pairs, ""
+
+
 def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) -> Text:
     """*body* rendered beside *mark* (before its first line) and *rest* (before the others; blank by default),
     without padding: no trailing spaces, and no blank lines above or below (rich puts them around lists and tables)."""
@@ -656,6 +717,8 @@ class Renderer:
         self.retrying: str | None = None     # why the model call is being tried again, for the activity line
         self.retry_until = 0.0               # when it is tried again, for the line's countdown
         self.heard = False                   # a byte of this model call has come back
+        self.waited = 0.0                    # seconds of this turn the model spent waiting for an answer
+        self.asked: dict[str, list[str]] = {}       # the questions of each request left to answer later
         self.server = "the server"           # who is waited for, by its host name
         self.tool_file: str | None = None    # where the running command's output is being written
         self._tail: tuple[Any, list[str]] = (None, [])
@@ -674,7 +737,7 @@ class Renderer:
         else writing, running a command, or thinking. A call tried again counts down to its next attempt and says
         why; a call nothing has come back for yet says it waits for the server (no model thinks without a byte)."""
         if self.tool and self.tool[0] == "request_user_input":
-            return "Asking a question"
+            return "Waiting for your answer" if self.tool[1].get("wait") is True else "Asking a question"
         if self.tool and self.tool[0] == "bash":
             return "Running"
         if self.retrying:
@@ -957,6 +1020,17 @@ class Renderer:
     def user(self, text: str, attachments: list[str] | None = None) -> None:
         self.close_line()
         self.gap("user")
+        reply = reply_pairs(text, self.asked)
+        if reply:                      # answers to the model's questions: each question is there to read its answer by
+            rows = [r for q, a in reply[0] for r in (
+                (Text("   "), Text(clean(q), style="dim")),
+                (Text(" › ", style="accent.bold"), Text(clean(a))) if a is not None else None) if r]
+            if reply[1]:
+                rows.append((Text("   "), Text(reply[1], style="dim")))
+            self.c.print(Deferred(lambda: Text("\n").join(banded(self.c, mark, body) for mark, body in rows),
+                                  tag="user"), no_wrap=True, crop=True)
+            self.in_turn = True
+            return
         lines = text.splitlines() or [""]
         if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
             lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
@@ -964,13 +1038,8 @@ class Renderer:
         for label in attachments or []:
             body.append("\n⎿  " + label, style="dim")
         # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
-        def band_() -> Text:
-            band = Text(style="band")
-            for i, line in enumerate(gutter(self.c, Text(" › ", style="accent.bold"), body).split("\n")):
-                line.pad_right(max(self.c.width - line.cell_len, 0))
-                band.append_text(Text("\n") + line if i else line)
-            return band
-        self.c.print(Deferred(band_, tag="user"), no_wrap=True, crop=True)
+        self.c.print(Deferred(lambda: banded(self.c, Text(" › ", style="accent.bold"), body), tag="user"),
+                     no_wrap=True, crop=True)
         self.in_turn = True
 
     def command(self, text: str) -> None:
@@ -1002,6 +1071,34 @@ class Renderer:
         self.close_line()
         self.gap("notice", aside=True)
         self.c.print(self.threaded(Text(clean(text), style=style_)))
+
+    def exchange(self, args: dict[str, Any], result: str) -> None:
+        """The model's questions in the thread: each one dim with the person's answer under it, beside their mark.
+        Questions left to answer later stay as asked; the answer arrives as a message of its own."""
+        try:
+            data = json.loads(result)
+        except ValueError:
+            data = None
+        status = data.get("status") if isinstance(data, dict) else None
+        if status in ("already_pending", "not_pending"):
+            self.notice(questions.receipt(result)[1])
+            return
+        if status not in ("answered", "skipped", "pending"):
+            self.notice(result, "err")
+            return
+        asked = [str(q.get("title", "")) for q in args.get("questions") or [] if isinstance(q, dict)]
+        if status == "pending":
+            self.asked[str(data.get("request_id"))] = asked
+        elif args.get("request_id"):
+            asked = self.asked.get(str(args["request_id"]), [])
+        pairs = [(str(a.get("question", "")), str(a.get("answer", ""))) for a in data.get("answers") or []]
+        count = len(pairs) or len(asked)
+        body = Answered(f"Asked {count} question{'' if count == 1 else 's'}",                # a step, as a command is
+                        pairs or [(q, None) for q in asked], "Skipped" if status == "skipped" and not pairs else "")
+        self.close_line()
+        self.gap("tool")
+        first, rest = Text(BRANCH, style="rule") if self.in_turn else self.lead(), self.lead()
+        self.c.print(Deferred(lambda: gutter(self.c, first, body, rest)))
 
     def interrupted(self) -> None:
         if self.group and self.group.calls and self.group.calls[-1]["result"] is None:
@@ -1072,12 +1169,13 @@ class Renderer:
 
     def tool_end(self, name: str, args: dict[str, Any], result: str) -> None:
         self.spinner.stop()
+        started = self.phase_t0
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
         if name == "request_user_input":
-            status, detail = questions.receipt(result)
-            if status != "Asked":
-                self.notice(detail, "dim" if status else "err")
+            if self.live and args.get("wait") is True:
+                self.waited += time.time() - started
+            self.exchange(args, result)
             return
         if name == "bash" and self.live and self.group:
             g = self.group
@@ -1509,6 +1607,9 @@ class Interactive:
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
             first = text.splitlines()[0] if text else ""
+            reply = reply_pairs(text, r.asked)
+            if reply:                  # answers to the model's questions read as what was said, not as the form sent
+                first = " · ".join(a.splitlines()[0] for _, a in reply[0] if a) or reply[1]
             note = " · at the next step"
             if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
                 note += " · ↑ takes it back"
@@ -2074,12 +2175,14 @@ class Interactive:
         self.prefill = sent[pick] if pick is not None else left
 
     def take_back(self) -> str | None:
-        """↑ while the model works: the last queued message back into the input, if the model has not read it."""
+        """↑ while the model works: the last queued message back into the input, if the model has not read it. An
+        answer to the model's questions is not a message to edit: its questions are open again, and "" comes back."""
         with self.queue_lock:
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
             self.refresh()
-            return self.queued.pop()
+            text = self.queued.pop()
+            return "" if self.questions.reopen(text) else text
 
     def notify(self, elapsed: float, status: str) -> None:
         """After a turn longer than 30 s: the terminal bell, or a macOS notification with "notify": "system"."""
@@ -2122,6 +2225,7 @@ class Interactive:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
+        self.renderer.waited = 0.0
 
         def stopped() -> None:
             # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
@@ -2137,6 +2241,7 @@ class Interactive:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        status = ""
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -2160,6 +2265,8 @@ class Interactive:
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
+        finally:
+            self.questions.finish_turn(status in ("replied", "done"))
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()
@@ -2170,6 +2277,7 @@ class Interactive:
         self.renderer.settle()
         self.renderer.close_line()
         elapsed = time.time() - t0
+        worked = max(elapsed - self.renderer.waited, 0.0)       # the wait for an answer is not the model's work
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         self.status_cmd.trigger()
@@ -2180,7 +2288,7 @@ class Interactive:
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
-            self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
+            self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(worked)}", "dim")))
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()

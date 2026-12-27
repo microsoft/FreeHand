@@ -300,6 +300,8 @@ def test_pending_effort_shows_the_level_the_new_model_will_use(page, queued_sess
 
 
 def test_reopening_a_conversation_shows_the_reply_from_its_start(page, queued_session):
+    page.call("Emulation.setEmulatedMedia",
+              {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
     controller = queued_session
     sid = json.dumps(controller.dir.name)
     controller.observe("model_call", {"turn": 1})
@@ -311,15 +313,20 @@ def test_reopening_a_conversation_shows_the_reply_from_its_start(page, queued_se
               "if (path.includes('?history=recent')) await new Promise(resolve => window.releaseRead = resolve); "
               f"return data; }}; void openSession({sid})")
     page.wait_for("typeof releaseRead === 'function'")
-    say(controller, "three, ")
+    buffered = "three, " * 300
+    say(controller, buffered)
     page.eval("api = readApi; releaseRead()")
     page.wait_for(f"view.session === {sid} && view.stream?.readyState === 1")
+    prefix = "One, two, " + buffered
+    page.wait_for(f"view.text?.raw === {json.dumps(prefix)}")
+    assert page.eval("view.text.shown === view.text.raw.length")
     say(controller, "four")
     shown = "[...document.querySelectorAll('#log .say')].map(n => n.textContent.trim()).slice(-1)[0]"
-    page.wait_for(f"{shown} === 'One, two, three, four'")
+    reply = prefix + "four"
+    page.wait_for(f"{shown} === {json.dumps(reply)}")
     # once it is in the conversation, reopening shows it once
-    controller.agent.items.append({"role": "assistant", "content": "One, two, three, four"})
-    controller.agent.journal("assistant", text="One, two, three, four")
+    controller.agent.items.append({"role": "assistant", "content": reply})
+    controller.agent.journal("assistant", text=reply)
     page.eval(f"clearSession(); openSession({sid}).then(() => true)")
     assert page.eval("[...document.querySelectorAll('#log .say')]"
                      ".filter(n => n.textContent.includes('One, two')).length") == 1

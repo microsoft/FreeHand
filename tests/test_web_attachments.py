@@ -153,6 +153,39 @@ def test_cards_and_brand_copy_survive_reload_and_fit_small_windows(attachments):
     assert page.eval("$('thumbs').hidden && document.activeElement === input")
 
 
+def test_file_chips_stay_on_one_line_in_a_small_window_and_every_attachment_is_removed_the_same_way(attachments):
+    page, _ = attachments
+    long = "customer-lifetime-value-cohort-analysis-2026-q4-final-revised-export-with-refunds.csv"
+    drop(page)
+    page.eval("view.files.push({name: LONG, size: 482211, text: 'x'.repeat(50)}); "
+              "attachmentReads.push({key: draftKey(), name: 'dump-' + LONG, error: 'Too large · limit 1.0 MB'}); "
+              "drawThumbs()".replace("LONG", json.dumps(long)))
+    for width in (1440, 390):
+        page.set_viewport(width, 844)
+        chips = page.eval("""[...document.querySelectorAll('#thumbs .file')].map(chip => {
+          const box = chip.getBoundingClientRect(), close = chip.querySelector('button').getBoundingClientRect();
+          const said = chip.querySelector('small'), type = chip.querySelector('.attachment-type');
+          return {height: Math.round(box.height), end: Math.round(box.right - close.right),
+                  saidWhole: said.scrollWidth <= said.clientWidth, title: chip.title,
+                  icon: !type || Math.round(type.getBoundingClientRect().width) >= 14,
+                  inside: box.right <= $('thumbs').getBoundingClientRect().right + 1};
+        })""")
+        # the name gives way; what is said of the file and the button that removes it stay whole, at the end
+        assert [c["height"] for c in chips] == [34, 34]
+        assert all(c["end"] <= 8 and c["saidWhole"] and c["icon"] and c["inside"] for c in chips), chips
+        assert chips[1]["title"] == "dump-" + long + " · Too large · limit 1.0 MB"
+        review_screenshots(page, f"attachment-chips-{width}")
+    # one mark removes a file, a picture or a card
+    assert page.eval("[...document.querySelectorAll('#thumbs button[aria-label^=Remove]')].every(b => "
+                     "Boolean(b.querySelector('svg')) && !b.textContent.trim())")
+    # a card beside a picture is as tall as the picture
+    assert page.eval("document.querySelector('.file-card').getBoundingClientRect().height") == 76
+    page.eval("document.querySelectorAll('#thumbs .file button').forEach(b => b.click())")
+    page.eval("document.querySelector('#thumbs .file button')?.click()")
+    click(page, '.file-card-remove')
+    assert page.eval("$('thumbs').hidden")
+
+
 def test_queued_file_reference_can_be_taken_back_as_a_card(attachments):
     page, model = attachments
     drop(page)

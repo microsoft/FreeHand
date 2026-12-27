@@ -44,6 +44,42 @@ def test_colours_and_attributes_are_kept_per_cell():
                      ["T", "rgb(1,2,3)", False, False], ["I", "rgb(1,2,3)", False, True]]
 
 
+def test_combining_marks_stay_with_their_base_across_writes_and_at_the_margin():
+    report = run(r"""['e\u0301!', 'é!', 'A\u0308!', 'Ä!', '漢\u0301!'].map(text => {
+      const replies = [], s = new FreehandTerminal.Screen(3, 12, r => replies.push(r));
+      for (const ch of text) s.write(ch);
+      s.write('\x1b[6n');
+      return [s.text(), replies[0]];
+    })""", "terminal.js")
+    assert report[:4] == [[text, "\x1b[1;3R"] for text in ("e\u0301!", "é!", "A\u0308!", "Ä!")]
+    assert report[4] == ["漢\u0301!", "\x1b[1;4R"]
+    assert screen("abc\u0301!", cols=4) == "abc\u0301!"
+    assert screen("abcd\u0301\u0308!", cols=4) == "abcd\u0301\u0308\n!"
+    assert screen("abか\u3099!", cols=4) == "abか\u3099\n!"
+    assert screen("e\u0301!\rA") == "A!"
+
+
+def test_marks_keep_the_base_style_and_do_not_displace_the_next_character():
+    then = "s.lines[0].slice(0, 2).map(c => [c.ch, c.attr.fg])"
+    assert screen("\x1b[31ma\x1b[m\u20dd!", then=then) == [["a\u20dd", "#cd3131"], ["!", None]]
+    assert screen("😃\ufe0f!", then="[s.lines[0][0].ch, s.x]") == ["😃\ufe0f", 3]
+    assert screen("e\u0301!\x1b[2GZ") == "e\u0301Z"
+
+
+def test_a_mark_without_a_base_does_not_consume_a_column_or_replace_existing_text():
+    for prefix, before, after in (("", "", "N"), ("abc\r", "abc", "Nbc"), ("a\r\n", "a", "a\nN")):
+        data = prefix + "\u0301"
+        assert screen(data, then="[s.text(), s.x]") == [before, 0]
+        assert screen(data + "N", then="[s.text(), s.x]") == [after, 1]
+
+
+def test_combining_runs_stay_bounded_without_advancing_or_forcing_an_early_wrap():
+    marks = "e" + "\u0301" * 35 + "!"
+    assert screen(marks, then="[s.text(), s.x]") == [marks, 2]
+    then = "[s.text(), s.x, s.y, s.lines[0][3].ch.length]"
+    assert screen("abce" + "\u0301" * 256 + "!", cols=4, then=then) == ["abce" + "\u0301" * 63 + "\n!", 1, 1, 64]
+
+
 def test_wide_characters_take_two_cells_and_lines_wrap_at_the_edge():
     assert screen("中文ab", cols=5, then="[s.text(), s.x, s.y]") == ["中文a\nb", 1, 1]
 
