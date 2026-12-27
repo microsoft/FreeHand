@@ -2686,7 +2686,7 @@ function commandPalette() {
           label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
-        ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
+        ["Projects", (found ? found.projects : projects.filter((p) => projectMatches(p, q))).filter((p) => !p.missing)
           .slice(0, 20).map((p) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
         ["Actions", [
           ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
@@ -3026,13 +3026,31 @@ function setState(state) {
   if (busy && state.since) view.turnStart = state.since * 1000;
   setWorking(busy);
   $("composer").classList.toggle("busy", busy);
-  $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
-  $("crumb").title = state?.cwd || "";
+  drawProjectName();
   drawModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
   if (!state) { setChanges(null); hint(); return; }
   hint();
+}
+
+function projectName(path) {
+  const overview = view.overview;
+  if (overview?.project_name && path === overview.cwd) return overview.project_name;
+  return overview?.projects?.find((p) => p.path === path)?.name || baseName(path);
+}
+
+function projectMatches(p, q) {
+  return p.name.toLowerCase().includes(q) || Boolean(p.path && baseName(p.path).toLowerCase().includes(q));
+}
+
+function drawProjectName() {
+  const state = view.state, crumb = $("crumb");
+  crumb.classList.toggle("raw", Boolean(state && state.project !== null));
+  crumb.textContent = state ? (state.project === null ? "No project" : projectName(state.project || state.cwd)) : "";
+  crumb.title = state?.cwd || "";
+  const label = !view.session && log.querySelector(".welcome .where b");
+  if (label && place()) label.textContent = projectName(place());
 }
 
 // The tab's title: the session's, after a mark while a session works (● ) or one finished unseen (✓ ).
@@ -3274,7 +3292,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
     const { kind, group } = view.sidebar;
     const summary = (o) => kind === "projects"
-      ? [o.projects_total, o.projects.map((p) => [p.path, p.count, p.archived, p.missing])]
+      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing])]
       : sessionGroups(o).find((p) => p.path === group.path);
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
@@ -3287,6 +3305,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   syncModels();
   const moved = view.cwd !== data.cwd;
   view.cwd = data.cwd;
+  drawProjectName();
   if (moved) queueMicrotask(() => dispatchEvent(new Event("freehand-state")));
   if (!view.models) prefetchModels();               // so the model picker opens with its list
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
@@ -3471,6 +3490,38 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
+function renameProject(p) {
+  // A sidebar refresh while the menu was open may have replaced its row.
+  const head = document.querySelector(`[data-menu="project:${CSS.escape(p.path)}"]`)?.closest(".proj-head");
+  const label = head?.querySelector(".name");
+  if (!label) return;
+  const field = el("input");
+  field.setAttribute("aria-label", "Project name");
+  field.placeholder = "Use folder name";
+  field.value = p.name;
+  field.addEventListener("click", (event) => event.stopPropagation());
+  field.addEventListener("contextmenu", (event) => event.stopPropagation());
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "F2") event.preventDefault();  // not the session title while editing a project
+    if (composing(event)) return;
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      if (event.key === "Escape") field.value = p.name;
+      head.focus();
+    }
+  });
+  field.addEventListener("blur", guard(async () => {
+    field.replaceWith(label);
+    const name = field.value.trim();
+    if (name === p.name) return;
+    await api("/api/projects/rename", { path: p.path, name });
+    await loadOverview();
+  }), { once: true });
+  label.replaceWith(field);
+  field.focus();
+  field.select();
+}
+
 function projectHead(p, open, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -3487,7 +3538,10 @@ function projectHead(p, open, browse = false) {
     tools.append(button);
   };
   tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
+    ...(p.missing ? [] : [
+      ["New conversation here", () => openFolder(p.path)],
+      ["Rename…", () => renameProject(p)],
+    ]),
     ["Copy its path", () => copy(p.path, "path copied")],
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
     "-", ["Remove from the sidebar", () => removeProject(p)],
@@ -3497,7 +3551,7 @@ function projectHead(p, open, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name", p.name), tools);
+  head.append(mark, el("span", "name raw", p.name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
@@ -3516,7 +3570,11 @@ function projectHead(p, open, browse = false) {
     tools.querySelector("button").click();
   });
   head.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); fold(); }
+    if (event.target !== head || composing(event)) return;
+    if (!p.missing && (event.key === "F2" || event.key === "Enter")) {
+      event.preventDefault();
+      renameProject(p);
+    } else if (event.key === " " || event.key === "Enter") { event.preventDefault(); fold(); }
   });
   return head;
 }
@@ -3640,12 +3698,13 @@ function drawSidebarPage(page) {
 
 function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const focused = root.contains(active) ? active.closest?.(".row") : null;
+  if (active?.matches(".proj-head input")) return;  // polling must not discard a name being edited
+  const focused = root.contains(active) ? active.closest?.(".row, .proj-head") : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
-  if (menu) {
+  if (menu && menu !== view.menuFrom?.dataset.menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
-    const target = active.tagName === "BUTTON" ? button : button?.closest(".row");
+    const target = active.tagName === "BUTTON" ? button : button?.closest(".row, .proj-head");
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
@@ -3681,13 +3740,13 @@ function drawSessionLists() {
   const projects = view.overview?.projects || [];
   if (q) {                                            // search spans both lists, including their archived sessions
     const found = view.found && view.found.q === q ? view.found : null;
-    const named = found ? found.projects : projects.filter((p) => p.name.toLowerCase().includes(q) && !p.missing);
+    const named = found ? found.projects : projects.filter((p) => projectMatches(p, q) && !p.missing);
     for (const p of named) {
       const row = el("div", "row project");
       row.setAttribute("role", "button");
       row.tabIndex = 0;
       row.title = short(p.path);
-      row.append(icon("chev"), el("span", "name", p.name), el("span", "meta", plural(p.count || 0, "session")));
+      row.append(icon("chev"), el("span", "name raw", p.name), el("span", "meta", plural(p.count || 0, "session")));
       const go = () => { search(false); openFolder(p.path); };
       row.addEventListener("click", go);
       row.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); go(); } });
@@ -3695,7 +3754,7 @@ function drawSessionLists() {
     }
     const hits = found ? found.hits.map((s) => [s, s.project])
       : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => (s.title || "").toLowerCase().includes(q)
-        || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
+        || projectMatches(p, q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
@@ -3940,7 +3999,7 @@ function welcome(still = false) {
     where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
     if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "raw", projectName(at)), icon("chev"));
     // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
     if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
@@ -3996,8 +4055,8 @@ function pickProject(anchor) {
       row.setAttribute("aria-selected", String(current));
       row.title = p.path === null ? "Each conversation has its own local folder" : p.path;
       const text = el("span", "project-text");
-      text.append(el("span", "menu-label", p.path === null ? "Conversation" : p.name),
-                  el("span", "overview-hint", p.path === null ? "Its own folder" : short(p.path)));
+      const label = p.path === null ? el("span", "menu-label", "Conversation") : el("span", "menu-label raw", p.name);
+      text.append(label, el("span", "overview-hint", p.path === null ? "Its own folder" : short(p.path)));
       row.append(icon("folder"), text);
       if (current) row.append(icon("check"));
       row.addEventListener("click", () => pick(p));

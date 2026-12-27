@@ -166,6 +166,7 @@
     "Open in Preview": "在预览中打开",
     "New session here": "在此新建会话",
     "Copy its path": "复制路径",
+    "Project name": "项目名称", "Use folder name": "使用文件夹名",
     "Remove from the sidebar": "从侧栏移除",
     "Export as a web page": "导出为网页",
     "Export as Markdown": "导出为 Markdown",

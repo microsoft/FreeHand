@@ -277,6 +277,41 @@ def test_a_right_click_on_a_session_or_a_project_opens_its_menu(page):
     assert page.eval("document.querySelector('#project-list .row') !== null")   # not folded by the same click
 
 
+def test_rename_project_from_menu_and_keyboard_keeps_the_open_conversation(page, tmp_path):
+    d = session.create(tmp_path.resolve(), interactive=True)
+    (d / "messages.json").write_text('[{"time": 1}]')
+    page.eval(f"openSession('{d.name}')")
+    page.wait_for("Boolean(view.state)")
+    head = "#project-list .proj-head"
+    right_click(page, head)
+    buttons = "[...document.querySelectorAll('.pop button')]"
+    assert "Rename…" in page.eval(f"{buttons}.map(b => b.textContent)")
+    page.eval("drawSessions()")  # the regular sidebar refresh can also occur while the menu is open
+    page.eval(f"{buttons}.find(b => b.textContent === 'Rename…').click()")
+    page.call("Input.insertText", {"text": "Settings"})
+    page.eval("loadOverview()")
+    assert page.eval("document.activeElement.value") == "Settings"
+    ui.key(page, "Enter")
+    page.wait_for("$('crumb').textContent === 'Settings'")
+    page.eval("search(true)")
+    page.call("Input.insertText", {"text": "settings"})
+    page.wait_for("view.found?.q === 'settings'")
+    page.eval("freehandLanguage('zh')")  # user labels aren't interface strings
+    assert page.eval("document.querySelector('#session-search .row:not(.project) .meta').textContent") == "Settings"
+    page.eval("search(false)")
+    assert page.eval("$('crumb').textContent") == "Settings"
+    assert page.eval("$('crumb').title") == str(tmp_path.resolve())
+    assert page.eval(f"document.querySelector('{head} .name').textContent") == "Settings"
+    for key in ("F2", "Enter"):
+        page.eval(f"document.querySelector('{head}').focus()")
+        ui.key(page, key)
+        assert page.eval("document.activeElement.value") == "Settings"
+        page.eval("document.activeElement.value = ''")
+        ui.key(page, "Escape" if key == "F2" else "Enter")
+    page.wait_for(f"$('crumb').textContent === {json.dumps(tmp_path.name)}")
+    assert page.eval("view.session") == d.name
+
+
 def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
     page.eval("view.overview.ready = true")             # with a model to talk to, Settings opens on General
     ui.click(page, "#settings")

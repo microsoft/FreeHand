@@ -1472,6 +1472,41 @@ def test_two_folders_of_one_name_are_told_apart_by_the_folder_above(tmp_path, cl
     assert names[str(tmp_path.resolve())] == tmp_path.name                    # a name met once stays as it is
 
 
+def test_renaming_a_project_changes_only_its_display_name(tmp_path, client):
+    a, b = (tmp_path.resolve() / parent / "src" / "code" for parent in ("alpha", "beta"))
+    for folder in (a, b):
+        folder.mkdir(parents=True)
+    d = session.create(a, interactive=True)
+    (d / "messages.json").write_text('[{"time": 1}]')
+    client.hub.flag(d.name, "pinned", True)
+    before = (d / "session.json").read_bytes()
+    session.save_setting("web_projects", {"added": [str(b)]})
+    rename = "/api/projects/rename"
+    assert client.request(rename, {"path": str(a / ".." / "code"), "name": "  Atlas  "})[0] == 200
+
+    state = client.request("/api/state?cwd=" + urllib.parse.quote(str(a)))[1]
+    assert (state["cwd"], state["project_name"]) == (str(a), "Atlas")
+    assert state["pinned"][0]["project"] == "Atlas"
+    assert state["sessions"][0]["id"] == d.name
+    assert {p["path"]: p["name"] for p in state["projects"]} == {str(a): "Atlas", str(b): "beta/src/code"}
+    for query in ("atlas", "CODE"):
+        found = client.request("/api/search?q=" + query)[1]
+        assert [(s["id"], s["project"]) for s in found["hits"]] == [(d.name, "Atlas")]
+        assert found["projects"][0]["path"] == str(a)
+        rows = client.request("/api/sidebar?kind=projects&q=" + query)[1]["rows"]
+        assert rows[0]["name"] == "Atlas"
+
+    assert client.request("/api/projects", {"path": str(a), "remove": True})[0] == 200
+    found = client.request("/api/search?q=atlas")[1]  # hiding a folder doesn't hide its conversations
+    assert not found["projects"] and [s["id"] for s in found["hits"]] == [d.name]
+    assert client.request("/api/projects", {"path": str(a)})[0] == 200
+    assert session.load_settings()["web_projects"]["names"] == {str(a): "Atlas"}
+    assert client.request(rename, {"path": str(a), "name": None})[0] == 400
+    assert client.request(rename, {"path": str(a), "name": "  "})[0] == 200
+    assert client.hub.overview(a)["project_name"] == "alpha/src/code"
+    assert a.is_dir() and (d / "session.json").read_bytes() == before
+
+
 def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     from freehand.runtime.agent import Cancelled
 
