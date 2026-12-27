@@ -48,6 +48,16 @@ def test_wide_characters_take_two_cells_and_lines_wrap_at_the_edge():
     assert screen("中文ab", cols=5, then="[s.text(), s.x, s.y]") == ["中文a\nb", 1, 1]
 
 
+def test_combining_marks_stay_with_the_previous_cell_without_moving_the_cursor():
+    for text in ("e\u0301!", "é!", "A\u0308!", "Ä!"):
+        data = json.dumps(text + "\x1b[6n")
+        script = ("(() => { const replies = []; const s = new FreehandTerminal.Screen(3, 12, "
+                  f"r => replies.push(r)); s.write({data}); return [s.text(), replies[0]]; }})()")
+        assert run(script, "terminal.js") == [text, "\x1b[1;3R"]
+    assert screen("中\u0301!", then="[s.text(), s.x]") == ["中\u0301!", 3]
+    assert screen("abc\u0301d", cols=3, then="[s.text(), s.x, s.y]") == ["abc\u0301\nd", 1, 1]
+
+
 def test_full_screen_programs_get_their_alternate_screen_and_scroll_region_back():
     assert screen("shell\x1b[?1049h\x1b[2Jvim\x1b[?1049l", then="[s.text(), s.lines === s.main]") == ["shell", True]
     # a scroll region scrolls only its own lines

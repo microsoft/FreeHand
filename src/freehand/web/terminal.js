@@ -101,6 +101,13 @@
       else if (this.y < this.rows - 1) this.y++;
     }
     put(ch) {
+      if (/\p{M}/u.test(ch)) {
+        const line = this.lines[this.y];
+        let at = this.pendingWrap ? this.x : Math.max(0, this.x - 1);
+        if (line[at].ch === "" && at > 0) at--;
+        line[at].ch += ch;
+        return;
+      }
       const code = ch.codePointAt(0), width = wide(code) ? 2 : 1;
       if (this.pendingWrap || this.x + width > this.cols) {
         if (this.pendingWrap || this.x + width > this.cols) { this.x = 0; this.newline(); }
