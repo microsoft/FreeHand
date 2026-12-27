@@ -30,6 +30,18 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         for kind in ("mousePressed", "mouseReleased"):
             page.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **point})
         assert page.eval("document.querySelector('.question-title').innerText") == "Format?"
+        # the question is a heading over its answers, not the label of a button; the fold mark is a small button
+        assert page.eval("""(() => {
+            const title = document.querySelector('.question-title'), fold = document.querySelector('.question-toggle');
+            return [title.tagName, Boolean(title.closest('button')), fold.getAttribute('aria-label'),
+                    fold.getBoundingClientRect().width <= 34];
+        })()""") == ["H3", False, "Hide question", True]
+        # each answer is a row with an edge; the one picked trades its number for a check
+        assert page.eval("""[...document.querySelectorAll('.question-body:not([hidden]) .answer-choice:not(.custom)')]
+            .map(row => [getComputedStyle(row).borderTopWidth,
+                         getComputedStyle(row.querySelector('.answer-number')).fontSize === '0px',
+                         getComputedStyle(row.querySelector('.answer-number .i')).display !== 'none'])
+        """) == [["1px", True, True], ["1px", False, False]]
         assert page.eval("document.querySelector('.question-pager span').innerText") == "1 / 2"
         assert page.eval("document.querySelector('.question-actions .btn').innerText") == "Next"
         assert page.eval("document.querySelector('.question-pager button').disabled")

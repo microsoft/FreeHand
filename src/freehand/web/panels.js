@@ -293,10 +293,12 @@
       : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
     branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
     branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-    branchChip.title = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
+    const what = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
       + `${next.base || s.branch}`, `会话将在新目录中开始，分支 ${next.branch}，基于 ${next.base || s.branch}`)
       : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
         : tr("The branch the work is on", "当前工作所在分支");
+    // a long branch name is cut in the bar: the whole of it is in the hint
+    branchChip.title = next ? what : `${label}\n${what}`;
   }
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -326,8 +328,14 @@
       for (const row of rows) {
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
-        const [label, action] = row;
+        const [label, action, chosen] = row;
         const b = button("", "", label);
+        if (typeof chosen === "boolean") {            // where it works now: ticked as a choice is in every menu
+          b.setAttribute("aria-current", String(chosen));
+          const tick = el("span", "menu-tick");
+          if (chosen) tick.append(icon("check"));
+          b.append(tick);
+        }
         b.addEventListener("click", () => { closeMenus(); action(); });
         box.append(b);
       }
@@ -401,8 +409,8 @@
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
-        [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
-          view.nextWorktree = null; drawBranch(); }],
+        [`${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => { view.nextWorktree = null; drawBranch(); },
+          !view.nextWorktree],
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
@@ -501,6 +509,10 @@
   keys.setAttribute("aria-label", tr("Terminal input", "终端输入"));
   keys.autocapitalize = "off"; keys.spellcheck = false; keys.setAttribute("autocorrect", "off");
   const status = el("div", "term-status");
+  // a long folder is cut at the end of the line: the whole of it is a pointer away
+  status.addEventListener("mouseenter", () => {
+    status.title = status.scrollWidth > status.clientWidth ? status.textContent : "";
+  });
   dock.append(grip, bar, screenNode, keys, status);
   $("dock").after(dock);
 
@@ -524,6 +536,8 @@
         tab.append(pick, close);
         return tab;
       }));
+      // with more terminals than the bar is wide, the one in use is never left out of sight
+      termTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     function draw() { T.render(screen, screenNode); }
     function choose(t) {

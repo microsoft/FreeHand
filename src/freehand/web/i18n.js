@@ -278,6 +278,7 @@
       + "未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。"],
     [/^Read only · (.+)$/, "只读 · $1"],
     [/^Retrying in (\d+)s$/, "$1 秒后重试"],
+    [/^Asked (\d+) questions$/, "问了 $1 个问题"],
     [/^Reconnecting (\d+\/\d+)$/, "正在重新连接 $1"],
     [/^Retrying request (\d+\/\d+)$/, "正在重试请求 $1"],
     [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
@@ -459,12 +460,19 @@
     "Brief updates before tools, at key findings and when work goes quiet. On by default.":
       "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
+    "Asked 1 question": "问了 1 个问题", "Waiting": "等待回答", "Skipped": "已跳过", "stopped": "已停止",
+    "no result": "没有结果",
+    ["Another session overlapped this turn in the same folder. Authorship is ambiguous; review the diff and "
+      + "restore individual changes in Git, or use separate worktrees for parallel work."]:
+      "另一个会话在同一目录里与这一轮同时改过文件，无法确定哪些改动属于谁。"
+        + "请查看差异并在 Git 中逐项恢复，或为并行的工作使用独立的工作树。",
     "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Something else…": "其他回答…",
     "Questions for you": "待回答问题", "1 question for you": "1 个问题等你回答",
     "To answer": "待回答",
     "Type your answer…": "输入你的回答…", "Send answer": "发送回答", "Send answers": "发送回答",
     "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题", "Skip all": "全部跳过",
-    "Hide question": "收起问题", "Waiting for your answer.": "正在等待你的回答。",
+    "Hide question": "收起问题", "Show question": "展开问题", "Question": "提问",
+    "Waiting for your answer.": "正在等待你的回答。",
     "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
     "Answer to continue from here.": "回答后将继续此任务。",
     "Next question": "下一问建议", "Enable next-question suggestions?": "开启下一问建议？",
@@ -576,11 +584,13 @@
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
-    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
+  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea,.file-name,.commit-row,"
+    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw,"
+    + ".receipt .said";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
-    + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log details.work > summary,#log .turn > summary,#log .step.asked > summary,#log .retry-status,"
+    + "#log .asked-skipped,"
+    + "#log .transport-warning,#log .foot,#log .ctx,#log .tag,#log .chip,#log .receipt.err,#latest";
   const pending = new Set();
   function update(regions) {
     for (const root of regions) {

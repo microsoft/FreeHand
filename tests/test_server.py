@@ -220,6 +220,37 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
 
 
+def test_unexpected_model_failure_survives_history_reload_and_can_resume(project, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+
+        def fail():
+            raise RuntimeError("private provider diagnostic")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller.agent, "call_model", fail)
+            assert project.request(at + "/message", {"text": "check this"})[0] == 200
+            wait_until(lambda: not controller.busy, what="the failed turn")
+        live, = [e for e in controller.buffer if e["type"] == "turn_end"]
+        saved, = [e for e in project.request(at)[1]["history"] if e["type"] == "turn_end"]
+        meta = json.loads((controller.dir / ".state" / "meta.json").read_text())
+        assert saved["status"] == live["status"] == meta["status"] == "error"
+        assert saved["summary"] == live["summary"] == meta["finish_summary"]
+        assert "RuntimeError" in saved["summary"] and "private provider diagnostic" not in saved["summary"]
+        assert saved["turn"] == live["turn"] == meta["turn"] == 1
+        assert project.request(at + "/resume", {"turn": saved["turn"]})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert len(srv.requests) == 1 and controller.asked_count() == 1
+        assert controller.agent.meta["status"] == "idle"
+    finally:
+        srv.close()
+
+
 def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
     from freehand.runtime.agent import ModelError
 

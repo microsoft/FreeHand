@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from fake_providers import FakeAnthropic, FakeChat, text, thinking, tool_use
@@ -111,6 +112,63 @@ def test_overloaded_and_rate_limited_calls_are_retried(tmp_path, monkeypatch):
     finally:
         srv.close()
     assert len(srv.requests) == 3 and meta(h)["throttle_waits"] == 2
+
+
+@pytest.mark.parametrize("failure", [httpx2.ReadError, httpx2.ReadTimeout, httpx2.RemoteProtocolError])
+def test_anthropic_retries_a_broken_read_after_a_tool_without_running_it_again(tmp_path, monkeypatch, failure):
+    srv = FakeAnthropic([[tool_use("bash", 1, command="echo once >> ran")], ("cut", [text("partial")]), [text("done")]])
+    read = httpx2.Response.iter_bytes
+
+    def broken_read(response):
+        yield from read(response)
+        if len(srv.requests) == 2:
+            raise failure("connection reset by peer")
+
+    monkeypatch.setattr(httpx2.Response, "iter_bytes", broken_read)
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, request_max_retries=0, stream_max_retries=1)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        events = []
+        agent.observer = lambda kind, data: events.append((kind, data))
+        assert agent.submit("start") == ("replied", "done")
+    finally:
+        srv.close()
+    assert [e["layer"] for k, e in events if k == "retry"] == ["stream"]
+    assert len(srv.requests) == 3 and srv.requests[1] == srv.requests[2]
+    assert (tmp_path / "work" / "ran").read_text().splitlines() == ["once"]
+    assert "partial" not in json.dumps(transcript(h))
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_anthropic_read_error_respects_the_retry_limit_and_stop(tmp_path, monkeypatch, stop):
+    srv = FakeAnthropic([("cut", [text("partial")])] * 2)
+    read = httpx2.Response.iter_bytes
+
+    def broken_read(response):
+        yield from read(response)
+        if stop:
+            agent.cancel()
+        raise httpx2.ReadError("connection reset by peer")
+
+    monkeypatch.setattr(httpx2.Response, "iter_bytes", broken_read)
+    try:
+        h = anthropic_session(tmp_path, srv.url, monkeypatch, stream_max_retries=1)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        if stop:
+            with pytest.raises(mod.Cancelled):
+                agent.submit("start")
+        else:
+            status, summary = agent.submit("start")
+            assert status == "error" and "connection was cut" in summary
+    finally:
+        srv.close()
+    assert len(srv.requests) == (1 if stop else 2)
+    assert meta(h)["status"] == ("idle" if stop else "error")
+    journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
+    assert [e["kind"] for e in journal] == ["user", "interrupt" if stop else "turn_end"]
 
 
 def test_a_tool_call_cut_off_by_max_tokens_is_not_run(tmp_path, monkeypatch):

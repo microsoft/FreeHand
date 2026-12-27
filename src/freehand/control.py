@@ -243,6 +243,9 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
                                      else f"exit {r.get('exit_code')} · {took}"))
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
+                entry["answers"] = questions.answered(r["result"])
+                entry["request"] = questions.pending_id(r["result"])
+                entry["asked_at"] = e.get("called")          # the wait for an answer is not the model's work
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
@@ -609,12 +612,15 @@ class Controller:
             if self.tail:
                 self.tail.set()
             output, ok, status = str(data["result"]), True, ""
+            event: dict[str, Any] = {"type": "tool_end", "name": data["name"]}
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
+                event["answers"] = questions.answered(output)
+                event["request"] = questions.pending_id(output)
                 status, output = questions.receipt(output)
                 ok = bool(status)
-            self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
+            self.emit({**event, "output": clip(output), "ok": ok, "status": status})
         elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
@@ -755,6 +761,7 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
+                    self.questions.reopen(text)             # an answer goes back to its question, not to the input
                     self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
@@ -765,6 +772,7 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
+            self.questions.reopen(text)
             self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 

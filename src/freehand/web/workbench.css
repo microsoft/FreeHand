@@ -113,6 +113,11 @@
 }
 /* Git changes: names left-aligned with a coloured status, the open file marked */
 .git-files .file-name { justify-content: flex-start; gap: 8px; }
+.git-files .file-name > :is(.file-dir, .file-base) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.git-files .file-name > .file-dir { flex: 0 1000000 auto; margin-right: -8px; color: var(--muted); }
+.git-files .file-name > .file-dir:empty { display: none; }
+.git-files .file-name > .file-base { flex: 0 1 auto; }
+.git-files .file-name > .git-st { flex: none; }
 .git-files .wb-row.on { background: var(--side); }
 .git-st { font: 600 var(--text-xs)/1 var(--mono); min-width: 1.6em; text-align: center; padding: 2px 4px;
   border-radius: var(--radius-xs); flex: none; color: var(--muted); background: var(--hover); }
@@ -194,16 +199,25 @@
 
 /* Keep the provenance beside the editable limits, including on narrow settings pages. */
 .model-limit-note { margin: 0 0 8px; color: var(--muted); font-size: var(--text-s); line-height: 1.5; }
-/* a connection's saved model list: the checklist wraps below the card's title row, checkboxes stay small and
-   the filter/add/tools row lines up on the right */
-dialog.settings .card.conn-sub.model-list-card { flex-wrap: wrap; }
-dialog.settings .card.conn-sub .model-list-tools { display: flex; flex-wrap: wrap; gap: 8px;
-  justify-content: flex-end; }
-dialog.settings .card.conn-sub .model-checklist { flex-basis: 100%; display: flex; flex-direction: column; gap: 2px;
-  max-height: 260px; overflow-y: auto; }
-dialog.settings .card.conn-sub .model-checklist-row { display: flex; align-items: center; gap: 8px;
-  font-size: var(--text-m); }
-dialog.settings .card.conn-sub .model-checklist-row input[type="checkbox"] { width: auto; flex: none; margin: 0; }
-dialog.settings .card.conn-sub .model-checklist-row .model-checklist-name { overflow-wrap: anywhere; }
-dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { color: var(--muted);
-  font-size: var(--text-s); flex: none; }
+/* A connection's saved model list. The title and what it means get a line of their own: beside the tools they
+   were squeezed into a column a few words wide. The tools follow, then the names in as many columns as fit. */
+dialog.settings .card.conn-sub.model-list-card { flex-wrap: wrap; row-gap: 10px; }
+dialog.settings .card.conn-sub.model-list-card > .what { flex: 1 1 260px; }
+dialog.settings .card.conn-sub .model-list-tools { flex: 1 0 100%; display: flex; }
+dialog.settings .card.conn-sub .model-list-tools input { flex: 1; width: auto; min-width: 0; }
+dialog.settings .card.conn-sub .model-list-tools[hidden], dialog.settings .card.conn-sub .model-list[hidden] {
+  display: none; }
+dialog.settings .card.conn-sub .model-list { flex: 1 0 100%; display: flex; flex-direction: column;
+  max-height: 296px; overflow-y: auto; margin: 0 -8px; }
+dialog.settings .card.conn-sub .model-list:empty { display: none; }
+dialog.settings .card.conn-sub .model-row { display: flex; align-items: center; gap: 10px; flex: none;
+  min-height: 36px; padding: 4px 8px; border-radius: var(--radius-s); font-size: var(--text-m); text-align: left; }
+dialog.settings .card.conn-sub .model-row:hover { background: var(--hover); }
+dialog.settings .card.conn-sub .model-row .model-row-name { min-width: 0; overflow-wrap: anywhere; }
+dialog.settings .card.conn-sub .model-row .model-row-mark { color: var(--muted); font-size: var(--text-s);
+  flex: none; }
+dialog.settings .card.conn-sub .model-row .switch { margin-left: auto; transform: scale(.8);
+  transform-origin: right center; }
+dialog.settings .card.conn-sub .model-row .switch:disabled { opacity: .5; cursor: default; }
+dialog.settings .card.conn-sub .model-row-add { color: var(--muted); cursor: pointer; }
+dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }

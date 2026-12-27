@@ -1051,7 +1051,9 @@ function diffHtml(patch, split = false) {
     }
     const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
       .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
-    return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}${esc(f.path)}`
+    // a path that needs two lines breaks after a folder, not in the middle of a name
+    const path = esc(f.path).replace(/\//g, "/<wbr>");
+    return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}<span>${path}</span>`
       + `</summary><div class="d-body${split ? " split" : ""}" style="--split-width:${width}ch">`
       + `${rows.join("")}</div></details>`;
   }).join("");

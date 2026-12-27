@@ -184,6 +184,27 @@ def test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_
         == [["receipt", 0]]
 
 
+def test_a_failed_turn_is_tinted_as_the_retry_before_it_was_and_offers_to_try_again_in_chinese(page):
+    page.eval("drawHistory([]); show({type:'user', n:0, text:'Check this'}); show({type:'turn_end', status:'error',"
+              " turn:0, summary:'No answer from the service, still after retrying for 6s.'})")
+    page.wait_for("Boolean(log.querySelector('.receipt.err .again'))")
+    look = page.eval("""(() => {
+      const box = log.querySelector('.receipt.err'), style = getComputedStyle(box);
+      return {bar: style.borderLeftWidth, fill: style.backgroundColor, page: getComputedStyle(document.body)
+        .backgroundColor, round: parseFloat(style.borderTopLeftRadius), size: parseFloat(style.fontSize),
+        words: getComputedStyle(box.querySelector('.said')).color, ink: getComputedStyle($('input')).color};
+    })()""")
+    assert look["bar"] == "0px" and look["fill"] != look["page"] and look["round"] >= 8, look
+    assert look["words"] == look["ink"] and look["size"] >= 13, look
+    # the button is the interface's; what the service or the program said about the failure is left as it came
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("log.querySelector('.receipt.err .again').textContent === '重试'")
+    assert page.eval("log.querySelector('.receipt.err .again').title") == "从上次保存的进度继续"
+    assert page.eval("log.querySelector('.receipt.err .said').textContent") \
+        == "No answer from the service, still after retrying for 6s."
+    page.eval("freehandLanguage('en')")
+
+
 def test_the_send_button_steps_back_while_there_is_nothing_to_send(page):
     assert page.eval("$('send').classList.contains('empty')")
     page.eval("$('input').focus()")
@@ -712,7 +733,7 @@ def test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key(page, monke
     assert auth.Store().api_keys()["OPENAI_API_KEY"] == "sk-fixture-only"
     page.wait_for("document.querySelector('#dialog .models-hero .status').textContent.endsWith('Ready')")
     rows = page.eval("[...document.querySelectorAll('#dialog .conn-sub .what b')].map(b => b.textContent)")
-    assert rows == ["API key", "Model", "Connection check", "Model list", "Thinking"]
+    assert rows == ["API key", "Model", "Connection check", "Models in the picker", "Thinking"]
     assert page.eval("[...document.querySelectorAll('#dialog .conn-links button')].map(b => b.textContent)") \
         == ["Advanced settings"]
 
@@ -894,3 +915,40 @@ def test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half
     page.wait_for("!$('popup').classList.contains('more-down')")
     assert edges("$('popup')") == [False, False, False]
     page.eval("setInput('')")
+
+
+def test_a_narrow_settings_window_stacks_what_does_not_fit_side_by_side(page, monkeypatch):
+    monkeypatch.setattr("freehand.ui._fetch_models", lambda cfg: [])
+    from freehand import connections
+    from freehand.runtime import auth, providers
+    auth.Store().set_api_key("OPENROUTER_API_KEY", "sk-x")
+    chat = {"provider": providers.CHAT}
+    connections.mutate({"operation": "save", "name": "OpenRouter", "default": True, "config": {**chat,
+        "api_base": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY", "model": "a/b"}})
+    connections.mutate({"operation": "save", "name": "Gateway", "config": {**chat,
+        "api_base": "https://gateway.example/v1", "api_key_env": "GATEWAY_API_KEY", "model": "gpt-6.1-sol"}})
+    page.set_viewport(820, 800)
+    page.eval("void openSettings('account')")
+    page.wait_for("[...document.querySelectorAll('#dialog .model-conn b')].some(b => b.textContent === 'Gateway')")
+    line = page.eval("""(() => {
+      const row = [...document.querySelectorAll('#dialog .model-conn')]
+        .find(c => c.querySelector('b').textContent === 'Gateway');
+      const model = row.querySelector('.svc-detail'), state = row.querySelector('.state');
+      const cut = (n) => n.scrollWidth > n.clientWidth;
+      return {said: [model.textContent, state.textContent, row.querySelector('button').textContent],
+        cut: [cut(model), cut(state)], dot: getComputedStyle(state, '::before').content,
+        below: state.getBoundingClientRect().top >= model.getBoundingClientRect().bottom - 1};
+    })()""")
+    assert line["said"] == ["GPT-6.1 Sol", "Needs an API key", "Make default"]
+    # the model is not cut to a letter to keep its state and the button on one line: the state goes below it,
+    # without the dot that set the two apart
+    assert line["cut"] == [False, False] and line["below"] and line["dot"] == "none"
+    page.eval("void openSettings('usage')")
+    page.wait_for("document.querySelectorAll('#dialog .usage-stat').length === 4")
+    figures = page.eval("""[...document.querySelectorAll('#dialog .usage-stat')].map(box => {
+      const r = box.getBoundingClientRect();
+      return [Math.round(r.top), [...box.children].every(n => n.scrollWidth <= n.clientWidth + 1)];
+    })""")
+    # four figures in two rows of two, each label whole
+    assert len({top for top, _ in figures}) == 2 and figures[0][0] == figures[1][0] and all(ok for _, ok in figures)
+

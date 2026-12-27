@@ -49,8 +49,10 @@
 .term-bar button:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 .term-bar .quiet { border: 0; background: none; padding: 4px 8px; border-radius: var(--radius-s);
   font-size: var(--text-s); cursor: pointer; }
-.term-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; }
-.term-tab { display: inline-flex; align-items: center; border-radius: var(--radius-s); }
+/* the tabs scroll sideways without a bar under them: it read as an underline of the row */
+.term-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.term-tabs::-webkit-scrollbar { display: none; }
+.term-tab { display: inline-flex; flex: none; align-items: center; border-radius: var(--radius-s); }
 .term-tab > button:first-child { border: 0; background: none; padding: 4px 4px 4px 9px; font-size: var(--text-s);
   cursor: pointer;
                                  white-space: nowrap; }
@@ -202,9 +204,10 @@ dialog.stacked { z-index: 2; }
 .wb-breadcrumb .crumb { border: 0; background: none; padding: 3px 6px; border-radius: var(--radius-s);
   font-size: var(--text-m);
   font-weight: 500; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  min-width: 0; flex: 0 1 auto; }
+  min-width: 2.5em; flex: 0 100 auto; }
 .wb-breadcrumb .crumb:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.wb-breadcrumb .crumb:disabled { opacity: 1; color: var(--ink); cursor: default; flex-shrink: 0; }
+/* the folder being looked at gives way last, and still with a mark: alone it can be longer than the panel */
+.wb-breadcrumb .crumb:disabled { opacity: 1; color: var(--ink); cursor: default; flex-shrink: 1; }
 .wb-breadcrumb .crumb-sep { color: var(--faint); font-size: var(--text-s); flex: none; }
 #drawer .file-tree { border: 0; border-radius: 0; max-height: none; overflow: visible; margin: 0 -6px; }
 #drawer .file-row { border-bottom: 0; border-radius: var(--radius-s); padding: 0 2px; }
