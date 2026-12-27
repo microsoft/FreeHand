@@ -467,7 +467,10 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                                                                dict(req.get("arguments") or {}))}
                             elif op == "stop":
                                 _release_socket()
-                                conn.sendall(b'{"ok":true}\n')
+                                try:
+                                    conn.sendall(b'{"ok":true}\n')
+                                except OSError:
+                                    pass
                                 break
                             else:
                                 reply = {"error": f"unknown op {op!r}"}

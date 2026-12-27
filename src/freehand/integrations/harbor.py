@@ -73,7 +73,13 @@ class FreehandAgent(BaseAgent):
         return freehand.__version__
 
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _lock_installation() -> None:
+        from freehand import installation
+        installation.use()
+
     def _config(self) -> dict[str, Any]:
+        self._lock_installation()
         import importlib.util
         spec = importlib.util.spec_from_file_location("freehand_runtime_defaults", RUNTIME / "agent.py")
         mod = importlib.util.module_from_spec(spec)
@@ -149,6 +155,7 @@ class FreehandAgent(BaseAgent):
         log.info("freehand %s: container %s", freehand.__version__, (r.stdout or "").strip())
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        self._lock_installation()
         self._context = context
         self._t0 = time.time()
         cfg = self._config()

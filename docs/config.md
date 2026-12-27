@@ -416,6 +416,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `notify` | `bell`, `system`, `off` | varies by interface | see below |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
 | `update_check` | `true`, `false` | `true` | terminal only: says at the start of a session when a newer release exists; `false` never checks (see [Updates](usage.md#updates)) |
+| `auto_update` | `true`, `false` | `false` | terminal only: `true` also installs the newer release when the session ends; needs `update_check` (see [Updates](usage.md#updates)) |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
 With `notify` unset, the desktop app shows reply cards, the browser does not request notifications, and the
@@ -451,7 +452,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | Variable | Meaning |
 |---|---|
 | `FREEHAND_HOME` | where all of the above lives, instead of `~/.freehand` |
-| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no update check and no notice, whatever `update_check` says |
+| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no update check, notice or automatic update, whatever the settings say |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |
