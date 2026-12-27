@@ -2,6 +2,7 @@
 area at narrow widths, signing in from inside a session, and /mcp, /diff, /copy, /help and /status."""
 from __future__ import annotations
 
+import os
 import io
 import json
 import stat
@@ -369,7 +370,8 @@ def test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_
     drv.send("sk-ant-never-shown\r")
     drv.back()
     assert providers.api_key("ANTHROPIC_API_KEY") == "sk-ant-never-shown"
-    assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE((isolated_home / "auth.json").stat().st_mode) == 0o600
     assert "Anthropic API key saved in" in drv.out and "New sessions use Anthropic" in drv.out
     cfg = drv.app.agent.cfg                                       # the session that had no key gave way to one that has
     assert cfg["provider"] == "anthropic" and session.credentials_problem(cfg) is None
@@ -645,7 +647,8 @@ def test_mcp_lists_the_servers_and_the_tools_of_the_one_picked(tmp_path, monkeyp
     drv.send("\r")
     said(drv, "files · ")
     said(drv, "fail  Always fails.")
-    assert "· 2 tools" in drv.out and "echo  Say it back." in drv.out and "Second line." not in drv.out
+    assert "· 2 tools" in " ".join(drv.out.split())                     # a long path to the script wraps the line
+    assert "echo  Say it back." in drv.out and "Second line." not in drv.out
     drv.back()
     drv.send("/mcp gone\r")
     said(drv, "gone: could not start")
@@ -747,6 +750,12 @@ def test_local_links_show_unicode_paths_in_live_and_resumed_replies(replay):
     assert "Web 模板 (./模板仓库/template-python-web/README.md#L1) 和 Batch (../模板/批次.md#L2)" in buf.getvalue()
 
 
+def test_unicode_link_shows_a_matching_path_once_and_decodes_only_the_displayed_path():
+    r, buf = renderer()
+    r.reply("[中.md](%E4%B8%AD.md) and [docs](./%E4%B8%AD.md?q=%E4%B8%AD#%E4%B8%AD)")
+    assert "中.md and docs (./中.md?q=%E4%B8%AD#%E4%B8%AD)" in buf.getvalue()
+
+
 def test_unicode_link_paths_in_tables_do_not_change_literal_code():
     r, buf = renderer()
     r.reply("| File | Code |\n|---|---|\n| [docs](/tmp/資料/설명.md) | `/tmp/%E8%B3%87%E6%96%99` |")
@@ -755,6 +764,7 @@ def test_unicode_link_paths_in_tables_do_not_change_literal_code():
 
 
 @pytest.mark.parametrize("href", [
+    "C:/docs/%E4%B8%AD.md", "./%E4%B8/%C0%AF/%ED%A0%80.md", "./%00/%7F/%C2%85/%E2%80%A8.md",
     "https://example.com/%E4%B8%AD", "//example.com/%E4%B8%AD", "mailto:%E4%B8%AD@example.com",
     "docs%2Ffile%20%23%25.md?q=%E4%B8%AD#%E4%B8%AD", "./%FF/%1B%5B2J%0A%09%C2%9B/%E2%80%AE.md",
 ])
