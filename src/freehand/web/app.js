@@ -3615,7 +3615,7 @@ async function loadCommands(cwd = view.cwd) {
   if (request === commandRequest) view.commands = data?.commands || [];
 }
 
-const RECENT = { conversations: 3, sessions: 6, projects: 4 };
+const RECENT = { conversations: 8, sessions: 8, projects: 8 };
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
