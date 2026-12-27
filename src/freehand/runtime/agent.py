@@ -197,6 +197,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stream": True,
     "prompt_cache_key": True,
     "reasoning_effort": "high",
+    "experimental_chatgpt_persistent": False,
     "reasoning_summary": None,
     "service_tier": None,
     "progress_updates": False,
@@ -236,6 +237,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
         "reasoning_effort": "reasoning effort or persistent on supported Responses models",
+        "experimental_chatgpt_persistent": "allow requesting the native Persistent clock through ChatGPT sign-in; "
+                                           "the service may reject it",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
@@ -721,18 +724,20 @@ def plan_signs(cfg: dict[str, Any]) -> bool:
 
 
 def supports_persistent(cfg: dict[str, Any]) -> bool:
-    # The model name alone does not establish hosted clock support on a gateway or a ChatGPT plan.
+    # Only the native Responses endpoint can negotiate the hosted clock. The service decides availability.
     api = _providers.Responses
     return ((cfg.get("provider") or api.name) == api.name and cfg.get("model") in api.PERSISTENT_MODELS
             and not cfg.get("gateway") and str(cfg.get("api_base") or api.api_base).rstrip("/") == api.api_base
-            and (cfg.get("auth") or "auto") in ("auto", "api_key") and not plan_signs(cfg))
+            and (cfg.get("auth") or "auto") in ("auto", "api_key", "chatgpt")
+            and (not plan_signs(cfg) or cfg.get("experimental_chatgpt_persistent") is True))
 
 
 def latest_deadline(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((it for it in reversed(items) if it.get("type") == "reasoning_deadline" and it.get("deadline")), None)
 
 
-PERSISTENT_UNAVAILABLE = "Persistent requires a supported model and an OpenAI Responses API key."
+PERSISTENT_UNAVAILABLE = ("Persistent requires GPT-6.3 Astra at OpenAI with an API key or an explicitly enabled "
+                          "experimental ChatGPT connection.")
 DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
 
 
@@ -1352,8 +1357,13 @@ class Agent:
 
     def call_model(self) -> dict[str, Any]:
         persistent = self.cfg.get("reasoning_effort") == "persistent"
-        if persistent and not supports_persistent(self.cfg):
-            raise ModelError(0, PERSISTENT_UNAVAILABLE)
+        if persistent:
+            if not supports_persistent(self.cfg):
+                raise ModelError(0, PERSISTENT_UNAVAILABLE)
+            # Never switch a long-running task from a subscription to a metered key on retry or resume.
+            expected = self.cfg.get("auth") or "auto"
+            if expected == "auto":
+                expected = self.meta.get("auth") or ("chatgpt" if plan_signs(self.cfg) else "api_key")
         force_refresh = refreshed = False
         unreadable = retries = connection_retries = 0
         limit = self._retry_limit("stream_max_retries")
@@ -1364,8 +1374,11 @@ class Agent:
             retry_after, status, detail = None, None, ""
             try:
                 token, kind = self.credentials(force_refresh)
-                if persistent and kind != "api_key":
-                    raise ModelError(0, PERSISTENT_UNAVAILABLE)
+                if persistent:
+                    if kind not in ("api_key", "chatgpt"):
+                        raise ModelError(0, PERSISTENT_UNAVAILABLE)
+                    if kind != expected:
+                        raise ModelError(0, "Persistent cannot change billing source. Select a connection.")
             except _auth.NeedLogin:
                 raise
             except _auth.AuthError as exc:
@@ -1376,7 +1389,10 @@ class Agent:
                 retries += 1
                 continue
             force_refresh = False
+            changed = self.meta.get("auth") != kind
             self.meta["auth"] = kind
+            if persistent and changed:
+                self.save_meta()  # A crash during the first request must not lose the billing source.
             try:
                 return self._send_request(token, kind)
             except json.JSONDecodeError as exc:
@@ -2012,6 +2028,9 @@ class Agent:
                     return "error", DEADLINE_EXPIRED
                 if (persistent and exc.status in (200, 400, 422)
                         and re.search(r"persistent|clock|reasoning_deadline", exc.body, re.I)):
+                    if self.meta.get("auth") == "chatgpt":
+                        return "error", ("ChatGPT rejected native Persistent. No API key was used. "
+                                         "Select /effort high to continue. " + self.failure_text(exc))
                     return "error", "Persistent reasoning was rejected: " + self.failure_text(exc)
                 # An effort validation error cannot be repaired by rewriting the conversation or dropping thinking.
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
