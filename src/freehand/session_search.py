@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import export, session
+from freehand import export
 from freehand.runtime import auth
 
 
@@ -110,39 +110,11 @@ def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int
 
 
 class Index:
-    def __init__(self) -> None:
+    def __init__(self, summaries: Callable[[], list[Session]]) -> None:
         self.lock = threading.Lock()
-        self.metadata: dict[str, tuple[tuple, Session]] = {}
+        self.summaries = summaries
         self.path = auth.home() / "search.sqlite3"
         self.worker: threading.Thread | None = None
-
-    def _sessions(self) -> list[Session]:
-        root = session.sessions_dir()
-        current = {}
-        found = []
-        if root.is_dir():
-            with os.scandir(root) as entries:
-                for entry in entries:
-                    base = entry.path + os.sep
-                    stamp = _stamp(base + "session.json")
-                    if not stamp:
-                        continue
-                    previous, s = self.metadata.get(entry.name, ((), {}))
-                    if previous == stamp and not s:
-                        current[entry.name] = previous, s
-                        continue
-                    key = (stamp, _stamp(base + "messages.json"), _stamp(base + ".state/meta.json"),
-                           _stamp(base + "transcript.json"))
-                    if previous != key:
-                        try:
-                            s = session.info(Path(entry.path), interactive_only=True)
-                        except OSError:  # Another window can move a session to the trash during a refresh.
-                            continue
-                    current[entry.name] = (key if s else stamp), s
-                    if s.get("cwd") and (s.get("turns") or s.get("has_messages")):
-                        found.append(s)
-        self.metadata = current
-        return sorted(found, key=lambda s: s["asked"], reverse=True)
 
     def _query(self, path: Path | str, found: list[Session], needle: str, limit: int) -> dict[str, str]:
         with contextlib.closing(sqlite3.connect(path)) as db:
@@ -157,7 +129,7 @@ class Index:
         with self.lock:
             if cancelled():
                 return [], {}
-            found = self._sessions()
+            found = [s for s in self.summaries() if s.get("cwd")]
             try:
                 lines = self._query(self.path, found, needle, limit)
             except (OSError, sqlite3.DatabaseError) as exc:
@@ -172,6 +144,6 @@ class Index:
             return found, lines
 
     def warm(self) -> None:
-        if session.sessions_dir().is_dir():
+        if (self.path.parent / "sessions").is_dir():
             self.worker = threading.Thread(target=self.lookup, args=("",), daemon=True)
             self.worker.start()
