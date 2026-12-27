@@ -259,6 +259,19 @@ function createWindow(url) {
     if (app.dock) app.dock.setBadge("");
     win.flashFrame(false);
   });
+  win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
+    if (isEditable) {
+      Menu.buildFromTemplate([
+        { role: "undo", enabled: editFlags.canUndo }, { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut }, { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" }, { role: "selectAll", enabled: editFlags.canSelectAll },
+      ]).popup({ window: win });
+    } else if (selectionText && editFlags.canCopy) {
+      Menu.buildFromTemplate([{ role: "copy" }]).popup({ window: win });
+    }
+  });
   // The window shows Freehand's own page and nothing else: links the model writes open in the browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (/^https?:\/\//.test(target)) shell.openExternal(target);
