@@ -395,9 +395,11 @@ class Stdio:
                 return
 
     def write(self) -> None:
-        fd = sys.stdout.fileno()
-        os.set_blocking(fd, False)
         try:
+            if sys.stdout is None:
+                return
+            fd = sys.stdout.fileno()
+            os.set_blocking(fd, False)
             while not self.stopped.is_set():
                 try:
                     data = memoryview(self.queue.get(timeout=.1))
@@ -415,7 +417,7 @@ class Stdio:
                             data = data[os.write(fd, data):]
                         except BlockingIOError:
                             continue
-        except OSError:
+        except (OSError, ValueError):
             pass
         finally:
             self.stopped.set()                 # however the writer ends, no sender is left waiting for room
