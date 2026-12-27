@@ -193,6 +193,7 @@ class ScreenLog:
         self.width = 0                         # of the pane, as last drawn
         self.on_change = on_change
         self.show_activity: Callable[[], bool] = lambda: True
+        self.command_preview: Callable[[], Fragments] = lambda: []
         self.frame_lock = threading.RLock()  # a receipt must replace the activity line in the same frame
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
@@ -1407,6 +1408,7 @@ class InputArea:
     # ---- layout ------------------------------------------------------------------------------------------------ #
     def _layout(self) -> HSplit:
         active = Condition(lambda: self.host.busy and (self.log is None or self.log.show_activity()))
+        queued = Condition(lambda: self.host.busy and bool(getattr(self.host, "queued", None)))
         staging = Condition(lambda: self.slam is not None)
 
         def prefix(line: int, wrap: int) -> Fragments:
@@ -1433,9 +1435,11 @@ class InputArea:
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
             Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if active() else []), height=1),
-            ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
-                                                wrap_lines=False),
-                                         Window(height=1)]), filter=active & ~staging),
+            ConditionalContainer(Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
+                                        wrap_lines=False), filter=(active | queued) & ~staging),
+            # Reuse the spacer so the first line of output doesn't move the conversation.
+            ConditionalContainer(Window(FormattedTextControl(self.log.command_preview if self.log else ""),
+                                        height=1, wrap_lines=False), filter=active & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._question_text), dont_extend_height=True,
                                         wrap_lines=True), filter=Condition(lambda: bool(self._pending_questions()))),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),

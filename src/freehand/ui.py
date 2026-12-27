@@ -1481,7 +1481,29 @@ class Interactive:
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
     def activity(self) -> tui.Fragments:
-        """One step and clock above the full-screen input; queued messages have their own rows."""
+        """Keep queued messages visible even after the receipt replaces the activity line."""
+        out = self._activity_line() if self.logc is None or self.renderer.in_turn else []
+        width = self.c.width
+        for n, text in enumerate(self.queued):
+            first = text.splitlines()[0] if text else ""
+            note = " · at the next step" if width >= 40 else ""
+            if note and n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:
+                note += " · ↑ takes it back"
+            out += [("class:rule", ("\n" if out else "") + PIPE + "  "), ("class:accent", "↳ "),
+                    ("class:dim", tui.fit(first, max(width - 8 - len(note), 1)) + note)]
+        return out
+
+    def command_preview(self) -> tui.Fragments:
+        r = self.renderer
+        tool = r.tool
+        if r.expanded or not tool or tool[0] != "bash":
+            return []
+        lines = r.live_tail(1)
+        if not lines:
+            return []
+        return [("class:rule", PIPE + "    "), ("class:dim", tui.fit(plain_line(lines[0]), max(self.c.width - 8, 1)))]
+
+    def _activity_line(self) -> tui.Fragments:
         r, p, now, width = self.renderer, self.renderer.p, time.time(), self.c.width
         pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi / meter.BREATH)
         out: tui.Fragments = [(f"fg:{meter.tint(p['dim'], p['accent'], 0.35 + 0.65 * pulse)}", " " + DOT + " ")]
@@ -1490,20 +1512,19 @@ class Interactive:
         if tool and tool[0] == "bash":
             command = (clean(tool[1].get("command", "")).strip().splitlines() or [""])[0].expandtabs(4)
         doing = "Stopping" if self.stopping else r.doing()
-        elapsed = now - self.turn_t0
+        total = tui.duration(now - self.turn_t0)
+        parts = [total]
         if self.logc is not None and command is not None and not self.stopping:
-            # Wait for the first clock tick so short commands never flash between two thinking frames.
-            if now - started < 1:
-                doing = "Thinking"
-            else:
-                doing, elapsed = "$ " + command, now - started
-        parts = [tui.duration(elapsed)]
+            doing = "$ " + command
+            clocks = f"{tui.duration(now - started)} · {total} total"
+            if len(clocks) + 16 <= width:  # leave room for the command even in a narrow pane
+                parts = [clocks]
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
         if not self.stopping:
             parts.append("esc to interrupt")
-        while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
+        while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 6 > width:
             parts.pop()                                   # what is being done comes before the key and the count
         tail = "  " + " · ".join(parts)
         doing = tui.fit(doing, max(width - len(tail) - 6, 1))
@@ -1517,13 +1538,6 @@ class Interactive:
             for line in r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
-        for n, text in enumerate(self.queued):
-            first = text.splitlines()[0] if text else ""
-            note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
-                note += " · ↑ takes it back"
-            out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
-                    ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
         return out
 
     @property
@@ -1652,6 +1666,7 @@ class Interactive:
         if self.log is not None:
             # The worker stays busy through notifications and inbox cleanup after the receipt is visible.
             self.log.show_activity = lambda: self.renderer.in_turn
+            self.log.command_preview = self.command_preview
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,

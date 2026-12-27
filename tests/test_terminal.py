@@ -221,6 +221,7 @@ def test_the_receipt_replaces_activity_before_the_worker_finishes(tmp_path):
                               pt_input=inp, pt_output=Sized(80))
         host.log = log
         host.renderer.logc = host.logc = tui.LogConsole(console, log)
+        host.renderer.live_blocks = True
         app = host.make_prompt().app
 
         async def render():
@@ -251,6 +252,23 @@ def test_the_receipt_replaces_activity_before_the_worker_finishes(tmp_path):
         host.renderer.user("next message")
         host.busy = True
         assert any("Thinking" in row for row in frame())
+        output = tmp_path / "output"
+        tool = {"name": "bash", "args": {"command": "make"}, "output": str(output)}
+        host.observe("tool_start", tool)
+        running = frame()
+        output.write_text("$ make\nstep 1\nstep 2\n")
+        progress = frame()
+        assert running[0] == progress[0]
+        assert any("step 2" in row for row in progress) and not any("step 1" in row for row in progress)
+        host.observe("tool_end", {**tool, "result": "ok\n[exit 0 · 1s]"})
+        host.queued.append("also check docs")
+        queued = frame()
+        host.renderer.close_turn(Text("Worked for 4s"))
+        closing = frame()
+        assert queued[0] == closing[0]
+        assert any("Worked for 4s" in row for row in closing)
+        assert any("↳ also check docs" in row for row in closing)
+        assert not any("Thinking" in row for row in closing)
 
 
 def test_folded_commands_keep_the_conversation_still_until_a_result_arrives(tmp_path, monkeypatch):
@@ -273,7 +291,8 @@ def test_folded_commands_keep_the_conversation_still_until_a_result_arrives(tmp_
     idle = plain(app.activity())
     quick = {"name": "bash", "args": {"command": "seq 1 4"}}
     app.observe("tool_start", quick)
-    assert plain(app.activity()) == idle and log.lines == before
+    assert "Thinking" in idle
+    assert plain(app.activity()) == " ● $ seq 1 4…  0s · 1m 15s total · esc to interrupt" and log.lines == before
     app.observe("tool_end", {**quick, "result": "1\n2\n3\n4\n[exit 0 · 0.01s]"})
     assert "Ran 1 shell command" in "\n".join(log.lines)
     before = list(log.lines)
@@ -288,8 +307,11 @@ def test_folded_commands_keep_the_conversation_still_until_a_result_arrives(tmp_
             f.write(f"sample {n}\n")
         status = plain(app.activity())
         assert "$ pytest -q tests" in status and "8s" in status and "\n" not in status
+        assert "1m 23s total" in status
         assert "sample" not in status and log.lines == before
+        assert plain(app.command_preview()).endswith(f"sample {n}")
     app.expand_last()
+    assert not app.command_preview()
     assert "sample 5" in "\n".join(log.lines) and "echo done" in "\n".join(log.lines)
     app.expand_last()
     assert log.lines == before
