@@ -233,10 +233,25 @@ def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monk
     app.renderer.title = "Clarifying the task"
     app.renderer.title, app.renderer.phase = None, "writing"
     assert plain(app.activity()).startswith(" ● Writing…")
-    monkeypatch.setattr(ui.time, "time", lambda: meter.BREATH / 4)                    # the top of a breath
-    assert app.activity()[0] == (f"fg:{meter.tint(DARK['dim'], DARK['accent'], 1.0)}", " ● ")   # in the accent
-    monkeypatch.setattr(ui.time, "time", lambda: meter.BREATH * 3 / 4)                # and the bottom of one
-    assert app.activity()[0] == (f"fg:{meter.tint(DARK['dim'], DARK['accent'], 0.35)}", " ● ")
+    monkeypatch.setattr(ui.time, "time", lambda: app.turn_t0 + 76)
+    first = app.activity()
+    monkeypatch.setattr(ui.time, "time", lambda: app.turn_t0 + 77)
+    second = app.activity()
+    assert first[:-1] == second[:-1]      # the dot and label stay still; only the clock advances
+    assert "1m 16s" in plain(first) and "1m 17s" in plain(second)
+
+
+def test_activity_changes_redraw_without_waiting_for_the_clock_or_repainting_every_token(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=80))
+    app.busy = True
+    seen = []
+    app.refresh = lambda: seen.append(app.renderer.doing())
+    app.observe("model_call", {"turn": 1})
+    seen.clear()
+    for text in ("Hello", " world"):
+        app.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
+    assert seen == ["Writing"]
 
 
 # ---- the input area ---------------------------------------------------------------------------------------------- #
@@ -246,6 +261,36 @@ def input_area(columns, footer, busy=False, commands=None):
                            expand_last=lambda: None)
     return tui.InputArea(host, commands=commands or {}, files=None, history=InMemoryHistory(),
                          style=style.pt_style(DARK), input=create_pipe_input().__enter__(), output=Sized(columns))
+
+
+def test_input_schedules_only_the_clock_and_flash_expiry(monkeypatch):
+    from unittest.mock import Mock
+
+    area = input_area(100, ("model", None, ""))
+    app = area.app
+    assert app.refresh_interval is None
+    app.loop = Mock()
+    schedule = app.loop.call_later
+    app.before_render.fire()
+    schedule.assert_not_called()
+
+    area.host.busy = True
+    app.before_render.fire()
+    schedule.assert_called_once_with(1.0, app.invalidate)
+    area.host.busy = False
+    app.before_render.fire()
+    schedule.return_value.cancel.assert_called_once()
+    assert schedule.call_count == 1
+
+    monkeypatch.setattr(tui.time, "monotonic", lambda: 10.0)
+    area.flash("Copied", 2.0)
+    monkeypatch.setattr(tui.time, "monotonic", lambda: 10.5)
+    app.before_render.fire()
+    schedule.assert_called_with(1.5, app.invalidate)
+    assert "Copied" in plain(area._footer())
+    monkeypatch.setattr(tui.time, "monotonic", lambda: 12.0)
+    app.before_render.fire()
+    assert "Copied" not in plain(area._footer()) and schedule.call_count == 2
 
 
 def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows():

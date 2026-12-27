@@ -574,11 +574,6 @@ def _shaded(seg: Segment) -> bool:
     return bg is not None and not bg.is_default
 
 
-def shimmer(text: str, now: float, p: dict[str, str], theme: str) -> list[tuple[str, str]]:
-    """*text* with a slow band of light running along it, in the accent's own hue."""
-    return [(f"fg:{c}", ch) for c, ch in zip(meter.shimmer(len(text), now, p, theme == "dark"), text)]
-
-
 # ----------------------------------------------------------------------------------------------------------------- #
 class Spinner:
     """The activity line for headless runs on a terminal (stderr); interactively the input area shows it instead."""
@@ -1415,7 +1410,11 @@ class Interactive:
             if self.held is not None:                     # the stage is up: the scrollback waits for its line
                 self.held.append((kind, data))
                 return
+        # A step can change without printing anything to the log, e.g. the first words of a reasoning title.
+        previous = self.renderer.doing() if self.busy else None
         self.renderer(kind, data)
+        if previous is not None and self.renderer.doing() != previous:
+            self.refresh()
 
     def context_edited(self, data: dict[str, Any], play: bool = True) -> bool:
         """Until the next request reports real usage, the bar shows the runtime's token estimate of the edited
@@ -1476,14 +1475,9 @@ class Interactive:
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
     def activity(self) -> tui.Fragments:
-        """While the model works: a dot that breathes in the accent; what the model is doing (the reasoning
-        step by its title, writing, running a command) with a band of light running along it; how long the turn
-        has taken, how much has streamed and the key that stops it (here, since a narrow footer has no room for
-        it). Under it the command that is running, with its own clock, and the messages waiting for the model's
-        next step."""
-        r, p, now, width = self.renderer, self.renderer.p, time.time(), self.c.width
-        pulse = 0.5 + 0.5 * math.sin(now * 2 * math.pi / meter.BREATH)
-        out: tui.Fragments = [(f"fg:{meter.tint(p['dim'], p['accent'], 0.35 + 0.65 * pulse)}", " " + DOT + " ")]
+        """The current step and elapsed time, followed by the running command and any queued messages."""
+        r, now, width = self.renderer, time.time(), self.c.width
+        out: tui.Fragments = [("class:accent", " " + DOT + " ")]
         parts = [tui.duration(now - self.turn_t0)]
         tokens = round(r.stream_chars / 4)
         if tokens:
@@ -1495,7 +1489,7 @@ class Interactive:
             parts.pop()                                   # what is being done comes before the key and the count
         tail = "  " + " · ".join(parts)
         doing = tui.fit(doing, max(width - len(tail) - 6, 12))
-        out += shimmer(doing if doing.endswith("…") else doing + "…", now, p, r.theme)
+        out.append(("", doing if doing.endswith("…") else doing + "…"))
         out.append(("class:dim", tail))
         tool, started = r.tool, r.phase_t0
         if tool and tool[0] == "bash":
@@ -1726,6 +1720,7 @@ class Interactive:
                     window = session.context_window(str(self.agent.cfg["model"]))
                     if window and window != self.agent.cfg.get("context_window"):
                         self.set_session_config("context_window", window)
+                        self.refresh()
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
