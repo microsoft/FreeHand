@@ -61,6 +61,7 @@ own `config.json`.
 | `api_key_env` | a variable name | the provider's own, at its own address | which key signs requests (see below) |
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
+| `reasoning_effort_field` | `auto`, `reasoning_effort`, `reasoning`, `none` | `auto` | `openai-chat` only: wire field for `reasoning_effort`; `auto` uses host/model heuristics, `none` omits it |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
@@ -74,8 +75,8 @@ own `config.json`.
 | `gateway` | an object | none | one service for several model families: see [gateway.md](gateway.md) |
 | `mcp_servers` | `{"<name>": {...}}` | none | MCP servers, written by `freehand mcp add`: see [MCP servers](usage.md#mcp-servers) |
 
-`model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
-file; a session started with another `--provider` does not take them.
+`model`, `api_base`, `api_key_env`, `auth`, `request_extra`, `reasoning_effort_field` and `service_tier` belong
+to the `provider` in the same file; a session started with another `--provider` does not take them.
 
 ### Models settings (web and desktop)
 
@@ -237,7 +238,16 @@ results. It does not rewind the conversation or files, resend your message, or a
 For providers with an effort field, Freehand sends the selected `reasoning_effort` unchanged. It does not
 upgrade or downgrade levels to fit a model. An unsupported level can return a provider error; choose a supported
 level explicitly. Provider-specific field names still differ. Models with only a thinking on/off switch do not
-have a numeric or named effort control. For Chat Completions, `request_extra` remains an explicit wire override.
+have a numeric or named effort control. For Chat Completions, `reasoning_effort_field` controls how
+`reasoning_effort` is mapped on the wire: `auto` (default) uses host and model-name heuristics,
+`reasoning_effort` sends `{"reasoning_effort": ...}`, `reasoning` sends `{"reasoning": {"effort": ...}}`, and
+`none` omits automatic effort and thinking fields.
+
+For `deepseek-flash`, `auto` can send `thinking` and `reasoning_effort` even to a third-party gateway.
+If the gateway rejects these fields, set `"reasoning_effort_field": "none"` on the connection or in the
+model's `model_options` entry. Setting `"reasoning_effort": "none"` alone can still send
+`{"thinking": {"type": "disabled"}}`. Remove any rejected fields from `request_extra` too, as it overrides
+these settings.
 
 ### Persistent
 
