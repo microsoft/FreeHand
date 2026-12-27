@@ -328,8 +328,14 @@
       for (const row of rows) {
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
-        const [label, action] = row;
+        const [label, action, chosen] = row;
         const b = button("", "", label);
+        if (typeof chosen === "boolean") {            // where it works now: ticked as a choice is in every menu
+          b.setAttribute("aria-current", String(chosen));
+          const tick = el("span", "menu-tick");
+          if (chosen) tick.append(icon("check"));
+          b.append(tick);
+        }
         b.addEventListener("click", () => { closeMenus(); action(); });
         box.append(b);
       }
@@ -403,8 +409,8 @@
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
-        [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
-          view.nextWorktree = null; drawBranch(); }],
+        [`${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => { view.nextWorktree = null; drawBranch(); },
+          !view.nextWorktree],
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
@@ -503,6 +509,10 @@
   keys.setAttribute("aria-label", tr("Terminal input", "终端输入"));
   keys.autocapitalize = "off"; keys.spellcheck = false; keys.setAttribute("autocorrect", "off");
   const status = el("div", "term-status");
+  // a long folder is cut at the end of the line: the whole of it is a pointer away
+  status.addEventListener("mouseenter", () => {
+    status.title = status.scrollWidth > status.clientWidth ? status.textContent : "";
+  });
   dock.append(grip, bar, screenNode, keys, status);
   $("dock").after(dock);
 
@@ -526,6 +536,8 @@
         tab.append(pick, close);
         return tab;
       }));
+      // with more terminals than the bar is wide, the one in use is never left out of sight
+      termTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     function draw() { T.render(screen, screenNode); }
     function choose(t) {

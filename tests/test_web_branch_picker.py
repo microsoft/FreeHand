@@ -52,6 +52,11 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
+    if not existing:
+        # where the conversation works now is ticked at the end of its row, as a choice is in every menu
+        assert page.eval("[...document.querySelectorAll('.branches-menu [aria-current]')].map(b => "
+                         "[b.textContent, b.getAttribute('aria-current'), Boolean(b.querySelector('.menu-tick svg'))])"
+                         ) == [["Local · feature/000", "true", True]]
     review_screenshots(page, "branches-switch" if existing else "branches-worktree")
     key(page, "ArrowUp")
     assert page.eval("document.activeElement.title") == "main"
@@ -89,6 +94,11 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
         page.call("Input.insertText", {"text": "freehand/from-main"})
         key(page, "Enter")
         page.wait_for("view.nextWorktree?.base === 'main' && !dialog.open")
+        open_picker(page)
+        assert page.eval("(() => { const b = document.querySelector('.branches-menu [aria-current]'); "
+                         "return [b.getAttribute('aria-current'), Boolean(b.querySelector('.menu-tick svg'))]; })()"
+                         ) == ["false", False]
+        key(page, "Escape")
         assert page.eval("freehandNewSession()") == {"worktree": {"branch": "freehand/from-main", "base": "main"}}
         assert wb.git(cwd, "branch", "--show-current").strip() == "feature/000"
         open_picker(page)

@@ -131,6 +131,34 @@ def test_port_change_restores_text_attachments_preferences_and_session(client, c
         second.close()
 
 
+def test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scrollbar(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(390, 844)
+    chrome_page.eval("freehandWorkbench.open('terminal')")
+    chrome_page.wait_for("Boolean(document.querySelector('.term-tab')) && !document.querySelector('.termdock').hidden")
+    for count in range(2, 7):
+        chrome_page.eval("document.querySelector('.termdock [title=\"New terminal\"]').click()")
+        chrome_page.wait_for(f"document.querySelectorAll('.term-tab').length === {count}")
+    chrome_page.wait_for("document.querySelector('.term-tab:last-child').classList.contains('on')")
+    tabs = chrome_page.eval("""(() => { const tabs = document.querySelector('.term-tabs');
+      const bar = tabs.getBoundingClientRect(), on = tabs.querySelector('.on').getBoundingClientRect();
+      return {scrolls: tabs.scrollWidth > tabs.clientWidth, scrollbar: tabs.offsetHeight - tabs.clientHeight,
+              seen: on.left >= bar.left - 1 && on.right <= bar.right + 1,
+              whole: [...tabs.children].every(tab => tab.getBoundingClientRect().width >= 60)}; })()""")
+    assert tabs == {"scrolls": True, "scrollbar": 0, "seen": True, "whole": True}
+    # choosing the first brings it back into sight
+    chrome_page.eval("document.querySelector('.term-tab > button').click()")
+    chrome_page.wait_for("document.querySelector('.term-tab').classList.contains('on') && "
+                         "document.querySelector('.term-tabs').scrollLeft === 0")
+    # a folder too long for the line under the screen is whole in its hint, and a short one has none
+    hint = ("(() => { const s = document.querySelector('.term-status'); s.textContent = TEXT; "
+            "s.dispatchEvent(new MouseEvent('mouseenter')); return s.title; })()")
+    assert chrome_page.eval(hint.replace("TEXT", "'/a/very/long/folder'.repeat(12)")) == "/a/very/long/folder" * 12
+    assert chrome_page.eval(hint.replace("TEXT", "'~/shop'")) == ""
+    assert not chrome_page.exceptions
+
+
 def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)

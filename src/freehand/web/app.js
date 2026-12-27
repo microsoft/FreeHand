@@ -515,10 +515,18 @@ function popMenu(anchor, rows, cls = "", point = null) {
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls, shortcut] = row;
+    // a fifth value makes the row one of a choice: every menu marks the chosen one the same way, a tick at its end
+    const [label, action, cls, shortcut, chosen] = row;
     const button = el("button", cls || "");
     button.append(label);
     if (shortcut) button.append(el("kbd", "", shortcut));
+    if (typeof chosen === "boolean") {
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", String(chosen));
+      const tick = el("span", "menu-tick");
+      if (chosen) tick.append(icon("check"));
+      button.append(tick);
+    }
     button.type = "button";
     button.addEventListener("click", () => {
       if (point) leaveMenu(); else closeMenus();
@@ -528,7 +536,7 @@ function popMenu(anchor, rows, cls = "", point = null) {
   }
   pop.tabIndex = -1;
   pop.setAttribute("role", "menu");
-  pop.querySelectorAll("button").forEach((b) => b.setAttribute("role", "menuitem"));
+  pop.querySelectorAll("button:not([role])").forEach((b) => b.setAttribute("role", "menuitem"));
   let prefix = "", typedAt = 0;
   pop.addEventListener("keydown", (event) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -4693,9 +4701,11 @@ function drawThumbs() {
     type.innerHTML = fileIcon(file.name);
     chip.append(type, el("span", "", file.name),
                 el("small", "sub", `Contents · ${file.size ? fileSize(file.size) : file.text.length + " chars"}`));
-    const remove = el("button", "", "×");
+    const remove = el("button", "icon");
     remove.type = "button";
+    remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${file.name}`);
+    remove.append(icon("close"));
     remove.addEventListener("click", () => { view.files.splice(i, 1); drawThumbs(); input.focus(); });
     chip.append(remove);
     box.append(chip);
@@ -4729,10 +4739,13 @@ function drawThumbs() {
   });
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
+    chip.title = read.name + (read.error ? " · " + read.error : "");
     chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
-    const remove = el("button", "", "×");
+    const remove = el("button", "icon");
     remove.type = "button";
+    remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${read.name}`);
+    remove.append(icon("close"));
     remove.addEventListener("click", () => {
       read.cancelled = true;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
@@ -5902,8 +5915,8 @@ function pickEffort(anchor) {
   const offered = effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
-    effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""),
-    guard(async () => { await setEffort(effort); input.focus(); })])]);
+    effortName(effort, offered).toLowerCase(),
+    guard(async () => { await setEffort(effort); input.focus(); }), "", "", effort === effortNow()])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
@@ -6281,15 +6294,19 @@ function confirmRewind(id, n) {
           const mark = el("span", "rewind-file-icon");
           mark.innerHTML = fileIcon(file.path);
           mark.setAttribute("aria-hidden", "true");
-          const name = el("span", "file-name", file.path);
+          // the folders give way before the file's own name does; what happens to the file is a column at the right,
+          // and a word about the person's own changes has a line of its own under the path
+          const name = el("span", "file-name"), cut = file.path.lastIndexOf("/") + 1;
           name.title = file.path;
-          row.append(mark, name);
+          name.append(el("span", "file-dir", file.path.slice(0, cut)), el("span", "file-base", file.path.slice(cut)));
+          const effect = el("span", "rewind-effect");
+          if (file.status === "A") effect.append(el("span", "removed", "Delete"));
+          else if (file.status === "D") effect.append(el("span", "added", "Restore"));
+          else if (file.binary) effect.append(el("span", "", "Restore"));
+          else effect.append(el("span", "added", `+${file.added}`), el("span", "removed", `−${file.deleted}`));
+          row.append(mark, name, effect);
           if (file.conflict) row.append(el("span", "rewind-conflict", "Overwrites your changes"));
           else if (file.kept) row.append(el("span", "rewind-kept", "Keeps your changes"));
-          if (file.status === "A") row.append(el("span", "removed", "Delete"));
-          else if (file.status === "D") row.append(el("span", "added", "Restore"));
-          else if (file.binary) row.append(el("span", "", "Restore"));
-          else row.append(el("span", "added", `+${file.added}`), el("span", "removed", `−${file.deleted}`));
           listing.append(row);
         }
         files.disabled = Boolean(data.off) || !data.files.length;
@@ -7590,14 +7607,10 @@ function setFindScope(includeWork) {
 }
 $("findscope").append(icon("filter"));
 $("findscope").addEventListener("click", () => {
-  const pop = popMenu($("findscope"), [
-    ["Conversation", () => setFindScope(false)],
-    ["Include agent work", () => setFindScope(true)],
+  popMenu($("findscope"), [
+    ["Conversation", () => setFindScope(false), "", "", !finder.includeWork],
+    ["Include agent work", () => setFindScope(true), "", "", Boolean(finder.includeWork)],
   ], "find-scopes");
-  pop?.querySelectorAll("button").forEach((button, i) => {
-    button.setAttribute("role", "menuitemradio");
-    button.setAttribute("aria-checked", String(i === Number(finder.includeWork)));
-  });
 });
 $("findwork").addEventListener("click", () => setFindScope(true));
 $("findprev").append(icon("up"));

@@ -600,21 +600,17 @@
       tools.setAttribute("aria-label", tr("Folder actions", "文件夹操作"));
       tools.setAttribute("aria-haspopup", "menu");
       tools.append(icon("more"));
-      const tick = (on, words) => `${on ? "✓ " : ""}${words}`;
+      const show = (toRoot, toMode) => () => { root = toRoot; mode = toMode; folder = "."; guard(load)(); };
+      const sort = (by) => () => { order = by; filesAt.set(sid, { folder, root, order, mode }); render(); };
       tools.addEventListener("click", () => popMenu(tools, [
         tr("Show", "显示"),
-        [tick(root === "work" && mode === "all", tr("All files", "全部文件")), () => {
-          root = "work"; mode = "all"; folder = "."; guard(load)(); }],
-        [tick(root === "work" && mode === "changed", tr("Changed files", "改动的文件")), () => {
-          root = "work"; mode = "changed"; folder = "."; guard(load)(); }],
-        [tick(root === "session", tr("Conversation data", "会话数据")), () => {
-          root = "session"; mode = "all"; folder = "."; guard(load)(); }],
+        [tr("All files", "全部文件"), show("work", "all"), "", "", root === "work" && mode === "all"],
+        [tr("Changed files", "改动的文件"), show("work", "changed"), "", "", root === "work" && mode === "changed"],
+        [tr("Conversation data", "会话数据"), show("session", "all"), "", "", root === "session"],
         "-",
         tr("Sort by", "排序"),
-        [tick(order === "name", tr("Name", "名称")), () => { order = "name"; filesAt.set(sid, { folder, root, order,
-          mode }); render(); }],
-        [tick(order === "modified", tr("Recently modified", "最近修改")), () => { order = "modified";
-          filesAt.set(sid, { folder, root, order, mode }); render(); }],
+        [tr("Name", "名称"), sort("name"), "", "", order === "name"],
+        [tr("Recently modified", "最近修改"), sort("modified"), "", "", order === "modified"],
         "-",
         [tr("Open working folder", "打开工作文件夹"), () => post("open-folder", {}, sid)],
         [tr("Open in editor", "在编辑器中打开"), () => editor(".", 1, sid)],

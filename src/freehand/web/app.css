@@ -341,8 +341,6 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 #findwork { grid-column: 1 / -1; justify-self: start; font-size: var(--text-s); color: var(--link);
   padding: 2px 6px 4px; }
 #findwork:hover { text-decoration: underline; }
-.find-scopes button::after { content: ""; width: 1em; margin-left: auto; }
-.find-scopes [aria-checked="true"]::after { content: "✓"; }
 /* one ✕ in the bar, and it closes: a second beside it that clears reads as the same button twice */
 #findtext::-webkit-search-cancel-button { display: none; }
 ::highlight(find) { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
@@ -774,10 +772,14 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop button { display: flex; width: 100%; gap: 10px; align-items: center; text-align: left; padding: 5px 10px;
               border-radius: var(--radius-s); font-size: var(--text-m); overflow-wrap: anywhere; }
 .pop button:hover { background: var(--hover); }
-.pop [role="menuitem"]:focus-visible { outline: none; background: var(--press); }
+.pop :is([role="menuitem"], [role="menuitemradio"]):focus-visible { outline: none; background: var(--press); }
+/* the chosen one of a choice: a tick at the end of its row, with the room kept on the others so the labels line up */
+.pop .menu-tick { flex: none; display: inline-flex; width: 16px; height: 16px; margin-left: auto; color: var(--ink); }
+.pop .menu-tick .i { width: 16px; height: 16px; }
 .pop button.danger { color: var(--red); }
 .pop hr { border: 0; border-top: 1px solid var(--hair); margin: 4px 6px; }
-.pop .sub { font-size: var(--text-s); color: var(--faint); padding: 4px 10px 2px; }
+.pop .sub { font-size: var(--text-s); color: var(--faint); padding: 4px 10px 2px; max-width: 320px;
+  overflow-wrap: anywhere; }
 /* Keep branch search and actions in reach while the full local branch list scrolls. */
 .pop.branches-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
                      overflow: hidden; }
@@ -925,15 +927,26 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .rewind-dialog form > p { margin: 18px 0 24px; font-size: var(--text-l); }
 .rewind-option { display: flex; align-items: center; gap: 10px; font-size: var(--text-l); cursor: pointer; }
 .rewind-option:has(input:disabled) { color: var(--muted); cursor: default; }
-.rewind-files { margin: 12px 0 0; max-height: min(280px, 35dvh); overflow-y: auto; overscroll-behavior: contain; }
+/* room at the right for the scrollbar, which otherwise lies over the last digits */
+.rewind-files { margin: 12px 0 0; max-height: min(280px, 35dvh); overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 12px; }
 .rewind-files.not-restoring { opacity: .45; }
-.rewind-file { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; font-size: var(--text-l); }
-.rewind-file .file-name { min-width: 0; overflow-wrap: anywhere; }
-.rewind-file-icon { flex: 0 0 16px; align-self: flex-start; margin-top: 2px; color: var(--muted); }
+.rewind-file { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-items: center;
+  padding: 5px 0; font-size: var(--text-l); }
+.rewind-file .file-name { display: flex; min-width: 0; white-space: nowrap; }
+.rewind-file .file-name > :is(.file-dir, .file-base) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rewind-file .file-name > .file-dir { flex: 0 1000000 auto; color: var(--muted); }
+.rewind-file .file-name > .file-dir:empty { display: none; }
+.rewind-file .file-name > .file-base { flex: 0 1 auto; }
+.rewind-file-icon { color: var(--muted); }
 .rewind-file-icon svg { display: block; width: 16px; height: 18px; }
-.rewind-file .added { color: var(--ok); white-space: nowrap; }
-.rewind-file .removed { color: var(--red); white-space: nowrap; }
-.rewind-file .rewind-kept, .rewind-file .rewind-conflict { font-size: var(--text-s); white-space: nowrap;
+.rewind-effect { display: inline-flex; justify-content: flex-end; gap: 8px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+/* the row is held at its right end, so one fixed column for the lines removed lines up the lines added as well */
+.rewind-effect > .removed:not(:only-child) { min-width: 5ch; text-align: right; }
+.rewind-file .added { color: var(--ok); }
+.rewind-file .removed { color: var(--red); }
+.rewind-file .rewind-kept, .rewind-file .rewind-conflict { grid-column: 2 / -1; font-size: var(--text-s);
   color: var(--muted); }
 .rewind-file .rewind-conflict { color: var(--red); }
 .rewind-dialog form > .rewind-status { font-size: var(--text-s); margin: 12px 0 0; }
@@ -1143,7 +1156,7 @@ a, .file-open { color: var(--link); }
 .act:hover, .code-bar button:hover { background: var(--hover); color: var(--ink); }
 .act.copied, button.copied { color: var(--ok); opacity: 1; }
 .btn[aria-pressed="true"], .code-bar button[aria-pressed="true"] { background: var(--press); color: var(--ink); }
-.pop [role="menuitem"] { min-height: 32px; }
+.pop :is([role="menuitem"], [role="menuitemradio"]) { min-height: 32px; }
 .you .acts, .say .foot { gap: 3px; }
 .code-bar { padding: 4px 8px 0 14px; min-height: 32px; }
 .code-tools { display: inline-flex; align-items: center; gap: 2px; }
@@ -1155,13 +1168,18 @@ a, .file-open { color: var(--link); }
 #sessions .row.current { box-shadow: none; }
 #sessions .row.unread > .name { font-weight: 600; }
 #sessions .row:focus-visible { outline-offset: -2px; }
-#thumbs .file { height: auto; min-height: 34px; flex-wrap: wrap; max-width: 100%; padding: 4px 5px 4px 8px; }
-#thumbs .file > span:not(.attachment-type) { min-width: 0; max-width: 240px; }
+/* one line whatever the width: the name gives way, what is said of it and the button to remove it stay whole */
+#thumbs .file { height: auto; min-height: 34px; max-width: 100%; padding: 4px 5px 4px 8px; }
+#thumbs .file > span:not(.attachment-type) { flex: 0 1 auto; min-width: 2ch; max-width: 240px; }
+#thumbs .file > small { flex: none; white-space: nowrap; }
+#thumbs .file button .i { width: 12px; height: 12px; }
 #thumbs small { color: var(--muted); font-size: var(--text-xs); }
 #thumbs .bad small { color: var(--red); }
 #thumbs .reading { border-style: dashed; }
-#thumbs .attachment-type { display: inline-flex; }
+#thumbs .attachment-type { display: inline-flex; flex: none; }
 #thumbs .file-card { position: relative; flex: 0 1 232px; min-width: 0; max-width: 100%; margin: 0;
+  /* as tall as a picture beside it, its caption in the middle */
+  display: flex; flex-direction: column; justify-content: center; min-height: 76px;
   align-self: flex-start; border: 1px solid var(--hair); border-radius: var(--radius-l); background: var(--raised);
   overflow: hidden; }
 #thumbs .file-card-preview { display: block; width: 100%; height: 112px; object-fit: cover; object-position: top;
