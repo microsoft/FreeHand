@@ -1537,7 +1537,7 @@ class InputArea:
             AfterInput(answer_placeholder), filter=Condition(lambda: not self.answer.text))]), height=1,
                         get_line_prefix=lambda line, wrap: [("class:accent.bold", " › ")])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
-        return HSplit([
+        self._above_status = [
             Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
             ConditionalContainer(HSplit([Window(FormattedTextControl(self.host.activity), dont_extend_height=True,
                                                 wrap_lines=False),
@@ -1554,9 +1554,13 @@ class InputArea:
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
-            ConditionalContainer(Window(FormattedTextControl(self._status_row), height=1, wrap_lines=False),
-                                 filter=Condition(lambda: bool(self._status_line())
-                                                  and not self.menu_visible() and not self.help)),
+        ]
+        return HSplit([
+            *self._above_status,
+            ConditionalContainer(Window(FormattedTextControl(self._status_row), dont_extend_height=True,
+                                        wrap_lines=False),
+                                 filter=Condition(lambda: not self.menu_visible() and not self.help
+                                                  and bool(self._status_lines()))),
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
                                  filter=Condition(lambda: not self.menu_visible() and not self.help)),
         ])
@@ -1636,20 +1640,27 @@ class InputArea:
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
 
-    def _status_line(self) -> str | None:
-        """The user's status-line command output, if any (one row above the footer)."""
+    def _status_lines(self) -> list[str]:
+        """Only use space left after wrapped input, activity, the footer and one row of conversation."""
         fn = getattr(self.host, "status_line_text", None)
         text = fn() if callable(fn) else None
-        return text if isinstance(text, str) and text else None
+        if not isinstance(text, str) or not text:
+            return []
+        width, rows = self._width(), _rows(self.app)
+        used = sum(part.preferred_height(width, rows).preferred for part in self._above_status)
+        lines = [line for line in text.replace("\r\n", "\n").split("\n") if line.strip()]
+        return lines[:max(0, rows - used - 2)]
 
     def _status_row(self) -> Fragments:
-        """Render the user status line above the footer, keeping ANSI colors and clipping to terminal width."""
-        line = self._status_line()
-        if line is None:
-            return []
-        text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
-        frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
-        return _clip_fragments(frags, self._width())
+        """Render each status line with ANSI colors, clipped to the terminal width."""
+        width = self._width()
+        out: Fragments = []
+        for line in self._status_lines():
+            if out:
+                out.append(("", "\n"))
+            text = OSC.sub("", line.rsplit("\r", 1)[-1]).expandtabs(4)
+            out.extend(_clip_fragments([(st, t) for st, t, *_ in to_formatted_text(ANSI(text))], width))
+        return out
 
     def _footer(self) -> Fragments:
         """The model and a hint on the left; context and cost on the right. A row too short for all of it first
