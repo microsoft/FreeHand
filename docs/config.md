@@ -391,6 +391,10 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 | `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog read daily in the background and by `freehand models --sync` for context windows and pricing; `null` disables both |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
 
+In the terminal and the browser, `post_turn` also fires when a turn is interrupted (`"interrupted"`) or fails
+(`"error"`). Check `status` before counting a successful turn: even a message that could not be sent because
+another window took the session lock reports `"error"`.
+
 The interactive terminal sends `on_session_end` with the `session` ID and `cwd` it is leaving, before the next
 `on_session_start` on a switch and once on normal exit. The saved session can still be resumed. Finishing a turn
 does not send this event, and a forced process kill cannot guarantee delivery.

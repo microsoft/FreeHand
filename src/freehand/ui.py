@@ -2123,6 +2123,10 @@ class Interactive:
             self.fresh = False
         t0 = time.time()
 
+        def post_turn(status: str, elapsed: float) -> None:
+            hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
+                                          "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+
         def stopped() -> None:
             # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
             # another window had started meanwhile.
@@ -2145,6 +2149,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.interrupted()
             self.return_pending()
+            post_turn("interrupted", time.time() - t0)
             return False
         except SessionBusy as exc:
             ready.wait()
@@ -2152,6 +2157,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
+            post_turn("error", time.time() - t0)
             return False
         except Exception as exc:  # noqa: BLE001
             ready.wait()
@@ -2159,6 +2165,7 @@ class Interactive:
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
+            post_turn("error", time.time() - t0)
             return False
         ready.wait()
         self.agent.tools_gate = None
@@ -2170,8 +2177,7 @@ class Interactive:
         self.renderer.settle()
         self.renderer.close_line()
         elapsed = time.time() - t0
-        hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
-                                      "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+        post_turn(status, elapsed)
         self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
