@@ -75,6 +75,19 @@ def test_a_diff_names_a_file_with_chinese_in_its_name_as_it_is(tmp_path):
     assert "b/docs/说明.md" in d["patch"] and "\\350" not in d["patch"]      # git quotes it as "\350\257…" else
 
 
+def test_diff_treats_a_single_path_with_brackets_literally(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (tmp_path / "session").mkdir()
+    snaps = Snapshots(tmp_path / "session", work)
+    start = snaps.checkpoint("add pages")
+    (work / "[id].ts").write_text("selected\n")
+    (work / "i.ts").write_text("unrelated\n")
+    result = snaps.diff(start, path="[id].ts")
+    assert [f["path"] for f in result["files"]] == ["[id].ts"]
+    assert "+selected" in result["patch"] and "+unrelated" not in result["patch"]
+
+
 def test_snapshots_never_touch_the_projects_own_repository(tmp_path):
     work = tmp_path / "repo"
     work.mkdir()
