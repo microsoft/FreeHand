@@ -1153,6 +1153,7 @@ class Handler(BaseHTTPRequestHandler):
         with c.lock:
             missed = c.replay_after(after) if after is not None else None
             c.listeners.append(inbox.put)
+            c.questions.watch(inbox.put)
             hello_seq = c.seq
         try:
             pending: list[dict[str, Any]] = [
@@ -1179,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     try:
                         event = inbox.get(timeout=PING_S)
-                        if event["seq"] <= hello_seq:  # already included in the replacement snapshot
+                        if "seq" in event and event["seq"] <= hello_seq:  # already included in the replacement snapshot
                             continue
                     except queue.Empty:
                         event = None
@@ -1194,6 +1195,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             with c.lock:
+                c.questions.unwatch(inbox.put)
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
 
@@ -1403,6 +1405,12 @@ class Handler(BaseHTTPRequestHandler):
                 return {"ok": True}
             if action == "interrupt":
                 c.interrupt()
+                return {"ok": True}
+            if action == "question-draft":
+                check, ids = data.get("check"), data.get("ids")
+                if not isinstance(check, str) or not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+                    raise ControlError("Invalid question draft report.")
+                c.questions.report_drafts(check, ids)
                 return {"ok": True}
             if action == "answer":
                 if "answers" not in data:

@@ -1,6 +1,7 @@
 """Native questions are a capability of the front end, not of the provider."""
 import json
 import re
+import threading
 import time
 
 import pytest
@@ -23,25 +24,39 @@ def ask(**kwargs):
     return call("request_user_input", 1, questions=QUESTIONS, **kwargs)
 
 
-def start(tmp_path, srv):
+def start(tmp_path, srv, *, drafted=False):
     session.save_setting("api_base", srv.url)
     ctl = control.Controller(session.create(tmp_path, interactive=True), tmp_path, user_input=True)
+    if drafted:
+        def edit(event):
+            if event.get("request") and event["type"] == "tool_end":
+                ctl.questions.draft(event["request"], True)
+        ctl.listeners.append(edit)
     ctl.send("Add export")
     return ctl
 
 
+def tool_results(body):
+    return [json.loads(i["output"]) for i in body["input"] if i.get("type") == "function_call_output"]
+
+
 def result(srv):
-    items = srv.requests[1]["input"]
-    return json.loads(next(i["output"] for i in items if i.get("type") == "function_call_output"))
+    return tool_results(srv.requests[1])[0]
+
+
+def wait_for_first(body):
+    results = tool_results(body)
+    return [call("request_user_input", len(results) + 1, wait=True, request_id=results[0]["request_id"])]
 
 
 def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path, isolated_home):
     srv = FakeResponses([[ask()], [say("Exporter ready.")], [say("Using CSV.")]])
     try:
-        ctl = start(tmp_path, srv)
+        ctl = start(tmp_path, srv, drafted=True)
         ctl.worker.join(5)
         assert not ctl.busy
         assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "request_user_input"]
+        assert "expire" in srv.requests[0]["tools"][1]["description"]
         request, = ctl.state()["questions"]
         assert result(srv) == {"status": "pending", "request_id": request["id"]}
         # the page keeps what was asked under this id, for the reply that will name it
@@ -63,7 +78,7 @@ def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path
 def test_an_answer_taken_back_before_the_model_reads_it_opens_its_question_again(tmp_path, isolated_home):
     srv = FakeResponses([[ask()], [say("Exporter ready.")]])
     try:
-        ctl = start(tmp_path, srv)
+        ctl = start(tmp_path, srv, drafted=True)
         ctl.worker.join(5)
         request, = ctl.state()["questions"]
         ctl.busy = True                                   # the model works: the reply waits for its next step
@@ -233,19 +248,37 @@ def test_terminal_thread_shows_each_answer_under_its_question_and_worked_for_lea
         srv.close()
 
 
-def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_question(tmp_path, isolated_home):
-    srv = FakeResponses([[ask()], [say("A draft is ready.")], [say("Updated.")],
-                         [ask(wait=True)], [say("Left as it is.")]])
+def drafted_terminal(tmp_path, *steps):
+    """Pick a format, leave the panel and let the model finish before sending the answer."""
+    release = threading.Event()
+
+    def finish(body):
+        release.wait(10)
+        return [say("A draft is ready.")]
+
+    srv = FakeResponses([[ask()], finish, *steps])
     try:
-        session.save_setting("api_base", srv.url)
-        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
-        drv.turn("Add export")                             # asked without waiting: the turn ends, the question stays
+        drv = answering(tmp_path, srv)
+        drv.send("\x1b[B\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question is None)
+        release.set()
+        drv.wait_idle(5)
+        return drv, srv
+    except Exception:
+        release.set()
+        srv.close()
+        raise
+
+
+def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_question(tmp_path, isolated_home):
+    drv, srv = drafted_terminal(tmp_path, [say("Updated.")], [ask(wait=True)], [say("Left as it is.")])
+    try:
         request, = drv.app.questions.snapshot()
         assert re.search(r"Asked 2 questions\s*\n.*Export format\?\s*\n.*File name\?", drv.out)
         started = drv.app.turns_started
         drv.send("\x1bOQ")
-        wait_until(lambda: drv.app.prompt.question, timeout=3)
-        drv.send("\x1b[B\rlate.csv\r")
+        shown(drv, 0, "CSV")
+        drv.send("\rlate.csv\r")
         wait_until(lambda: drv.app.turns_started > started, timeout=5)
         drv.wait_idle(5)
         reply = drv.out[drv.out.index("A draft is ready."):]
@@ -269,16 +302,13 @@ def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_q
 
 
 def test_terminal_up_takes_an_answer_back_to_its_question_not_into_the_input(tmp_path, isolated_home):
-    srv = FakeResponses([[ask()], [say("A draft is ready.")]])
+    drv, srv = drafted_terminal(tmp_path)
     try:
-        session.save_setting("api_base", srv.url)
-        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
-        drv.turn("Add export")                             # asked without waiting: the turn ends, the question stays
         request, = drv.app.questions.snapshot()
         drv.app.busy = True                                # the model works: an answer waits for its next step
         drv.send("\x1bOQ")
-        wait_until(lambda: drv.app.prompt.question, timeout=3)
-        drv.send("\x1b[B\rlate.csv\r")
+        shown(drv, 0, "CSV")
+        drv.send("\rlate.csv\r")
         wait_until(lambda: drv.app.queued, timeout=3)
         assert drv.app.queued[0].startswith(f"Reply to {request['id']}:") and not drv.app.questions.snapshot()
         drv.send("\x1b[A")                                 # ↑ on the empty input takes it back
@@ -389,3 +419,288 @@ def test_only_an_answered_request_has_pairs_to_lay_out():
     assert answered("Error: provide one to three questions") == []
     assert answered(json.dumps({"status": "answered", "answers": [{"question": "Q?", "answer": "A"}]})) \
         == [{"question": "Q?", "answer": "A"}]
+
+
+@pytest.mark.parametrize("answers", [["JSON", "report.json"], None])
+def test_rephrasing_does_not_create_a_second_request_and_wait_reuses_the_first(tmp_path, isolated_home, answers):
+    retry = [{"title": "Which format?"}, {"title": "What name?"}, {"title": "Include totals?"}]
+    srv = FakeResponses([[ask()], [call("request_user_input", 2, questions=retry, wait=True)], wait_for_first,
+                         [say("Noted.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        wait_until(lambda: any(q["wait"] for q in ctl.state()["questions"]) or not ctl.busy)
+        request, = ctl.state()["questions"]
+        assert request == {"id": result(srv)["request_id"], "questions": QUESTIONS, "wait": True}
+        refused = tool_results(srv.requests[2])[-1]
+        assert refused["status"] == "already_pending"
+        assert refused["pending"] == [{"request_id": request["id"], "questions": [q["title"] for q in QUESTIONS]}]
+        ctl.answer(request["id"], answers)
+        ctl.worker.join(5)
+        assert not ctl.busy and not ctl.state()["questions"]
+        final = tool_results(srv.requests[3])[-1]
+        assert final["request_id"] == request["id"]
+        assert final["status"] == ("answered" if answers else "skipped")
+        if answers:
+            assert [a["answer"] for a in final["answers"]] == answers
+            assert str(srv.requests[3]["input"]).count("report.json") == 1
+        assert not any("Reply to " in str(i) for i in srv.requests[3]["input"])
+    finally:
+        ctl.interrupt()
+        srv.close()
+
+
+@pytest.mark.parametrize("answers", [["JSON", "early.json"], None])
+def test_reply_just_before_wait_reaches_model_once_as_a_message(tmp_path, isolated_home, answers):
+    srv = FakeResponses([[ask()], wait_for_first, [say("Received.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        ctl = control.Controller(session.create(tmp_path, interactive=True), tmp_path, user_input=True)
+
+        def answer_before_wait(event):
+            if event["type"] == "tool_start" and "request_id" in event["args"]:
+                ctl.answer(event["args"]["request_id"], answers)
+
+        ctl.listeners.append(answer_before_wait)
+        ctl.send("Add export")
+        ctl.worker.join(5)
+        assert not ctl.busy and not ctl.state()["questions"]
+        last = srv.requests[2]
+        stale = tool_results(last)[-1]
+        assert stale["status"] == "not_pending" and "answers" not in stale
+        assert stale["request_id"] == result(srv)["request_id"]
+        assert str(last["input"]).count("Reply to " + stale["request_id"]) == 1
+        assert str(last["input"]).count("early.json" if answers else "Skipped.") == 1
+    finally:
+        ctl.interrupt()
+        srv.close()
+
+
+def test_append_is_explicit_and_rejects_a_mixed_duplicate_group(tmp_path, isolated_home):
+    extra = [{"title": "Include totals?"}]
+    mixed = [{"title": QUESTIONS[0]["title"]}] + extra
+    srv = FakeResponses([[ask()], [call("request_user_input", 2, questions=extra)],
+                         [call("request_user_input", 3, questions=mixed, append=True)],
+                         [call("request_user_input", 4, questions=extra, append=True)], wait_for_first])
+    try:
+        ctl = start(tmp_path, srv)
+        wait_until(lambda: any(q["wait"] for q in ctl.state()["questions"]) or not ctl.busy)
+        first, second = ctl.state()["questions"]
+        assert first["wait"] and not second["wait"] and second["questions"] == extra
+        assert first["id"] != second["id"]
+        results = tool_results(srv.requests[4])
+        assert [r["status"] for r in results] == ["pending", "already_pending", "already_pending", "pending"]
+        assert results[-1]["request_id"] == second["id"]
+        ctl.interrupt()
+        ctl.worker.join(5)
+        assert not ctl.busy and not ctl.state()["questions"]
+        for request in (first, second):
+            with pytest.raises(control.ControlError, match="no longer pending"):
+                ctl.answer(request["id"], None)
+    finally:
+        ctl.interrupt()
+        srv.close()
+
+
+@pytest.mark.parametrize("args", [
+    {}, {"request_id": "a"}, {"request_id": "a", "wait": False}, {"request_id": "", "wait": True},
+    {"request_id": "a", "wait": True, "questions": QUESTIONS}, {"request_id": "a", "wait": True, "append": True},
+    {"questions": QUESTIONS, "append": "false"}, {"append": True},
+])
+def test_wait_and_append_validate_distinct_argument_shapes(args):
+    with pytest.raises(ValueError):
+        questions.validate(args)
+
+
+def test_wait_by_id_never_selects_another_group_or_reuses_a_previous_answer(tmp_path, isolated_home):
+    def wait_for_second(body):
+        return [call("request_user_input", 4, wait=True, request_id=tool_results(body)[1]["request_id"])]
+
+    extra = [{"title": "Run tests?"}]
+    srv = FakeResponses([[ask()], [call("request_user_input", 2, questions=extra, append=True)],
+                         [call("request_user_input", 3, request_id="unknown", wait=True)], wait_for_second,
+                         wait_for_first, [say("Done.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        wait_until(lambda: any(q["wait"] for q in ctl.state()["questions"]) or not ctl.busy)
+        second, first = ctl.state()["questions"]
+        assert second["wait"] and second["questions"] == extra and not first["wait"]
+        assert tool_results(srv.requests[3])[-1]["status"] == "not_pending"
+        ctl.answer(second["id"], ["No"])
+        wait_until(lambda: any(q["wait"] for q in ctl.state()["questions"]) or not ctl.busy)
+        assert ctl.state()["questions"] == [{**first, "wait": True}]
+        ctl.answer(first["id"], None)
+        ctl.worker.join(5)
+        assert not ctl.busy and not ctl.state()["questions"]
+        a, b = tool_results(srv.requests[-1])[-2:]
+        assert a["request_id"] == second["id"] and a["answers"] == [{"question": "Run tests?", "answer": "No"}]
+        assert b == {"request_id": first["id"], "status": "skipped"}
+    finally:
+        ctl.interrupt()
+        srv.close()
+
+
+def test_untouched_requests_expire_before_the_next_queued_turn(tmp_path, isolated_home):
+    def old_wait(body):
+        return [call("request_user_input", 2, wait=True, request_id=tool_results(body)[0]["request_id"])]
+
+    srv = FakeResponses([[ask()], [say("Ready.")], old_wait, [ask(wait=True)], [say("Done.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        ctl = control.Controller(session.create(tmp_path, interactive=True), tmp_path, user_input=True)
+
+        def queue_next(event):
+            if event["type"] == "tool_end" and event.get("request"):
+                ctl.send("Next task", mode="queue")
+
+        ctl.listeners.append(queue_next)
+        ctl.send("Add export")
+        wait_until(lambda: any(q["wait"] for q in ctl.questions.snapshot()) or not ctl.busy)
+        old = result(srv)["request_id"]
+        current, = ctl.questions.snapshot()
+        assert old != current["id"] and len(srv.requests) == 4
+        assert tool_results(srv.requests[3])[-1]["status"] == "not_pending"
+        assert "Reply to " not in str(srv.requests[3]["input"])
+        with pytest.raises(control.ControlError, match="no longer pending"):
+            ctl.answer(old, ["CSV", "stale.csv"])
+        ctl.answer(current["id"], ["JSON", "new.json"])
+        ctl.worker.join(5)
+        assert not ctl.busy and not ctl.questions.snapshot()
+        assert str(srv.requests[-1]["input"]).count("new.json") == 1
+    finally:
+        ctl.interrupt()
+        srv.close()
+
+
+def test_only_groups_drafted_at_the_end_of_their_own_turn_survive():
+    sent, changes = [], []
+    box = questions.Questions(threading.RLock(), lambda: changes.append(box.snapshot()), sent.append)
+
+    def ask_group(title):
+        return json.loads(box({"questions": [{"title": title}], "append": True}, lambda: None))["request_id"]
+
+    first, cleared, last = map(ask_group, ("Format?", "Name?", "Include totals?"))
+    box.draft(first, True)
+    box.draft(cleared, True)
+    box.draft(cleared, False)
+    box.draft(last, True)
+    assert len(changes) == 3
+    box.finish_turn(True)
+    assert len(changes) == 4 and [r["id"] for r in changes[-1]] == [first, last]
+    box.draft(cleared, True)
+    box.draft(first, False)
+    ask_group("Next turn?")
+    box.finish_turn(True)
+    assert [r["id"] for r in box.snapshot()] == [first, last]
+    assert not sent
+    box.clear()
+    box.finish_turn(True)
+    assert not box.snapshot()
+
+
+def test_late_draft_checks_cannot_preserve_a_different_group_or_hold_up_stop():
+    box = questions.Questions(threading.RLock(), lambda: None, lambda _: pytest.fail("Unexpected answer"))
+    checks = []
+    box.watch(checks.append)
+    box({"questions": QUESTIONS}, lambda: None)
+    box.finish_turn(True)  # No reply from a sleeping window.
+    assert not box.snapshot()
+    box({"questions": QUESTIONS}, lambda: None)
+    key = box.snapshot()[0]["id"]
+    worker = threading.Thread(target=box.finish_turn, args=(True,))
+    worker.start()
+    wait_until(lambda: len(checks) == 2)
+    box.report_drafts(checks[0]["check"], [key])
+    box.unwatch(checks.append)
+    worker.join(0.5)
+    assert not worker.is_alive() and not box.snapshot()
+    box.watch(checks.append)
+    box({"questions": QUESTIONS}, lambda: None)
+    worker = threading.Thread(target=box.finish_turn, args=(True,))
+    worker.start()
+    wait_until(lambda: len(checks) == 3)
+    box.clear()
+    worker.join(0.5)
+    assert not worker.is_alive() and not box.snapshot()
+
+
+def test_unsuccessful_turn_and_reopened_answers_are_not_expired():
+    sent = []
+    box = questions.Questions(threading.RLock(), lambda: None, sent.append)
+    box({"questions": QUESTIONS}, lambda: None)
+    box.finish_turn(False)
+    first, = box.snapshot()
+    box({"questions": [{"title": "Run tests?"}], "append": True}, lambda: None)
+    second = box.snapshot()[1]
+    box.answer(second["id"], ["Yes"])
+    assert box.reopen(sent.pop())
+    box.finish_turn(True)
+    assert box.snapshot() == [first, {**second, "draft": ["Yes"]}]
+    assert not sent
+
+
+@pytest.mark.parametrize("draft", ["", "cleared", "choice", "text"])
+def test_terminal_expires_only_untouched_requests_and_keeps_the_editor(tmp_path, isolated_home, draft):
+    release = threading.Event()
+
+    def finish(body):
+        release.wait(10)
+        return [say("Ready.")]
+
+    extra = call("request_user_input", 2, questions=[{"title": "Optional?"}], append=True)
+    srv = FakeResponses([[ask()], [extra], finish, [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("Add export\r")
+        wait_until(lambda: len(drv.app.questions.snapshot()) == 2)
+        drv.send("composer\x1bOQ")
+        prompt = drv.app.prompt
+        wait_until(lambda: prompt.question)
+        if draft == "choice":
+            drv.send("\x1b[B\r")
+            shown(drv, 1, "")
+        elif draft == "cleared":
+            drv.send("x\t")
+            shown(drv, 1, "")
+            drv.send("\x1b[Z\x7f")
+            shown(drv, 0, "")
+        elif draft:
+            drv.send("Custom\x1b[D")
+            wait_until(lambda: prompt.answer.cursor_position == 5)
+        release.set()
+        drv.wait_idle(5)
+        assert len(srv.requests) == 3 and prompt.buffer.text == "composer"
+        if draft in ("choice", "text"):
+            assert drv.app.questions.snapshot() == [prompt.question]
+            assert prompt.app.layout.has_focus(prompt.answer)
+            if draft == "choice":
+                assert prompt.answers == ["CSV", ""] and prompt.at == 1 and not prompt.answer.text
+            else:
+                assert prompt.answer.text == "Custom" and prompt.answer.cursor_position == 5
+                drv.send("\r")
+            drv.send("report.csv\r")
+            wait_until(lambda: len(srv.requests) == 4)
+            drv.wait_idle(5)
+            assert str(srv.requests[-1]["input"]).count("report.csv") == 1
+        assert not drv.app.questions.snapshot()
+        wait_until(lambda: prompt.question is None and prompt.app.layout.has_focus(prompt.buffer))
+        drv.send("\x03")
+        drv.quit()
+    finally:
+        release.set()
+        srv.close()
+
+
+def test_terminal_wait_by_id_displays_the_original_titles_and_no_tool_json(tmp_path, isolated_home):
+    retry = call("request_user_input", 2, questions=[{"title": "Format again?"}])
+    srv = FakeResponses([[ask()], [retry], wait_for_first, [say("Done.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        wait_until(lambda: drv.app.questions.snapshot()[0]["wait"])
+        drv.send("\x1bOR")
+        drv.wait_idle(5)
+        assert "already_pending" not in drv.out and "Asked 0 questions" not in drv.out
+        assert re.search(r"Export format\?\s*\n.*File name\?\s*\n.*› Skipped", drv.out)
+        drv.quit()
+    finally:
+        srv.close()

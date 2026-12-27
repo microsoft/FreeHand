@@ -815,7 +815,7 @@ class InputArea:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
         self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
-        self.answer = Buffer(multiline=False)
+        self.answer = Buffer(multiline=False, on_text_changed=lambda _: self._answer_changed())
         self.question: dict[str, Any] | None = None
         self.answers: list[str] = []            # what is typed so far, one per question of the request below
         self.answers_for: str | None = None
@@ -840,6 +840,7 @@ class InputArea:
         self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
                                              focused_element=self.input_window),
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
+                               before_render=lambda _: self._sync_question(),
                                full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
@@ -1065,6 +1066,19 @@ class InputArea:
         box = getattr(self.host, "questions", None)
         return box.snapshot() if box else []
 
+    def _answer_changed(self) -> None:
+        if self.question:
+            self.answers[self.at] = self.answer.text
+            self.host.questions.draft(self.question["id"], any(text.strip() for text in self.answers))
+
+    def _sync_question(self) -> None:
+        # Only change focus on the UI thread, not the worker that finished the turn.
+        if self.question:
+            key = self.question["id"]
+            self.question = next((q for q in self._pending_questions() if q["id"] == key), None)
+            if not self.question:
+                self.app.layout.focus(self.buffer)
+
     def _close_question(self) -> None:
         self.question = None
         self.app.layout.focus(self.buffer)
@@ -1084,7 +1098,6 @@ class InputArea:
         self.app.layout.focus(self.answer)
 
     def _show_question(self, index: int) -> None:
-        self.answers[self.at] = self.answer.text
         self.at = index
         self.answer.document = Document(self.answers[index], len(self.answers[index]))
 
@@ -1101,8 +1114,6 @@ class InputArea:
         questions, drafts = request["questions"], self._drafts(request)
         q, width = questions[self.at], max(self._width() - 4, 16)
         typed = [d.strip() for d in drafts]
-        if self.question:
-            typed[self.at] = self.answer.text.strip()
         # The activity line above already says when the model waits for this; the card only says what it is.
         out: Fragments = [("class:accent.bold", " ◆ Question for you")]
         if len(questions) > 1:
@@ -1163,7 +1174,6 @@ class InputArea:
         @kb.add("escape", filter=answering, eager=True)
         @kb.add("f2", filter=answering)
         def _(event: Any) -> None:
-            self.answers[self.at] = self.answer.text         # F2 comes back to what was typed
             self._close_question()
 
         @kb.add("up", filter=answering)
@@ -1199,7 +1209,6 @@ class InputArea:
                 if not self.answer.text.strip():
                     self.flash("Choose or type an answer; F3 skips the request")
                     return
-                self.answers[self.at] = self.answer.text
                 count = len(self.answers)                    # the next one without an answer, the earlier ones last
                 left = [i % count for i in range(self.at + 1, self.at + count) if not self.answers[i % count].strip()]
                 if left:

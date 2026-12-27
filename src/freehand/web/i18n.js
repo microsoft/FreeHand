@@ -473,6 +473,9 @@
     "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题", "Skip all": "全部跳过",
     "Hide question": "收起问题", "Show question": "展开问题", "Question": "提问",
     "Waiting for your answer.": "正在等待你的回答。",
+    "Pending": "待回答", "Questions already pending": "已有待回答的问题",
+    "Not pending": "无需等待", "No longer waiting for this request": "不再等待此问题的回答",
+    "Skip group": "跳过本组", "Send group": "发送本组回答",
     "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
     "Answer to continue from here.": "回答后将继续此任务。",
     "Next question": "下一问建议", "Enable next-question suggestions?": "开启下一问建议？",
@@ -564,6 +567,7 @@
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
     [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
+    [/^Questions (\d+–\d+)$/, "第 $1 题"], [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题"],
     [/^(\d+) to answer$/, "$1 个待回答"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured

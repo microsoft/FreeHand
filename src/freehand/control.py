@@ -965,6 +965,7 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        status = ""
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -1002,6 +1003,7 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
+            self.questions.finish_turn(status in ("replied", "done"))
         if self.agent.meta["tool_calls"] > tools_before:
             ready.wait()
             self.report_changes(snap.get("commit"))

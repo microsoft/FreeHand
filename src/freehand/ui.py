@@ -1080,12 +1080,17 @@ class Renderer:
         except ValueError:
             data = None
         status = data.get("status") if isinstance(data, dict) else None
+        if status in ("already_pending", "not_pending"):
+            self.notice(questions.receipt(result)[1])
+            return
         if status not in ("answered", "skipped", "pending"):
             self.notice(result, "err")
             return
         asked = [str(q.get("title", "")) for q in args.get("questions") or [] if isinstance(q, dict)]
         if status == "pending":
             self.asked[str(data.get("request_id"))] = asked
+        elif args.get("request_id"):
+            asked = self.asked.get(str(args["request_id"]), [])
         pairs = [(str(a.get("question", "")), str(a.get("answer", ""))) for a in data.get("answers") or []]
         count = len(pairs) or len(asked)
         body = Answered(f"Asked {count} question{'' if count == 1 else 's'}",                # a step, as a command is
@@ -2236,6 +2241,7 @@ class Interactive:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        status = ""
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -2259,6 +2265,8 @@ class Interactive:
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
+        finally:
+            self.questions.finish_turn(status in ("replied", "done"))
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()

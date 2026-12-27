@@ -983,6 +983,10 @@ function addTool(name, args) {
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
   const asked = name === "request_user_input";
+  // Waiting by ID carries no new questions. Use the original titles here and in a later skip.
+  if (asked && args?.request_id && view.asks.has(args.request_id)) {
+    args = { ...args, questions: view.asks.get(args.request_id).map((title) => ({ title })) };
+  }
   const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
@@ -3119,11 +3123,10 @@ function questionPage(q, index, draft) {
   return { body, read, title: q.title };
 }
 
-function questionForm(request, expanded) {
+function questionForm() {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
-  form.dataset.id = request.id;
   form.autocomplete = "off";
-  const pages = request.questions.map((q, i) => questionPage(q, i, request.draft?.[i])), count = pages.length;
+  const groups = new Map();
   // Open, the question is a heading over its answers and the fold mark is a small button beside the pager: a
   // question drawn as one wide button took the focus ring of a text field. Folded, one line says what is asked
   // and what is picked so far.
@@ -3135,29 +3138,28 @@ function questionForm(request, expanded) {
   toggle.append(el("span", "answer-mark"), brief, preview, icon("down"));
   const pager = el("div", "question-pager"), position = el("span");
   const prev = el("button", "icon"), next = el("button", "icon");
-  if (count > 1) {
-    for (const [button, step, label] of [[prev, -1, "Previous question"], [next, 1, "Go to next question"]]) {
-      button.type = "button";
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      button.append(icon(step < 0 ? "back" : "chev"));
-      button.onclick = () => move(step);
-    }
-    pager.append(position, prev, next);
+  for (const [button, step, label] of [[prev, -1, "Previous question"], [next, 1, "Go to next question"]]) {
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(icon(step < 0 ? "back" : "chev"));
+    button.onclick = () => move(step);
   }
+  pager.append(position, prev, next);
   header.append(kicker, pager, toggle);
-  const note = el("span", "question-label"), skip = el("button", "quiet", count > 1 ? "Skip all" : "Skip");
-  const submit = el("button", "btn ink"), advance = el("span", "", "Next");
-  const sendLabel = el("span", "", count > 1 ? "Send answers" : "Send answer");
+  const note = el("span", "question-label"), skip = el("button", "quiet");
+  const submit = el("button", "btn ink"), advance = el("span", "", "Next"), sendLabel = el("span");
   advance.append(icon("chev"));
   submit.append(advance, sendLabel);
   skip.type = "button";
   submit.type = "submit";
   bar.append(note, skip, submit);
-  form.append(header, title, ...pages.map((p) => p.body), bar);
-  let active = 0, open = expanded;
+  form.append(header, title, bar);
+  let pages, current, open = !matchMedia("(max-width: 600px)").matches;
   function update() {
-    const current = pages[active], last = active === count - 1;
+    const group = current.group, index = pages.indexOf(current), last = current === group.pages.at(-1);
+    const many = group.pages.length > 1, separate = groups.size > 1;
+    form.dataset.id = group.id;
     form.classList.toggle("collapsed", !open);
     bar.hidden = pager.hidden = kicker.hidden = title.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
@@ -3166,22 +3168,29 @@ function questionForm(request, expanded) {
     if (title.textContent !== current.title) title.textContent = brief.textContent = current.title;
     const value = open ? "" : current.read();
     if (preview.textContent !== value) preview.textContent = value;
-    pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
-    if (count > 1) {
-      position.textContent = `${active + 1} / ${count}`;
-      prev.disabled = skip.disabled || active === 0;
-      next.disabled = skip.disabled || last;
-    }
+    pages.forEach((p) => { p.body.hidden = !open || p !== current; });
+    pager.hidden = !open || pages.length === 1;
+    position.textContent = `${index + 1} / ${pages.length}`;
+    prev.disabled = group.sending || index === 0;
+    next.disabled = group.sending || index === pages.length - 1;
+    skip.disabled = group.sending;
+    skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
+    sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
     advance.hidden = last;
     sendLabel.hidden = !last;
-    submit.disabled = skip.disabled || !(last ? pages.every((p) => p.read()) : current.read());
-    if (count > 1) note.textContent = "";
-    else if (request.wait) note.textContent = "Waiting for your answer.";
+    submit.disabled = group.sending || !(last ? group.pages.every((p) => p.read()) : current.read());
+    if (separate && many) {
+      const start = pages.indexOf(group.pages[0]) + 1;
+      const range = `${start}–${start + group.pages.length - 1}`;
+      note.textContent = group.wait ? `Waiting for answers ${range}` : `Questions ${range}`;
+    } else if (group.wait) note.textContent = "Waiting for your answer.";
+    else if (many || separate) note.textContent = "";
     else note.textContent = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
   }
   function move(step) {
-    if (skip.disabled || !pages[active + step]) return;
-    active += step;
+    const target = pages[pages.indexOf(current) + step];
+    if (skip.disabled || !target) return;
+    current = target;
     update();
     // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
     // takes the focus, so it is read out and Tab goes on to its answers.
@@ -3200,16 +3209,46 @@ function questionForm(request, expanded) {
       toggle.focus();
     }
   };
-  form.refreshQuestion = update;
+  // The server lists blocking requests first. Keep the person's page, controls and order across SSE updates.
+  form.refreshQuestions = (requests) => {
+    for (const [id, group] of groups) {
+      if (requests.some((r) => r.id === id)) continue;
+      group.pages.forEach((p) => p.body.remove());
+      groups.delete(id);
+    }
+    for (const request of requests) {
+      const id = request.id;
+      if (!groups.has(id)) {
+        const group = { id, sending: false };
+        group.pages = request.questions.map((q, i) => ({
+          ...questionPage(q, `${id}-${i}`, request.draft?.[i]), group,
+        }));
+        bar.before(...group.pages.map((p) => p.body));
+        groups.set(id, group);
+      }
+      groups.get(id).wait = request.wait;
+    }
+    pages = [...groups.values()].flatMap((group) => group.pages);
+    if (!pages.includes(current)) current = pages[0];
+    update();
+  };
+  form.reopen = (id) => {
+    current = groups.get(id).pages[0];
+    open = true;
+    update();
+    title.focus({ preventScroll: true });
+  };
   form.oninput = update;
+  form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
-    if (skip.disabled) return;
-    const sid = view.session;
-    skip.disabled = submit.disabled = true;
+    const group = current.group, sid = view.session;
+    if (group.sending) return;
+    group.sending = true;
+    update();
     try {
-      await api(at("answer"), { id: request.id, answers: values });
+      await api(at("answer"), { id: group.id, answers: values });
     } catch (err) {
-      skip.disabled = false;
+      group.sending = false;
       update();
       if (view.session === sid) notice(err.message);
     }
@@ -3218,25 +3257,21 @@ function questionForm(request, expanded) {
   form.onsubmit = (event) => {
     event.preventDefault();
     if (submit.disabled || !open) return;
-    if (active < count - 1) move(1);
-    else respond(pages.map((p) => p.read()));
+    if (current !== current.group.pages.at(-1)) move(1);
+    else respond(current.group.pages.map((p) => p.read()));
   };
-  update();
   return form;
 }
 
-// Keep the same controls through SSE updates: a question must not steal focus or replace a draft.
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
   box.hidden = !requests.length;
-  for (const form of [...box.children]) {
-    if (!requests.some((q) => q.id === form.dataset.id)) form.remove();
+  if (!requests.length) {
+    if (box.firstElementChild) box.replaceChildren();
+    return;
   }
-  requests.forEach((request, index) => {
-    const current = box.children[index];
-    if (current?.dataset.id === request.id) current.refreshQuestion();
-    else box.insertBefore(questionForm(request, !index && !matchMedia("(max-width: 600px)").matches), current || null);
-  });
+  if (!box.firstElementChild) box.append(questionForm());
+  box.firstElementChild.refreshQuestions(requests);
 }
 
 function setState(state) {
@@ -4637,6 +4672,14 @@ async function openSession(id, carry = false, onOpen) {
         return;
       }
       const ev = JSON.parse(message.data);
+      if (ev.type === "question_drafts") {
+        // Only the IDs go back to the host. Unsubmitted answers stay in this window.
+        const ids = $("questions").firstElementChild?.drafted() || [];
+        api(at("question-draft"), { check: ev.check, ids }).catch((err) => {
+          if (view.stream === stream) notice(err.message);
+        });
+        return;
+      }
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
       if (ev.type === "hello") {
         if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
@@ -5213,9 +5256,8 @@ function waitingNode(entry) {
       const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        const card = reopened && [...$("questions").children].find((form) => form.dataset.id === answered);
-        if (card) {
-          card.querySelector(".question-title").focus({ preventScroll: true });
+        if (reopened) {
+          $("questions").firstElementChild.reopen(answered);
           return;
         }
         restoreUserMessage(entry.text);

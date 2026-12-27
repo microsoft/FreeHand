@@ -445,8 +445,21 @@ them and change an answer until you send. The reply goes to the model like a ste
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
 
-Pending questions survive switching conversations or reloading the browser while the same service is running.
-Stopping the turn dismisses them. Questions are not permission checks: commands still run without approval.
+If work later depends on an unanswered request, the model can wait for it by passing its `request_id` and
+`wait: true` instead of asking again. While a request is pending, a new call returns the outstanding IDs and
+question titles unless the model explicitly adds independent questions with `append: true`. The browser and
+desktop app show one question at a time. Use the arrows to move between groups. Sending or skipping applies
+only to the current group.
+
+When a turn finishes normally, its unanswered groups expire unless you have selected an option or typed an
+answer in that group. Even a partial draft keeps every question in the group. Other groups expire independently.
+Expiry sends no reply and never means you agreed or skipped. A blocking request still waits for you.
+
+The browser reports only which groups have drafts, not what you typed. At the end of a turn, Freehand gives
+connected windows up to one second to report. A sleeping or disconnected window may miss that check.
+Pending questions survive switching conversations or reloading the browser while the same service is running,
+but unsubmitted answers do not. Stopping the turn dismisses pending questions.
+Questions are not permission checks: commands still run without approval.
 Headless runs and ACP clients do not receive this tool.
 
 ### Local images in an edited transcript

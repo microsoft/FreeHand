@@ -272,6 +272,16 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     assert look["open"] and look["output"] == "Error: provide one to three questions"
 
 
+def test_wait_by_id_and_its_skip_list_the_original_questions(page):
+    titles = [q["title"] for q in QUESTIONS]
+    page.eval("view.asks.set('earlier', " + json.dumps(titles) + ");"
+              "show({type:'user',text:'Continue',n:0}); show({type:'model_call'});"
+              "show({type:'tool_start',name:'request_user_input',args:{wait:true,request_id:'earlier'}})")
+    assert asked(page)["questions"] == titles
+    page.eval("show({type:'tool_end',name:'request_user_input',ok:true,status:'Skipped',output:'Skipped'})")
+    assert reply(page) == {"skipped": True, "bubbles": 1, "pairs": [[title] for title in titles]}
+
+
 def test_waiting_for_an_answer_is_said_in_the_language_of_the_interface(page):
     ask(page)
     page.eval("setState({busy:true,model:'fake',project:null,questions:[{id:'q1',wait:true,questions:"

@@ -2003,7 +2003,6 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   container-type: inline-size; }
 .question-card { --sheet: color-mix(in srgb, var(--raised) 65%, var(--bg)); background: var(--sheet);
   padding: 8px 12px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); }
-.question-card + .question-card { margin-top: 6px; }
 .question-card.collapsed { padding: 0; border-color: transparent; background: none; }
 /* whose turn it is and where in the set, then the ways out of it: the question itself has the line below */
 .question-head { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted);
