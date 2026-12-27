@@ -74,6 +74,17 @@ def test_summary_and_continuation_use_current_provider_and_preserve_tail(tmp_pat
         server.close()
 
 
+def test_summary_request_uses_low_reasoning_effort(tmp_path):
+    server = FakeResponses([[say("checkpoint")], [say("finished")]])
+    try:
+        a, _ = agent(tmp_path, server.url, providers.RESPONSES, reasoning_effort="high")
+        assert a.run_turn(interactive=True) == ("replied", "finished")
+        assert server.requests[0]["reasoning"]["effort"] == "low"
+        assert server.requests[1]["reasoning"]["effort"] == "high"
+    finally:
+        server.close()
+
+
 def test_anthropic_continues_after_compaction_without_stale_thinking(tmp_path):
     def respond(body):
         if not body.get("tools"):

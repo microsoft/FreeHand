@@ -1579,10 +1579,13 @@ class Agent:
                 extra = dict(original_cfg.get("request_extra") or {})
                 for key in ("tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system",
                             "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens",
-                            "response_format", "text"):
+                            "response_format", "text", "reasoning", "reasoning_effort", "thinking",
+                            "enable_thinking"):
                     extra.pop(key, None)
+                # Summarizing is mechanical: a high reasoning effort can spend the whole output budget on reasoning
+                # and leave the summary empty or cut off (issue #921).
                 request.cfg = {**original_cfg, "max_output_tokens": cap, "mid_turn_steering": "off",
-                               "parallel_tool_calls": True, "request_extra": extra}
+                               "parallel_tool_calls": True, "reasoning_effort": "low", "request_extra": extra}
                 resp = self.call_model()
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est

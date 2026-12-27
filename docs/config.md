@@ -321,7 +321,8 @@ The current model and provider generate a structured summary of older messages, 
 Recent messages keep their native API format and tool calls stay with their results. For Anthropic Messages,
 Freehand omits thinking and redacted thinking blocks tied to the replaced history from the active conversation.
 If a long task must be split, its early messages get a separate summary. The summarizer has no
-tools and cannot receive live steering; messages typed during it remain queued for the task. This works with
+tools and cannot receive live steering; messages typed during it remain queued for the task. It runs at `low`
+reasoning effort so a long reasoning budget cannot consume the summary's output allowance. This works with
 Responses, Anthropic Messages and Chat Completions, including compatible gateways; it does not use a provider's
 native compact endpoint or automatically select a different model.
 
