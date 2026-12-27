@@ -209,3 +209,19 @@ def test_deepseek_native_and_gateway_effort_protocols_are_unchanged(effort):
     body = providers.Chat().body(_dummy_agent(model, "https://openrouter.ai/api/v1", effort=effort))
     assert body["reasoning"] == {"effort": effort}
     assert "thinking" not in body and "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("plan", [False, True])
+@pytest.mark.parametrize("level", [None, "low", "medium", "high"])
+def test_responses_text_verbosity(monkeypatch, tmp_path, plan, level):
+    from freehand import session
+
+    agent = _dummy_agent("custom-model")
+    monkeypatch.setattr(session, "load_settings", lambda: {"model": "custom-model"})
+    agent.cfg.update(session.new_config(tmp_path, interactive=False))
+    original = providers.Responses().body(agent, plan)
+    assert "text" not in original
+    monkeypatch.setattr(session, "load_settings", lambda: {"model": "custom-model", "text_verbosity": level})
+    agent.cfg.update(session.new_config(tmp_path, interactive=False))
+    expected = original if level is None else {**original, "text": {"verbosity": level}}
+    assert providers.Responses().body(agent, plan) == expected
