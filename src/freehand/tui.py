@@ -1070,10 +1070,18 @@ class InputArea:
         self.app.layout.focus(self.buffer)
 
     def _drafts(self, request: dict[str, Any]) -> list[str]:
-        """The answers typed so far for *request*. Leaving the panel keeps them; another request starts empty."""
+        """The answers typed so far for *request*. Leaving the panel keeps them; another request starts empty, or
+        with what was answered when its reply was taken back."""
         if self.answers_for != request["id"] or len(self.answers) != len(request["questions"]):
-            self.answers_for, self.answers, self.at = request["id"], [""] * len(request["questions"]), 0
+            blank = [""] * len(request["questions"])
+            self.answers_for, self.answers, self.at = request["id"], list(request.get("draft") or blank), 0
         return self.answers
+
+    def _open_question(self, request: dict[str, Any]) -> None:
+        self.question = request
+        drafts = self._drafts(request)
+        self.answer.document = Document(drafts[self.at], len(drafts[self.at]))
+        self.app.layout.focus(self.answer)
 
     def _show_question(self, index: int) -> None:
         self.answers[self.at] = self.answer.text
@@ -1150,10 +1158,7 @@ class InputArea:
         def _(event: Any) -> None:
             requests = self._pending_questions()
             if requests:
-                self.question = requests[0]
-                drafts = self._drafts(self.question)
-                self.answer.document = Document(drafts[self.at], len(drafts[self.at]))
-                self.app.layout.focus(self.answer)
+                self._open_question(requests[0])
 
         @kb.add("escape", filter=answering, eager=True)
         @kb.add("f2", filter=answering)
@@ -1283,8 +1288,13 @@ class InputArea:
             text = self.host.take_back()
             if text is None:
                 self.flash("The model has read it already", 2.0)
-            else:
+            elif text:
                 self.buffer.document = Document(text, len(text))
+            else:                                            # an answer: its question again, as it was answered
+                request = next((r for r in self._pending_questions() if "draft" in r), None)
+                if request:
+                    self.answers_for = None
+                    self._open_question(request)
 
         @kb.add("up", filter=menu & typing)
         @kb.add("c-p", filter=menu & typing)

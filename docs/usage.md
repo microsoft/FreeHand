@@ -65,7 +65,7 @@ input and a footer with the model, context use and cost.
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
-| ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
+| ↑ on an empty input, while the model works | take back the last queued message before the model reads it; an answer goes back to its question |
 | F2 | answer a pending question without losing your draft; ↑/↓ choose or type, ←/→ or Tab change question, Enter next or send, F3 skips, Esc returns |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |

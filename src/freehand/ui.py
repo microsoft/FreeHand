@@ -2170,12 +2170,14 @@ class Interactive:
         self.prefill = sent[pick] if pick is not None else left
 
     def take_back(self) -> str | None:
-        """↑ while the model works: the last queued message back into the input, if the model has not read it."""
+        """↑ while the model works: the last queued message back into the input, if the model has not read it. An
+        answer to the model's questions is not a message to edit: its questions are open again, and "" comes back."""
         with self.queue_lock:
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
             self.refresh()
-            return self.queued.pop()
+            text = self.queued.pop()
+            return "" if self.questions.reopen(text) else text
 
     def notify(self, elapsed: float, status: str) -> None:
         """After a turn longer than 30 s: the terminal bell, or a macOS notification with "notify": "system"."""

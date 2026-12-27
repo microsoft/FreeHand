@@ -228,6 +228,33 @@ def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_q
         srv.close()
 
 
+def test_terminal_up_takes_an_answer_back_to_its_question_not_into_the_input(tmp_path, isolated_home):
+    srv = FakeResponses([[ask()], [say("A draft is ready.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.turn("Add export")                             # asked without waiting: the turn ends, the question stays
+        request, = drv.app.questions.snapshot()
+        drv.app.busy = True                                # the model works: an answer waits for its next step
+        drv.send("\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        drv.send("\x1b[B\rlate.csv\r")
+        wait_until(lambda: drv.app.queued, timeout=3)
+        assert drv.app.queued[0].startswith(f"Reply to {request['id']}:") and not drv.app.questions.snapshot()
+        drv.send("\x1b[A")                                 # ↑ on the empty input takes it back
+        shown(drv, 0, "CSV")                               # the questions again, as they were answered
+        assert drv.app.prompt.answers == ["CSV", "late.csv"]
+        assert drv.app.prompt.buffer.text == "" and not drv.app.queued
+        drv.send("\x1b[B\r")                               # the other choice, then on: nothing is left to answer
+        wait_until(lambda: drv.app.queued, timeout=3)
+        assert drv.app.queued == [f"Reply to {request['id']}:\nExport format?\nJSON\nFile name?\nlate.csv"]
+        assert drv.app.agent.unqueue(drv.app.queued.pop())
+        drv.app.busy = False
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_stop_releases_the_wait_and_rejects_late_answers(tmp_path, isolated_home):
     srv = FakeResponses([[ask(wait=True)]])
     try:
