@@ -1304,7 +1304,7 @@ class Interactive:
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
-               "/mouse"}
+               "/mouse", "/rename"}
 
     def __init__(self, session_dir: Path, cwd: Path, *, console: Console | None = None,
                  pt_input: Any = None, pt_output: Any = None, first: str | None = None,
@@ -1328,6 +1328,13 @@ class Interactive:
         self.renderer = Renderer(self.c, thinking=str(settings.get("show_thinking", "titles")), draw_spinner=False,
                                  live=True, workdir=cwd, theme=settings.get("theme"))
         self.theme_setting = str(settings.get("theme") or "auto")
+        self.title_changed = threading.Event()
+        self.last_title = ""
+        self.windows_terminal = bool(os.environ.get("WT_SESSION"))
+        self.static_activity = any(os.environ.get(k) for k in ("SSH_CONNECTION", "SSH_TTY", "TMUX", "STY"))
+        self.progress_ring = False
+        if self.log is not None and settings.get("terminal_title", True) is not False:
+            self.log.on_render = self.update_title
         self.terminal_theme: TerminalTheme | None = None
         tui.mouse_capture[0] = settings.get("mouse", True) is not False
         self.renderer.live_blocks = self.logc is not None
@@ -1375,6 +1382,8 @@ class Interactive:
         if cwd is not None:
             self.cwd = cwd
         self.dir = session_dir
+        self.session_title = session.info(session_dir).get("title") or ""
+        self.titling = False
         self.agent = Agent(session_dir)
         if session_dir not in self.question_boxes:
             self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
@@ -1647,6 +1656,39 @@ class Interactive:
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
 
+    def set_progress_ring(self, active: bool) -> None:
+        if active != self.progress_ring:
+            self.pt_output.write_raw("\x1b]9;4;3\x07" if active else "\x1b]9;4;0\x07")
+            self.progress_ring = active
+
+    def update_title(self, waiting: bool) -> None:
+        """Only the UI thread writes to the terminal. A late result may belong to a session we have left."""
+        if self.title_changed.is_set():
+            self.title_changed.clear()
+            self.session_title = session.info(self.dir).get("title") or self.session_title
+        working = not waiting and (self.busy or bool(self.asking))
+        if self.windows_terminal:
+            # Changing the title resets the tooltip's hover delay. Animate the tab icon instead.
+            self.set_progress_ring(working)
+        prefix = brand.TITLE_MARK
+        if waiting:
+            prefix += " ?"
+        elif working and not self.windows_terminal:
+            prefix += " *" if self.static_activity else " " + FRAMES[int(time.monotonic()) % len(FRAMES)]
+        name = " ".join(clean(self.session_title).split())
+        name = re.sub(r"[\x80-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", name)
+        title = f"{prefix} {session.clip_title(name) or brand.NAME}"
+        if title != self.last_title:
+            if not self.last_title:
+                self.pt_output.write_raw("\x1b[22;0t")  # Save the original title once, before the first change.
+            self.pt_output.set_title(title)
+            self.last_title = title
+
+    def auto_title(self, directory: Path) -> None:
+        if session.auto_title(directory):
+            self.title_changed.set()
+            self.refresh()
+
     def banner(self) -> None:
         """The welcome at the top of a clean page, then the resumed conversation if there is one."""
         if self.log is not None:
@@ -1762,6 +1804,10 @@ class Interactive:
         finally:
             self.status_cmd.close()
             if self.log is not None:
+                if self.last_title:
+                    self.set_progress_ring(False)
+                    self.pt_output.write_raw("\x1b[23;0t")  # Restore rather than blank the shell's title.
+                    self.pt_output.flush()
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
                 sys.stdout.write("\x1b[?1049l\x1b[?7h\x1b[?25h")
@@ -1928,6 +1974,8 @@ class Interactive:
         self.renderer.user(stripped, labels)
         for note in problems:
             self.renderer.info(Text(note, style="warn"))
+        if not self.session_title and stripped:
+            self.session_title = session.clip_title(stripped.splitlines()[0])
         self.start_turn(model_text, images)
         return None
 
@@ -2181,9 +2229,9 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
-            if not getattr(self, "titling", False) and session.auto_titles():
+            if not self.titling and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
-                threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
+                threading.Thread(target=self.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
         self.notify(elapsed, status)
         window = self.agent.cfg.get("context_window")
         if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
@@ -2749,6 +2797,7 @@ class Interactive:
         elif cmd == "/rename":
             if arg:
                 session.set_title(self.dir, arg)
+                self.session_title = arg
                 self.say(f"Renamed: {arg}", "dim")
             else:
                 self.say("Usage: /rename <title>", "dim")

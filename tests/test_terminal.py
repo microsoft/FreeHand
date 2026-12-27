@@ -240,12 +240,41 @@ def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monk
 
 
 # ---- the input area ---------------------------------------------------------------------------------------------- #
-def input_area(columns, footer, busy=False, commands=None):
+def input_area(columns, footer, busy=False, commands=None, log=None):
     host = SimpleNamespace(busy=busy, palette=DARK, footer_parts=lambda: footer, activity=lambda: [],
                            interrupt=lambda: None, on_paste=lambda d: d, paste_image=lambda: None,
                            expand_last=lambda: None)
     return tui.InputArea(host, commands=commands or {}, files=None, history=InMemoryHistory(),
-                         style=style.pt_style(DARK), input=create_pipe_input().__enter__(), output=Sized(columns))
+                         style=style.pt_style(DARK), input=create_pipe_input().__enter__(), output=Sized(columns),
+                         log=log)
+
+
+@pytest.mark.parametrize("variable", ["SSH_CONNECTION", "TMUX"])
+def test_remote_or_multiplexed_title_only_changes_with_activity(tmp_path, monkeypatch, variable):
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    monkeypatch.setenv(variable, "test")
+    titles = []
+    output = DummyOutput()
+    output.set_title = titles.append
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, console=Console(file=io.StringIO()),
+                         pt_output=output)
+    app.busy = True
+    for second in range(3):
+        monkeypatch.setattr(ui, "time", SimpleNamespace(monotonic=lambda: second))
+        app.update_title(waiting=False)
+    app.update_title(waiting=True)
+    assert titles == ["𝓯 * Freehand", "𝓯 ? Freehand"]
+
+
+def test_input_area_reports_when_a_running_turn_needs_input():
+    log = tui.ScreenLog()
+    states = []
+    log.on_render = states.append
+    area = input_area(80, ("m", None, ""), busy=True, log=log)
+    area.app.before_render.fire()
+    area.waiting_for_input = lambda: True
+    area.app.before_render.fire()
+    assert states == [False, True]
 
 
 def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows():

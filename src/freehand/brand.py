@@ -25,6 +25,7 @@ ALONG = ["   eca",
          " tvv",
          " ro"]
 WIDTH = max(len(row) for row in MARK)
+TITLE_MARK = "𝓯"                         # the script f in a single line, for the terminal tab
 NAME = "Freehand"
 SLOGAN = "Give the model a freehand!"
 _SCALE = "0123456789abcdefghijklmnopqrstuvwxyz"

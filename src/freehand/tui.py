@@ -191,6 +191,7 @@ class ScreenLog:
         self.height = 0
         self.width = 0                         # of the pane, as last drawn
         self.on_change = on_change
+        self.on_render: Callable[[bool], None] = lambda waiting: None
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
@@ -809,6 +810,8 @@ class InputBuffer(Buffer):
 class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
+    waiting_for_input = Condition(lambda: False)  # The normal prompt never blocks a running turn.
+
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
                  log: "ScreenLog | None" = None, vim: bool = False) -> None:
@@ -843,6 +846,7 @@ class InputArea:
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
             hold_screen(self.app)
+            self.app.before_render += lambda _: log.on_render(self.waiting_for_input())
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
@@ -1727,7 +1731,7 @@ def picker_body(title: str, rows: list[tuple[str, str]], shown: list[int], at: i
 
 
 def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output: Any, log: ScreenLog | None,
-           focus: Any = None, refresh: float | None = None) -> Application[Any]:
+           focus: Any = None, working: bool = False) -> Application[Any]:
     """One question on the screen in place of the input: under the log on the full screen, else where the input was."""
     @kb.add("c-l")
     def _(event: Any) -> None:
@@ -1737,10 +1741,11 @@ def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output:
         layout=Layout(HSplit(parts if log is None else [log.window(), Window(height=1), *parts]),
                       focused_element=focus),
         key_bindings=kb, style=style, erase_when_done=log is None, full_screen=log is not None,
-        mouse_support=Condition(lambda: log is not None and mouse_capture[0]), refresh_interval=refresh,
-        input=input, output=output)
+        mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
+        refresh_interval=0.12 if working else None, input=input, output=output)
     if log is not None:
         hold_screen(app)
+        app.before_render += lambda _: log.on_render(not working)
     app.ttimeoutlen = 0.05
     return app
 
@@ -1988,7 +1993,7 @@ def wait(label: str, work: Callable[[], Any], *, style: Any, input: Any = None, 
         whole[0] = not whole[0]
 
     app = _modal([Window(FormattedTextControl(body), dont_extend_height=True, wrap_lines=False)], kb, style=style,
-                 input=input, output=output, log=log, refresh=0.12)
+                 input=input, output=output, log=log, working=True)
 
     def finish() -> None:
         if app.is_running and not app.is_done:
