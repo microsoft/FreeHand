@@ -238,6 +238,22 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
                      "skipped: n.querySelector('.asked-skipped').textContent,"
                      " asked: [...n.querySelectorAll('.asked-question')].map(q => q.textContent)}; })()") \
         == {"skipped": "Skipped", "asked": titles}
+    # taken back before the model reads it, an answer is not a message to edit: its question opens again as answered
+    state = {"busy": True, "model": "fake", "project": None, "queued": [], "questions": [
+        {"id": "0123456789ab", "wait": False, "questions": QUESTIONS, "draft": ["An original one", "Reminders"]}]}
+    page.eval("(() => { window.calls = []; api = async (path, body) => { calls.push([path.split('/').pop(), body]);"
+              " return {state: " + json.dumps(state) + "}; };"
+              " const n = waitingNode({id: 'q1', mode: '', text: " + json.dumps(late) + "}); $('outbox').append(n);"
+              " window.backTitle = n.querySelector('button.link').title; n.querySelector('button.link').click(); })()")
+    page.wait_for("!$('questions').hidden")
+    card = "$('questions').querySelector('form')"
+    assert page.eval("backTitle") == "Back to the question, before the model reads it"
+    assert page.eval("calls") == [["unqueue", {"text": late, "queue_id": "q1"}]]
+    assert page.eval(f"({{input: $('input').value, focus: document.activeElement.className, id: {card}.dataset.id,"
+                     f" picked: {card}.querySelector('input[type=radio]:checked').value,"
+                     f" typed: [...{card}.querySelectorAll('.custom-answer')].map(i => i.value)}})") \
+        == {"input": "", "focus": "question-title raw", "id": "0123456789ab", "picked": "An original one",
+            "typed": ["", "Reminders"]}
     # as history draws it, skipped: the questions, and that the person passed on them
     entry = {"type": "tool", "name": "request_user_input", "args": {"questions": QUESTIONS[1:]}, "done": True,
              "ok": True, "status": "Skipped", "output": "Skipped", "answers": []}

@@ -59,6 +59,33 @@ def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path
         srv.close()
 
 
+def test_an_answer_taken_back_before_the_model_reads_it_opens_its_question_again(tmp_path, isolated_home):
+    srv = FakeResponses([[ask()], [say("Exporter ready.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        ctl.worker.join(5)
+        request, = ctl.state()["questions"]
+        ctl.busy = True                                   # the model works: the reply waits for its next step
+        ctl.answer(request["id"], ["CSV", " report.csv "])
+        reply, = ctl.state()["queued"]
+        assert reply.startswith(f"Reply to {request['id']}:") and ctl.state()["questions"] == []
+        ctl.unqueue(reply)
+        state = next(e for e in reversed(ctl.buffer) if e["type"] == "unqueued")["state"]
+        assert state["queued"] == [] and state["questions"] == [{**request, "draft": ["CSV", "report.csv"]}]
+        ctl.answer(request["id"], ["JSON", "report.json"])            # answered again, under the same id
+        assert ctl.state()["queued"] == [f"Reply to {request['id']}:\nExport format?\nJSON\nFile name?\nreport.json"]
+        ctl.unqueue(ctl.state()["queued"][0])
+        ctl.answer(request["id"], None)                               # a skip taken back holds no answer
+        ctl.unqueue(ctl.state()["queued"][0])
+        assert ctl.state()["questions"] == [{**request, "draft": None}]
+        ctl.send("Also add tests")
+        ctl.unqueue("Also add tests")                                 # a message is still only taken back
+        assert ctl.state()["questions"] == [{**request, "draft": None}] and len(srv.requests) == 2
+    finally:
+        ctl.busy = False
+        srv.close()
+
+
 def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, isolated_home):
     srv = FakeResponses([[ask(wait=True)], [say("Done.")]])
     try:

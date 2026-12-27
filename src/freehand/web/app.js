@@ -3064,7 +3064,7 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function questionPage(q, index) {
+function questionPage(q, index, draft) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
@@ -3091,6 +3091,10 @@ function questionPage(q, index) {
   other.append(pen, custom);
   body.append(other);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
+  // An answer taken back before the model read it: the question opens again as it was answered.
+  const picked = draft && radios.find((radio) => radio.value === draft);
+  if (picked) picked.checked = true;
+  else if (draft) custom.value = draft;
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
   return { body, read, title: q.title };
 }
@@ -3099,7 +3103,7 @@ function questionForm(request, expanded) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.dataset.id = request.id;
   form.autocomplete = "off";
-  const pages = request.questions.map(questionPage), count = pages.length;
+  const pages = request.questions.map((q, i) => questionPage(q, i, request.draft?.[i])), count = pages.length;
   // Open, the question is a heading over its answers and the fold mark is a small button beside the pager: a
   // question drawn as one wide button took the focus ring of a text field. Folded, one line says what is asked
   // and what is picked so far.
@@ -5162,9 +5166,12 @@ function waitingNode(entry) {
     body.append(pics);
   }
   details.append(body);
+  // An answer to a question the model left open is not a message to edit: taken back, its question opens again.
+  const answered = /^Reply to ([0-9a-f]{12}):\n/.exec(entry.text)?.[1];
   const back = el("button", "link", "take back");
   back.type = "button";
-  back.title = "Back into the input, before the model reads it";
+  back.title = answered ? "Back to the question, before the model reads it"
+    : "Back into the input, before the model reads it";
   back.addEventListener("click", guard(async () => {
     back.disabled = true;
     try {
@@ -5184,14 +5191,20 @@ function waitingNode(entry) {
         return { name: image.name, data: url.split(",")[1], url, size: blob.size };
       }));
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
+      const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
+        const card = reopened && [...$("questions").children].find((form) => form.dataset.id === answered);
+        if (card) {
+          card.querySelector(".question-title").focus({ preventScroll: true });
+          return;
+        }
         restoreUserMessage(entry.text);
         view.images.push(...images);
         drawThumbs();
         keepDraft();
         input.focus();
-      } else {
+      } else if (!reopened) {
         // A navigation during the request must return input to its own conversation, not discard it.
         drafts[sid] = message.text + (drafts[sid] ? "\n\n" + drafts[sid] : "");
         draftFiles[sid] = [...(draftFiles[sid] || []), ...message.files];
