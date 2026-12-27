@@ -356,7 +356,10 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .welcome p { margin: 4px 0; }
 .welcome .where { margin-top: 22px; padding: 6px 14px; gap: 8px; font-size: var(--text-l); color: var(--muted);
                  background: none; border-color: transparent; }
-.welcome .where b { font-weight: 550; color: var(--ink); }
+.welcome .where { max-width: 100%; min-width: 0; }
+.welcome .where > span, .welcome .where > .i { flex: none; }
+.welcome .where b { font-weight: 550; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                    white-space: nowrap; }
 .welcome .where .i { width: 16px; height: 16px; color: var(--soft); }
 .welcome .where .i:last-child { width: 13px; height: 13px; transform: rotate(90deg); color: var(--faint); }
 /* chosen, and its sessions and state still on their way (a slow service): the name is there, and shows it is coming */
@@ -393,10 +396,16 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you > .text { max-width: 80%; padding: 8px 14px; border: 1px solid transparent; border-radius: var(--radius-xl);
                background: color-mix(in srgb, var(--ink) 7%, var(--bg)); white-space: pre-wrap; }
 .you.queued > .text { border: 1px dashed color-mix(in srgb, var(--ink) 24%, transparent); }
-.you.reply > .text { display: flex; flex-direction: column; gap: 10px; white-space: normal; }
-.you.reply .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--soft); }
-.you.reply .asked-answer { margin-top: 1px; white-space: pre-wrap; }
-.you.reply .asked-skipped { color: var(--soft); }
+/* an answer to the model's question: a bubble each, the question quoted in it as a reply quotes a message */
+.you.reply { gap: 6px; }
+.you.reply > .text { display: flex; flex-direction: column; gap: 6px; max-width: min(80%, 36em);
+                     padding: 9px 14px 9px 12px; white-space: normal; }
+.you.reply .asked-question { padding-left: 9px; border-left: 2px solid color-mix(in srgb, var(--ink) 24%, transparent);
+  font-size: var(--text-s); line-height: 1.45; color: var(--muted); cursor: default;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.you.reply .asked-question.full { display: block; }
+.you.reply .asked-answer { padding-left: 2px; white-space: pre-wrap; }
+.you.reply .asked-skipped { padding-left: 2px; color: var(--muted); }
 .you .tag { display: block; margin-bottom: -4px; font-size: var(--text-s); color: var(--faint); }
 @media (max-width: 600px) { .you > .text { max-width: 92%; } }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
@@ -519,6 +528,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .turn > summary::after { content: "›"; color: var(--faint); transition: transform .12s; }
 .turn[open] > summary::after { transform: rotate(90deg); }
 .turn > summary:hover { color: var(--ink); }
+/* what the model says it is doing can be any length: it gives way, the counts and the clock beside it never do */
+.turn > summary > span:not(.shimmer) { flex: none; white-space: nowrap; }
 .turn > summary .n { color: var(--faint); font-variant-numeric: tabular-nums; }
 .turn > summary .n::before { content: "·"; margin-right: 8px; }
 /* while it works: how long, right after the count */
@@ -570,7 +581,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .step .cmd { font: var(--text-s)/1.75 var(--mono); color: var(--soft); overflow: hidden; text-overflow: ellipsis;
              white-space: nowrap; min-width: 0; flex: 1; }
 .step .cmd.description { font-family: inherit; font-size: var(--text-m); }
-.step[data-description] > summary::after { content: "›"; color: var(--faint); align-self: center;
+.step[data-description] > summary::after { content: "›"; color: var(--faint); align-self: baseline;
                                          transition: transform .12s; }
 .step[data-description][open] > summary::after { transform: rotate(90deg); }
 .step .cmd b { color: var(--pink); font-weight: 600; margin-right: 7px; }
@@ -699,6 +710,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar #model { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 78%; }
 #composer .bar #model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #composer .bar #model .source { color: var(--muted); font-size: var(--text-s); }
+/* a tight bar gives up the branch before the model, and of the model its source before its name */
+#composer .bar .chip.branch { flex-shrink: 1000; min-width: 4.5em; }
+#composer .bar #model .name { flex-shrink: 1; }
+#composer .bar #model .source { flex-shrink: 30; min-width: 0; }
 #composer .bar #model .source::before, #composer .bar #model .source + .effort::before { content: "· "; }
 .model-logo { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none;
               background: var(--logo) center / contain no-repeat; }
@@ -818,7 +833,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
                    border-bottom: 1px solid var(--hair); }
 #drawer h2 { font-size: var(--text-l); font-weight: 600; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis;
              white-space: nowrap; }
-#drawer-tools { display: flex; gap: 8px; align-items: center; }
+#drawer-tools { display: flex; flex: none; gap: 8px; align-items: center; }
+#drawer > header > #drawer-close { flex: none; }
+/* at its narrowest the panel has no room for every tab: the tabs give way and scroll, the tools and the close
+   button stay in the window */
+#drawer > header > .drawer-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#drawer > header > .drawer-tabs button { flex: none; }
 #drawer-body { flex: 1; overflow: auto; padding: 14px 18px 30px; min-height: 0; }
 .d-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
 .d-list button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 3px 8px;
@@ -1179,9 +1199,12 @@ a, .file-open { color: var(--link); }
 .d-tools .quiet.danger:hover { color: var(--red); }
 .preview-error { padding: 12px; border: 1px solid var(--hair); border-radius: var(--radius-m); color: var(--red); }
 .preview-markdown { font-size: var(--text-l); }
-.d-file > summary { font: 500 var(--text-s)/1.5 var(--mono); padding: 8px 12px; background: var(--side);
-  overflow-wrap: anywhere; cursor: pointer; }
-.d-file > summary .i { vertical-align: -.2em; margin-right: 6px; }
+/* a row of its own parts: a long path wraps beside its icon instead of dropping below it, or running off the edge */
+.d-file > summary { display: flex; align-items: flex-start; font: 500 var(--text-s)/1.5 var(--mono); padding: 8px 12px;
+  background: var(--side); white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+.d-file > summary::before { flex: none; line-height: 18px; }
+.d-file > summary .i { flex: none; margin: 1px 6px 0 0; }
+.d-file > summary > span { min-width: 0; }
 .d-file[open] > summary { border-bottom: 1px solid var(--hair); }
 .d-list button { border-radius: var(--radius-s); }
 .d-list button[aria-current] { background: var(--press); }
@@ -1702,6 +1725,12 @@ dialog.settings .usage-model .share { text-align: right; font-size: var(--text-s
   font-variant-numeric: tabular-nums; }
 dialog.settings .usage-model .amount { text-align: right; font-size: var(--text-m); font-weight: 500; color: var(--ink);
   font-variant-numeric: tabular-nums; }
+/* four figures do not fit beside the settings list in a narrow window: two rows of two before any label is cut */
+@media (max-width: 920px) {
+  dialog.settings .usage-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  dialog.settings .usage-stat:nth-child(3) { border-left: 0; }
+  dialog.settings .usage-stat:nth-child(n + 3) { border-top: 1px solid var(--hair); }
+}
 @media (max-width: 760px) {
   dialog.settings .usage-models { grid-template-columns: minmax(0, 1fr); justify-items: center;
     gap: 20px; padding: 20px 18px; }
@@ -1865,6 +1894,13 @@ dialog.settings .card .what .svc-line .state { flex: none; color: var(--soft); f
 dialog.settings .card .what .svc-line .state::before { content: "·"; margin-right: 8px; color: var(--faint); }
 dialog.settings .card .what .svc-line .state.warn { color: var(--amber); }
 dialog.settings .card .what .svc-line .svc-detail.mono { flex: 0 1 auto; }
+/* a narrow card has no room for the model and its state side by side: the state goes below, neither is cut short */
+@media (max-width: 920px) {
+  dialog.settings .card .what .svc-line { flex-direction: column; align-items: flex-start; gap: 1px; }
+  dialog.settings .card .what .svc-line > span { max-width: 100%; }
+  dialog.settings .card .what .svc-line .state::before,
+  dialog.settings .card .what .svc-line .has + .svc-detail::before { content: none; }
+}
 dialog.settings .section-tools .btn .i { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
 dialog.settings .connections-panel > .section-head:not(:first-child) { margin-top: 28px; }
 dialog.settings .card .what .load-models { display: inline-block; margin-top: 3px; padding: 0; border: 0;
@@ -1914,47 +1950,72 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #questions { margin-bottom: 8px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
   container-type: inline-size; }
 .question-card { --sheet: color-mix(in srgb, var(--raised) 65%, var(--bg)); background: var(--sheet);
-  padding: 10px 8px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); }
+  padding: 8px 12px 0; border: 1px solid var(--hair); border-radius: var(--radius-l); }
 .question-card + .question-card { margin-top: 6px; }
-.question-card.collapsed { padding-block: 0; border-color: transparent; background: none; }
-.question-head, .question-pager, .question-actions .btn span { display: flex; align-items: center; }
-.question-pager { flex: none; color: var(--muted); font-size: var(--text-s); font-variant-numeric: tabular-nums;
-  gap: 3px; }
-.question-pager .icon { width: 28px; height: 28px; }
+.question-card.collapsed { padding: 0; border-color: transparent; background: none; }
+/* whose turn it is and where in the set, then the ways out of it: the question itself has the line below */
+.question-head { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted);
+  font-size: var(--text-s); }
+.question-kicker { flex: none; padding-left: 2px; }
+.question-pager { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0;
+  font-variant-numeric: tabular-nums; }
+.question-pager > span { flex: none; white-space: nowrap; color: var(--faint); }
+.question-pager > span::before { content: "·"; margin-right: 6px; }
+.question-pager .icon { flex: none; width: 26px; height: 26px; }
+.question-pager .icon:first-of-type { margin-left: auto; }
 .question-pager .icon:disabled { opacity: .28; }
-.question-actions .btn .i { width: 14px; height: 14px; margin-left: 5px; }
-.question-toggle, .answer-choice { display: flex; min-height: 32px; padding: 0 8px; gap: 8px; align-items: center;
-  border-radius: var(--radius-m); width: 100%; text-align: left; line-height: 20px; cursor: pointer; }
-.question-toggle { min-width: 0; min-height: 28px; color: var(--muted); font-size: var(--text-m); }
-.question-toggle > .i { color: var(--muted); margin-left: auto; }
-.question-toggle[aria-expanded=false] > .i { transform: rotate(-90deg); }
-.question-head:has(.question-pager:not([hidden])) .question-toggle > .i { display: none; }
-.question-toggle[aria-expanded=true] { color: var(--ink); font-size: var(--text-l); font-weight: 600; }
-.answer-mark, .answer-number { display: grid; place-items: center; flex: 0 0 14px; }
+.question-toggle { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px;
+  width: 26px; height: 26px; margin-left: auto; border-radius: var(--radius-s); color: var(--muted); cursor: pointer; }
+.question-pager:not([hidden]):not(:empty) + .question-toggle { margin-left: 0; }
+.question-toggle:hover { background: var(--hover); color: var(--ink); }
+.question-toggle > .i { flex: none; width: 16px; height: 16px; }
+.question-toggle[aria-expanded=true] > :not(.i) { display: none; }
+.question-toggle[aria-expanded=false] { flex: 1; justify-content: flex-start; width: auto; min-width: 0; height: auto;
+  min-height: 30px; padding: 0 8px; border-radius: var(--radius-m); font-size: var(--text-m); line-height: 20px;
+  text-align: left; }
+.question-toggle[aria-expanded=false] > .i { margin-left: auto; transform: rotate(-90deg); }
+.answer-mark { display: grid; place-items: center; flex: 0 0 14px; }
 .answer-mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--spectrum); }
-.question-title, .answer-preview, .answer-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[aria-expanded=true] .question-title { white-space: normal; overflow-wrap: anywhere; }
-.answer-preview { color: var(--soft); }
+.question-brief, .answer-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.question-brief { flex: 0 1 auto; min-width: 3em; }
+.answer-preview { flex: 0 10 auto; color: var(--soft); }
 .answer-preview::before { content: "·  "; color: var(--faint); }
 .answer-preview:empty { display: none; }
-.question-body { display: grid; grid-template-columns: minmax(0, 1fr); border: 0; padding: 0; margin: 4px 0 0;
+.question-title { margin: 2px 2px 10px; color: var(--ink); font-size: var(--text-l); font-weight: 600;
+  line-height: 1.45; overflow-wrap: anywhere; text-wrap: pretty; outline: none; }
+.question-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border: 0; padding: 0; margin: 0;
   min-width: 0; }
-.answer-choice { color: var(--soft); min-width: 0; }
-.answer-choice:hover, .question-toggle:hover { background: var(--hover); }
-.answer-number { color: var(--faint); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
-.answer-choice .i { margin-left: auto; width: 14px; visibility: hidden; }
-.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) {
-  color: var(--ink); background: var(--fill-strong); font-weight: 500; }
-.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .i { visibility: visible; }
-.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number { color: var(--muted); }
-.answer-choice:has(:focus-visible) .answer-number { color: var(--ink); text-decoration: underline; }
-.answer-choice:has(:focus-visible):not(:has(:checked)) { background: var(--hover); }
+/* an answer is a row to press, with an edge of its own: read as a list of choices, not as lines of text */
+.answer-choice { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 36px; padding: 7px 10px;
+  border: 1px solid var(--hair); border-radius: var(--radius-m); background: var(--bg); color: var(--ink);
+  font-size: var(--text-m); line-height: 20px; cursor: pointer;
+  transition: border-color var(--swift) ease-out, background-color var(--swift) ease-out; }
+.answer-choice:hover { border-color: var(--edge); }
+.answer-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.answer-number { position: relative; display: grid; place-items: center; flex: none; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--fill-strong); color: var(--muted); font-size: var(--text-xs);
+  font-weight: 600; font-variant-numeric: tabular-nums; }
+.answer-number .i { position: absolute; inset: 0; margin: auto; width: 12px; height: 12px; stroke-width: 2.4; }
+.answer-number .i:last-child { display: none; }
+.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) { border-color: var(--edge);
+  background: var(--fill); }
+.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number { background: var(--ink);
+  color: var(--bg); font-size: 0; }
+.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number .i { display: none; }
+.answer-choice:has(:checked, .custom-answer:not(:placeholder-shown)) .answer-number .i:last-child { display: block; }
+.answer-choice:has(:focus-visible) { outline: 2px solid var(--muted); outline-offset: 1px; }
+/* the answer in the person's own words is a field: it takes a caret, and its mark is a pen until there are words */
 .answer-choice.custom { grid-column: 1 / -1; cursor: text; }
-.custom-answer { min-width: 0; flex: 1; padding: 0; border: none; background: none; outline: none; }
+.answer-choice.custom:has(.custom-answer:focus) { outline: none; border-color: var(--edge); }
+.answer-choice.custom .answer-number { background: none; }
+.custom-answer { flex: 1; min-width: 0; padding: 0; border: none; background: none; outline: none; color: var(--ink);
+  font: inherit; line-height: 20px; }
 .custom-answer::placeholder { color: var(--faint); }
-.question-actions { display: flex; align-items: center; gap: 6px; padding: 6px 4px 8px 8px;
+.question-actions { display: flex; align-items: center; gap: 6px; padding: 10px 0 10px 2px;
   position: sticky; bottom: 0; background: var(--sheet); border-radius: 0 0 var(--radius-l) var(--radius-l); }
 .question-actions .btn { padding: 5px 12px; }
+.question-actions .btn span { display: flex; align-items: center; }
+.question-actions .btn .i { width: 14px; height: 14px; margin-left: 5px; }
 .question-actions .btn:disabled { opacity: .32; pointer-events: none; }
 .question-card .question-label { color: var(--muted); font-size: var(--text-s); margin-right: auto; }
 @container (min-width: 600px) {
@@ -1964,9 +2025,10 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   .question-body:is(.four, .many) .custom { grid-row: -1; }
 }
 @container (max-width: 599px) {
-  .answer-choice, .question-toggle { min-height: 44px; }
-  .question-pager .icon { width: 34px; height: 44px; }
-  .answer-text { white-space: normal; overflow-wrap: anywhere; }
+  .answer-choice { min-height: 44px; padding-block: 9px; }
+  .answer-number { margin-top: 2px; }
+  .question-toggle[aria-expanded=false] { min-height: 44px; }
+  .question-pager .icon, .question-toggle[aria-expanded=true] { width: 34px; height: 34px; }
   .custom-answer { font-size: var(--text-xl); }
   .question-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .question-card .question-label:not(:empty) { flex-basis: 100%; }

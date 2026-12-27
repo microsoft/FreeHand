@@ -113,6 +113,11 @@
 }
 /* Git changes: names left-aligned with a coloured status, the open file marked */
 .git-files .file-name { justify-content: flex-start; gap: 8px; }
+.git-files .file-name > :is(.file-dir, .file-base) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.git-files .file-name > .file-dir { flex: 0 1000000 auto; margin-right: -8px; color: var(--muted); }
+.git-files .file-name > .file-dir:empty { display: none; }
+.git-files .file-name > .file-base { flex: 0 1 auto; }
+.git-files .file-name > .git-st { flex: none; }
 .git-files .wb-row.on { background: var(--side); }
 .git-st { font: 600 var(--text-xs)/1 var(--mono); min-width: 1.6em; text-align: center; padding: 2px 4px;
   border-radius: var(--radius-xs); flex: none; color: var(--muted); background: var(--hover); }

@@ -658,7 +658,10 @@
         }
       };
       const summary = el("span", "git-branch");
-      summary.append(icon("gitbranch"), el("b", "", data.branch || tr("Detached HEAD", "游离 HEAD")));
+      const branch = el("b", "", data.branch || tr("Detached HEAD", "游离 HEAD"));
+      // cut with a mark when the panel is narrow: the whole name is in the hint
+      branch.title = data.branch || "";
+      summary.append(icon("gitbranch"), branch);
       const sync = data.ahead || data.behind ? `↑${data.ahead} ↓${data.behind}`
         : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
       summary.append(el("span", "git-sync", sync));
@@ -708,7 +711,11 @@
             const fresh = code[0] === "?";           // git's own "??" says nothing to a person; U as editors have it
             const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
             if (fresh) state.title = tr("Untracked", "未跟踪");
-            name.replaceChildren(state, el("span", "", f.path));
+            // a long path gives up its folders first: the file's own name is what tells one row from the next
+            const cut = f.path.replace(/\/+$/, "").lastIndexOf("/") + 1;
+            name.replaceChildren(state, el("span", "file-dir", f.path.slice(0, cut)),
+                                 el("span", "file-base", f.path.slice(cut)));
+            name.title = f.path;
             const line = row(check, name);
             if (f.unchecked) {
               line.title = tr("A content filter this repository configures was not run, so this file may not have "

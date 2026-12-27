@@ -517,3 +517,68 @@ def test_type_and_corners_come_from_one_scale():
         corners = re.findall(r"border(?:-\w+-\w+)?-radius: ([^;}]+)", css)
         # up to 3px is the shape of a small mark (a bar, a legend's square), not a corner
         assert [c for c in corners if any(float(n) > 3 for n in re.findall(r"([\d.]+)px", c))] == [], sheet.name
+
+
+def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_page):
+    sid = wb.create(client)
+    cwd = client.hub.cwd
+    branch = "feature/" + "-".join(["checkout-redesign-with-new-rounding"] * 3)
+    folders = ["src", "components-for-the-storefront-checkout-" * 3 + "end"]
+    path = "/".join(folders + ["apply_discount.py"])
+    wb.git(cwd, "init", "-b", branch)
+    (cwd / path).parent.mkdir(parents=True)
+    (cwd / path).write_text("rate = 1\n")
+    wb.git(cwd, "add", ".")
+    wb.git(cwd, "commit", "-m", "Initial")
+    (cwd / path).write_text("rate = 2\n")
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(1280, 800)
+    chrome_page.eval("freehandPanels.refresh({pr:false})")
+    chrome_page.eval("freehandPanels.openPanel('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .file-base'))")
+    chrome_page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")     # its narrowest
+    chrome_page.wait_for("Math.round($('drawer').getBoundingClientRect().width) === 340")
+    cut = "((n) => n.scrollWidth > n.clientWidth)"
+    look = chrome_page.eval(f"""(() => {{
+      const row = document.querySelector('.git-files .file-name'), q = (css) => row.querySelector(css);
+      const head = document.querySelector('.git-branch b'), chip = document.querySelector('#composer .chip.branch');
+      return {{base: q('.file-base').textContent, dir: q('.file-dir').textContent, hint: row.title,
+        folders: {cut}(q('.file-dir')), name: {cut}(q('.file-base')),
+        heading: [{cut}(head), head.title], chip: [{cut}(chip.querySelector('span')), chip.title.split('\\n')[0]],
+        close: $('drawer-close').getBoundingClientRect().right <= innerWidth,
+        tools: $('drawer-tools').getBoundingClientRect().right <= $('drawer-close').getBoundingClientRect().left}};
+    }})()""")
+    # a path gives up its folders, not the name that tells one row from the next; the whole of it is in the hint
+    assert (look["dir"] + look["base"], look["hint"]) == (path, path)
+    assert look["folders"] and not look["name"]
+    # the branch is cut with a mark wherever it is shown, and named in full in the hint
+    assert look["heading"] == [True, branch] and look["chip"] == [True, branch]
+    # the tabs give way before the panel's own controls leave the window
+    assert look["close"] and look["tools"]
+    # over the diff the path takes the lines it needs, and a name that fits on one is not broken in two
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .d-file > summary > span'))")
+    head = chrome_page.eval("""(() => {
+      const span = document.querySelector('#drawer .d-file > summary > span'), icon = span.previousElementSibling;
+      const lines = (node) => { const r = document.createRange(); r.selectNodeContents(node);
+        return new Set([...r.getClientRects()].map((box) => Math.round(box.top))).size; };
+      const parts = [...span.childNodes].filter((n) => n.nodeType === 3);
+      return {text: span.textContent, lines: lines(span), name: lines(parts[parts.length - 1]), first: lines(parts[0]),
+        beside: Math.abs(icon.getBoundingClientRect().top - span.getClientRects()[0].top) < 6};
+    })()""")
+    assert head["text"] == path and head["lines"] > 1
+    assert (head["first"], head["name"], head["beside"]) == (1, 1, True)
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    for name in folders:
+        chrome_page.wait_for("[...document.querySelectorAll('.file-row .file-name')]"
+                             f".some(b => b.textContent === {json.dumps(name)})")
+        chrome_page.eval("[...document.querySelectorAll('.file-row .file-name')]"
+                         f".find(b => b.textContent === {json.dumps(name)}).click()")
+    chrome_page.wait_for(f"document.querySelector('.wb-breadcrumb .crumb:disabled')?.textContent === "
+                         f"{json.dumps(folders[-1])}")
+    # the folder being looked at is longer than the panel: it ends in a mark, inside the row
+    assert chrome_page.eval(f"""(() => {{
+      const here = document.querySelector('.wb-breadcrumb .crumb:disabled'), bar = here.parentElement;
+      return {cut}(here) && here.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+    }})()""")
+    assert not chrome_page.exceptions
+

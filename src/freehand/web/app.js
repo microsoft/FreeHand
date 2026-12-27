@@ -1015,15 +1015,24 @@ function endTool(tool, data) {
 // What the person answered is theirs to read back, not a step of the model's work: a bubble on their side that
 // quotes each question over the answer, as a reply does in a chat.
 function replyBubble(pairs, skipped) {
-  const bubble = el("div", "text answers");
-  for (const pair of pairs) {
-    const item = el("div", "asked-item");
-    item.append(el("div", "asked-question", pair.question));
-    if (pair.answer) item.append(el("div", "asked-answer", pair.answer));
-    bubble.append(item);
+  // Quoted as a reply quotes the message it answers: two lines of the question, the rest on a click.
+  const quote = (text) => {
+    const q = el("div", "asked-question", text);
+    q.title = text;
+    q.addEventListener("click", () => q.classList.toggle("full"));
+    return q;
+  };
+  if (skipped) {
+    const bubble = el("div", "text asked-item skipped");
+    bubble.append(...pairs.map((pair) => quote(pair.question)), el("div", "asked-skipped", "Skipped"));
+    return [bubble];
   }
-  if (skipped) bubble.append(el("div", "asked-skipped", "Skipped"));
-  return bubble;
+  return pairs.map((pair) => {
+    const bubble = el("div", "text asked-item");
+    bubble.append(quote(pair.question));
+    if (pair.answer) bubble.append(el("div", "asked-answer", pair.answer));
+    return bubble;
+  });
 }
 
 // The questions of a finished request_user_input with what came back, or null while there is nothing from the
@@ -1051,7 +1060,7 @@ function settleAsked(tool, reply, askedAt) {
   endGroup();
   foldPart(asked);
   const mine = el("div", "you reply");
-  mine.append(replyBubble(reply.pairs, reply.skipped));
+  mine.append(...replyBubble(reply.pairs, reply.skipped));
   add(mine);
   mine.dataset.at = view.clock;
   mine.dataset.asked = asked;
@@ -1127,6 +1136,8 @@ function foldRun(nodes, took, live = false) {
     label.classList.toggle("model-status", liveIsModelText());
   }
   head.replaceChildren(label);
+  // cut short when it is long: the whole sentence stays within reach (on the line, which outlives each redraw)
+  head.title = live && liveIsModelText() ? liveLabel() : "";
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
   const stopped = box.querySelectorAll('[data-kind="tool"].stopped').length;
   // Failed checks are steps along the way: keep the aggregate quiet until the turn is over.
@@ -1463,7 +1474,7 @@ function userNode(ev) {
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
     const late = lateReply(message.text);
     if (late) node.classList.add("reply");
-    node.append(late ? replyBubble(late.pairs, late.skipped) : el("span", "text", message.text));
+    node.append(...(late ? replyBubble(late.pairs, late.skipped) : [el("span", "text", message.text)]));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
@@ -3012,14 +3023,19 @@ function questionPage(q, index) {
     radio.value = text;
     radio.onchange = () => { custom.value = ""; };
     label.title = text;
-    label.append(radio, el("span", "answer-number", i + 1), el("span", "answer-text", text), icon("check"));
+    // Its number until it is chosen, a check after: one mark says both which it is and that it is the pick.
+    const mark = el("span", "answer-number", i + 1);
+    mark.append(icon("check"));
+    label.append(radio, mark, el("span", "answer-text", text));
     body.append(label);
     return radio;
   });
   const other = el("label", "answer-choice custom");
   custom.placeholder = options.length ? "Something else…" : "Type your answer…";
   custom.setAttribute("aria-label", custom.placeholder);
-  other.append(el("span", "answer-number", options.length ? options.length + 1 : ""), custom, icon("check"));
+  const pen = el("span", "answer-number");
+  pen.append(icon("pencil"), icon("check"));
+  other.append(pen, custom);
   body.append(other);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
@@ -3031,11 +3047,15 @@ function questionForm(request, expanded) {
   form.dataset.id = request.id;
   form.autocomplete = "off";
   const pages = request.questions.map(questionPage), count = pages.length;
+  // Open, the question is a heading over its answers and the fold mark is a small button beside the pager: a
+  // question drawn as one wide button took the focus ring of a text field. Folded, one line says what is asked
+  // and what is picked so far.
   const header = el("div", "question-head"), toggle = el("button", "question-toggle");
-  const title = el("span", "question-title raw"), preview = el("span", "answer-preview raw");
+  const title = el("h3", "question-title raw"), brief = el("span", "question-brief raw");
+  const preview = el("span", "answer-preview raw"), kicker = el("span", "question-kicker", "Question");
+  title.tabIndex = -1;
   toggle.type = "button";
-  toggle.append(el("span", "answer-mark"), title, preview, icon("down"));
-  header.append(toggle);
+  toggle.append(el("span", "answer-mark"), brief, preview, icon("down"));
   const pager = el("div", "question-pager"), position = el("span");
   const prev = el("button", "icon"), next = el("button", "icon");
   if (count > 1) {
@@ -3046,9 +3066,9 @@ function questionForm(request, expanded) {
       button.append(icon(step < 0 ? "back" : "chev"));
       button.onclick = () => move(step);
     }
-    pager.append(prev, position, next);
-    header.append(pager);
+    pager.append(position, prev, next);
   }
+  header.append(kicker, pager, toggle);
   const note = el("span", "question-label"), skip = el("button", "quiet", count > 1 ? "Skip all" : "Skip");
   const submit = el("button", "btn ink"), advance = el("span", "", "Next");
   const sendLabel = el("span", "", count > 1 ? "Send answers" : "Send answer");
@@ -3057,15 +3077,16 @@ function questionForm(request, expanded) {
   skip.type = "button";
   submit.type = "submit";
   bar.append(note, skip, submit);
-  form.append(header, ...pages.map((p) => p.body), bar);
+  form.append(header, title, ...pages.map((p) => p.body), bar);
   let active = 0, open = expanded;
   function update() {
     const current = pages[active], last = active === count - 1;
     form.classList.toggle("collapsed", !open);
-    bar.hidden = pager.hidden = !open;
+    bar.hidden = pager.hidden = kicker.hidden = title.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Hide question" : current.title;
-    if (title.textContent !== current.title) title.textContent = current.title;
+    toggle.setAttribute("aria-label", open ? "Hide question" : "Show question");
+    if (title.textContent !== current.title) title.textContent = brief.textContent = current.title;
     const value = open ? "" : current.read();
     if (preview.textContent !== value) preview.textContent = value;
     pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
@@ -3085,8 +3106,9 @@ function questionForm(request, expanded) {
     if (skip.disabled || !pages[active + step]) return;
     active += step;
     update();
-    // Never focus an answer field on arrival or open the phone keyboard just to turn a page.
-    toggle.focus({ preventScroll: true });
+    // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
+    // takes the focus, so it is read out and Tab goes on to its answers.
+    title.focus({ preventScroll: true });
     header.scrollIntoView({ block: "nearest" });
   }
   toggle.onclick = () => { open = !open; update(); };

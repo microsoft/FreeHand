@@ -143,7 +143,9 @@ def reply(page):
     return page.eval(f"""(() => {{
       const node = {REPLY};
       return node && {{skipped: Boolean(node.querySelector('.asked-skipped')),
-        pairs: [...node.querySelectorAll('.asked-item')].map(i => [...i.children].map(n => n.textContent))}};
+        bubbles: node.querySelectorAll(':scope > .text').length,
+        pairs: [...node.querySelectorAll('.asked-item')].map(
+          i => [...i.querySelectorAll('.asked-question, .asked-answer')].map(n => n.textContent))}};
     }})()""")
 
 
@@ -161,7 +163,7 @@ def test_a_question_waits_as_a_sentence_and_its_answer_is_the_persons_reply(page
     # what the person said is theirs: it leaves the model's steps and stands on their side, each question quoted
     # over its answer, nothing said twice
     assert not page.eval(f"Boolean({ASKED})")
-    assert reply(page) == {"skipped": False, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    assert reply(page) == {"skipped": False, "bubbles": 2, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
     look = page.eval(f"""(() => {{
       const mine = document.querySelector('#log > .you:not(.reply) .text'), said = {REPLY}.querySelector('.text');
       const css = (n) => getComputedStyle(n);
@@ -208,7 +210,7 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     # the answer then comes in a message the app writes for the model; the person reads their answers, not its form
     late = "Reply to 0123456789ab:\n" + "\n".join(f"{a['question']}\n{a['answer']}" for a in ANSWERS)
     page.eval("show(" + json.dumps({"type": "user", "text": late, "n": 1}) + ")")
-    assert reply(page) == {"skipped": False, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    assert reply(page) == {"skipped": False, "bubbles": 2, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
     assert "Reply to" not in page.eval(f"{REPLY}.textContent")
     # what only looks like one stays a message as written
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Reply to them:\nyes", "n": 0}]) + ")")
@@ -217,7 +219,7 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     entry = {"type": "tool", "name": "request_user_input", "args": {"questions": QUESTIONS[1:]}, "done": True,
              "ok": True, "status": "Skipped", "output": "Skipped", "answers": []}
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, entry]) + ")")
-    assert reply(page) == {"skipped": True, "pairs": [[QUESTIONS[1]["title"]]]}
+    assert reply(page) == {"skipped": True, "bubbles": 1, "pairs": [[QUESTIONS[1]["title"]]]}
     assert not page.eval(f"Boolean({ASKED})")
     # a service from before the answers came as pairs sends them as one text, which is shown rather than lost
     entry = {**entry, "status": "Answered", "output": "What comes first? → Reminders"}
@@ -241,4 +243,48 @@ def test_waiting_for_an_answer_is_said_in_the_language_of_the_interface(page):
     page.eval("freehandLanguage('zh')")
     page.wait_for(f"{line}.textContent === '等待你的回答'")
     page.eval("freehandLanguage('en')")
+
+
+def test_each_answer_is_a_bubble_that_quotes_a_long_question_on_two_lines(page):
+    long = "Which of the three rollout plans should the checkout redesign follow? " * 6
+    ask(page)
+    page.eval("show(" + json.dumps({"type": "tool_end", "name": "request_user_input", "ok": True, "status": "Answered",
+                                    "answers": [{"question": long, "answer": "The second"},
+                                                {"question": "And the date?", "answer": "Friday"}]}) + ")")
+    look = page.eval(f"""(() => {{
+      const node = {REPLY}, [first, second] = node.querySelectorAll(':scope > .text');
+      const quote = first.querySelector('.asked-question'), line = parseFloat(getComputedStyle(quote).lineHeight);
+      const folded = quote.getBoundingClientRect().height / line;
+      quote.click();
+      return {{folded, open: quote.getBoundingClientRect().height / line, hint: quote.title,
+        apart: second.getBoundingClientRect().top - first.getBoundingClientRect().bottom,
+        narrow: second.getBoundingClientRect().width < first.getBoundingClientRect().width,
+        right: Math.abs(first.getBoundingClientRect().right - second.getBoundingClientRect().right)}};
+    }})()""")
+    # the question is there to say what the answer is to: two lines of it, all of it on a click and in the hint
+    assert look["folded"] <= 2.1 < look["open"] and look["hint"] == long
+    # a bubble each, as wide as what it says, in one column on the person's side
+    assert look["apart"] > 0 and look["narrow"] and look["right"] < 1
+
+
+def test_a_long_sentence_from_the_model_gives_way_to_the_clock_beside_it(page):
+    start(page, description="Run checks")
+    ui.click(page, ".turn.live > summary")                                    # folded again: the one line
+    measure = """(() => {
+      view.turnStart = Date.now() - 93000; tick();
+      const row = document.querySelector('.turn.live > summary'), clock = row.querySelector('.took');
+      const said = row.querySelector('.model-status');
+      return {clock: clock.textContent, tall: clock.getBoundingClientRect().height,
+        row: row.getBoundingClientRect().height, cut: said.scrollWidth > said.clientWidth, hint: row.title,
+        inside: clock.getBoundingClientRect().right <= log.getBoundingClientRect().right};
+    })()"""
+    short = page.eval(measure)
+    assert (short["clock"], short["cut"], short["hint"]) == ("1m 33s", False, "Run checks")
+    long = "Add accept and reject verdicts, the local-only author flag and the fallback to self-implementation. " * 4
+    page.eval("show({type:'tool_start',name:'bash',args:" + json.dumps({"command": "true", "description": long}) + "})")
+    look = page.eval(measure)
+    # the sentence is what is cut, with all the app keeps of it in the hint: the clock keeps its one line and the
+    # row its height
+    assert look["cut"] and look["hint"] == long[:120] and look["inside"]
+    assert (look["clock"], look["tall"], look["row"]) == ("1m 33s", short["tall"], short["row"])
 
