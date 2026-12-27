@@ -129,64 +129,101 @@ def ask(page, wait=True):
 def asked(page):
     return page.eval(f"""(() => {{
       const step = {ASKED}, text = (cls) => step.querySelector(cls).textContent;
-      return {{title: text('.cmd'), status: text('.status'), preview: text('.asked-preview'), open: step.open,
-        pairs: [...step.querySelectorAll('.asked-item')].map(i => [...i.children].map(n => n.textContent)),
-        output: text('.tool-output')}};
+      return {{title: text('.cmd'), status: text('.status'), open: step.open, output: text('.tool-output'),
+        questions: [...step.querySelectorAll('.asked-question')].map(n => n.textContent)}};
     }})()""")
 
 
-def test_a_question_is_a_sentence_that_folds_to_what_was_answered(page):
+REPLY = "document.querySelector('#log > .you.reply')"
+ANSWERS = [{"question": QUESTIONS[0]["title"], "answer": "An original one"},
+           {"question": QUESTIONS[1]["title"], "answer": "Reminders"}]
+
+
+def reply(page):
+    return page.eval(f"""(() => {{
+      const node = {REPLY};
+      return node && {{skipped: Boolean(node.querySelector('.asked-skipped')),
+        pairs: [...node.querySelectorAll('.asked-item')].map(i => [...i.children].map(n => n.textContent))}};
+    }})()""")
+
+
+def test_a_question_waits_as_a_sentence_and_its_answer_is_the_persons_reply(page):
     ask(page)
     # how many were asked, in the words of the interface: not the questions joined into one command line
-    assert asked(page) == {"title": "Asked 2 questions", "status": "Waiting", "preview": "", "open": False,
-                           "pairs": [[q["title"]] for q in QUESTIONS], "output": ""}
+    assert asked(page) == {"title": "Asked 2 questions", "status": "Waiting", "open": False, "output": "",
+                           "questions": [q["title"] for q in QUESTIONS]}
     assert page.eval(f"getComputedStyle({ASKED}.querySelector('.cmd')).fontFamily") \
         == page.eval("getComputedStyle(document.body).fontFamily")
     page.eval("tick()")                                   # a question waits, it does not run for so many seconds
     assert asked(page)["status"] == "Waiting"
-    answers = [{"question": QUESTIONS[0]["title"], "answer": "An original one"},
-               {"question": QUESTIONS[1]["title"], "answer": "Reminders"}]
     page.eval("show(" + json.dumps({"type": "tool_end", "name": "request_user_input", "ok": True, "status": "Answered",
-                                    "answers": answers, "output": "the same as one text"}) + ")")
-    look = asked(page)
-    # folded, the line shows the answers; open, each question has its answer under it and nothing is said twice
-    assert look == {"title": "Asked 2 questions", "status": "Answered", "preview": "An original one · Reminders",
-                    "open": False, "pairs": [[a["question"], a["answer"]] for a in answers], "output": ""}
-    assert page.eval(f"{ASKED}.querySelector('.asked-preview').checkVisibility({{visibilityProperty: true}})")
-    ui.click(page, ".step.asked > summary")
-    page.wait_for(f"{ASKED}.open")
-    assert not page.eval(f"{ASKED}.querySelector('.asked-preview').checkVisibility({{visibilityProperty: true}})")
-    quiet, loud = (page.eval(f"getComputedStyle({ASKED}.querySelector('{cls}')).color")
-                   for cls in (".asked-question", ".asked-answer"))
-    assert quiet != loud == page.eval("getComputedStyle($('input')).color")
-    ui.review_screenshots(page, "question-step-answered")
-    # the interface's words follow its language; the person's and the model's stay as written
-    page.eval("freehandLanguage('zh')")
-    page.wait_for(f"{ASKED}.querySelector('.cmd').textContent === '问了 2 个问题'")
-    look = asked(page)
-    assert look["status"] == "已回答" and look["pairs"] == [[a["question"], a["answer"]] for a in answers]
-    page.eval("freehandLanguage('en')")
+                                    "answers": ANSWERS, "output": "the same as one text"}) + ")")
+    # what the person said is theirs: it leaves the model's steps and stands on their side, each question quoted
+    # over its answer, nothing said twice
+    assert not page.eval(f"Boolean({ASKED})")
+    assert reply(page) == {"skipped": False, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    look = page.eval(f"""(() => {{
+      const mine = document.querySelector('#log > .you:not(.reply) .text'), said = {REPLY}.querySelector('.text');
+      const css = (n) => getComputedStyle(n);
+      return {{right: Math.abs(mine.getBoundingClientRect().right - said.getBoundingClientRect().right),
+        same: css(mine).backgroundColor === css(said).backgroundColor,
+        quiet: css(said.querySelector('.asked-question')).color, loud: css(said.querySelector('.asked-answer')).color,
+        ink: css(mine).color, order: [...log.children].filter(n => n.matches('.you'))
+          .map(n => n.classList.contains('reply'))}};
+    }})()""")
+    assert look["right"] < 1 and look["same"] and look["quiet"] != look["loud"] == look["ink"]
+    assert look["order"] == [False, True]
+    ui.review_screenshots(page, "question-answered-reply")
+
+
+def test_the_work_folds_on_each_side_of_an_answer_and_waiting_for_it_is_not_work(page):
+    at = 1732500000
+    done = {"done": True, "ok": True, "status": "", "output": "ok"}
+    events = [{"type": "user", "n": 0, "at": at, "text": "Build Friday"},
+              {"type": "tool", "name": "bash", "args": {"command": "ls"}, "at": at + 4, **done},
+              # asked five seconds in, answered ten minutes later
+              {"type": "tool", "name": "request_user_input", "args": {"wait": True, "questions": QUESTIONS},
+               "asked_at": at + 5, "at": at + 605, **done, "status": "Answered", "answers": ANSWERS},
+              {"type": "tool", "name": "bash", "args": {"command": "make"}, "at": at + 610, **done},
+              {"type": "assistant", "text": "Done", "at": at + 612},
+              {"type": "turn_end", "status": "done", "at": at + 612}]
+    page.eval("drawHistory(" + json.dumps(events) + ")")
+    page.wait_for("document.querySelectorAll('#log > .turn').length === 2")
+    look = page.eval("""[...log.children].filter(n => n.matches('.you, .turn, .say')).map(n => n.matches('.turn')
+      ? n.querySelector('summary').textContent : n.className.split(' ').slice(0, 2).join(' '))""")
+    assert look[0] == "you" and look[2] == "you reply" and look[4].startswith("say")
+    assert look[1].startswith("Worked for 5s") and look[3].startswith("Worked for 7s")
+    assert reply(page)["pairs"] == [[a["question"], a["answer"]] for a in ANSWERS]
+    assert not page.eval(f"Boolean({ASKED})")
 
 
 def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainly(page):
     ask(page, wait=False)
-    # not waited for: the reply comes as a message, so the line has nothing to add to "Asked"
+    # not waited for: nothing from the person yet, so the line stays a step with nothing to add to "Asked"
     page.eval("show({type:'tool_end',name:'request_user_input',ok:true,status:'Asked',"
               "output:'Sent to the conversation',answers:[]})")
     look = asked(page)
-    assert (look["status"], look["preview"], look["output"]) == ("", "", "")
-    assert look["pairs"] == [[q["title"]] for q in QUESTIONS]
-    # as history draws it, skipped
+    assert (look["status"], look["output"]) == ("", "")
+    assert look["questions"] == [q["title"] for q in QUESTIONS] and reply(page) is None
+    # the answer then comes in a message the app writes for the model; the person reads their answers, not its form
+    late = "Reply to 0123456789ab:\n" + "\n".join(f"{a['question']}\n{a['answer']}" for a in ANSWERS)
+    page.eval("show(" + json.dumps({"type": "user", "text": late, "n": 1}) + ")")
+    assert reply(page) == {"skipped": False, "pairs": [[a["question"], a["answer"]] for a in ANSWERS]}
+    assert "Reply to" not in page.eval(f"{REPLY}.textContent")
+    # what only looks like one stays a message as written
+    page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Reply to them:\nyes", "n": 0}]) + ")")
+    assert reply(page) is None and page.eval("log.querySelector('.you .text').textContent") == "Reply to them:\nyes"
+    # as history draws it, skipped: the questions, and that the person passed on them
     entry = {"type": "tool", "name": "request_user_input", "args": {"questions": QUESTIONS[1:]}, "done": True,
              "ok": True, "status": "Skipped", "output": "Skipped", "answers": []}
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, entry]) + ")")
-    look = asked(page)
-    assert (look["title"], look["status"], look["output"]) == ("Asked 1 question", "Skipped", "")
+    assert reply(page) == {"skipped": True, "pairs": [[QUESTIONS[1]["title"]]]}
+    assert not page.eval(f"Boolean({ASKED})")
     # a service from before the answers came as pairs sends them as one text, which is shown rather than lost
     entry = {**entry, "status": "Answered", "output": "What comes first? → Reminders"}
     del entry["answers"]
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, entry]) + ")")
-    assert asked(page)["output"] == "What comes first? → Reminders"
+    assert asked(page)["output"] == "What comes first? → Reminders" and reply(page) is None
     # a request the tool refused is a failure, open on what went wrong
     entry = {**entry, "ok": False, "status": "", "output": "Error: provide one to three questions"}
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, entry]) + ")")

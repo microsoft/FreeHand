@@ -393,6 +393,10 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you > .text { max-width: 80%; padding: 8px 14px; border: 1px solid transparent; border-radius: var(--radius-xl);
                background: color-mix(in srgb, var(--ink) 7%, var(--bg)); white-space: pre-wrap; }
 .you.queued > .text { border: 1px dashed color-mix(in srgb, var(--ink) 24%, transparent); }
+.you.reply > .text { display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.you.reply .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--soft); }
+.you.reply .asked-answer { margin-top: 1px; white-space: pre-wrap; }
+.you.reply .asked-skipped { color: var(--soft); }
 .you .tag { display: block; margin-bottom: -4px; font-size: var(--text-s); color: var(--faint); }
 @media (max-width: 600px) { .you > .text { max-width: 92%; } }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
@@ -581,16 +585,11 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
             white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
 .step pre:empty { display: none; }
 .step.shell::before { border-color: var(--ink); }
-/* A question to the person is a sentence, not a command. Folded, its line carries what they answered. */
+/* A question to the person is a sentence, not a command. Until it is answered, the step lists what was asked. */
 .step.asked .cmd { flex: none; max-width: 100%; }
-.step .asked-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-m); color: var(--ink); }
-.step.asked[open] .asked-preview { visibility: hidden; }
-.step .asked-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; }
+.step .asked-list { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 10px; }
 .step .asked-list:empty { display: none; }
 .step .asked-question { font-size: var(--text-s); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
-.step .asked-answer { margin-top: 2px; font-size: var(--text-m); line-height: 1.5; color: var(--ink);
-  overflow-wrap: anywhere; }
 .step .shared { font-size: var(--text-s); color: var(--faint); }
 
 /* where the model edited its own context: a rule across the conversation, with the logo's colours at its ends.

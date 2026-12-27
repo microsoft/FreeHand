@@ -587,6 +587,7 @@
     + ".receipt .said";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .step.asked > summary,#log .retry-status,"
+    + "#log .asked-skipped,"
     + "#log .transport-warning,#log .foot,#log .ctx,#log .tag,#log .chip,#log .receipt.err,#latest";
   const pending = new Set();
   function update(regions) {

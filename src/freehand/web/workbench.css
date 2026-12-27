@@ -197,19 +197,22 @@
 /* A connection's saved model list. The title and what it means get a line of their own: beside the tools they
    were squeezed into a column a few words wide. The tools follow, then the names in as many columns as fit. */
 dialog.settings .card.conn-sub.model-list-card { flex-wrap: wrap; row-gap: 10px; }
-dialog.settings .card.conn-sub.model-list-card > .what { flex: 1 0 100%; }
-dialog.settings .card.conn-sub .model-list-tools { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px;
-  align-items: center; }
-dialog.settings .card.conn-sub .model-list-tools input { flex: 0 1 200px; width: auto; min-width: 120px; }
-dialog.settings .card.conn-sub .model-list-tools .model-list-reset { margin-left: auto; }
-dialog.settings .card.conn-sub .model-checklist { flex: 1 0 100%; display: grid; gap: 2px 12px;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); max-height: 260px; overflow-y: auto;
-  margin: 0 -8px; padding: 2px 0; }
-dialog.settings .card.conn-sub .model-checklist:empty { display: none; }
-dialog.settings .card.conn-sub .model-checklist-row { display: flex; align-items: center; gap: 10px;
-  min-height: 30px; padding: 4px 8px; border-radius: var(--radius-s); font-size: var(--text-m); cursor: pointer; }
-dialog.settings .card.conn-sub .model-checklist-row:hover { background: var(--hover); }
-dialog.settings .card.conn-sub .model-checklist-row:has(input:disabled) { cursor: default; }
-dialog.settings .card.conn-sub .model-checklist-row .model-checklist-name { min-width: 0; overflow-wrap: anywhere; }
-dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { color: var(--muted);
-  font-size: var(--text-s); flex: none; }
+dialog.settings .card.conn-sub.model-list-card > .what { flex: 1 1 260px; }
+dialog.settings .card.conn-sub .model-list-tools { flex: 1 0 100%; display: flex; }
+dialog.settings .card.conn-sub .model-list-tools input { flex: 1; width: auto; min-width: 0; }
+dialog.settings .card.conn-sub .model-list-tools[hidden], dialog.settings .card.conn-sub .model-list[hidden] {
+  display: none; }
+dialog.settings .card.conn-sub .model-list { flex: 1 0 100%; display: flex; flex-direction: column;
+  max-height: 296px; overflow-y: auto; margin: 0 -8px; }
+dialog.settings .card.conn-sub .model-list:empty { display: none; }
+dialog.settings .card.conn-sub .model-row { display: flex; align-items: center; gap: 10px; flex: none;
+  min-height: 36px; padding: 4px 8px; border-radius: var(--radius-s); font-size: var(--text-m); text-align: left; }
+dialog.settings .card.conn-sub .model-row:hover { background: var(--hover); }
+dialog.settings .card.conn-sub .model-row .model-row-name { min-width: 0; overflow-wrap: anywhere; }
+dialog.settings .card.conn-sub .model-row .model-row-mark { color: var(--muted); font-size: var(--text-s);
+  flex: none; }
+dialog.settings .card.conn-sub .model-row .switch { margin-left: auto; transform: scale(.8);
+  transform-origin: right center; }
+dialog.settings .card.conn-sub .model-row .switch:disabled { opacity: .5; cursor: default; }
+dialog.settings .card.conn-sub .model-row-add { color: var(--muted); cursor: pointer; }
+dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }

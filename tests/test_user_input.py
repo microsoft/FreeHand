@@ -1,5 +1,6 @@
 """Native questions are a capability of the front end, not of the provider."""
 import json
+import time
 
 import pytest
 
@@ -64,6 +65,7 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
         with pytest.raises(control.ControlError):
             ctl.answer(request["id"], ["JSON"])
         assert len(srv.requests) == 1
+        answered_at = time.time()
         ctl.answer(request["id"], ["JSON", "demo.json"])
         ctl.worker.join(5)
         assert result(srv)["answers"] == [{"question": "Export format?", "answer": "JSON"},
@@ -76,6 +78,7 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
         assert (ended["status"], ended["answers"]) == ("Answered", pairs)
         drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
         assert (drawn["status"], drawn["answers"]) == ("Answered", pairs)
+        assert 0 < drawn["asked_at"] <= answered_at              # so the wait is not counted as the model's work
     finally:
         srv.close()
 

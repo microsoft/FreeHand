@@ -952,8 +952,7 @@ function addTool(name, args) {
   }
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
-  const asked = name === "request_user_input" ? { preview: el("span", "asked-preview raw"),
-    list: el("div", "asked-list") } : null;
+  const asked = name === "request_user_input";
   const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
@@ -966,9 +965,13 @@ function addTool(name, args) {
   summary.append(cmd, status);
   box.append(summary);
   if (asked) {
+    // Until the person answers, the step lists what was asked. Their answer is not drawn here: see settleAsked.
     box.classList.add("asked");
-    cmd.after(asked.preview);
-    box.append(asked.list);
+    const list = el("div", "asked-list");
+    for (const q of Array.isArray(args?.questions) ? args.questions : []) {
+      list.append(el("div", "asked-question raw", String(q?.title ?? "")));
+    }
+    box.append(list);
   }
   if (description) {
     box.dataset.description = description;
@@ -985,23 +988,8 @@ function addTool(name, args) {
   box.append(output);
   box.open = !description && !asked;       // the questions wait above the composer, not in this line
   const tool = { box, output, status, args, asked, command: String(args.command ?? name), started: Date.now(),
-    live: "" };
-  if (asked) drawAsked(tool, []);
+    at: view.clock, live: "" };
   return tool;
-}
-
-// One question to a line with its answer under it. Folded, the line shows the answers: they are what was decided.
-function drawAsked(tool, answers) {
-  const questions = Array.isArray(tool.args?.questions) ? tool.args.questions : [];
-  const pairs = answers.length ? answers
-    : questions.map((q) => ({ question: String(q?.title ?? ""), answer: "" }));
-  tool.asked.list.replaceChildren(...pairs.map((pair) => {
-    const item = el("div", "asked-item");
-    item.append(el("div", "asked-question raw", pair.question));
-    if (pair.answer) item.append(el("div", "asked-answer raw", pair.answer));
-    return item;
-  }));
-  tool.asked.preview.textContent = pairs.map((pair) => pair.answer).filter(Boolean).join(" · ");
 }
 
 function endTool(tool, data) {
@@ -1010,17 +998,80 @@ function endTool(tool, data) {
   tool.box.classList.toggle("stopped", stopped);
   tool.box.classList.toggle("failed", data.ok === false && !stopped);
   if (tool.asked) {
-    const answers = Array.isArray(data.answers) ? data.answers : [];
-    drawAsked(tool, answers);
-    // "Asked" would repeat the line's own words. A service from before the answers came apart sends them as text.
-    tool.status.textContent = data.status === "Asked" ? "" : data.status || "";
-    tool.output.textContent = answers.length || ["Asked", "Skipped"].includes(data.status) ? "" : data.output || "";
+    // Answers and a skip have become the person's reply by now. What ends here is a question sent on without
+    // waiting ("Asked" would repeat the line's own words), one that was stopped or refused, and one from a service
+    // older than answers as pairs, which sends them as text.
+    const sentOn = data.status === "Asked";
+    tool.status.textContent = sentOn ? "" : data.status || "";
+    tool.output.textContent = sentOn ? "" : data.output || "";
     tool.box.open = data.ok === false;
     return;
   }
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = data.ok === false;
+}
+
+// What the person answered is theirs to read back, not a step of the model's work: a bubble on their side that
+// quotes each question over the answer, as a reply does in a chat.
+function replyBubble(pairs, skipped) {
+  const bubble = el("div", "text answers");
+  for (const pair of pairs) {
+    const item = el("div", "asked-item");
+    item.append(el("div", "asked-question", pair.question));
+    if (pair.answer) item.append(el("div", "asked-answer", pair.answer));
+    bubble.append(item);
+  }
+  if (skipped) bubble.append(el("div", "asked-skipped", "Skipped"));
+  return bubble;
+}
+
+// The questions of a finished request_user_input with what came back, or null while there is nothing from the
+// person to show (still waiting, sent on without waiting, stopped).
+function askedReply(tool, data) {
+  const answers = Array.isArray(data.answers) ? data.answers.filter((a) => a && a.answer) : [];
+  const skipped = data.status === "Skipped";
+  if (!tool.asked || !answers.length && !skipped) return null;
+  const questions = Array.isArray(tool.args?.questions) ? tool.args.questions : [];
+  return { skipped, pairs: skipped ? questions.map((q) => ({ question: String(q?.title ?? ""), answer: "" }))
+    : answers.map((a) => ({ question: String(a.question ?? ""), answer: String(a.answer) })) };
+}
+
+// The answer stays in sight like a message sent while the model worked, with the work folded in a stretch on
+// each side of it. The stretch before it ends when the question was asked: waiting for the person is not work.
+function settleAsked(tool, reply, askedAt) {
+  const asked = askedAt || tool.at;
+  const run = tool.box.parentNode;
+  tool.box.remove();
+  if (run?.matches(".work") && !run.querySelector(".step")) {
+    if (view.group === run) view.group = null;
+    run.remove();
+  }
+  closeBlocks();
+  endGroup();
+  foldPart(asked);
+  const mine = el("div", "you reply");
+  mine.append(replyBubble(reply.pairs, reply.skipped));
+  add(mine);
+  mine.dataset.at = view.clock;
+  mine.dataset.asked = asked;
+  if (!view.replaying) {
+    mine.classList.add("fresh");
+    setTimeout(() => mine.classList.remove("fresh"), 400);
+  }
+}
+
+// A question that did not wait is answered later in a message the app writes for the model ("Reply to <id>:", then
+// each question over its answer). The model reads it as written; the person sees their answers.
+function lateReply(text) {
+  const found = /^Reply to [0-9a-f]{12}:\n([\s\S]+)$/.exec(String(text || ""));
+  if (!found) return null;
+  const lines = found[1].split("\n");
+  if (lines.length === 1 && lines[0] === "Skipped.") return { pairs: [], skipped: true };
+  if (lines.length % 2) return null;
+  const pairs = [];
+  for (let i = 0; i < lines.length; i += 2) pairs.push({ question: lines[i], answer: lines[i + 1] });
+  return { pairs, skipped: false };
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -1100,14 +1151,14 @@ function foldLive() {
 
 // A message sent while the model worked comes in: the stretch before it is over, though the turn is not (part). It
 // folds above the message as it will once the turn is over: what the model said on the way and its commands, in order.
-function foldPart() {
+function foldPart(end = view.clock) {
   const nodes = [];
   let n = (view.replayRoot || log).lastElementChild;
   for (; n && !n.matches(".you"); n = n.previousElementSibling) {
     if (n.matches(".turn:not(.live)")) return;
     if (n !== view.working) nodes.unshift(n);
   }
-  foldRun(nodes, n ? (view.clock - Number(n.dataset.at)) / 1000 : 0)?.classList.add("part");
+  foldRun(nodes, n ? (end - Number(n.dataset.at)) / 1000 : 0)?.classList.add("part");
 }
 
 // The line a turn's work folds into, there from the moment the model starts: it says the model is working and for
@@ -1252,8 +1303,8 @@ function foldTurn(end = view.clock) {
     }
     last = last || nodes;
     foldRun(nodes, (end - Number(n.dataset.at)) / 1000);
-    if (!n.matches(".queued")) { start = n; break; }
-    end = Number(n.dataset.at);
+    if (!n.matches(".queued") && !n.dataset.asked) { start = n; break; }
+    end = Number(n.dataset.asked || n.dataset.at);    // a question's stretch ends when it was asked
     nodes = [];
   }
   // the turn's answer is what it said last, if nothing came after it (not folded away with the work)
@@ -1410,7 +1461,9 @@ function userNode(ev) {
   }
   if (message.files.length) node.append(sentFileList(message.files));
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
-    node.append(el("span", "text", message.text));
+    const late = lateReply(message.text);
+    if (late) node.classList.add("reply");
+    node.append(late ? replyBubble(late.pairs, late.skipped) : el("span", "text", message.text));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
@@ -2020,16 +2073,25 @@ function showEvent(ev) {
         if (follow) output.scrollTop = output.scrollHeight;
       }
       break;
-    case "tool_end":
-      if (view.tool) endTool(view.tool, ev);
+    case "tool_end": {
+      const reply = view.tool ? askedReply(view.tool, ev) : null;
+      if (reply) settleAsked(view.tool, reply);
+      else if (view.tool) endTool(view.tool, ev);
       view.tool = null;
+      if (reply && atWork(view.state)) ensureLive();   // the turn goes on under the answer
       working("thinking");
       if (!view.replaying) refreshChangedSoon();      // workspace overview follows files changed by commands
       break;
+    }
     case "tool":
       closeBlocks();
       view.workDescription = toolDescription(ev.args) || view.workDescription;
-      endTool(addTool(ev.name, ev.args), ev);
+      {
+        const tool = addTool(ev.name, ev.args);
+        const reply = askedReply(tool, ev);
+        if (reply) settleAsked(tool, reply, ev.asked_at ? ev.asked_at * 1000 : 0);
+        else endTool(tool, ev);
+      }
       break;
     case "compaction_start":
       closeBlocks();

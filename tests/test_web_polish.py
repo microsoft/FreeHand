@@ -732,7 +732,7 @@ def test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key(page, monke
     assert auth.Store().api_keys()["OPENAI_API_KEY"] == "sk-fixture-only"
     page.wait_for("document.querySelector('#dialog .models-hero .status').textContent.endsWith('Ready')")
     rows = page.eval("[...document.querySelectorAll('#dialog .conn-sub .what b')].map(b => b.textContent)")
-    assert rows == ["API key", "Model", "Connection check", "Model list", "Thinking"]
+    assert rows == ["API key", "Model", "Connection check", "Models in the picker", "Thinking"]
     assert page.eval("[...document.querySelectorAll('#dialog .conn-links button')].map(b => b.textContent)") \
         == ["Advanced settings"]
 

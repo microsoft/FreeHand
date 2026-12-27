@@ -241,6 +241,7 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
                 entry["answers"] = questions.answered(r["result"])
+                entry["asked_at"] = e.get("ts")          # the wait for an answer is not the model's work
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
