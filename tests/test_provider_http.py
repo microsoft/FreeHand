@@ -199,6 +199,8 @@ def test_reasoning_check_sends_the_user_agent(tmp_path):
     ("reasoning_effort", "dpsk-flash", "high", {"reasoning_effort": "high"}),
     ("reasoning", "dpsk-flash", "medium", {"reasoning": {"effort": "medium"}}),
     ("none", "deepseek-v4.1-flash", "high", {}),
+    ("none", "deepseek-flash", "high", {}),
+    ("none", "deepseek-flash", "none", {}),
 ])
 def test_chat_reasoning_effort_field_reaches_the_wire(tmp_path, field, model, effort, expected):
     srv = FakeChat([{"content": "ok"}])
