@@ -292,3 +292,16 @@ def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated
         assert not ctl.state()["questions"]
     finally:
         srv.close()
+
+
+def test_a_long_answer_wraps_under_itself_not_under_its_question():
+    import io
+
+    from rich.console import Console
+
+    from freehand import ui
+    out = io.StringIO()
+    Console(file=out, width=30, color_system=None).print(ui.Answered(
+        "Asked 1 question", [("Which rounding rule?", "Discount the raw total, then round once")]))
+    assert out.getvalue().splitlines() == [
+        "Asked 1 question", "Which rounding rule?", "› Discount the raw total, then", "  round once"]

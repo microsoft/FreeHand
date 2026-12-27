@@ -552,19 +552,25 @@ def banded(console: Console, mark: Text, body: Text) -> Text:
 REPLY = re.compile(r"Reply to ([0-9a-f]{12}):\n")
 
 
-def answered(pairs: list[tuple[str, str | None]], after: str = "") -> Text:
-    """Questions and what the person answered: the question dim, the answer under it beside the person's mark."""
-    out = Text()
-    for question, answer in pairs:
-        out.append(clean(question) + "\n", style="dim")
-        if answer is not None:
-            out.append("› ", style="accent.bold")
-            out.append(clean(answer) + "\n", style="bold")
-    if after:
-        out.append("› ", style="dim")
-        out.append(after, style="dim")
-    out.rstrip()
-    return out
+class Answered:
+    """Questions and what the person answered, under *head*: each question dim, its answer below it beside the
+    person's mark and wrapped in its own column, so a long answer does not run back under the question."""
+
+    def __init__(self, head: str, pairs: list[tuple[str, str | None]], after: str = "") -> None:
+        self.head, self.pairs, self.after = head, pairs, after
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        # a copy of an answer starts after its mark, as one of a message does
+        start = tui.TEXT_START if isinstance(console.file, tui.ScreenLog) else ""
+        yield Text(self.head, style="dim")
+        for question, answer in self.pairs:
+            yield Text(clean(question), style="dim")
+            if answer is None:
+                continue
+            for i, line in enumerate(Text(clean(answer), style="bold").wrap(console, max(options.max_width - 2, 8))):
+                yield Text.assemble(("  " if i else "› ", "accent.bold"), start, line)
+        if self.after:
+            yield Text.assemble(("› ", "dim"), (self.after, "dim"))
 
 
 def reply_pairs(text: str, asked: dict[str, list[str]]) -> tuple[list[tuple[str, str | None]], str] | None:
@@ -1082,9 +1088,8 @@ class Renderer:
             self.asked[str(data.get("request_id"))] = asked
         pairs = [(str(a.get("question", "")), str(a.get("answer", ""))) for a in data.get("answers") or []]
         count = len(pairs) or len(asked)
-        body = Text(f"Asked {count} question{'' if count == 1 else 's'}\n", style="dim")   # a step, as a command is
-        body.append_text(answered(pairs) if pairs else answered([(q, None) for q in asked],
-                                                               "Skipped" if status == "skipped" else ""))
+        body = Answered(f"Asked {count} question{'' if count == 1 else 's'}",                # a step, as a command is
+                        pairs or [(q, None) for q in asked], "Skipped" if status == "skipped" and not pairs else "")
         self.close_line()
         self.gap("tool")
         first, rest = Text(BRANCH, style="rule") if self.in_turn else self.lead(), self.lead()

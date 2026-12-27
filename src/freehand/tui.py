@@ -1099,14 +1099,15 @@ class InputArea:
         out: Fragments = [("class:accent.bold", " ◆ Question for you")]
         if len(questions) > 1:
             cells = [f" {i + 1}{' ✓' if text else ''} " for i, text in enumerate(typed)]
-            if get_cwidth("".join(cells)) + 30 <= width:           # which are answered, and which one this is
+            if get_cwidth("".join(cells)) + 18 <= width:           # which are answered, and which one this is
                 out.append(("", "  "))
                 out += [("class:suggest.selected class:band" if i == self.at else "class:ok" if typed[i]
                          else "class:dim", cell) for i, cell in enumerate(cells)]
             else:
                 out.append(("class:dim", f"  {self.at + 1} of {len(questions)}"))
-        if not self.question:
-            out.append(("class:dim", " · F2 to answer"))
+        if not self.question:                                      # in a narrow terminal the way in is cut short
+            used = get_cwidth("".join(text for _, text in out))
+            out += [("class:dim", hint) for hint in (" · F2 to answer", " · F2") if used + len(hint) <= width + 3][:1]
         lines = [line for part in str(q["title"]).splitlines() for line in wrap(part, width)] or [""]
         if not self.question and len(lines) > 3:                   # in passing it is a notice, not the whole card
             lines = lines[:2] + [fit(lines[2] + " …", width)]
@@ -1125,10 +1126,15 @@ class InputArea:
                     (style, pad(first, width - 2) if sel else first)]
             out += [(style, "\n" + (pad("     " + line, width + 3) if sel else "     " + line)) for line in more]
         left = [i for i, text in enumerate(typed) if not text and i != self.at]
-        hint = (["←→ question"] if len(questions) > 1 else []) + [
-            "↑↓ choose or type your own" if options else "type your answer",
-            "enter next" if left else "enter send", "f3 skip all" if len(questions) > 1 else "f3 skip", "esc back"]
-        return out + [("class:dim", "\n\n   " + fit(" · ".join(hint), width))]
+        # each key in full, shorter and shortest: the longest line that fits is the one shown
+        keys = [("←→ question", "←→", "←→") if len(questions) > 1 else None,
+                ("↑↓ choose or type your own", "↑↓ or type", "↑↓") if options
+                else ("type your answer", "type", "type"),
+                ("enter next",) * 3 if left else ("enter send",) * 3,
+                ("f3 skip all" if len(questions) > 1 else "f3 skip", "f3 skip", "f3 skip"), ("esc back", "esc", "esc")]
+        hints = [" · ".join(key[i] for key in keys if key) for i in (0, 1, 2)]
+        hint = next((h for h in hints if get_cwidth(h) <= width), fit(hints[-1], width))
+        return out + [("class:dim", "\n\n   " + hint)]
 
     def _bindings(self) -> KeyBindings:
         kb = KeyBindings()
