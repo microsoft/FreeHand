@@ -8,7 +8,8 @@ In a git repository the private one borrows the project's object store (objects/
 has committed are already there and are not stored again. Nothing is ever written
 to the project's own repository, index or branches. Files the project's .gitignore excludes are not snapshotted (and
 so not restored); a checkpoint lists them, so that undo does not take one for a new file once the rules change.
-Sessions from before this keep their own <session>/snapshots.git.
+Sessions from before this keep their own <session>/snapshots.git. Files are saved byte for byte, whatever the
+project's .gitattributes says; a session with checkpoints from before that goes on in the folder's older repository.
 """
 from __future__ import annotations
 
@@ -43,6 +44,9 @@ ALWAYS_LEFT_OUT = ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", 
 # The project's own .git/config is read by rev-parse here, and core.fsmonitor there would run a command it names.
 GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false")   # paths as they are: 说明.md, not "\350…"
 LEFT_OUT = "left out: "                          # the last line of a checkpoint's message, before a JSON list of paths
+# Git would convert line endings and run content filters as the project's .gitattributes says, both when a file is
+# saved and when it is put back. In the repository's info/attributes this wins over every such file.
+EXACT = "* -text !eol !filter !ident !working-tree-encoding\n"
 IDENTITY = ["-c", "user.name=freehand", "-c", "user.email=freehand@localhost", "-c", "commit.gpgsign=false"]
 
 
@@ -77,15 +81,17 @@ class SnapshotBlocked(SnapshotError):
                          f"Nothing was restored. Move {'them' if many else 'it'} somewhere else, then try again.")
 
 
-def store_for(workdir: Path) -> Path:
-    """The folder's snapshot repository, shared by every session that works in it."""
+def store_for(workdir: Path, *, exact: bool = True) -> Path:
+    """The folder's snapshot repository, shared by every session that works in it. *exact*=False: the one from before
+    files were saved byte for byte. They are apart because the same file can have another object id in each, so
+    comparing a checkpoint of one with the files in the other would show changes nobody made."""
     try:
         from freehand.runtime.auth import home
         root = home()
     except ImportError:                              # pragma: no cover  (the runtime copied without its package)
         root = Path.home() / ".freehand"
     key = hashlib.sha256(str(workdir.resolve()).encode("utf-8")).hexdigest()[:16]
-    return root / "snapshots" / f"{workdir.resolve().name or 'root'}-{key}"
+    return root / "snapshots" / f"{workdir.resolve().name or 'root'}-{key}{'-exact' if exact else ''}"
 
 
 def ignores_case(folder: Path) -> bool:
@@ -179,8 +185,9 @@ def warm_async(workdir: Path) -> threading.Thread:
 
 
 class _Store:
-    def __init__(self, workdir: Path, git_dir: Path) -> None:
+    def __init__(self, workdir: Path, git_dir: Path, *, exact: bool = True) -> None:
         self.git_dir = git_dir
+        self.exact = exact                           # files are saved byte for byte (see EXACT)
         self.workdir = workdir
         self.disabled: str | None = None
         self._permanent_disabled = False
@@ -287,8 +294,10 @@ class _Store:
     def _stage(self, *, warm: bool = False) -> list[str]:
         """Bring the index up to the files now. Returns the nested repositories it had to skip."""
         if not (self.git_dir / "HEAD").exists():
+            (self.git_dir / "info").mkdir(parents=True, exist_ok=True)
+            if self.exact:                           # before init: a repository without it must never be used
+                (self.git_dir / "info" / "attributes").write_text(EXACT, encoding="utf-8", newline="\n")
             self._git("init", "-q")
-            (self.git_dir / "info").mkdir(exist_ok=True)
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
             (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
@@ -373,8 +382,10 @@ class _Store:
 class Snapshots(_Store):
     def __init__(self, session_dir: Path, workdir: Path) -> None:
         own = session_dir / "snapshots.git"          # a session from before the shared store keeps its own
-        super().__init__(workdir, own if (own / "HEAD").exists() else store_for(workdir))
         self.index = session_dir / "snapshots.json"
+        has_own = (own / "HEAD").exists()
+        exact = not has_own and all(entry.get("exact") for entry in self.entries())
+        super().__init__(workdir, own if has_own else store_for(workdir, exact=exact), exact=exact)
         self._consecutive_timeouts = 0
         self._left_out_at: dict[str, set[str]] = {}
         self.overwritten: tuple[str, list[str]] | None = None   # (commit of the files before, paths) after force
@@ -490,7 +501,7 @@ class Snapshots(_Store):
                 if gate and gate.expired:
                     return None
                 entries.append({"commit": commit, "label": label[:200], "time": time.time(),
-                                "owner": self.index.parent.name})
+                                "owner": self.index.parent.name, "exact": self.exact})
                 self._save(entries)
                 self._consecutive_timeouts = 0
                 self.disabled = None

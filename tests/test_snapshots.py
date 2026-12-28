@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 from fakes import FakeResponses, call, developer_texts, say
 from repl_driver import Driver, wait_until
 from freehand import session
-from freehand.snapshots import SnapshotBlocked, SnapshotConflict, SnapshotError, Snapshots, ignores_case
+from freehand.snapshots import SnapshotBlocked, SnapshotConflict, SnapshotError, Snapshots, ignores_case, store_for
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -515,6 +516,62 @@ def test_undo_preserves_line_endings_with_git_for_windows_defaults(tmp_path, mon
         file.write_bytes(file.read_bytes().replace(b'six', b'SIX'))
     snaps.restore_to(start, require_end=True)
     assert file.read_bytes() == (original.replace(b'six', b'SIX') if keep else original)
+
+
+@pytest.mark.parametrize('attributes', ['* text=auto', '* text=auto eol=lf', '* text eol=crlf', '* ident'])
+@pytest.mark.parametrize('original', [b'one $Id$\ntwo\n', b'one $Id$\r\ntwo\r\n', b'one $Id$\r\ntwo\nthree\r\n'])
+def test_undo_keeps_the_original_bytes_whatever_gitattributes_says(tmp_path, attributes, original):
+    work, snaps, _ = turns(tmp_path, {'.gitattributes': attributes + '\n'})
+    file = work / 'notes.txt'
+    for edited in (original.replace(b'one', b'ONE'), original.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n\n')):
+        file.write_bytes(original)
+        start = snaps.checkpoint('edit')
+        file.write_bytes(edited)
+        snaps.finish(start, snaps.diff(start, max_chars=0)['to'])
+        assert snaps.undo()[1] == [('M', 'notes.txt')]
+        assert file.read_bytes() == original
+
+
+def test_undo_does_not_run_content_filters(tmp_path, monkeypatch):
+    """One that drops lines when a file is saved, as nbstripout drops a notebook's outputs."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    strip = tmp_path / 'strip.py'
+    strip.write_text('import sys\nfor line in sys.stdin:\n    if "output" not in line:\n        print(line, end="")\n')
+    git(tmp_path, 'config', '--global', 'filter.strip.clean', f'"{Path(sys.executable).as_posix()}" "{strip.as_posix()}"')
+    work, snaps, turn = turns(tmp_path, {'.gitattributes': '*.nb filter=strip\n', 'a.nb': 'code 1\noutput 1\n'})
+    turn('edit', {'a.nb': 'code 2\noutput 1\n'})
+    snaps.undo()
+    assert (work / 'a.nb').read_text() == 'code 1\noutput 1\n'
+
+    turn('edit', {'a.nb': 'code 2\noutput 1\n'})
+    (work / 'a.nb').write_text('code 2\noutput of my own run\n')
+    with pytest.raises(SnapshotConflict):
+        snaps.undo()
+    assert (work / 'a.nb').read_text() == 'code 2\noutput of my own run\n'
+
+
+def test_a_session_with_checkpoints_from_before_exact_bytes_goes_on_in_the_older_repository(tmp_path):
+    work, snaps, _ = turns(tmp_path, {'.gitattributes': '* text eol=crlf\n', 'a.txt': 'a1\n'})
+    (work / 'untouched.txt').write_bytes(b'one\r\n')
+    old = Snapshots(snaps.index.parent, work)
+    old.exact, old.git_dir = False, store_for(work, exact=False)         # as an older version left it
+    start = old.checkpoint('old')
+    old._save([{k: v for k, v in entry.items() if k != 'exact'} for entry in old.entries()])
+
+    again = Snapshots(snaps.index.parent, work)
+    assert again.git_dir == store_for(work, exact=False)
+    (work / 'a.txt').write_text('a2\n')
+    assert again.checkpoint('a later turn')
+    assert Snapshots(snaps.index.parent, work).git_dir == again.git_dir
+    assert again.changes_since(start) == [('M', 'a.txt')]                # not the file nobody edited
+    again.restore_to(start)
+    assert (work / 'a.txt').read_text() == 'a1\n'
+
+    other = tmp_path / 'home' / 'sessions' / 's2'
+    other.mkdir()
+    new = Snapshots(other, work)
+    assert new.git_dir == store_for(work) != again.git_dir
+    assert new.checkpoint('new') and Snapshots(other, work).git_dir == new.git_dir
 
 
 def test_windows_roots_disable_undo():
