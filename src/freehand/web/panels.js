@@ -65,8 +65,12 @@
   addEventListener("freehand-changes", drawChangeCount);
   // The editor chosen in Settings, by name and, for VS Code, by its own blue mark.
   const EDITORS = { code: "VS Code", cursor: "Cursor", windsurf: "Windsurf", zed: "Zed" };
+  function editorLabel() {
+    const name = EDITORS[recall("freehand.editor", "code")];
+    return name ? tr("Open in $1", "在 $1 中打开", name) : tr("Open in editor", "在编辑器中打开");
+  }
   function editorRow() {
-    const id = recall("freehand.editor", "code"), name = EDITORS[id];
+    const id = recall("freehand.editor", "code");
     let glyph = "code";
     if (id === "code" && typeof FILE_ICONS !== "undefined") {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -76,7 +80,7 @@
       svg.innerHTML = FILE_ICONS.symbols.vscode;
       glyph = svg;
     }
-    return overviewRow(name ? tr("Open in $1", "在 $1 中打开", name) : tr("Open in editor", "在编辑器中打开"),
+    return overviewRow(editorLabel(),
       () => guard(() => window.freehandWorkbench.editor("."))(), glyph, "", "overview-editor");
   }
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
@@ -84,8 +88,8 @@
     const project = view.session ? view.state?.project : view.cwd;
     const quick = summary?.quick;
     popMenu(workspaceButton, [
-      overviewRow(tr("Files", "文件"), () => openPanel("files"), "file"),
-      ...(view.session ? [overviewRow(tr("Changes", "改动"), () => openPanel("changes"), "pencil", "",
+      overviewRow("Files", () => openPanel("files"), "file"),
+      ...(view.session ? [overviewRow("Changes", () => openPanel("changes"), "pencil", "",
         "overview-changes")] : []),
       overviewRow(tr(dock.hidden ? "Terminal" : "Hide terminal", dock.hidden ? "终端" : "隐藏终端"),
         () => terminal.toggle(), "terminal", `${MOD}J`, "overview-terminal"),
@@ -93,8 +97,8 @@
       ...(summary?.repo && view.session ? ["-",
         ...(quick?.action ? [overviewRow(tr(quick.label, QUICK_ZH[quick.label]),
           () => guard(runGit)(quick.action), "git", "", "git-action")] : []),
-        overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
-      ...(project ? ["-", overviewRow(tr("Project scripts…", "项目脚本…"), showScriptsMenu, "terminal")] : []),
+        overviewRow("Git actions…", showGitMenu, "more")] : []),
+      ...(project ? ["-", overviewRow("Project scripts…", showScriptsMenu, "terminal")] : []),
     ], "workspace-overview");
     drawChangeCount();
     const quickButton = document.querySelector(".workspace-overview .git-action");
@@ -116,14 +120,17 @@
     const s = summary || {};
     const to = s.push_to || s.upstream || (s.remote ? `${s.remote}/${s.branch}` : "");
     return {
-      commit: tr("Commit all $1 changed files on $2", "提交 $2 上全部 $1 个改动文件", s.changes, s.branch),
+      commit: tr(s.changes === 1 ? "Commit $1 changed file on $2"
+          : "Commit all $1 changed files on $2", "提交 $2 上全部 $1 个改动文件", s.changes, s.branch),
       "commit-push": tr("Commit all changes and push to $1", "提交全部改动并推送到 $1", to),
       "commit-push-pr": tr("Commit, push to $1 and open a pull request into $2", "提交、推送到 $1，并向 $2 发起 PR", to,
         s.default),
-      push: tr("Push $1 commits to $2", "推送 $1 个提交到 $2", s.ahead, to),
+      push: tr(s.ahead === 1 ? "Push $1 commit to $2"
+          : "Push $1 commits to $2", "推送 $1 个提交到 $2", s.ahead, to),
       "push-pr": tr("Push and open a pull request into $1", "推送并向 $1 发起 PR", s.default),
       pr: tr("Open a pull request into $1", "向 $1 发起 PR", s.default),
-      pull: tr("Pull $1 commits from $2", "从 $2 拉取 $1 个提交", s.behind, to),
+      pull: tr(s.behind === 1 ? "Pull $1 commit from $2"
+          : "Pull $1 commits from $2", "从 $2 拉取 $1 个提交", s.behind, to),
       "view-pr": s.pr?.url || "",
     }[action] || "";
   }
@@ -189,7 +196,8 @@
       toast(result.created ? tr("Pull request opened", "PR 已创建") : tr("Opened the pull request page",
         "已打开 PR 页面"));
     } else if (action === "push") {
-      if (!await sure(tr("Push?", "推送？"), tr("$1 commits on $2 go to $3.", "$2 上的 $1 个提交将推送到 $3。", s.ahead,
+      if (!await sure(tr("Push?", "推送？"), tr(s.ahead === 1 ? "$1 commit on $2 goes to $3."
+          : "$1 commits on $2 go to $3.", "$2 上的 $1 个提交将推送到 $3。", s.ahead,
         s.branch, to), tr("Push", "推送"))) return;
       result = await post("git", { action: "push-auto", confirm: true, expect });
       toast(tr("Pushed", "已推送"));
@@ -454,7 +462,7 @@
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
   $("drawer-title").before(tabs);
   // a file opened from the list (or a link) goes back to the list, as a folder does in Finder
-  const back = button("icon drawer-back", tr("Files", "文件"), icon("back"));
+  const back = button("icon drawer-back", "Files", icon("back"));
   back.hidden = true;
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
@@ -737,6 +745,22 @@
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
     wasBusy = busy;
     drawHeader();
+  });
+  addEventListener("freehand-language", () => {
+    drawAll();
+    tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
+    if (view.drawer) drawTabs(view.drawer);
+    const menu = document.querySelector(".workspace-overview");
+    if (!menu) return;
+    drawChangeCount();
+    const editor = menu.querySelector(".overview-editor .menu-label");
+    if (editor) editor.textContent = editorLabel();
+    const action = menu.querySelector(".git-action");
+    if (action && summary?.quick) {
+      const { label, action: key } = summary.quick;
+      action.querySelector(".menu-label").textContent = tr(label, QUICK_ZH[label]);
+      action.title = describe(key);
+    }
   });
   addEventListener("focus", () => soon(100));
   window.freehandPanels = { drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };

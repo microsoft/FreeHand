@@ -1,4 +1,23 @@
 export default {
+  "$1 d": "$1 дн.",
+  "$1 turns · $2–$3 of $4": "Ходов: $1 · $2–$3 из $4",
+  "Turn $1: $2": "Ход $1: $2",
+  "Turns $1–$2: $3": "Ходы $1–$2: $3",
+  "Preview $1": "Предпросмотр: $1",
+  "File actions: $1": "Действия с файлом: $1",
+  "File actions": "Действия с файлом",
+  "Comment on line $1": "Прокомментировать строку $1",
+  "$1 · $2 characters, sent with the message": "$1 · Символов: $2. Отправляется с сообщением",
+  "$1 · $2 character, sent with the message": "$1 · $2 символ. Отправляется с сообщением",
+  "$1 model found.": "Найдена $1 модель.",
+  "Commit $1 changed file on $2": "Закоммитить $1 изменённый файл в $2",
+  "Push $1 commit to $2": "Отправить $1 коммит в $2",
+  "Pull $1 commit from $2": "Подтянуть $1 коммит из $2",
+  "$1 commit on $2 goes to $3.": "$1 коммит из ветки $2 будет отправлен в $3.",
+  "$1 of interface data · $2 terminal": "Данные интерфейса: $1 · $2 терминал",
+  "$1 step": "$1 шаг",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Приложение обновлено. Локальная служба перейдёт на новую версию после завершения текущих задач.",
   " since “$1”": " с момента «$1»",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:
@@ -17,7 +36,7 @@ export default {
   "$1 conversations working": "Бесед в работе: $1",
   "$1 d ago": "$1 дн. назад",
   "$1 failed": "С ошибкой: $1",
-  "$1 file": "Файлов: $1",
+  "$1 file": "$1 файл",
   "$1 file changed": "Изменено файлов: $1",
   "$1 file put back": "Возвращено файлов: $1",
   "$1 file restored": "Восстановлено файлов: $1",

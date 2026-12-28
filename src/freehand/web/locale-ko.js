@@ -1,4 +1,23 @@
 export default {
+  "$1 d": "$1일",
+  "$1 turns · $2–$3 of $4": "$1턴 · 전체 $4턴 중 $2–$3",
+  "Turn $1: $2": "$1번째 턴: $2",
+  "Turns $1–$2: $3": "$1–$2번째 턴: $3",
+  "Preview $1": "$1 미리 보기",
+  "File actions: $1": "파일 작업: $1",
+  "File actions": "파일 작업",
+  "Comment on line $1": "$1행에 댓글 달기",
+  "$1 · $2 characters, sent with the message": "$1 · $2자, 메시지와 함께 전송",
+  "$1 · $2 character, sent with the message": "$1 · $2자, 메시지와 함께 전송",
+  "$1 model found.": "모델 $1개를 찾았습니다.",
+  "Commit $1 changed file on $2": "$2에서 변경된 파일 $1개 커밋",
+  "Push $1 commit to $2": "$2에 커밋 $1개 푸시",
+  "Pull $1 commit from $2": "$2에서 커밋 $1개 풀",
+  "$1 commit on $2 goes to $3.": "$2의 커밋 $1개를 $3에 푸시합니다.",
+  "$1 of interface data · $2 terminal": "인터페이스 데이터 $1 · 터미널 $2개",
+  "$1 step": "$1단계",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "앱이 업데이트되었습니다. 실행 중인 작업이 끝나면 로컬 서비스가 새 버전으로 전환됩니다.",
   " since “$1”": " “$1” 이후",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:

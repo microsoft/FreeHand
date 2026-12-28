@@ -6,7 +6,8 @@
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
-  const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
+  const prefs = recall("freehand.appearance", { font: "system", size: 14, density: "comfortable" });
+  prefs.language ??= window.freehandI18n.browserLanguage();
   const { languages, tr } = window.freehandI18n;
   if (!languages.has(prefs.language)) prefs.language = "en";
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
@@ -177,7 +178,8 @@
       status.textContent = !check ? tr("Lists models using the saved address and credentials.",
         "使用已保存的地址和凭据获取模型列表。") : tr("Saved · ", "已保存 · ") + (check.pending
         ? tr("Checking connection…", "正在检查连接…") : check.error ? discoveryMessage(check.error)
-          : check.models?.length ? tr("$1 models found.", "已获取 $1 个模型。", check.models.length)
+          : check.models?.length ? tr(check.models.length === 1 ? "$1 model found."
+            : "$1 models found.", "已获取 $1 个模型。", check.models.length)
             : tr("No models listed; a model ID can still be entered manually.", "未返回模型，仍可手动填写模型 ID。"));
       if (active(node) && (rendered !== check || pending !== check?.pending)) {
         rendered = check; pending = check?.pending; changed(check);
@@ -225,6 +227,8 @@
   let settingsHost = null, settingsKey = "";
   // A page of the settings window, drawn into *host*; open() of the same page later draws it there again.
   async function render(key, host, options = {}) {
+    await ready;
+    if (!active(host)) return;
     settingsHost = host; settingsKey = key;
     const body = el("div", "workbench");
     body.dataset.section = key;
@@ -238,6 +242,7 @@
     }
   }
   async function open(key = selected) {
+    await ready;
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
     if (settingsTab[key]) {
       if (settingsHost?.isConnected && settingsHost.closest("dialog")?.open && settingsKey === key) {
@@ -246,12 +251,13 @@
       openSettings(settingsTab[key]);                 // not awaited: it settles when the window closes
       return;
     }
-    if (!sections.some((s) => s[0] === key)) return;
+    const section = sections.find(([id]) => id === key);
+    if (!section) return;
     selected = key;
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), () => open(key), "refresh")],
+    openDrawer("workbench", section[1], [iconButton("refresh", "Refresh", () => open(key), "refresh")],
       [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
@@ -494,6 +500,8 @@
     return box;
   }
   const panels = {
+    // Leave mounted controls in English for the observer. Rebuilding the drawer to change languages
+    // would lose the selected folder, draft commit message or live preview.
     async files(body, sid) {
       // where the list was, per conversation: back from a file, or the tab opened again, it is there still
       let { folder, root, order, mode } = filesAt.get(sid) || { folder: ".", root: "work", order: "name", mode: "all" };
@@ -501,7 +509,7 @@
       // the filter says what it is in the field itself, as a search field does
       const search = el("input", "wb-filter");
       search.type = "search";
-      search.placeholder = tr("Filter this folder", "筛选当前文件夹");
+      search.placeholder = "Filter this folder";
       search.setAttribute("aria-label", search.placeholder);
       search.autocomplete = "off";
       search.spellcheck = false;
@@ -546,8 +554,8 @@
           tree.append(item);
         }
         if (!found.length) {
-          tree.append(text(search.value ? tr("Nothing here matches.", "没有匹配的文件。")
-            : tr("This folder is empty.", "此文件夹为空。"), "lede empty"));
+          tree.append(text(search.value ? "Nothing here matches."
+            : "This folder is empty.", "lede empty"));
         }
       };
       const load = async () => {
@@ -565,7 +573,7 @@
         const steps = [];
         const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
         const inside = relative.split("/").filter(Boolean);
-        const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
+        const top = root === "session" ? "Conversation data" : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
           const target = joinPath(data.root, inside.slice(0, i).join("/"));
           if (i) steps.push(el("span", "crumb-sep", "/"));
@@ -596,25 +604,25 @@
       };
       const tools = el("button", "icon");
       tools.type = "button";
-      tools.title = tr("View options and actions", "显示选项与操作");
-      tools.setAttribute("aria-label", tr("Folder actions", "文件夹操作"));
+      tools.title = "View options and actions";
+      tools.setAttribute("aria-label", "Folder actions");
       tools.setAttribute("aria-haspopup", "menu");
       tools.append(icon("more"));
       const show = (toRoot, toMode) => () => { root = toRoot; mode = toMode; folder = "."; guard(load)(); };
       const sort = (by) => () => { order = by; filesAt.set(sid, { folder, root, order, mode }); render(); };
       tools.addEventListener("click", () => popMenu(tools, [
-        tr("Show", "显示"),
-        [tr("All files", "全部文件"), show("work", "all"), "", "", root === "work" && mode === "all"],
-        [tr("Changed files", "改动的文件"), show("work", "changed"), "", "", root === "work" && mode === "changed"],
-        [tr("Conversation data", "会话数据"), show("session", "all"), "", "", root === "session"],
+        "Show",
+        ["All files", show("work", "all"), "", "", root === "work" && mode === "all"],
+        ["Changed files", show("work", "changed"), "", "", root === "work" && mode === "changed"],
+        ["Conversation data", show("session", "all"), "", "", root === "session"],
         "-",
-        tr("Sort by", "排序"),
-        [tr("Name", "名称"), sort("name"), "", "", order === "name"],
-        [tr("Recently modified", "最近修改"), sort("modified"), "", "", order === "modified"],
+        "Sort by",
+        ["Name", sort("name"), "", "", order === "name"],
+        ["Recently modified", sort("modified"), "", "", order === "modified"],
         "-",
-        [tr("Open working folder", "打开工作文件夹"), () => post("open-folder", {}, sid)],
-        [tr("Open in editor", "在编辑器中打开"), () => editor(".", 1, sid)],
-        [tr("Move to project…", "迁移到项目…"), guard(promote)],
+        ["Open working folder", () => post("open-folder", {}, sid)],
+        ["Open in editor", () => editor(".", 1, sid)],
+        ["Move to project…", guard(promote)],
       ]));
       const bar = row(bread, tools);
       bar.classList.add("files-bar");
@@ -625,9 +633,8 @@
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.repo === false) {                      // nothing went wrong and nothing would change on a second try
-        body.replaceChildren(panelEmpty("gitbranch", tr("Not a Git repository", "不是 Git 仓库"), tr(
-          "This conversation's folder is not inside a Git repository, so there are no changes or history to show.",
-          "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
+        body.replaceChildren(panelEmpty("gitbranch", "Not a Git repository",
+          "This conversation's folder is not inside a Git repository, so there are no changes or history to show."));
         return;
       }
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
@@ -654,20 +661,20 @@
         }
       };
       const summary = el("span", "git-branch");
-      const branch = el("b", "", data.branch || tr("Detached HEAD", "游离 HEAD"));
+      const branch = el("b", "", data.branch || "Detached HEAD");
       // cut with a mark when the panel is narrow: the whole name is in the hint
       branch.title = data.branch || "";
       summary.append(icon("gitbranch"), branch);
       const sync = data.ahead || data.behind ? `↑${data.ahead} ↓${data.behind}`
-        : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
+        : data.upstream ? "Up to date" : "No upstream";
       summary.append(el("span", "git-sync", sync));
-      summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
-      const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
-        ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
-        [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
+      summary.title = [data.root, data.upstream || "No upstream"].join("\n");
+      const more = iconButton("more", "Git actions", () => popMenu(more, [
+        ...["fetch", "pull", "push"].map((action) => [cap(action), () => guard(remote)(action)]),
+        ["Open in editor", () => guard(() => editor(".", 1, sid))()],
         "-",
-        [tr("Stash (including untracked)", "贮藏（含未跟踪文件）"), () => guard(op)("stash")],
-        [tr("Pop stash", "恢复最近的贮藏"), () => guard(op)("stash-pop")],
+        ["Stash (including untracked)", () => guard(op)("stash")],
+        ["Pop stash", () => guard(op)("stash-pop")],
       ]), "git-options");
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
@@ -688,10 +695,10 @@
             if (!active(body)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
             patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
-            if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
-            if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+            if (!diff.patch) patch.textContent = "No textual difference.";
+            if (diff.cut) patch.append(text("Diff truncated"));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
-            detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
+            detail.replaceChildren(row(text(staged ? "Staged" : "Working tree"),
               button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
               button("Feedback", () => feedback(file.path)),
               button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
@@ -706,7 +713,7 @@
             const code = `${f.index}${f.worktree}`.trim() || "M";
             const fresh = code[0] === "?";           // git's own "??" says nothing to a person; U as editors have it
             const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
-            if (fresh) state.title = tr("Untracked", "未跟踪");
+            if (fresh) state.title = "Untracked";
             // a long path gives up its folders first: the file's own name is what tells one row from the next
             const cut = f.path.replace(/\/+$/, "").lastIndexOf("/") + 1;
             name.replaceChildren(state, el("span", "file-dir", f.path.slice(0, cut)),
@@ -714,16 +721,16 @@
             name.title = f.path;
             const line = row(check, name);
             if (f.unchecked) {
-              line.title = tr("A content filter this repository configures was not run, so this file may not have "
-                + "changed", "此仓库配置的内容过滤器未运行，该文件可能并未改动");
-              line.append(el("span", "git-unchecked", tr("not checked", "未计算")));
+              line.title = "A content filter this repository configures was not run, so this file may not have "
+                + "changed";
+              line.append(el("span", "git-unchecked", "not checked"));
             }
             line.dataset.path = f.path;
             if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
             list.append(line);
           }
-          if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
-            tr("Working tree clean", "工作区干净")));
+          if (!data.files.length) list.append(panelEmpty("checkCircle", "Nothing to commit",
+            "Working tree clean"));
           const message = field("Commit message");
           message.wrap.classList.add("git-message");
           message.input.placeholder = "Commit message";
@@ -835,7 +842,7 @@
       const tool = iconButton;
       const address = textBox(saved[sid] || "", "text", "localhost:3000");
       address.className = "preview-address";
-      address.setAttribute("aria-label", tr("Development server URL", "开发服务器地址"));
+      address.setAttribute("aria-label", "Development server URL");
       const stage = el("div", "preview-stage");
       const problem = el("p", "preview-problem");
       // a page as wide as the panel, or as a phone is
@@ -856,27 +863,25 @@
         frame.src = u.href;
         saved[sid] = typed; keep("freehand.previewURLs", saved);
         stage.replaceChildren(frame);
-        problem.textContent = tr("A blank page? The server may refuse to be framed: open it in your browser.",
-          "页面空白？服务器可能禁止嵌入，请在浏览器中打开。");
+        problem.textContent = "A blank page? The server may refuse to be framed: open it in your browser.";
       };
       const connect = () => { try { load(); } catch (error) { problem.textContent = error.message; } };
       const form = el("form", "preview-bar");
-      const wide = tool("monitor", tr("As wide as the panel", "与面板同宽"), () => { phone = false;
+      const wide = tool("monitor", "As wide as the panel", () => { phone = false;
         keep("freehand.previewPhone", false); fit(); }, "toggle");
-      const narrow = tool("phone", tr("As wide as a phone", "手机宽度"), () => { phone = true;
+      const narrow = tool("phone", "As wide as a phone", () => { phone = true;
         keep("freehand.previewPhone", true); fit(); }, "toggle");
       const devices = el("span", "preview-devices");
       devices.append(wide, narrow);
-      form.append(tool("refresh", tr("Load again", "重新加载"), connect), address, devices,
-        tool("external", tr("Open in your browser", "在浏览器中打开"), () => {
+      form.append(tool("refresh", "Load again", connect), address, devices,
+        tool("external", "Open in your browser", () => {
           connect(); if (frame.src) window.open(frame.src, "_blank", "noopener,noreferrer");
         }));
       form.addEventListener("submit", (event) => { event.preventDefault(); connect(); });
-      const terminal = button(tr("Open a terminal", "打开终端"), () => window.freehandPanels?.terminal.show());
-      const go = button(tr("Open", "打开"), connect, "ink");
-      stage.append(panelEmpty("globe", tr("Preview a local site", "预览本地网站"), tr("Start your dev server in a "
-        + "terminal, then type its address above. Only addresses on this computer open here.", "先在终端里启动开发"
-        + "服务器，再在上方输入它的地址。这里只能打开本机地址。"), terminal, go));
+      const terminal = button("Open a terminal", () => window.freehandPanels?.terminal.show());
+      const go = button("Open", connect, "ink");
+      stage.append(panelEmpty("globe", "Preview a local site", "Start your dev server in a "
+        + "terminal, then type its address above. Only addresses on this computer open here.", terminal, go));
       fit();
       body.replaceChildren(form, stage, problem);
       if (saved[sid]) connect();
@@ -988,7 +993,8 @@
         title.textContent = s.title || tr("(no title)", "（无标题）");
         // where, with what, and how far it has got: one quiet line
         const project = s.project === "No project" ? tr("Conversation", "对话") : s.project;
-        const progress = s.busy ? [s.steps ? tr("$1 steps", "$1 步", s.steps) : "",
+        const progress = s.busy ? [s.steps ? tr(s.steps === 1 ? "$1 step"
+          : "$1 steps", "$1 步", s.steps) : "",
           s.commands ? tr(s.commands === 1 ? "$1 command" : "$1 commands", "$1 条命令", s.commands) : ""] : [];
         sub.textContent = [project, s.branch, modelLabel(s.model), ...progress].filter(Boolean).join(" · ");
         if (s.busy) {
@@ -1115,17 +1121,17 @@
         + "the Trash stays until that conversation is deleted for good.", "项目目录属于你，这里不会清理。废纸篓中会话"
         + "的工作空间会保留，直到该会话被永久删除。")));
     },
-    async usage(body) {
+    async usage(body, sid, { period = "week", service: selectedService } = {}) {
       const data = await request("usage");
       if (!active(body)) return;
-      let period = "week";
       // The page is about one service at a time: what a plan covered is not money spent with a key. It opens on the
       // service of the conversation in view (or the one a new conversation would use).
       // Rows that do not say their service (a server from before they did) are all shown: none can be told apart.
       const known = data.items.some((s) => s.service);
       const current = known ? (view.state || view.overview || {}).service || "" : "";
       const services = [...new Set([current, ...data.items.map((s) => s.service)].filter(Boolean))];
-      let service = current, limitItems = [];
+      let service = selectedService ?? current, limitItems = [];
+      body.languageOptions = () => ({ period, service });
       const mine = (s) => !service || s.service === service;
       const onPlan = () => Boolean(service) && data.items.some((s) => s.service === service && s.plan);
       const PERIODS = [["week", tr("7 days", "7 天")], ["month", tr("This month", "本月")],
@@ -2746,7 +2752,8 @@
           value(data.busy ? tr("Working", "运行中") : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
-        card(tr("Storage", "存储"), tr("$1 of interface data · $2 terminals", "界面数据 $1 · $2 个终端",
+        card(tr("Storage", "存储"), tr(data.terminals === 1 ? "$1 of interface data · $2 terminal"
+          : "$1 of interface data · $2 terminals", "界面数据 $1 · $2 个终端",
           size(data.ui_bytes), data.terminals), value(tr("$1 free", "剩余 $1",
             size(data.disk_free)))),
         config,
@@ -2780,7 +2787,7 @@
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
-    window.freehandLanguage(prefs.language);
+    return window.freehandLanguage(prefs.language);
   }
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());
@@ -2808,6 +2815,15 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),
     })) };
-  applyAppearance();
+  const ready = applyAppearance();
+  addEventListener("freehand-language", () => {
+    // Refresh read-only views that format dates and costs. Don't restart settings editors or a sign-in.
+    const readOnly = ["health", "usage", "limits", "workspaces", "trash", "shortcuts"];
+    if (settingsHost && active(settingsHost) && readOnly.includes(settingsKey)) {
+      void render(settingsKey, settingsHost, settingsHost.firstElementChild?.languageOptions?.());
+    }
+    updateConnectionChecks();
+    if (view.drawer === "workbench" && selected === "tasks") void open(selected);
+  });
   syncKeys();
 })();

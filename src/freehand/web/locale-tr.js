@@ -1,4 +1,23 @@
 export default {
+  "$1 d": "$1 g",
+  "$1 turns · $2–$3 of $4": "$1 tur · $2–$3 / $4",
+  "Turn $1: $2": "Tur $1: $2",
+  "Turns $1–$2: $3": "Tur $1–$2: $3",
+  "Preview $1": "$1 önizlemesi",
+  "File actions: $1": "Dosya işlemleri: $1",
+  "File actions": "Dosya işlemleri",
+  "Comment on line $1": "$1. satıra yorum ekle",
+  "$1 · $2 characters, sent with the message": "$1 · $2 karakter, iletiyle birlikte gönderilir",
+  "$1 · $2 character, sent with the message": "$1 · $2 karakter, iletiyle birlikte gönderilir",
+  "$1 model found.": "$1 model bulundu.",
+  "Commit $1 changed file on $2": "$2 dalında değişen $1 dosyayı işle",
+  "Push $1 commit to $2": "$2 hedefine $1 commit gönder",
+  "Pull $1 commit from $2": "$2 kaynağından $1 commit çek",
+  "$1 commit on $2 goes to $3.": "$2 dalındaki $1 commit $3 hedefine gönderilecek.",
+  "$1 of interface data · $2 terminal": "$1 arayüz verisi · $2 terminal",
+  "$1 step": "$1 adım",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Uygulama güncellendi. Çalışan görevler bitince yerel hizmet yeni sürüme geçecek.",
   " since “$1”": " “$1” sonrasında",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:

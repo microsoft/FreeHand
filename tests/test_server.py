@@ -836,6 +836,16 @@ def test_the_page_comes_in_the_chosen_theme_before_any_script_runs(client):
     assert b"data-theme" not in client.raw("/")[1]
 
 
+def test_language_packs_are_served_from_compressed_startup_snapshots(client, monkeypatch):
+    expected = (server.WEB / "locale-fr.js").read_bytes()
+    assert "/locale-fr.js" not in server.STATIC
+    assert len(server.LANGUAGE_PACKS["/locale-fr.js"]) < len(expected)
+    # A desktop update can replace the installation while the old service finishes a turn.
+    monkeypatch.setattr(server, "WEB", client.hub.cwd)
+    headers, body = client.raw("/locale-fr.js")
+    assert body == expected and headers["Content-Type"] == "text/javascript; charset=utf-8"
+
+
 def test_every_file_of_the_page_is_served_and_the_page_names_them(client):
     page = client.raw("/")[1].decode()
     for name in ("app.css", "app.js", "md.js", "timeline.js", "favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):

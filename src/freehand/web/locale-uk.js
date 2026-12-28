@@ -1,4 +1,23 @@
 export default {
+  "$1 d": "$1 дн.",
+  "$1 turns · $2–$3 of $4": "Ходів: $1 · $2–$3 з $4",
+  "Turn $1: $2": "Хід $1: $2",
+  "Turns $1–$2: $3": "Ходи $1–$2: $3",
+  "Preview $1": "Попередній перегляд: $1",
+  "File actions: $1": "Дії з файлом: $1",
+  "File actions": "Дії з файлом",
+  "Comment on line $1": "Коментувати рядок $1",
+  "$1 · $2 characters, sent with the message": "$1 · Символів: $2. Надсилається з повідомленням",
+  "$1 · $2 character, sent with the message": "$1 · $2 символ. Надсилається з повідомленням",
+  "$1 model found.": "Знайдено $1 модель.",
+  "Commit $1 changed file on $2": "Закомітити $1 змінений файл у $2",
+  "Push $1 commit to $2": "Надіслати $1 коміт до $2",
+  "Pull $1 commit from $2": "Отримати й об’єднати $1 коміт з $2",
+  "$1 commit on $2 goes to $3.": "$1 коміт з гілки $2 буде надіслано до $3.",
+  "$1 of interface data · $2 terminal": "Дані інтерфейсу: $1 · $2 термінал",
+  "$1 step": "$1 крок",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Застосунок оновлено. Локальна служба перейде на нову версію після завершення поточних завдань.",
   " since “$1”": " з моменту «$1»",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:
@@ -17,7 +36,7 @@ export default {
   "$1 conversations working": "Розмов у роботі: $1",
   "$1 d ago": "$1 дн. тому",
   "$1 failed": "З помилкою: $1",
-  "$1 file": "Файлів: $1",
+  "$1 file": "$1 файл",
   "$1 file changed": "Змінено файлів: $1",
   "$1 file put back": "Повернуто на місце файлів: $1",
   "$1 file restored": "Відновлено файлів: $1",

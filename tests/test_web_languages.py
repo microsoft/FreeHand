@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import zlib
 
 from freehand import server
 import test_web_e2e as e2e
@@ -76,6 +77,8 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
         catalogs[code] = set(messages)
         for key, text in messages.items():
             assert text.strip(), (code, key)
+            if key.endswith(' '):
+                assert text.endswith(' '), (code, key)
             assert sorted(re.findall(r'\$\d+', key)) == sorted(re.findall(r'\$\d+', text)), (code, key)
         page.eval(f'freehandLanguage({code_js})')
         assert page.eval("document.documentElement.lang") == code
@@ -87,6 +90,7 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
             messages['New conversation in $1'].replace('$1', 'Copy $1')
         assert page.eval("freehandI18n.translate('Untranslated label')") == 'Untranslated label'
         for source, key, values in [
+            ('3d', '$1 d', ['3']),
             ('1 file changed', '$1 file changed', ['1']),
             ('24 files changed', '$1 files changed', ['24']),
             ('$0.19 estimated · 1 session', 'USD $1 estimated · $2 session', ['0.19', '1']),
@@ -108,4 +112,71 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
     required = set.union(*catalogs.values())
     for code, keys in catalogs.items():
         assert keys == required, (code, required - keys)
+    assert not page.exceptions
+
+
+def test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("""void freehandWorkbench.open('files');
+        view.files = [{name:'Settings', text:'x'.repeat(12345)}]; drawThumbs();
+        const answer = el('div', 'say'); answer.innerHTML = markdown('[Copy](demo$1.js)');
+        log.append(answer); answerFoot(answer, 0, 1600000000000);
+        $('input').value = 'Keep draft';""")
+    page.wait_for("Boolean(document.querySelector('#drawer input'))")
+    page.eval("""window.filterBox = document.querySelector('#drawer input'); filterBox.value = 'Keep filter';
+        document.querySelector('.workspace-menu').click();
+        view.changes = {label:'Copy $1', files:[{}]}; window.dispatchEvent(new Event('freehand-changes'));""")
+    for language in ('fr', 'de', 'en'):
+        page.eval(f"freehandLanguage('{language}')")
+        assert page.eval("document.querySelector('.overview-editor .menu-label').textContent === "
+                         "freehandI18n.tr('Open in $1', '', 'VS Code')")
+        assert page.eval("document.querySelector('.overview-changes').title === "
+                         "freehandI18n.tr('What the files changed since “$1”', '', 'Copy $1')")
+        assert page.eval("filterBox.isConnected && filterBox.value === 'Keep filter' && "
+                         "filterBox.placeholder === freehandI18n.translate('Filter this folder')")
+        assert page.eval("$('input').value") == 'Keep draft'
+        assert page.eval("answer.querySelector('.file-open').textContent") == 'Copy'
+        assert page.eval("answer.querySelector('.file-open').title === "
+                         "freehandI18n.tr('Preview $1', '', 'demo$1.js')")
+        assert page.eval("document.querySelector('#thumbs .file').title === freehandI18n.tr("
+                         "'$1 · $2 characters, sent with the message', '', 'Settings', "
+                         "(12345).toLocaleString(document.documentElement.lang))")
+        assert page.eval("answer.querySelector('time').title === "
+                         "new Date(1600000000000).toLocaleString(document.documentElement.lang)")
+    assert not page.exceptions
+
+
+def test_first_visit_uses_browser_preference_but_saved_choice_wins(client, chrome_page):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source':
+              "Object.defineProperty(navigator, 'languages', {value: ['zz', 'zh-Hant-HK', 'en']})"})
+    start(page, client, wb.create(client))
+    page.eval("import('./locale-zh-TW.js').then(() => true)")
+    assert page.eval('document.documentElement.lang') == 'zh-TW'
+    page.eval("keep('freehand.appearance', {language:'en'})")
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('Boolean(window.freehandWorkbench)')
+    assert page.eval('document.documentElement.lang') == 'en'
+
+
+def test_delayed_startup_pack_updates_existing_controls_and_first_settings_render(client, chrome_page, monkeypatch):
+    page = chrome_page
+    pack = '/locale-fr.js'
+    pause = b'await new Promise(resolve => { window.finishPack = resolve; });\n'
+    module = zlib.decompress(server.LANGUAGE_PACKS[pack])
+    monkeypatch.setitem(server.LANGUAGE_PACKS, pack, zlib.compress(pause + module))
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source':
+              "Object.defineProperty(navigator, 'languages', {value: ['fr-CA']})"})
+    start(page, client, wb.create(client))
+    page.wait_for("typeof window.finishPack === 'function'")
+    page.eval("document.querySelector('.workspace-menu').click()")
+    page.eval("window.editorButton = document.querySelector('.overview-editor .menu-label')")
+    assert page.eval("editorButton.textContent") == 'Open in VS Code'
+    page.eval("void freehandWorkbench.open('health')")
+    page.eval('finishPack()')
+    page.wait_for("document.documentElement.lang === 'fr'")
+    assert page.eval("editorButton.textContent === freehandI18n.tr('Open in $1', null, 'VS Code')")
+    page.wait_for("document.querySelector('[data-section=health]')?.textContent.includes("
+                  "freehandI18n.translate('Started $1').split('$1')[0])")
     assert not page.exceptions

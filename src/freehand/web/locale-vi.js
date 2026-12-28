@@ -1,4 +1,24 @@
 export default {
+  "$1 d": "$1 ngày",
+  "$1 turns · $2–$3 of $4": "$1 lượt · $2–$3 trên $4",
+  "Turn $1: $2": "Lượt $1: $2",
+  "Turns $1–$2: $3": "Lượt $1–$2: $3",
+  "Preview $1": "Xem trước $1",
+  "File actions: $1": "Thao tác với tệp: $1",
+  "File actions": "Thao tác với tệp",
+  "Comment on line $1": "Bình luận dòng $1",
+  "$1 · $2 characters, sent with the message": "$1 · $2 ký tự, gửi kèm tin nhắn",
+  "$1 · $2 character, sent with the message": "$1 · $2 ký tự, gửi kèm tin nhắn",
+  "$1 model found.": "Tìm thấy $1 mô hình.",
+  "Commit $1 changed file on $2": "Commit $1 tệp đã thay đổi trên $2",
+  "Push $1 commit to $2": "Đẩy $1 commit lên $2",
+  "Pull $1 commit from $2": "Kéo $1 commit từ $2",
+  "$1 commit on $2 goes to $3.": "Sẽ đẩy $1 commit trên $2 lên $3.",
+  "$1 of interface data · $2 terminal": "$1 dữ liệu giao diện · $2 thiết bị đầu cuối",
+  "$1 step": "$1 bước",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Ứng dụng đã được cập nhật. Dịch vụ cục bộ sẽ chuyển sang phiên bản mới khi các "
+      + "tác vụ đang chạy hoàn tất.",
   " since “$1”": " kể từ “$1”",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:

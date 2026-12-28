@@ -1,4 +1,23 @@
 export default {
+  "$1 d": "$1日",
+  "$1 turns · $2–$3 of $4": "$1 ターン · 全 $4 ターン中 $2–$3",
+  "Turn $1: $2": "ターン $1：$2",
+  "Turns $1–$2: $3": "ターン $1–$2：$3",
+  "Preview $1": "$1 をプレビュー",
+  "File actions: $1": "ファイル操作：$1",
+  "File actions": "ファイル操作",
+  "Comment on line $1": "$1 行目にコメント",
+  "$1 · $2 characters, sent with the message": "$1 · $2 文字、メッセージと一緒に送信",
+  "$1 · $2 character, sent with the message": "$1 · $2 文字、メッセージと一緒に送信",
+  "$1 model found.": "モデルが $1 件見つかりました。",
+  "Commit $1 changed file on $2": "$2 で変更された $1 ファイルをコミット",
+  "Push $1 commit to $2": "$2 に $1 コミットをプッシュ",
+  "Pull $1 commit from $2": "$2 から $1 コミットをプル",
+  "$1 commit on $2 goes to $3.": "$2 の $1 コミットを $3 にプッシュします。",
+  "$1 of interface data · $2 terminal": "UI データ $1 · ターミナル $2 個",
+  "$1 step": "$1 ステップ",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "アプリが更新されました。実行中のタスクが完了すると、ローカルサービスが新しいバージョンに切り替わります。",
   " since “$1”": " 「$1」以降",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:

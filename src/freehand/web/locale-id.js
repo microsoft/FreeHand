@@ -1,4 +1,24 @@
 export default {
+  "$1 d": "$1 hari",
+  "$1 turns · $2–$3 of $4": "$1 giliran · $2–$3 dari $4",
+  "Turn $1: $2": "Giliran $1: $2",
+  "Turns $1–$2: $3": "Giliran $1–$2: $3",
+  "Preview $1": "Pratinjau $1",
+  "File actions: $1": "Tindakan berkas: $1",
+  "File actions": "Tindakan berkas",
+  "Comment on line $1": "Komentari baris $1",
+  "$1 · $2 characters, sent with the message": "$1 · $2 karakter, dikirim bersama pesan",
+  "$1 · $2 character, sent with the message": "$1 · $2 karakter, dikirim bersama pesan",
+  "$1 model found.": "$1 model ditemukan.",
+  "Commit $1 changed file on $2": "Commit $1 berkas yang berubah di $2",
+  "Push $1 commit to $2": "Kirim $1 commit ke $2",
+  "Pull $1 commit from $2": "Tarik $1 commit dari $2",
+  "$1 commit on $2 goes to $3.": "$1 commit di $2 akan dikirim ke $3.",
+  "$1 of interface data · $2 terminal": "$1 data antarmuka · $2 terminal",
+  "$1 step": "$1 langkah",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Aplikasi diperbarui. Layanan lokal akan beralih ke versi baru setelah tugas "
+      + "yang sedang berjalan selesai.",
   " since “$1”": " sejak “$1”",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:

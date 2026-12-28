@@ -1,6 +1,48 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
+    "Nothing here matches.": "没有匹配的文件。",
+    "This folder is empty.": "此文件夹为空。",
+    "Open working folder": "打开工作文件夹",
+    "Move to project…": "迁移到项目…",
+    "Not a Git repository": "不是 Git 仓库",
+    "This conversation's folder is not inside a Git repository, so there are no changes or history to show.":
+      "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。",
+    "Detached HEAD": "游离 HEAD",
+    "Up to date": "已同步",
+    "No upstream": "未设置上游",
+    "No textual difference.": "没有文本差异。",
+    "Diff truncated": "差异已截断",
+    "Untracked": "未跟踪",
+    "A content filter this repository configures was not run, so this file may not have changed":
+      "此仓库配置的内容过滤器未运行，该文件可能并未改动",
+    "not checked": "未计算",
+    "A blank page? The server may refuse to be framed: open it in your browser.": "页面空白？服务器可能禁止嵌入，请在浏览器中打开。",
+    "Start your dev server in a terminal, then type its address above. Only addresses on this computer open here.":
+      "先在终端里启动开发服务器，再在上方输入它的地址。这里只能打开本机地址。",
+    "Git actions…": "Git 操作…",
+    "Project scripts…": "项目脚本…",
+    "Web preview": "网页预览",
+    "Working tree": "工作目录",
+    "$1 of $2": "$1 / $2", "$1 d": "$1 天",
+    "$1 turns · $2–$3 of $4": "$1 轮 · 第 $2–$3 轮，共 $4 轮",
+    "Turn $1: $2": "第 $1 轮：$2",
+    "Turns $1–$2: $3": "第 $1–$2 轮：$3",
+    "Preview $1": "预览 $1",
+    "File actions: $1": "文件操作：$1",
+    "File actions": "文件操作",
+    "Comment on line $1": "评论第 $1 行",
+    "$1 · $2 characters, sent with the message": "$1 · $2 个字符，随消息发送",
+    "$1 · $2 character, sent with the message": "$1 · $2 个字符，随消息发送",
+    "$1 model found.": "已获取 $1 个模型。",
+    "Commit $1 changed file on $2": "提交 $2 上的 $1 个改动文件",
+    "Push $1 commit to $2": "推送 $1 个提交到 $2",
+    "Pull $1 commit from $2": "从 $2 拉取 $1 个提交",
+    "$1 commit on $2 goes to $3.": "$2 上的 $1 个提交将推送到 $3。",
+    "$1 of interface data · $2 terminal": "界面数据 $1 · $2 个终端",
+    "$1 step": "$1 步",
+    "The app was updated. The local service will switch to the new version when running tasks finish.":
+      "应用已更新，本地服务将在当前任务结束后自动切换到新版。",
     "Theme and spacing": "主题与间距",
     "System follows your computer's light or dark setting": "“系统”跟随电脑的浅色或深色设置",
     "Room between lines of lists and messages": "列表与消息的行距",
@@ -308,6 +350,7 @@
     [/^(\d+) sessions?$/, "$1 个会话", "$1 sessions", "$1 session"],
     [/^(\d+)m$/, "$1 分钟", "$1 min"],
     [/^(\d+)h$/, "$1 小时", "$1 h"],
+    [/^(\d+)d$/, "$1 天", "$1 d"],
   ];
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
     "Medium": "中", "Low": "低", "Minimal": "最低", "Max": "最高", "Extra high": "极高" });
@@ -649,6 +692,15 @@
     ["it", "Italiano"], ["tr", "Türkçe"], ["vi", "Tiếng Việt"], ["id", "Bahasa Indonesia"],
     ["pl", "Polski"], ["uk", "Українська"],
   ]);
+  function browserLanguage() {
+    for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+      const [base] = tag.split("-");
+      if (base === "zh") return new Intl.Locale(tag).maximize().script === "Hant" ? "zh-TW" : "zh";
+      if (base === "pt") return "pt-BR";
+      if (languages.has(base)) return base;
+    }
+    return "en";
+  }
   const originals = new WeakMap();
   let messages = null, scheduled = false, revision = 0;
   function translate(source) {
@@ -677,7 +729,7 @@
     const template = document.documentElement.lang === "zh-CN" && cn ? cn : translate(en);
     return values.length ? format(template, [null, ...values]) : template;
   }
-  window.freehandI18n = { languages, translate, tr };
+  window.freehandI18n = { languages, browserLanguage, translate, tr };
 
   // Keep the English source alongside the last write. A new tooltip or label from the app replaces both.
   function localize(node, key, current) {
@@ -758,11 +810,23 @@
       // Loading a previous selection must not undo a subsequent one.
       if (request !== revision) return;
     }
+    const changed = messages !== pack;
     messages = pack;
     document.documentElement.lang = code === "zh" ? "zh-CN" : code;
     const title = $("title");
     if (!view.state?.title && !title.isContentEditable) title.textContent = translate("New conversation");
     title.dataset.archived = pack ? translate("Archived") : "archived";
+    if (changed) {
+      // Only refresh controls inside rendered Markdown, never walk or translate the author's prose.
+      for (const button of document.querySelectorAll(".file-open[data-file],.file-more[data-file],.d-num[data-line]")) {
+        if (button.matches(".file-open")) button.title = tr("Preview $1", null, button.dataset.file);
+        else if (button.matches(".file-more")) {
+          button.title = translate("File actions");
+          button.setAttribute("aria-label", tr("File actions: $1", null, button.dataset.file));
+        } else button.title = tr("Comment on line $1", null, button.dataset.line);
+      }
+      window.dispatchEvent(new Event("freehand-language"));
+    }
     update(document.querySelectorAll(roots));
   };
 })();

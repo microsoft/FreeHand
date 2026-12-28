@@ -1,4 +1,24 @@
 export default {
+  "$1 d": "$1 T.",
+  "$1 turns · $2–$3 of $4": "$1 Runden · $2–$3 von $4",
+  "Turn $1: $2": "Runde $1: $2",
+  "Turns $1–$2: $3": "Runden $1–$2: $3",
+  "Preview $1": "Vorschau von $1",
+  "File actions: $1": "Dateiaktionen: $1",
+  "File actions": "Dateiaktionen",
+  "Comment on line $1": "Zeile $1 kommentieren",
+  "$1 · $2 characters, sent with the message": "$1 · $2 Zeichen, mit der Nachricht gesendet",
+  "$1 · $2 character, sent with the message": "$1 · $2 Zeichen, mit der Nachricht gesendet",
+  "$1 model found.": "$1 Modell gefunden.",
+  "Commit $1 changed file on $2": "$1 geänderte Datei auf $2 committen",
+  "Push $1 commit to $2": "$1 Commit nach $2 pushen",
+  "Pull $1 commit from $2": "$1 Commit von $2 abrufen",
+  "$1 commit on $2 goes to $3.": "$1 Commit auf $2 wird nach $3 gepusht.",
+  "$1 of interface data · $2 terminal": "$1 Oberflächendaten · $2 Terminal",
+  "$1 step": "$1 Schritt",
+  "The app was updated. The local service will switch to the new version when running tasks finish.":
+    "Die App wurde aktualisiert. Der lokale Dienst wechselt zur neuen Version, "
+      + "sobald die laufenden Aufgaben beendet sind.",
   " since “$1”": " seit „$1“",
   ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
       + "for code you do not trust."]:
