@@ -1,9 +1,12 @@
 """Reply files in registered Git worktrees, without granting access to neighbouring directories."""
 from __future__ import annotations
 
+import os
 import base64
 import json
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.parse import quote
 
 import pytest
@@ -49,7 +52,7 @@ def add_worktree(client, target, branch="release-demo"):
     git(client.hub.cwd, "worktree", "add", "-b", branch, str(target))
     notes = target / "docs" / "release notes 中文.md"
     notes.parent.mkdir()
-    notes.write_text("# Release notes\n\nPrepared in an isolated worktree.\n", encoding="utf-8")
+    notes.write_bytes("# Release notes\n\nPrepared in an isolated worktree.\n".encode("utf-8"))  # no \r\n on Windows
     return notes
 
 
@@ -107,6 +110,101 @@ def test_unrelated_repositories_parent_paths_and_symlink_escapes_stay_blocked(pr
             assert status == 404, data
         assert client.request(f"/api/sessions/{sid}/file-action", {"path": str(path), "action": "open"})[0] == 404
     assert not launches
+
+
+def test_external_file_can_only_be_revealed_by_its_explicit_path(project, tmp_path, launches, monkeypatch):
+    client, sid = project
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", str(tmp_path.resolve()))
+    file = tmp_path.resolve() / "Downloads" / "评审稿 (final).md"
+    file.parent.mkdir()
+    file.write_text("External document", encoding="utf-8")
+    at = f"/api/sessions/{sid}/file-action"
+    for route in ("file-info", "file-preview", "download", "file", "pdf"):
+        status, error = client.request(endpoint(sid, route, file))
+        assert status == 404
+        assert ("location" in error) == (route == "file-info")
+    for name in (file.name, "missing.md"):
+        status, data = client.request(endpoint(sid, "file-info", "~/Downloads/" + name))
+        assert status == 404
+        assert data["location"] == {"name": name, "path": str(file.parent / name), "reveal_label": "Show in Finder"}
+    for action in ("open", "preview", "browser", "editor"):
+        status, error = client.request(at, {"path": str(file), "action": action})
+        assert status == 404 and "location" not in error
+    alias = client.hub.cwd / "alias.md"
+    alias.symlink_to(file)
+    indirect = (alias, "../Downloads/" + file.name, client.hub.cwd / ".." / "Downloads" / file.name)
+    for path in indirect:
+        status, error = client.request(endpoint(sid, "file-info", path))
+        assert status == 404 and "location" not in error
+    for path in (*indirect, file.parent / "missing.zip", file.parent, "file://remote/a.zip"):
+        assert client.request(at, {"path": str(path), "action": "reveal"})[0] in (400, 404)
+    body = {"path": file.as_uri(), "action": "reveal"}
+    assert client.request(at, body, token=False)[0] == 403
+    assert not launches
+    assert client.request(at, body) == (200, {"ok": True})
+    assert [args for args, _ in launches] == [["/usr/bin/open", "-R", str(file)]]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_external_reveal_only_uses_the_file_manager(project, tmp_path, launches, monkeypatch, platform):
+    client, sid = project
+    archive = tmp_path.resolve() / "External file.zip"
+    archive.touch()
+    commands = {"darwin": ["/usr/bin/open", "-R", str(archive)],
+                "win32": f'explorer.exe /select,"{archive}"', "linux": ["xdg-open", str(archive.parent)]}
+    info = Mock(wraps=server.linked_file_info)
+    opener = Mock(wraps=server.linked_file_action)
+    run = Mock(wraps=server.run_file_command)
+    original_run = subprocess.run
+
+    def record(args, **kwargs):
+        if isinstance(args, str):
+            launches.append((args, kwargs))
+            return subprocess.CompletedProcess(args, 0)
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(server.subprocess, "run", record)
+    monkeypatch.setattr(server.sys, "platform", platform)
+    monkeypatch.setattr(server, "linked_file_info", info)
+    monkeypatch.setattr(server, "linked_file_action", opener)
+    monkeypatch.setattr(server, "run_file_command", run)
+    at = f"/api/sessions/{sid}/file-action"
+    assert client.request(at, {"path": str(archive), "action": "reveal"})[0] == 200
+    info.assert_not_called()
+    opener.assert_not_called()
+    run.assert_called_once_with(archive, "reveal")
+    assert [args for args, _ in launches] == [commands[platform]]
+    assert not launches[0][1].get("shell")
+
+
+def test_external_zip_menu_offers_only_reveal_and_copy(project, tmp_path, launches, chrome_page):
+    client, sid = project
+    archive = tmp_path.resolve() / "Downloads" / "FreeHand Mac.zip"
+    archive.parent.mkdir()
+    archive.touch()
+    c = client.hub.controller(sid)
+    c.agent.journal("user", text="Package the project for another Mac.")
+    c.agent.journal("assistant", text=f"Ready in Downloads: [{archive.name}]({archive.as_uri()})")
+    c.mine()
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f"openSession({json.dumps(sid)})")
+    page.wait_for("Boolean(log.querySelector('.file-open'))")
+    page.eval("navigator.clipboard.writeText = async text => { window.copiedPath = text; }")
+    page.eval("log.querySelector('.file-more').click()")
+    page.wait_for("Boolean(document.querySelector('.pop, .toast-message'))")
+    items = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert items == ["Show in Finder", "Copy path"]
+    click(page, ".pop button:last-of-type")
+    assert page.eval("window.copiedPath") == str(archive)
+    assert not launches
+    page.eval("log.querySelector('.file-open').dispatchEvent(new MouseEvent('contextmenu', "
+              "{bubbles: true, cancelable: true}))")
+    page.wait_for("Boolean(document.querySelector('.pop button'))")
+    click(page, ".pop button:first-of-type")
+    wait_until(lambda: len(launches) == 1, what="explicit reveal request")
+    assert launches[0][0] == ["/usr/bin/open", "-R", str(archive)]
+    assert not page.exceptions
 
 
 def test_removed_worktree_is_not_kept_in_an_allowlist(project, tmp_path):
@@ -272,7 +370,8 @@ def test_worktree_markdown_preview_and_context_actions(project, tmp_path, chrome
 @pytest.mark.parametrize("mode", ["truncated", "prunable", "bare"])
 def test_incomplete_or_inactive_worktree_listings_do_not_grant_access(project, tmp_path, monkeypatch, mode):
     client, sid = project
-    notes = add_worktree(client, tmp_path / 'release "quoted" 中文')
+    quote_mark = "'" if os.name == "nt" else '"'               # Windows has no file names with a double quote
+    notes = add_worktree(client, tmp_path / f'release {quote_mark}quoted{quote_mark} 中文')
     assert client.request(endpoint(sid, "file-preview", notes))[0] == 200
     real_git = workbench.git
 

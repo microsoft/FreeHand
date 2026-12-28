@@ -62,6 +62,43 @@ def test_desktop_rasters_are_current_and_have_the_expected_canvas():
             assert struct.unpack(">IIBB", data[16:26]) == (1024, 1024, 8, 6)
 
 
+def tiff_pages(data):
+    """The width, height and horizontal resolution of each page, read from the file's directories."""
+    order = {b"II": "<", b"MM": ">"}[data[:2]]
+
+    def read(kind, at):
+        return struct.unpack_from(order + kind, data, at)
+
+    pages, (directory,) = [], read("I", 4)
+    while directory:
+        tags, end = {}, directory + 2 + 12 * read("H", directory)[0]
+        for entry in range(directory + 2, end, 12):
+            tag, kind = read("HH", entry)
+            if kind in (3, 4):
+                tags[tag] = read("H" if kind == 3 else "I", entry + 8)[0]
+            elif kind == 5:
+                above, below = read("II", read("I", entry + 8)[0])
+                tags[tag] = above / below
+        pages.append((tags[256], tags[257], tags[282]))
+        (directory,) = read("I", end)
+    return pages
+
+
+def test_disk_image_background_is_current_and_fills_the_window_at_both_densities():
+    manifest = json.loads((ROOT / "desktop/build/icons.json").read_text())["disk_image"]
+    picture = "desktop/build/dmg-background.tiff"
+    assert set(manifest["sha256"]) == {picture, "src/freehand/web/welcome-tagline.svg"}
+    for name, digest in manifest["sha256"].items():
+        data = (ROOT / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == digest, f"Regenerate desktop icons: {name} has changed"
+    # Finder takes the window's size from the first page and draws the second one on a Retina display.
+    width, height = manifest["window"]
+    assert tiff_pages((ROOT / picture).read_bytes()) == [(width, height, 72), (2 * width, 2 * height, 144)]
+    build = json.loads((ROOT / "desktop/package.json").read_text())["build"]
+    assert build["dmg"]["background"] == "build/dmg-background.tiff"
+    assert not any("dmg-background" in name for name in build["files"]), "The picture belongs to the disk image only"
+
+
 def test_desktop_packages_use_the_current_icons():
     build = json.loads((ROOT / "desktop/package.json").read_text())["build"]
     assert build["mac"]["icon"] == "build/icon-mac.png"
@@ -77,7 +114,7 @@ def test_web_serves_the_same_brand_assets_that_ship_on_disk():
 
 
 def test_readme_references_both_updated_headers_with_a_shared_cache_version():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     urls = re.findall(r'(?:srcset|src)="(docs/assets/readme-header-(?:light|dark)\.svg\?v=[^"]+)"', readme)
     assert len(urls) == 2
     assert {url.split("?")[0] for url in urls} == {
@@ -88,7 +125,7 @@ def test_readme_references_both_updated_headers_with_a_shared_cache_version():
 
 
 def test_readme_shows_the_benchmark_chart_after_the_title():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     chart = "docs/assets/readme-header-benchmarks.png"
     assert readme.index("\n# Freehand\n") < readme.index(chart) < readme.index("\n## The idea\n")
     assert (ROOT / chart).is_file()
