@@ -1885,7 +1885,8 @@ function bindReplyImages(node) {
       fallback.dataset.alt = img.alt;
       img.replaceWith(fallback);
     }, { once: true });
-    img.src = authURL(`/api/sessions/${view.session}/file?path=${encodeURIComponent(img.dataset.path)}`);
+    const reply = Number.isSafeInteger(node.replyTurn) ? `&reply=${node.replyTurn}` : "";
+    img.src = authURL(`/api/sessions/${view.session}/file?path=${encodeURIComponent(img.dataset.path)}${reply}`);
   }
 }
 
@@ -1902,7 +1903,11 @@ function fillSay(node, text) {
   node.prepend(button);
   return node;
 }
-const sayNode = (text, cls = "say") => fillSay(el("div", cls), text);
+function sayNode(text, cls = "say", turn) {
+  const node = el("div", cls);
+  node.replyTurn = turn;
+  return fillSay(node, text);
+}
 
 function clockTime(ms) {
   const d = new Date(ms);
@@ -2089,6 +2094,7 @@ function showEvent(ev) {
       }
       break;
     case "model_call":
+      view.replyTurn = ev.turn;
       view.callNodes = new Set();
       clearRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
@@ -2100,6 +2106,7 @@ function showEvent(ev) {
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
+        node.replyTurn = view.replyTurn;
         view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
         view.callNodes?.add(node);
         if (!view.replaying && !ev.buffered) freshly(node);
@@ -2110,7 +2117,7 @@ function showEvent(ev) {
     case "assistant":
       closeBlocks();
       endGroup();
-      add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
+      add(sayNode(ev.text, ev.cut ? "say cut" : "say", ev.turn));
       break;
     case "reasoning":
     case "thought":
@@ -4652,6 +4659,7 @@ function drawOpening(data, opened = false) {
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
   if (data.returned?.length) restoreFollowups(data.returned, opened);
+  view.replyTurn = data.said_turn;
   if (data.said) show({ type: "text", delta: data.said, buffered: true });
 }
 

@@ -1152,7 +1152,7 @@ class Handler(BaseHTTPRequestHandler):
             kind = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
             self.reply(200, path.read_bytes(), kind[path.suffix[1:]], {"Cache-Control": "private, max-age=86400"})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "file":
-            data, kind = hub.controller(parts[2]).image_file(query.get("path", ""))
+            data, kind = hub.controller(parts[2]).reply_image(query.get("path", ""), query.get("reply", ""))
             self.reply(200, data, kind, {"Cache-Control": "no-store"})
         elif (len(parts) == 4 and parts[:2] == ["api", "sessions"]
               and parts[3] in ("file-info", "file-preview", "download")):
