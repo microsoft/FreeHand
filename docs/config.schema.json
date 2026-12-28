@@ -180,10 +180,6 @@
         }
       }
     },
-    "cache_instructions": {
-      "description": "Send fixed instructions as the first developer message for GPT-6.3 Astra prompt caching.",
-      "type": "boolean", "default": false
-    },
     "cache_keepalive_s": {
       "description": "Anthropic cache refresh interval during commands. Zero or null disables it.",
       "type": ["number", "null"], "minimum": 0, "default": 240

@@ -962,45 +962,54 @@ def test_responses_prune_transformations_drops_only_removed_reasoning():
     ]
 
 
-def test_astra_cache_instructions_only_changes_outgoing_prefix():
+def test_official_astra_caches_instructions_only_in_the_outgoing_prefix():
     api = providers.Responses()
     user = api.user([{"type": "input_text", "text": "hello"}])
     status = api.note("[harness] turn 1")
-    agent = SimpleNamespace(cfg={"model": "gpt-6.3-astra"}, prompt="fixed", tools=[],
-                            items=[user, status], meta={"session_id": "same"})
+    agent = SimpleNamespace(cfg={"model": "gpt-6.3-astra", "api_base": "https://gateway.example/v1"},
+                            prompt="fixed", tools=[], items=[user, status], meta={"session_id": "same"})
     original = api.body(agent, plan=True)
     assert original["instructions"] == "fixed" and original["input"] == [user, status]
-    agent.cfg["cache_instructions"] = True
     expected = dict(original, instructions="", input=[api.note("fixed"), user, status])
+    agent.cfg["api_base"] = api.api_base + "/"
     for plan in (True, False, True):
         assert api.body(agent, plan) == expected
         assert agent.items == [user, status]
+    agent.cfg["cache_instructions"] = False  # A session saved before automatic caching.
+    assert api.body(agent, plan=True) == expected
 
 
-@pytest.mark.parametrize("model,effort,summary", [
-    ("gpt-6.2-astra", "medium", False), ("gpt-6.2-sol", "medium", False), ("gpt-6.1-sol", "medium", False),
-    ("gpt-5", "medium", False), ("custom/gpt-6.3-astra", "medium", False),
-    ("gpt-6.3-astra", "persistent", False), ("gpt-6.3-astra", "medium", True),
+@pytest.mark.parametrize("overrides,summary", [
+    ({"model": "gpt-6.2-astra"}, False), ({"model": "gpt-6.2-sol"}, False), ({"model": "gpt-6.1-sol"}, False),
+    ({"model": "gpt-5"}, False), ({"model": "custom/gpt-6.3-astra"}, False),
+    ({"reasoning_effort": "persistent"}, False), ({}, True),
+    ({"api_base": "https://gateway.example/v1"}, False), ({"api_base": "https://api.openai.com/v1/custom"}, False),
+    ({"gateway": {"api_base": "https://api.openai.com/v1"}}, False),
 ])
-def test_instruction_experiment_preserves_other_requests(model, effort, summary):
+def test_other_requests_keep_top_level_instructions(overrides, summary):
     api = providers.Responses()
-    agent = SimpleNamespace(cfg={"model": model, "reasoning_effort": effort}, prompt="fixed", tools=[],
-                            items=[api.user([{"type": "input_text", "text": "hello"}])],
+    cfg = {"model": "gpt-6.3-astra", "api_base": api.api_base, **overrides}
+    agent = SimpleNamespace(cfg=cfg, prompt="fixed", tools=[], items=[api.user([{"type": "input_text", "text": "hi"}])],
                             meta={"session_id": "same"}, _compacting=summary)
     for plan in (True, False):
         agent.cfg.pop("cache_instructions", None)
-        before = json.dumps(api.body(agent, plan))
+        body = api.body(agent, plan)
+        assert body["instructions"] == "fixed" and body["input"] == agent.items
+        before = json.dumps(body)
         agent.cfg["cache_instructions"] = True
         assert json.dumps(api.body(agent, plan)) == before
 
 
 @pytest.mark.parametrize("interactive", [True, False])
-def test_new_astra_sessions_opt_in_to_instruction_caching(tmp_path, monkeypatch, interactive):
+def test_new_astra_sessions_need_no_instruction_setting(tmp_path, monkeypatch, interactive):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
     settings = {"provider": "openai-responses", "model": "gpt-6.3-astra"}
     path = tmp_path / "config.json"
     path.write_text(json.dumps(settings))
-    assert not session.new_config(tmp_path, interactive=interactive).get("cache_instructions")
-    path.write_text(json.dumps({**settings, "cache_instructions": True}))
     cfg = session.new_config(tmp_path, interactive=interactive)
-    assert cfg["cache_instructions"] is True
+    assert "cache_instructions" not in cfg
+    path.write_text(json.dumps({**settings, "cache_instructions": True}))
+    assert session.new_config(tmp_path, interactive=interactive) == cfg
+    api = providers.Responses()
+    agent = SimpleNamespace(cfg=cfg, prompt="fixed", tools=[], items=[], meta={"session_id": "same"})
+    assert api.body(agent, plan=False)["input"] == [api.note("fixed")]

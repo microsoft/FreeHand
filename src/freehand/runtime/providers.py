@@ -362,7 +362,8 @@ class Responses:
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
         # Astra renders top-level instructions after the last cacheable message. Keep the prefix off the transcript.
-        if (cfg.get("cache_instructions") is True and body["model"] == "gpt-6.3-astra" and agent.prompt
+        if (body["model"] == "gpt-6.3-astra" and agent.prompt and not cfg.get("gateway")
+                and str(cfg.get("api_base", self.api_base)).rstrip("/") == self.api_base
                 and not persistent and not getattr(agent, "_compacting", False)):
             items.insert(0, self.note(agent.prompt))
             body["instructions"] = ""

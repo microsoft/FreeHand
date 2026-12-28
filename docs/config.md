@@ -63,7 +63,6 @@ own `config.json`.
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
-| `cache_instructions` | boolean | `false` | let GPT-6.3 Astra cache fixed instructions (see below) |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `instruction_fallbacks` | list of file names | `["CLAUDE.md"]` | in a trusted folder, a directory with no `AGENTS.md` reads the first of these that exists instead; never both. `[]` turns it off |
@@ -78,11 +77,10 @@ own `config.json`.
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
 
-Set `"cache_instructions": true` in `~/.freehand/config.json` to opt in for new sessions. When the Responses API
-request names `gpt-6.3-astra` exactly, Freehand sends the same fixed instructions as the first developer message
-instead of in the top-level `instructions` field. This changes instruction order so later calls can reuse the prefix.
-It does not change the saved transcript or status messages. Persistent mode and compaction requests keep the original
-layout. Leave this off for gateways that require nonempty top-level instructions.
+When you use `gpt-6.3-astra` directly through OpenAI's Responses API (ChatGPT sign-in or API key), Freehand sends
+fixed instructions as the first developer message so later requests can reuse the cached prefix. This is automatic
+and does not change the saved transcript or status messages. Other models, gateways, Persistent mode and compaction
+requests keep the original instruction order.
 
 ### Models settings (web and desktop)
 
