@@ -307,10 +307,20 @@ async function background(t, platform, packageType, changes = {}) {
     showMac: async () => { calls.push('mac'); return true; }, reveal: () => calls.push('reveal'),
     saveDrafts: async () => { calls.push('save'); },
     callService: async (route) => { calls.push(route); return { busy: false }; },
+    launch: (file, args, options) => {
+      calls.push(path.basename(file));
+      assert.equal(file, path.join(directory, 'Freehand-Setup.exe'));
+      assert.deepEqual(args, ['/S', '--updated']);
+      assert.deepEqual(options, { detached: true, stdio: 'ignore' });
+      const setup = new EventEmitter();
+      setup.unref = () => calls.push('detached');
+      queueMicrotask(() => setup.emit('spawn'));
+      return setup;
+    },
     install: async (file) => { calls.push(path.basename(file)); }, ...changes };
   return { ...createBackground(options), calls, target, directory };
 }
-for (const [platform, type, file] of [['win32', '', 'Freehand-Setup-0.2.0.exe'],
+for (const [platform, type, file] of [['win32', '', 'Freehand-Setup.exe'],
   ['linux', 'AppImage', 'Freehand-0.2.0.AppImage'], ['linux', 'deb', 'freehand-desktop_0.2.0_amd64.deb'],
   ['linux', 'rpm', 'freehand-desktop-0.2.0.x86_64.rpm']]) {
   test(`${platform} ${type} only installs the verified package on idle exit`, async (t) => {
@@ -319,10 +329,29 @@ for (const [platform, type, file] of [['win32', '', 'Freehand-Setup-0.2.0.exe'],
     assert.deepEqual(b.calls, ['download']);
     assert.ok(b.ready());
     await b.apply();
-    assert.deepEqual(b.calls, ['download', '/api/ping', 'save', '/api/ping', '/api/shutdown', file]);
+    const expected = ['download', '/api/ping', 'save', '/api/ping', '/api/shutdown', file];
+    if (platform === 'win32') expected.push('detached');
+    assert.deepEqual(b.calls, expected);
     assert.equal(b.ready(), false);
   });
 }
+
+test('Windows rechecks its fixed local installer after service shutdown', async (t) => {
+  let stopped = false;
+  const b = await background(t, 'win32', '', {
+    callService: async (route) => {
+      if (route === '/api/shutdown') {
+        await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'changed');
+        stopped = true;
+      }
+      return { busy: false };
+    },
+  });
+  await b.check();
+  await b.apply();
+  assert.ok(stopped);
+  assert.deepEqual(b.calls, ['download', 'save']);
+});
 
 test('Mac downloads for the exact architecture, reveals it and never runs it', async (t) => {
   const b = await background(t, 'darwin', '', { arch: 'arm64' });
@@ -341,9 +370,9 @@ test('invalid, mismatched or changed assets are never installed', async (t) => {
     if (change === 'hash') asset.digest = 'sha256:' + '0'.repeat(64);
     if (change === 'size') asset.size++;
     await b.check();
-    if (change === 'after') await fs.writeFile(path.join(b.directory, asset.name), 'tampered');
+    if (change === 'after') await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'tampered');
     await b.apply();
-    assert.ok(!b.calls.includes('/api/shutdown') && !b.calls.includes(asset.name));
+    assert.ok(!b.calls.includes('/api/shutdown') && !b.calls.some((call) => call.endsWith('.exe')));
   }
 });
 

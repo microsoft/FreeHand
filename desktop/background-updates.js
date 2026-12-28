@@ -40,12 +40,19 @@ function downloadInstaller(url, file, size) {
   });
 }
 
+// Only the local cache directory and a fixed name determine the executable, never release metadata.
+const windowsSetup = (directory) => path.join(directory, "Freehand-Setup.exe");
+
+async function installWindows(directory, asset, launch) {
+  const file = windowsSetup(directory);
+  if (!await verified(file, asset)) return;
+  const setup = launch(file, ["/S", "--updated"], { detached: true, stdio: "ignore" });
+  await once(setup, "spawn");
+  setup.unref();
+}
+
 async function installPackage(file, packageType, asset, appImage = process.env.APPIMAGE) {
-  if (process.platform === "win32") {
-    const setup = spawn(file, ["/S", "--updated"], { detached: true, stdio: "ignore" });
-    await once(setup, "spawn");
-    setup.unref();
-  } else if (packageType === "AppImage") {
+  if (packageType === "AppImage") {
     if (!path.isAbsolute(appImage) || !(await fs.lstat(appImage)).isFile()) throw new Error("No installed AppImage");
     // A cache on another filesystem must not turn replacement into an unlink followed by a partial copy.
     const temp = await fs.mkdtemp(path.join(path.dirname(appImage), ".freehand-"));
@@ -69,7 +76,7 @@ async function installPackage(file, packageType, asset, appImage = process.env.A
 
 function createBackground({ directory, platform, arch, packageType, currentVersion, channel, enabled,
   callService, saveDrafts, showMac, reveal, releases = publishedReleases, download = downloadInstaller,
-  install = installPackage }) {
+  install = installPackage, launch = spawn }) {
   let pending, queued, diskImage;
   async function stage() {
     if (!enabled() || (platform === "linux" && !["AppImage", "deb", "rpm"].includes(packageType))) return;
@@ -82,7 +89,7 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
     if (!asset || !/^sha256:[0-9a-f]{64}$/.test(asset.digest) || !Number.isSafeInteger(asset.size)
       || asset.size < 1 || asset.size > 1024 ** 3) return;
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    const file = path.join(directory, asset.name);
+    const file = platform === "win32" ? windowsSetup(directory) : path.join(directory, asset.name);
     // A quit during download can leave a partial file behind. This directory belongs to the single app instance.
     for (const old of await fs.readdir(directory, { withFileTypes: true })) {
       if (old.isDirectory() && /^download-[a-zA-Z0-9]{6}$/.test(old.name)) {
@@ -92,7 +99,7 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
     if (!await verified(file, asset)) {
       const temp = await fs.mkdtemp(path.join(directory, "download-"));
       try {
-        const partial = path.join(temp, asset.name);
+        const partial = path.join(temp, path.basename(file));
         await download(url, partial, asset.size);
         if (!enabled() || !await verified(partial, asset)) return;
         await fs.rename(partial, file);
@@ -101,7 +108,7 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
     if (!enabled()) return;
     // Keep only the latest verified installer in this private cache, never files in the user's Downloads folder.
     for (const old of await fs.readdir(directory, { withFileTypes: true })) {
-      if (old.isFile() && old.name !== asset.name && /^(Freehand-|freehand-desktop[-_])/.test(old.name)) {
+      if (old.isFile() && old.name !== path.basename(file) && /^(Freehand-|freehand-desktop[-_])/.test(old.name)) {
         await fs.unlink(path.join(directory, old.name)).catch(() => {});
       }
     }
@@ -131,7 +138,8 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
       await saveDrafts();
       if (!enabled() || (await callService("/api/ping")).busy !== false) return;
       await callService("/api/shutdown", {});
-      await install(file, packageType, asset);
+      if (platform === "win32") await installWindows(directory, asset, launch);
+      else await install(file, packageType, asset);
     } catch { /* Ordinary quit still succeeds. The next launch rechecks the release and verifies the cache. */ }
   }
   return { check, ready, apply, showDownloaded, clear: () => { queued = diskImage = null; } };
