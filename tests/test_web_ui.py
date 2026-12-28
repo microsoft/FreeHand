@@ -92,6 +92,20 @@ def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_co
     assert page.eval("getSelection().toString()").split() == ["Microsoft", "Teams", "Example"]
 
 
+def test_markdown_task_checks_and_wrapped_text(page):
+    source = "- [x] Done\n- [ ] " + "Pending " * 30
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    marks, starts = page.eval("""(() => {
+      const boxes = [...log.querySelectorAll('li.task > .box')];
+      const range = document.createRange();
+      range.selectNodeContents(boxes[1].nextSibling);
+      return [boxes.map(box => getComputedStyle(box).maskImage !== 'none'),
+              [...range.getClientRects()].map(rect => rect.left)];
+    })()""")
+    assert marks == [True, False]
+    assert len(starts) > 1 and len(set(starts)) == 1
+
+
 def test_markdown_fence_preview_source_and_copy_while_streaming(page):
     page.call('Emulation.setDeviceMetricsOverride', dict(width=375, height=812, deviceScaleFactor=1, mobile=True))
     body = '## Release notes\n\nA **change** to `example()` with <tag> & ' + 'details ' * 60
