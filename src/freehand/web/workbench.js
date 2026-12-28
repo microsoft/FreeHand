@@ -7,7 +7,8 @@
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
-  // The active language may change after the startup preferences were loaded.
+  const { languages } = window.freehandI18n;
+  if (!languages.has(prefs.language)) prefs.language = "en";
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
@@ -265,13 +266,13 @@
   // Spending through the period as one rising line: what was spent by each day, each session counted whole on the
   // day it was last used (by month for all time). A shape of the spending, not an invoice.
   const money = (n) => n > 0 && n < 0.01 ? "<$0.01"
-    : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    : `$${n.toLocaleString(document.documentElement.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   function usageBuckets(found, period) {
     const byMonth = period === "year";
     const key = (t) => { const d = new Date(t * 1000);
       return byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
     const buckets = [], now = new Date();
-    const name = (d) => d.toLocaleDateString(undefined, byMonth ? { month: "short" }
+    const name = (d) => d.toLocaleDateString(document.documentElement.lang, byMonth ? { month: "short" }
       : { month: "short", day: "numeric" });
     if (byMonth) {                                  // the whole year, the months still to come drawn empty
       for (let m = 0; m < 12; m++) { const d = new Date(now.getFullYear(), m, 1);
@@ -1184,7 +1185,7 @@
         const figures = el("div", "usage-figures");
         const stat = (label, n) => { const box = el("div", "usage-stat");
           box.append(el("span", "", label), el("b", "", n)); return box; };
-        figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
+        figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString(document.documentElement.lang)),
           stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
           stat(tr("Input tokens", "输入 tokens"), tokens(found.reduce((n, s) => n + (s.input || 0), 0))),
           stat(tr("Output tokens", "输出 tokens"), tokens(found.reduce((n, s) => n + (s.output || 0), 0))));
@@ -2620,32 +2621,31 @@
       const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
         ? document.documentElement.dataset.theme : "system";
       const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };
-      const font = select([["system", tr("System", "系统")], ["serif", tr("Serif", "衬线")],
-        ["mono", tr("Monospace", "等宽")]], prefs.font, (v) => change("font", v));
+      const font = select([["system", "System"], ["serif", "Serif"],
+        ["mono", "Monospace"]], prefs.font, (v) => change("font", v));
       // a size to pick from a list, as in the system's own settings, not a number to type and check
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
       const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
+      const language = select(languages, prefs.language, (v) => change("language", v));
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
       language.setAttribute("aria-label", "Language");
-      body.append(el("h3", "", tr("Theme and spacing", "主题与间距")),    // the page itself is "Appearance"
-        card(tr("Theme", "主题"), tr("System follows your computer's light or dark setting",
-          "“系统”跟随电脑的浅色或深色设置"), seg([["system", tr("System", "系统"), "monitor"],
-          ["light", tr("Light", "浅色"), "sun"], ["dark", tr("Dark", "深色"), "moon"]], themeNow, async (choice) => {
+      body.append(el("h3", "", "Theme and spacing"),    // the page itself is "Appearance"
+        card("Theme", "System follows your computer's light or dark setting", seg([["system", "System", "monitor"],
+          ["light", "Light", "sun"], ["dark", "Dark", "moon"]], themeNow, async (choice) => {
           applyTheme(choice);                           // at once, before the server has it
           try { await api("/api/settings", { key: "web_theme", value: choice, ...locationBody() }); }
           catch (err) { toast(err.message); }
           if (active(body)) open("appearance");
         })),
-        card(tr("Density", "密度"), tr("Room between lines of lists and messages", "列表与消息的间距"),
-          seg([["comfortable", tr("Comfortable", "舒适")], ["compact", tr("Compact", "紧凑")]], prefs.density,
+        card("Density", "Room between lines of lists and messages",
+          seg([["comfortable", "Comfortable"], ["compact", "Compact"]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
-        el("h3", "", tr("Text", "文字")),
-        card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
-        card(tr("Font size", "字号"), "", fontSize),
-        el("h3", "", tr("Language", "语言")),
-        card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
+        el("h3", "", "Text"),
+        card("Font", "Of conversations and the message box", font),
+        card("Font size", "", fontSize),
+        el("h3", "", "Language"),
+        card("Language", "Of Freehand's own words; the model answers in yours",
           language));
     },
     async shortcuts(body) {
@@ -2742,10 +2742,10 @@
           const done = await post("repair-config", { confirm: true }); toast(`Backup: ${done.backup}`); open("health");
         }
       }, "danger"));
+      const started = new Date(data.started * 1000).toLocaleString(document.documentElement.lang);
       body.replaceChildren(el("h3", "", tr("Local service", "本机服务")),
-        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString()}`,
-          `启动于 ${new Date(data.started * 1000).toLocaleString()}`), value(data.busy ? tr("Working", "运行中")
-          : tr("Healthy · idle", "正常 · 空闲"))),
+        card(tr("Status", "状态"), tr(`Started ${started}`, `启动于 ${started}`),
+          value(data.busy ? tr("Working", "运行中") : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
         card(tr("Storage", "存储"), tr(`${size(data.ui_bytes)} of interface data · ${data.terminals} terminals`,
@@ -2779,18 +2779,10 @@
     }
   }, true);
   function applyAppearance() {
-    document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
-    const translations = { "#new span": ["New conversation", "新建会话"], "#settings span": ["Settings", "设置"],
-      "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
-    for (const [selector, labels] of Object.entries(translations)) {
-      const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);
-    }
-    input.placeholder = tr("Ask anything, or describe a task", "问个问题，或描述你想完成的任务");
-    if (!view.state?.title && !$("title").isContentEditable) $("title").textContent = tr("New conversation", "新建会话");
-    window.freehandLanguage?.(prefs.language);
+    window.freehandLanguage(prefs.language);
   }
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());

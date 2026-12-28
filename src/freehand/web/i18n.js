@@ -1,6 +1,11 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
+    "Theme and spacing": "主题与间距",
+    "System follows your computer's light or dark setting": "“系统”跟随电脑的浅色或深色设置",
+    "Room between lines of lists and messages": "列表与消息的行距",
+    "Of conversations and the message box": "用于对话与输入框",
+    "Of Freehand's own words; the model answers in yours": "界面语言；模型会用你的语言回答",
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
     "Override model ID": "覆盖模型 ID", "Override reasoning_effort": "覆盖推理强度",
@@ -270,6 +275,8 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [/^Enter sends · (⌘|Ctrl\+)Enter queues · Shift\+Enter new line$/, "Enter 发送 · $1Enter 排队 · Shift+Enter 换行",
+      "Enter sends · $1Enter queues · Shift+Enter new line"],
     [/^(\d+) of (\d+)$/, "$1 / $2"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
@@ -278,24 +285,19 @@
     "无法还原文件：此操作会影响内嵌 Git 仓库「$1」。检查点未备份该仓库的文件和历史。"
       + "未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。"],
     [/^Read only · (.+)$/, "只读 · $1"],
-    [/^Retrying in (\d+)s$/, "$1 秒后重试"],
+    [/^Retrying in (\d+)s$/, "$1 秒后重试", "Retrying in $1s"],
     [/^Asked (\d+) questions$/, "问了 $1 个问题"],
     [/^Reconnecting (\d+\/\d+)$/, "正在重新连接 $1"],
     [/^Retrying request (\d+\/\d+)$/, "正在重试请求 $1"],
     [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
     [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
     [/^ since “(.+)”$/, " 自“$1”以来"],
-    [/^Worked for (.+)$/, "已工作 $1"], [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
+    [/^Worked for (.+)$/, "已工作 $1", "Worked for $1"],
+    [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
     [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
     [/^(\d+) sessions?$/, "$1 个会话"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
   ];
-  const translate = (source) => {
-    const key = source.trim();
-    if (zh[key]) return zh[key];
-    for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
-    return null;
-  };
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
     "Medium": "中", "Low": "低", "Minimal": "最低", "Max": "最高", "Extra high": "极高" });
   // What a walk through every page in Chinese still found in English: page bodies, tooltips, the pickers.
@@ -570,7 +572,8 @@
     [/^(.+) · The (.+) API, at (.+)$/, "$1 · $2 接口，地址 $3"],
     [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
-    [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
+    [/^The (.+) API$/, "$1 接口"],
+    [/^New conversation in (.+)$/, "在 $1 中新建会话", "New conversation in $1"],
     [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
     [/^Questions (\d+–\d+)$/, "第 $1 题"], [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题"],
@@ -590,13 +593,49 @@
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
   );
+  // Keep the original preference value for Simplified Chinese. Only registered packs may be imported.
+  const languages = new Map([
+    ["en", "English"], ["zh", "简体中文"], ["zh-TW", "繁體中文"], ["ja", "日本語"], ["ko", "한국어"],
+    ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"], ["pt-BR", "Português (Brasil)"], ["ru", "Русский"],
+    ["it", "Italiano"], ["tr", "Türkçe"], ["vi", "Tiếng Việt"], ["id", "Bahasa Indonesia"],
+    ["pl", "Polski"], ["uk", "Українська"],
+  ]);
   const originals = new WeakMap();
-  let language = "en", scheduled = false;
+  let messages = null, scheduled = false, revision = 0;
+  function translate(source) {
+    if (!messages) return source;
+    const key = source.trim();
+    if (Object.hasOwn(messages, key)) return messages[key];
+    for (const [re, cn, id] of patterns) {
+      const template = messages === zh ? cn : id && messages[id];
+      if (template && re.test(key)) return key.replace(re, template);
+    }
+    // Keyboard shortcuts are platform-specific and are not part of the translated label.
+    const shortcut = key.match(/^(.+) (\([^)]+\))$/);
+    if (shortcut && Object.hasOwn(messages, shortcut[1])) return `${messages[shortcut[1]]} ${shortcut[2]}`;
+    return source;
+  }
+  window.freehandI18n = { languages, translate };
+
+  // Keep the English source alongside the last write. A new tooltip or label from the app replaces both.
+  function localize(node, key, current) {
+    const saved = originals.get(node);
+    const previous = saved?.[key];
+    const source = previous?.value === current ? previous.source : current;
+    const value = source === null ? null : translate(source);
+    if (source !== value) {
+      if (!saved) originals.set(node, {});
+      originals.get(node)[key] = { source, value };
+    } else if (previous) delete saved[key];
+    if (value === current) return;
+    if (key === "text") node.nodeValue = value;
+    else node.setAttribute(key, value);
+  }
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea,.file-name,.commit-row,"
-    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw,"
-    + ".receipt .said";
+  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
+    + ".file-name,.commit-row,.palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,"
+    + "#next-question-text,.raw,.receipt .said";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .step.asked > summary,#log .retry-status,"
     + "#log .asked-skipped,"
@@ -611,28 +650,13 @@
       while (walker.nextNode()) {
         const node = walker.currentNode;
         if (node.parentElement?.closest(excluded)) continue;
-        let source = originals.get(node) || node.nodeValue;
-        if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
-        const translated = translate(source);
-        if (!translated) continue;
-        originals.set(node, source);
-        const value = language === "zh" ? translated : source;
-        if (node.nodeValue !== value) node.nodeValue = value;
+        localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
         if (node.closest(excluded)) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
-          const originalKey = "data-i18n-" + key;
-          const now = node.getAttribute(key);
-          let original = node.getAttribute(originalKey) || now;
-          // set anew by the page since (a tooltip that says what is current): that is the original now
-          if (now !== null && now !== original && now !== translate(original)) original = now;
-          // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
-          const to = original === null ? null : translate(original);
-          if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
-          if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original);
-          const value = language === "zh" ? to : original;
-          if (now !== value) node.setAttribute(key, value);
+          if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
+          localize(node, key, node.getAttribute(key));
         }
       }
     }
@@ -662,9 +686,21 @@
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true,
     attributeFilter: ["placeholder", "aria-label", "title"] });
-  window.freehandLanguage = (value) => {
-    language = value;
-    document.documentElement.lang = value === "zh" ? "zh-CN" : "en";
+  window.freehandLanguage = async (value) => {
+    const request = ++revision;
+    let code = languages.has(value) ? value : "en";
+    let pack = code === "zh" ? zh : null;
+    if (!pack && code !== "en") {
+      try { pack = (await import(`./locale-${code}.js`)).default; }
+      catch { code = "en"; }
+      // Loading a previous selection must not undo a subsequent one.
+      if (request !== revision) return;
+    }
+    messages = pack;
+    document.documentElement.lang = code === "zh" ? "zh-CN" : code;
+    const title = $("title");
+    if (!view.state?.title && !title.isContentEditable) title.textContent = translate("New conversation");
+    title.dataset.archived = pack ? translate("Archived") : "archived";
     update(document.querySelectorAll(roots));
   };
 })();
