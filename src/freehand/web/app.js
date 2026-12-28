@@ -4587,6 +4587,9 @@ function putInInput(text) {
 // *going*: the project being opened (openFolder). The draft before is kept where it was written, and from here the
 // page is on the project: the welcome names it, and its draft is the one brought.
 function clearSession(loading = false, going = null) {
+  // The visible session can already belong to a different project than the sidebar. New follows the session.
+  const target = view.sessionProject;
+  if (!going && target && target.path !== view.cwd) return openFolder(target.path, target.loading);
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
   if (going) view.going = going;
@@ -4703,6 +4706,9 @@ async function openSession(id, carry = false, onOpen) {
       bringDraft();
     }
   }
+  // Retire the previous project's lookup only after saving its draft under the original key.
+  view.going = null;
+  view.opening = null;
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
@@ -4717,7 +4723,9 @@ async function openSession(id, carry = false, onOpen) {
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     const target = view.sessionProject = { path: project };
-    loadOverview(project, () => view.sessionProject === target).catch(() => {}).finally(() => {
+    // A new conversation in this project can take over the lookup before it finishes.
+    target.loading = loadOverview(project, () => view.sessionProject === target || view.opening === target.loading);
+    target.loading.catch(() => {}).finally(() => {
       if (view.sessionProject === target) view.sessionProject = null;
     });
   }
@@ -7634,19 +7642,18 @@ $("title").addEventListener("click", () => {
 // the middle of a word being composed with an input method, which then entered it a second time.
 // A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
 // left open.
-let folderLoad = 0;
-const openFolder = guard(async (folder) => {
-  const load = ++folderLoad;
-  clearSession(false, { cwd: folder });
+const openFolder = guard(async (folder, pending) => {
+  const going = { cwd: folder };
+  clearSession(false, going);
   const key = draftKey(), brought = input.value;
-  const loading = view.opening = loadOverview(folder);
+  const loading = view.opening = pending || loadOverview(folder, () => view.going === going);
   let failed = null;
   try { await loading; } catch (error) { failed = error; }
-  if (view.opening === loading) view.opening = null;
-  if (load !== folderLoad) {                          // another project was chosen since
+  if (view.going !== going) {                          // another project or session was chosen since
     if (failed) throw failed;
     return;
   }
+  view.opening = null;
   view.going = null;
   if (!failed && desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next
   // a message sent meanwhile is the page, unless the project did not open: the page is back where it was
