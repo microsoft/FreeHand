@@ -361,6 +361,11 @@ class Responses:
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
+        # Astra renders top-level instructions after the last cacheable message. Keep the prefix off the transcript.
+        if (cfg.get("cache_instructions") is True and body["model"] == "gpt-6.3-astra" and agent.prompt
+                and not persistent and not getattr(agent, "_compacting", False)):
+            items.insert(0, self.note(agent.prompt))
+            body["instructions"] = ""
         if persistent:
             # A separate summary request must not start its own clock. The task replays its original cutoff.
             if getattr(agent, "_compacting", False):

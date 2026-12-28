@@ -960,3 +960,47 @@ def test_responses_prune_transformations_drops_only_removed_reasoning():
         ("reasoning", None),
         ("message", "rs_org"),
     ]
+
+
+def test_astra_cache_instructions_only_changes_outgoing_prefix():
+    api = providers.Responses()
+    user = api.user([{"type": "input_text", "text": "hello"}])
+    status = api.note("[harness] turn 1")
+    agent = SimpleNamespace(cfg={"model": "gpt-6.3-astra"}, prompt="fixed", tools=[],
+                            items=[user, status], meta={"session_id": "same"})
+    original = api.body(agent, plan=True)
+    assert original["instructions"] == "fixed" and original["input"] == [user, status]
+    agent.cfg["cache_instructions"] = True
+    expected = dict(original, instructions="", input=[api.note("fixed"), user, status])
+    for plan in (True, False, True):
+        assert api.body(agent, plan) == expected
+        assert agent.items == [user, status]
+
+
+@pytest.mark.parametrize("model,effort,summary", [
+    ("gpt-6.2-astra", "medium", False), ("gpt-6.2-sol", "medium", False), ("gpt-6.1-sol", "medium", False),
+    ("gpt-5", "medium", False), ("custom/gpt-6.3-astra", "medium", False),
+    ("gpt-6.3-astra", "persistent", False), ("gpt-6.3-astra", "medium", True),
+])
+def test_instruction_experiment_preserves_other_requests(model, effort, summary):
+    api = providers.Responses()
+    agent = SimpleNamespace(cfg={"model": model, "reasoning_effort": effort}, prompt="fixed", tools=[],
+                            items=[api.user([{"type": "input_text", "text": "hello"}])],
+                            meta={"session_id": "same"}, _compacting=summary)
+    for plan in (True, False):
+        agent.cfg.pop("cache_instructions", None)
+        before = json.dumps(api.body(agent, plan))
+        agent.cfg["cache_instructions"] = True
+        assert json.dumps(api.body(agent, plan)) == before
+
+
+@pytest.mark.parametrize("interactive", [True, False])
+def test_new_astra_sessions_opt_in_to_instruction_caching(tmp_path, monkeypatch, interactive):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    settings = {"provider": "openai-responses", "model": "gpt-6.3-astra"}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(settings))
+    assert not session.new_config(tmp_path, interactive=interactive).get("cache_instructions")
+    path.write_text(json.dumps({**settings, "cache_instructions": True}))
+    cfg = session.new_config(tmp_path, interactive=interactive)
+    assert cfg["cache_instructions"] is True
