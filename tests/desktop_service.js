@@ -76,7 +76,7 @@ function harness(first) {
       };
       if (name === "node:fs") return { readFileSync(file) {
         assert.equal(file, "/unused/state.json");
-        return JSON.stringify({ session: "#session/s1" });
+        return JSON.stringify({ session: "#session/s1", automaticUpdates: h.auto });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
       if (name === "node:path") return path.posix;      // the paths below are POSIX ones wherever the test runs
@@ -115,6 +115,11 @@ function harness(first) {
     context.setTimeout = setImmediate;
     return context.smokeFrame({ capturePage, executeJavaScript });
   };
+  h.updateMode = () => vm.runInContext(`(() => {
+    checkUpdates = () => "ask";
+    startBackgroundUpdates = () => "download";
+    return checkAfterLaunch();
+  })()`, context);
   h.launch = () => context.launchWithRecovery();
   h.restart = () => context.restartService(false);
   h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
@@ -124,6 +129,14 @@ function harness(first) {
 }
 
 async function check() {
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    for (const value of [undefined, null, false, "true", 1, true]) {
+      h.auto = value;
+      assert.equal(h.updateMode(), value === true ? "download" : "ask", "only a saved opt-in permits downloads");
+    }
+  }
   {
     const h = harness({ url: NEW });
     await h.launch();

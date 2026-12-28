@@ -498,7 +498,7 @@ async function launchWithRecovery() {
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
-        if (!DEVELOPMENT && !SMOKE) setTimeout(() => startBackgroundUpdates(), 15000);
+        if (!DEVELOPMENT && !SMOKE) setTimeout(checkAfterLaunch, 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
@@ -565,7 +565,11 @@ function updateOptions() {
     } };
 }
 
-const automaticUpdates = () => readState().automaticUpdates !== false;
+const automaticUpdates = () => readState().automaticUpdates === true;
+function checkAfterLaunch() {
+  if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
+  return automaticUpdates() ? startBackgroundUpdates() : checkUpdates();
+}
 function startBackgroundUpdates() {
   if (DEVELOPMENT || SMOKE || installedUpdates || !automaticUpdates()) return;
   const options = updateOptions();
