@@ -409,9 +409,15 @@ installed pip cannot preview the plan, the update is left for `freehand update`.
 other packages. pip updates in place; `--rollback` is only for managed script installs. If interrupted, reinstall
 with `python -m pip install --force-reinstall freehand-ai` in the same environment.
 
+**Plain `uv tool install freehand-ai` and `pipx install freehand-ai` installations update by default.** After
+sessions exit, Freehand confirms the manager still targets this installation and asks it to upgrade that tool to
+the exact release. The manager may update dependencies in the tool environment. These are in-place updates without
+`--rollback`. If a tool is pinned, its receipt is unrecognized, or the manager cannot confirm the target directory,
+use the original manager to update manually.
+
 Set `"auto_update": false` in `~/.freehand/config.json` for notices only, especially if using a private package
 index or pinned environment. pip does not record the index or the original version constraint. Older releases need
-one manual upgrade to gain this behavior. Direct uv tool and pipx installs, shared system packages, Git and local
+one manual upgrade to gain this behavior. Shared system packages, Git and local
 source installs stay manual. If an update is still available at the next start, the terminal shows:
 
 ```

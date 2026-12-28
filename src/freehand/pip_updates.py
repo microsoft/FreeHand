@@ -1,4 +1,4 @@
-"""Stage one pinned wheel for a directly requested pip install. Let pip own its files and metadata."""
+"""Coordinate in-place pip, uv tool and pipx updates with the other sessions using this installation."""
 from __future__ import annotations
 
 import contextlib
@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterator
 
 import freehand
+from freehand import tool_updates
 from freehand.runtime import osutil
 
 DIST = 'freehand-ai'
@@ -27,32 +28,41 @@ def sites() -> list[Path]:
     return paths
 
 
-def location() -> Path | None:
-    prefix = Path(sys.prefix)
-    if (getattr(sys, 'frozen', False) or (prefix / 'uv-receipt.toml').exists()
-            or (prefix / 'pipx_metadata.json').exists()):
+def installation() -> tuple[Path, str] | None:
+    if getattr(sys, 'frozen', False):
         return None
     try:
         root = Path(freehand.__file__).resolve().parents[1]
         if root not in (p.resolve() for p in sites()) or not os.access(root, os.W_OK):
             return None
         dist = distribution(DIST)
-        if (Path(dist.locate_file('')).resolve() == root and dist.version == freehand.__version__
-                and (dist.read_text('INSTALLER') or '').strip() == 'pip'
-                and dist.read_text('REQUESTED') is not None and dist.read_text('direct_url.json') is None):
-            return root
+        if (Path(dist.locate_file('')).resolve() != root or dist.version != freehand.__version__
+                or dist.read_text('direct_url.json') is not None):
+            return None
+        prefix = Path(sys.prefix)
+        if (prefix / 'uv-receipt.toml').exists() or (prefix / 'pipx_metadata.json').exists():
+            name = tool_updates.manager()
+            if name and root.is_relative_to(prefix.resolve()):
+                return root, name
+        elif (dist.read_text('INSTALLER') or '').strip() == 'pip' and dist.read_text('REQUESTED') is not None:
+            return root, 'pip'
     except (OSError, PackageNotFoundError, ValueError):
         pass
     return None
 
 
+def location() -> Path | None:
+    current = installation()
+    return current[0] if current and current[1] == 'pip' else None
+
+
 @contextlib.contextmanager
 def using_installation() -> Iterator[None]:
-    root = location()
+    current = installation()
     lock = None
     try:
-        if root:
-            lock = (root / '.freehand-update.lock').open('a+b')
+        if current:
+            lock = (current[0] / '.freehand-update.lock').open('a+b')
             osutil.lock(lock, exclusive=False)
     except OSError:
         pass
@@ -66,9 +76,10 @@ def using_installation() -> Iterator[None]:
 def start(version: str) -> None:
     from freehand.runtime import auth
     # Pass the selected installation explicitly; -I normally hides --user packages. No project import path.
-    root = location()
-    if not root:
+    current = installation()
+    if not current:
         return
+    root, _ = current
     command = [sys.executable, '-I', '-c', 'import sys,runpy;sys.path.insert(0,sys.argv.pop(1));'
                'runpy.run_module("freehand.pip_updates",run_name="__main__")', str(root), version]
     env = {k: v for k, v in os.environ.items() if not k.startswith(('PYTHON', 'PIP_'))}
@@ -81,15 +92,36 @@ def start(version: str) -> None:
 def install(version: str) -> bool:
     from freehand import managed, updates
     found, current = updates._version(version), updates._version(freehand.__version__)
-    root = location()
-    if not root or not current or not found or found <= current or not managed.allowed():
+    target = installation()
+    if not target or not current or not found or found <= current or not managed.allowed():
         return False
     with tempfile.TemporaryDirectory() as tmp:
-        return _stage(root, version, Path(tmp))
+        root, name = target
+        if name == 'pip':
+            return _stage(root, version, Path(tmp))
+        with _idle(root, name) as ready:
+            return ready and tool_updates.upgrade(name, version, Path(tmp))
+
+
+@contextlib.contextmanager
+def _idle(root: Path, name: str) -> Iterator[bool]:
+    from freehand import managed, updates
+    with (root / '.freehand-update.lock').open('a+b') as lock:
+        expires = time.monotonic() + updates.DAY_S
+        while True:
+            try:
+                osutil.lock(lock, blocking=False)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= expires or not managed.allowed():
+                    yield False
+                    return
+                time.sleep(1)
+        yield time.monotonic() < expires and installation() == (root, name) and managed.allowed()
 
 
 def _stage(root: Path, version: str, folder: Path) -> bool:
-    from freehand import managed, updates
+    from freehand import managed
     user = root == Path(site.getusersitepackages()).resolve()
     pip = [sys.executable, '-E', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-input']
     spec = f'{DIST}=={version}'
@@ -101,17 +133,8 @@ def _stage(root: Path, version: str, folder: Path) -> bool:
     cmd = ['install', '--no-index', '--find-links', str(folder), '--only-binary=:all:']
     if user:
         cmd.append('--user')
-    with (root / '.freehand-update.lock').open('a+b') as lock:
-        expires = time.monotonic() + updates.DAY_S
-        while True:
-            try:
-                osutil.lock(lock, blocking=False)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= expires or not managed.allowed():
-                    return False
-                time.sleep(1)
-        if time.monotonic() >= expires or location() != root or not managed.allowed():
+    with _idle(root, 'pip') as ready:
+        if not ready:
             return False
         # Resolve against the installed dependencies right before committing, with just this wheel available.
         # Installing by name keeps pip's index provenance on the next run.

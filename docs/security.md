@@ -57,7 +57,9 @@ boundary around Freehand, and inside it every decision is the model's.
     once a day (`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` turns it off; headless runs and source checkouts
     never ask). New default `install.sh` installs also use uv to install the matching GitHub tag and its dependencies
     in the background. Eligible direct pip installs download a matching wheel from public PyPI and install only
-    Freehand after CLI sessions exit. Set `"auto_update": false` for [notices only](usage.md#updates);
+    Freehand after CLI sessions exit. Plain uv tool and pipx installs use the original tool manager to upgrade the
+    selected release and its dependencies in that environment after sessions exit.
+    Set `"auto_update": false` for [notices only](usage.md#updates);
   - installed desktop releases check GitHub Releases for updates (disabled in development builds).
 - **Safety refusals stop the turn.** When a provider's safety classifier stops a response, nothing from that response
   is kept or run, and the request is not retried on another model.

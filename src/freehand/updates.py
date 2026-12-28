@@ -92,7 +92,7 @@ def check_later() -> threading.Thread | None:
                         managed.start(latest)
                     elif managed.allowed():
                         from freehand import pip_updates
-                        if pip_updates.location():
+                        if pip_updates.installation():
                             pip_updates.start(latest)
         except Exception:  # noqa: BLE001  (offline, or an index that answers something else: the next day asks again)
             pass

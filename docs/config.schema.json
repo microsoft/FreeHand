@@ -60,7 +60,7 @@
       "description": "Check for newer releases at terminal startup.", "type": "boolean", "default": true
     },
     "auto_update": {
-      "description": "Install updates in the background on eligible pip and install.sh installations.",
+      "description": "Install updates in the background on eligible pip, uv tool, pipx or install.sh installs.",
       "type": "boolean", "default": true
     },
     "progress_updates": {

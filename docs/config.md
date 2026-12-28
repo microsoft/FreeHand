@@ -443,7 +443,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `notify` | `bell`, `system`, `off` | varies by interface | see below |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
 | `update_check` | `true`, `false` | `true` | terminal checks, notices and [updates](usage.md#updates) |
-| `auto_update` | `true`, `false` | `true` | eligible pip and `install.sh` installs; `false` for notices only |
+| `auto_update` | `true`, `false` | `true` | eligible pip, uv tool, pipx, `install.sh`; `false` for notices only |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
 With `notify` unset, the desktop app shows reply cards, the browser does not request notifications, and the
