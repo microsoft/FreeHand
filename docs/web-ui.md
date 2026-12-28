@@ -125,8 +125,9 @@ add model tools, change messages, or introduce automatic agent workflows.
 - Images and text files attach their contents. Other desktop files (including spreadsheets and PDFs) appear as
   removable cards with a filename, type and size; macOS/Windows add a system thumbnail when available. They send
   a local file reference, not the thumbnail or binary contents. The full path is in the card's tooltip, not the
-  editable message; hold Shift while dropping to insert the path as text instead. Browser-only drops of binary
-  files still require placing the file in the project and mentioning it with **@**.
+  editable message; hold Shift while dropping to insert the path as text instead. Browser-only drops of other
+  files (up to 25 MB) upload with the session when sent, into `<session>/files/` without overwriting, and send
+  that path, so the model opens them with its own tools.
 - Sent local-file references appear as filename/type pills above the message text, including older conversations
   and after a reload. Only standalone absolute file references are collapsed; prose, shell commands and code blocks
   stay as written. Copy and retry retain the original text/paths; editing and rewinding restore attachment controls.
