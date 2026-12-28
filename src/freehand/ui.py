@@ -361,6 +361,23 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+def _display_link(href: str) -> str:
+    """Show local filenames as Unicode, leaving URLs, query strings and line anchors alone."""
+    if "%" not in href or re.match(r"//|[a-zA-Z][a-zA-Z0-9+.-]*:", href):
+        return href
+
+    def decode(match: re.Match[str]) -> str:
+        try:
+            text = unquote(match[0], errors="strict")
+        except UnicodeDecodeError:
+            return match[0]
+        return text if text.isprintable() else match[0]
+
+    # Only non-ASCII bytes: decoding %2F or %23 would change the path, and %1B could start a terminal command.
+    path = re.split(r"[?#]", href, maxsplit=1)[0]
+    return re.sub(r"(?i)(?:%[89a-f][0-9a-f])+", decode, path) + href[len(path):]
+
+
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
@@ -381,9 +398,12 @@ class Md(Markdown):
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
             words = "".join(t.content for t in tokens[i + 1:end])
-            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+            href = str(token.attrs.get("href", ""))
+            if words and unquote(href).removeprefix("mailto:") == words:
                 for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
                     t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
+            else:
+                token.attrs["href"] = _display_link(href)
 
 
 class Deferred:
