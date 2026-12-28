@@ -6,9 +6,12 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-27
+## [0.2.1] - 2026-12-28
 
 ### Added
+- Set `"request_user_input": false` in `~/.freehand/config.json` to turn off structured questions for new
+  interactive sessions. For an existing session, edit its own `config.json` before resuming. The model can still
+  ask in a normal reply. (#1176)
 - Rename a project in the browser or desktop sidebar without moving its folder. Search by the new name or the
   original folder name. Projects with identical folder names show enough of the path to tell them apart
   (#1097, #1165).

@@ -467,6 +467,7 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 ### Questions from the model
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
+To disable this tool, set [`"request_user_input": false`](config.md#questions-from-the-model).
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
 press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering
