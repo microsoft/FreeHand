@@ -17,8 +17,8 @@ from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.console import Console
 
-from fakes import (FakeResponses, call, developer_texts, load_runtime, make_session, say, send_json, send_sse,
-                   stream_events, transcript)
+from fakes import (FakeResponses, call, developer_texts, is_harness_note, load_runtime, make_session, say, send_json,
+                   send_sse, stream_events, transcript)
 from repl_driver import Driver, wait_until
 from freehand import cli, session, ui
 from freehand.runtime import agent as runtime, progress
@@ -37,7 +37,7 @@ def test_a_reply_without_tools_ends_the_turn_and_the_next_message_continues(tmp_
     finally:
         srv.close()
     assert (tmp_path / "work" / "hello.txt").read_text() == "hello\n"
-    users = [i for i in transcript(h) if i.get("role") == "user"]
+    users = [i for i in transcript(h) if i.get("role") == "user" and not is_harness_note(i)]
     assert [u["content"][0]["text"] for u in users] == ["hello", "create hello.txt"]
     assert not any("no tool was called" in t for t in developer_texts(srv.requests[1]["input"]))
     assert json.loads((h / ".state" / "meta.json").read_text())["status"] == "idle"
@@ -64,7 +64,7 @@ def test_a_session_open_in_two_processes_takes_up_the_others_turns_and_counts(tm
     assert '"transcript_edit"' not in (h / "log" / "journal.jsonl").read_text()
     meta = json.loads((h / ".state" / "meta.json").read_text())
     assert meta["model_calls"] == 4
-    users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user"]
+    users = [i["content"][0]["text"] for i in transcript(h) if i.get("role") == "user" and not is_harness_note(i)]
     assert users == ["hello", "Remember the word BANANA.", "Which word?", "And now?"]
 
 
@@ -512,7 +512,7 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
         server.shutdown()
         server.server_close()
     assert len(requests) == 4 and orphan in requests[2] and orphan not in requests[3]
-    assert [ui.user_item_text(i) for i in requests[3] if i.get("role") == "user"] == ["first", "kept", "again"]
+    assert [ui.user_item_text(i) for i in requests[3] if i.get("role") == "user" and not is_harness_note(i)] == ["first", "kept", "again"]
 
 
 def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeypatch):

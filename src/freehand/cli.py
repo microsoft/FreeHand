@@ -551,9 +551,11 @@ def cmd_check(args: argparse.Namespace) -> int:
         except Exception as exc:  # noqa: BLE001
             passed, detail = False, f"failed: {exc}"
         report(passed, f"encrypted reasoning round trip: {detail}")
-        developer = [i for i in items if i.get("role") == "developer"]
-        report(bool(developer) and done and meta["model_calls"] >= 2,
-               f"developer-role status messages accepted ({len(developer)} in the transcript)")
+        notes = [i for i in items if i.get("role") in ("developer", "user")
+                 and any(isinstance(c, dict) and str(c.get("text", "")).startswith("[harness]")
+                         for c in i.get("content") or [])]
+        report(bool(notes) and done and meta["model_calls"] >= 2,
+               f"harness status messages accepted ({len(notes)} in the transcript)")
     else:
         report(done and meta["model_calls"] >= 2,
                f"multi-turn tool + status round trip accepted ({meta['model_calls']} model calls)")

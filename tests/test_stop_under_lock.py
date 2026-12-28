@@ -12,7 +12,7 @@ import threading
 import pytest
 from rich.console import Console
 
-from fakes import FakeResponses, call, say, transcript
+from fakes import FakeResponses, call, is_harness_note, say, transcript
 from repl_driver import wait_until
 from freehand import server, session, ui
 from freehand.runtime import auth, osutil
@@ -24,7 +24,8 @@ def journal(d):
 
 
 def said_by_the_person(d):
-    return [i["content"][0]["text"].rsplit("\n", 1)[-1] for i in transcript(d) if i.get("role") == "user"]
+    return [i["content"][0]["text"].rsplit("\n", 1)[-1] for i in transcript(d)
+            if i.get("role") == "user" and not is_harness_note(i)]
 
 
 def free(d):

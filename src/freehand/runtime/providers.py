@@ -238,7 +238,10 @@ class Responses:
         return {"type": "message", "role": "user", "content": parts}
 
     def note(self, text: str) -> dict[str, Any]:
-        return {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
+        # Match Chat/Anthropic: keep harness notes as append-only user messages so
+        # Responses backends that exclude developer-role items from cached_tokens
+        # do not accumulate uncached input tokens across turns.
+        return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
 
     def add_note(self, agent: Any, text: str) -> None:
         agent.items.append(self.note(text))
