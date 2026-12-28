@@ -179,6 +179,9 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
+A `--persistent` server is kept running between calls, one per repository (or per folder outside a repository), and is
+started there.
+
 A server that asks for OAuth (it answers `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header) needs no
 header and no setup. Add it by its URL; the first call that gets the `401` opens your browser to sign in, and from then
 on Freehand keeps the sign-in going by itself:

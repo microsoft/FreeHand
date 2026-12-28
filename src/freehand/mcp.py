@@ -330,11 +330,21 @@ class Client:
         return self.request("tools/call", {"name": tool, "arguments": arguments})
 
 
+def _server_folder(spec: dict[str, Any]) -> str:
+    """Where a persistent server runs: its own "cwd", else the repository this call is in, else the folder itself.
+    A server started as `... .` or with relative paths works on that folder, so two projects must not share it."""
+    if spec.get("cwd"):
+        return str(spec["cwd"])
+    from freehand import session
+    here = Path.cwd()
+    return str(session.git_root(here) or here.resolve())
+
+
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
-    """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
+    """Stable Unix socket path for a persistent stdio server (changes with its command, args, env or folder)."""
     sig = hashlib.sha256(json.dumps({
         "command": spec.get("command"), "args": spec.get("args") or [],
-        "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
+        "cwd": _server_folder(spec), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
     }, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     root = auth.home() / "mcp"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -512,7 +522,7 @@ class PersistentClient:
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
-        osutil.popen_detached(command, env=pylaunch.child_env(),
+        osutil.popen_detached(command, env=pylaunch.child_env(), cwd=_server_folder(self.spec),
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:
