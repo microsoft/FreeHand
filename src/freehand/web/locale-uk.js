@@ -1595,4 +1595,250 @@ export default {
   "↑ $1 on $2": "↑ $1 на $2",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ — вибрати · Enter — відкрити · Esc — закрити",
   "↓ $1 on $2": "↓ $1 на $2",
+  "The request failed.": "Не вдалося виконати запит.",
+  "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+    "Не вдалося зв’язатися із сервером Freehand. Команда `freehand web` досі виконується? Введений текст "
+      + "збережено.",
+  ["This page is from a server that has since restarted. Open the address `freehand web` printed "
+    + "(running it again prints it); what you typed is kept."]:
+    "Сервер, з якого завантажено цю сторінку, вже перезапущено. Відкрийте адресу, яку вивела команда "
+      + "`freehand web` (повторний запуск знову виведе її). Введений текст збережено.",
+  "This conversation has no asset ticket; reopen it.":
+    "Ця розмова не має маркера доступу до ресурсів. Відкрийте її знову.",
+  "diagnostics copied": "діагностичні дані скопійовано",
+  "Something went wrong.": "Щось пішло не так.",
+  "could not reach the clipboard": "не вдалося отримати доступ до буфера обміну",
+  "New content · Back to latest ↓": "Новий вміст · До останніх повідомлень ↓",
+  "Bash command": "Команда Bash",
+  "Command output": "Вивід команди",
+  "Skipped.": "Пропущено.",
+  "Work details": "Подробиці роботи",
+  "The provider's safety classifier stopped this response; nothing from it was kept.":
+    "Класифікатор безпеки постачальника зупинив цю відповідь. Жодної її частини не збережено.",
+  "The conversation no longer fits the model's context window.":
+    "Розмова більше не вміщується у вікно контексту моделі.",
+  "Usage limit reached.": "Досягнуто ліміту використання.",
+  "Stopped at the limit of model calls for one turn.": "Роботу зупинено: досягнуто ліміту викликів моделі за один хід.",
+  "Stopped at this session's cost limit.": "Роботу зупинено: досягнуто ліміту витрат на цей сеанс.",
+  "attached image": "прикріплене зображення",
+  "message copied": "повідомлення скопійовано",
+  "Go back to before this message": "Повернутися до стану перед цим повідомленням",
+  "file path copied": "шлях до файлу скопійовано",
+  "reply copied": "відповідь скопійовано",
+  "Branch in new chat": "Створити відгалуження в новому чаті",
+  "this session was deleted (moved to Freehand's trash folder)":
+    "цей сеанс видалено (переміщено до папки кошика Freehand)",
+  "Shared with the model: ": "Передано моделі: ",
+  "you ran this": "це запустили ви",
+  "The model sees this with your next message": "Модель побачить це разом із вашим наступним повідомленням",
+  "Not shared with the model": "Не передано моделі",
+  "The model is editing its context": "Модель редагує свій контекст",
+  "Compacting context…": "Стиснення контексту…",
+  "You edited the context": "Ви відредагували контекст",
+  "The model edited its context": "Модель відредагувала свій контекст",
+  "another Freehand window or terminal": "інше вікно Freehand або термінал",
+  "The model is done.": "Модель завершила роботу.",
+  "Stopped mid-reply: the model has what it wrote so far.": "Відповідь перервано: модель зберегла вже написане.",
+  "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+    "Відповідь перервано: модель не зберігає цю частину, і після перезавантаження сторінки вона зникне.",
+  "The turn failed.": "Не вдалося завершити хід.",
+  "Not sent: ": "Не надіслано: ",
+  "a session": "сеанс",
+  "More rows available in the downloaded file.": "Більше рядків доступно в завантаженому файлі.",
+  "Start without a project": "Почати без проєкту",
+  "Searching conversations…": "Пошук розмов…",
+  "sessions sidebar": "бічна панель сеансів",
+  "details panel": "панель подробиць",
+  "The service this conversation uses": "Сервіс, який використовується в цій розмові",
+  "Set when the model is done, for your next message":
+    "Задайте для наступного повідомлення, коли модель завершить роботу",
+  "For the session your message starts": "Для сеансу, який розпочнеться з вашого повідомлення",
+  "draft in its input": "чернетка в полі введення",
+  "this session": "цей сеанс",
+  "Project menu": "Меню проєкту",
+  "path copied": "шлях скопійовано",
+  "No session matches.": "Відповідних сеансів немає.",
+  "Searching…": "Пошук…",
+  "Open one, then Unarchive it from its menu to list it again.":
+    "Відкрийте сеанс і виберіть у його меню «Розархівувати», щоб повернути його до списку.",
+  "pinned to the top of the list": "закріплено вгорі списку",
+  "back in the list": "повернуто до списку",
+  "moved to the trash": "переміщено до кошика",
+  "This page is from a server that does not issue session tickets; reload it.":
+    "Цю сторінку завантажено із сервера, який не видає маркерів доступу до сеансів. Перезавантажте її.",
+  "The conversation took too long to open. Try again.": "Відкриття розмови тривало надто довго. Спробуйте ще раз.",
+  "Reading contents…": "Читання вмісту…",
+  "Could not read this image": "Не вдалося прочитати це зображення",
+  "Too many pixels · limit 40 MP": "Забагато пікселів · ліміт 40 Мп",
+  "Could not resize this image": "Не вдалося змінити розмір цього зображення",
+  "Too large after resizing": "Завелике навіть після зміни розміру",
+  "Eight images at most": "Щонайбільше вісім зображень",
+  "Not a text file": "Це не текстовий файл",
+  "Could not read this file": "Не вдалося прочитати цей файл",
+  "This image could not be read back": "Не вдалося повторно прочитати це зображення",
+  "take back": "відкликати",
+  "Back to the question, before the model reads it": "Повернутися до запитання, поки модель його не прочитала",
+  "Back into the input, before the model reads it": "Повернути в поле введення, поки модель не прочитала",
+  "Write a command after ! to run it in your shell (!! keeps its output from the model).":
+    "Введіть команду після !, щоб виконати її у своїй оболонці (!! приховає її вивід від моделі).",
+  "start a new session in this folder": "почати новий сеанс у цій папці",
+  "switch the model": "змінити модель",
+  "reasoning effort": "рівень зусиль на міркування",
+  "what the files changed since your last message": "що змінилося у файлах після вашого останнього повідомлення",
+  "put the files back as they were before your last message":
+    "відновити стан файлів перед вашим останнім повідомленням",
+  "go back to before one of your messages": "повернутися до стану перед одним із ваших повідомлень",
+  "look inside the model's context": "переглянути контекст моделі",
+  "give this session a title": "дати назву цьому сеансу",
+  "there is no session yet": "сеансу ще немає",
+  "save this session as a web page": "зберегти цей сеанс як вебсторінку",
+  "copy the model's last reply": "скопіювати останню відповідь моделі",
+  "pin this session to the top of its project, or unpin it":
+    "закріпити цей сеанс угорі списку сеансів проєкту або відкріпити його",
+  "archive this session (search still finds it)": "архівувати цей сеанс (його й надалі можна знайти через пошук)",
+  "the skills a session here is told about": "навички, про які повідомляється в сеансах тут",
+  "sign in, or add an API key": "увійти або додати ключ API",
+  "keys and commands": "клавіші та команди",
+  "nothing to copy yet": "поки що немає чого копіювати",
+  "a new line": "новий рядок",
+  "what you sent before": "те, що ви надсилали раніше",
+  "stop the model; close a menu or panel": "зупинити модель; закрити меню або панель",
+  "new session": "новий сеанс",
+  "show or hide the sidebar": "показати або приховати бічну панель",
+  "this list": "цей список",
+  "rename this session": "перейменувати цей сеанс",
+  "find in this conversation": "знайти в цій розмові",
+  "mention a file": "згадати файл",
+  "run in your own shell and share it": "виконати у своїй оболонці й передати результат моделі",
+  "run without sharing": "виконати без передавання результату моделі",
+  "Remove from favorites": "Вилучити з обраного",
+  "Add to favorites": "Додати до обраного",
+  "Current": "Поточний",
+  "since your last message": "після вашого останнього повідомлення",
+  "no session yet": "сеансу ще немає",
+  "No file has changed": "Жоден файл не змінився",
+  "What that turn changed": "Що змінилося за цей хід",
+  "this waits until the model is done": "ця дія чекатиме завершення роботи моделі",
+  "no file has changed since your last message": "після вашого останнього повідомлення жоден файл не змінився",
+  "The model is told with your next message.": "Модель дізнається про це з вашим наступним повідомленням.",
+  "Undo these changes?": "Скасувати ці зміни?",
+  "Yes, restore these files": "Так, відновити ці файли",
+  "This waits until the model is done.": "Ця дія чекатиме завершення роботи моделі.",
+  "There is no such message to go back to.": "Немає такого повідомлення, до якого можна повернутися.",
+  "Revert anyway": "Усе одно відкотити",
+  "Overwrites your changes": "Перезапише ваші зміни",
+  "Keeps your changes": "Збереже ваші зміни",
+  "still stopping — try again in a moment": "зупинення ще триває — спробуйте знову за мить",
+  "branched into a new chat": "створено відгалуження в новому чаті",
+  "nothing to go back to yet": "поки що немає до чого повертатися",
+  "You": "Ви",
+  "The model": "Модель",
+  "Commands": "Команди",
+  "Output": "Вивід",
+  "Notes": "Нотатки",
+  "The model's context": "Контекст моделі",
+  "Restart local service?": "Перезапустити локальний сервіс?",
+  ["Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts "
+    + "are kept."]:
+    "Активні завдання агента блокують перезапуск. Локальні термінали буде закрито. Розмови й збережені "
+      + "чернетки залишаться.",
+  "Restart": "Перезапустити",
+  "code copied": "код скопійовано",
+  "Unwrap lines": "Вимкнути перенесення рядків",
+  "Wrap lines": "Увімкнути перенесення рядків",
+  "working directory copied": "шлях до робочого каталогу скопійовано",
+  "A folder on this machine to work in, as a path.": "Шлях до папки на цьому комп’ютері, у якій ви працюватимете.",
+  "this is the folder Freehand was opened in: it stays": "у цій папці відкрито Freehand, тому вона залишається",
+  "removed from the sidebar; its sessions are kept": "вилучено з бічної панелі; сеанси збережено",
+  "That session is not here: deleted, or from another machine.":
+    "Цього сеансу тут немає: його видалено або створено на іншому комп’ютері.",
+  "Save a copy": "Зберегти копію",
+  "Absolute destination path, including the new name. Existing files are never overwritten.":
+    "Абсолютний шлях призначення з новою назвою. Наявні файли ніколи не перезаписуються.",
+  "Move to project": "Перемістити до проєкту",
+  ["Choose a new absolute project folder. Files will be copied or moved there. You will choose how to "
+    + "preserve the original files next."]:
+    "Виберіть нову папку проєкту, указавши абсолютний шлях. Файли буде скопійовано або переміщено туди. "
+      + "Далі ви виберете, як зберегти оригінальні файли.",
+  "Copy or move working files?": "Скопіювати чи перемістити робочі файли?",
+  ["The original conversation and its context stay in place. Moving leaves its working folder empty and "
+    + "old file links may no longer work. Shared workspaces can only be copied."]:
+    "Початкова розмова та її контекст залишаться на місці. Після переміщення її робоча папка буде "
+      + "порожньою, а старі посилання на файли можуть перестати працювати. Спільні робочі простори можна "
+      + "лише копіювати.",
+  "Copy (keep original)": "Копіювати (зберегти оригінал)",
+  "Move files": "Перемістити файли",
+  "Project ready. Start a new conversation there; the original conversation history is preserved.":
+    "Проєкт готовий. Почніть у ньому нову розмову. Історію початкової розмови збережено.",
+  ["Use this branch's configured remote? Git credentials and hooks are used. Pull is fast-forward only; "
+    + "push never force-pushes."]:
+    "Використати налаштований для цієї гілки віддалений репозиторій? Буде використано облікові дані й "
+      + "хуки Git. Отримання змін (pull) можливе лише в режимі fast-forward; примусове надсилання "
+      + "(force-push) ніколи не виконується.",
+  "Set upstream": "Задати відстежувану гілку",
+  "Remote name for this branch": "Назва віддаленого репозиторію для цієї гілки",
+  "Select files first.": "Спочатку виберіть файли.",
+  "Discard unstaged changes?": "Відкинути зміни, не додані до індексу?",
+  "Discard": "Відкинути",
+  "Commit staged files?": "Створити коміт із файлів, доданих до індексу?",
+  "Git hooks and signing run as configured. Only the index is committed.":
+    "Хуки Git і підписування виконуються згідно з налаштуваннями. До коміту потрапляє лише вміст індексу.",
+  "Resolve conflicting files in your editor, then stage.":
+    "Усуньте конфлікти у файлах у своєму редакторі, а потім додайте файли до індексу.",
+  "Delete branch?": "Видалити гілку?",
+  "Only merged branches can be deleted here. Worktrees are kept.":
+    "Тут можна видаляти лише вже злиті гілки. Робочі дерева зберігаються.",
+  "Merge branch?": "Виконати злиття гілки?",
+  "Branch name": "Назва гілки",
+  "Git uses its own credentials. Do not put passwords in remote URLs.":
+    "Git використовує власні облікові дані. Не додавайте паролі до URL-адрес віддалених репозиторіїв.",
+  "Local branches and commits are kept.": "Локальні гілки й коміти зберігаються.",
+  "Remote name": "Назва віддаленого репозиторію",
+  "For example: origin": "Наприклад: origin",
+  "Remote URL": "URL-адреса віддаленого репозиторію",
+  "HTTPS or git@host:repository; no embedded passwords.": "HTTPS або git@host:repository; без вбудованих паролів.",
+  ["Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index "
+    + "while sharing repository history."]:
+    "Паралельні розмови в одній папці можуть заважати одна одній. Робоче дерево ізолює файли й індекс "
+      + "Git, але історія репозиторію залишається спільною.",
+  ["Only a clean worktree without active conversations can be removed. Git refuses dirty trees. The "
+    + "branch and history are kept."]:
+    "Можна вилучити лише чисте робоче дерево без активних розмов. Git не дозволяє вилучати дерева з "
+      + "незакоміченими змінами. Гілка й історія зберігаються.",
+  "New branch name. The folder is managed under Freehand/worktrees.":
+    "Назва нової гілки. Папка створюється й керується в каталозі Freehand/worktrees.",
+  "Use a different local development port, not Freehand's own service. Example: http://localhost:3000":
+    "Використовуйте інший локальний порт для розробки, а не порт сервісу Freehand. Приклад: "
+      + "http://localhost:3000",
+  "Custom": "Власний",
+  "Flex (flex)": "Flex (flex)",
+  "Fast (fast)": "Швидкий (fast)",
+  "Ultrafast (ultrafast)": "Надшвидкий (ultrafast)",
+  "Scale (scale)": "Scale (scale)",
+  "Override service_tier": "Перевизначити service_tier",
+  "Skill files are limited to 1 MB.": "Розмір файлу навички обмежено 1 МБ.",
+  "Replace skill?": "Замінити навичку?",
+  "New conversations can discover these instructions.": "Ці інструкції можна буде знайти в нових розмовах.",
+  "Reset invalid configuration?": "Скинути некоректну конфігурацію?",
+  "The original file is backed up, never discarded.":
+    "Для оригінального файлу створюється резервна копія. Він ніколи не видаляється.",
+  "Back up & reset": "Створити резервну копію й скинути",
+  "Copy Markdown": "Копіювати Markdown",
+  "Copy code": "Копіювати код",
+  "unsupported math": "непідтримуваний математичний вираз",
+  "Binary files": "Двійкові файли",
+  "Attached image": "Прикріплене зображення",
+  "Too large · limit $1": "Завеликий розмір · ліміт $1",
+  ["This is the transcript the model reads on every step and edits itself: when something is no longer "
+    + "needed, it cuts it out. Nothing here changes it."]:
+    "Це запис розмови, який модель читає на кожному кроці й редагує самостійно: коли щось стає "
+      + "непотрібним, вона це вилучає. Жодна дія тут не змінює цей запис.",
+  "Current branch": "Поточна гілка",
+  "Remove remote?": "Вилучити віддалений репозиторій?",
+  "Unable to connect to the local service.": "Не вдалося підключитися до локального сервісу.",
+  "Delete branch": "Видалити гілку",
+  "Merge $1 into $2?": "Злити $1 з $2?",
+  "Remove worktree?": "Видалити робоче дерево?",
+  "Remove skill?": "Видалити навичку?",
+  "restored": "Відновлено",
 };

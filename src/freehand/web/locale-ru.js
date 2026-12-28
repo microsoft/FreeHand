@@ -1594,4 +1594,247 @@ export default {
   "↑ $1 on $2": "↑ $1 в ветке $2",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ — выбрать · Enter — открыть · Esc — закрыть",
   "↓ $1 on $2": "↓ $1 в ветке $2",
+  "The request failed.": "Не удалось выполнить запрос.",
+  "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+    "Сервер Freehand недоступен. Команда `freehand web` всё ещё выполняется? Введённый текст сохранён.",
+  ["This page is from a server that has since restarted. Open the address `freehand web` printed "
+    + "(running it again prints it); what you typed is kept."]:
+    "После загрузки этой страницы сервер был перезапущен. Откройте адрес, который вывела команда "
+      + "`freehand web` (при повторном запуске она выведет его снова). Введённый текст сохранён.",
+  "This conversation has no asset ticket; reopen it.":
+    "У этого чата нет токена доступа к ресурсам. Откройте чат заново.",
+  "diagnostics copied": "диагностические данные скопированы",
+  "Something went wrong.": "Что-то пошло не так.",
+  "could not reach the clipboard": "не удалось получить доступ к буферу обмена",
+  "New content · Back to latest ↓": "Новые сообщения · К последним ↓",
+  "Bash command": "Команда Bash",
+  "Command output": "Вывод команды",
+  "Skipped.": "Пропущено.",
+  "Work details": "Подробности работы",
+  "The provider's safety classifier stopped this response; nothing from it was kept.":
+    "Классификатор безопасности провайдера остановил генерацию ответа. Ничего из него не сохранено.",
+  "The conversation no longer fits the model's context window.": "Чат больше не помещается в контекстное окно модели.",
+  "Usage limit reached.": "Достигнут лимит использования.",
+  "Stopped at the limit of model calls for one turn.":
+    "Работа остановлена: достигнут лимит вызовов модели за один ход.",
+  "Stopped at this session's cost limit.": "Работа остановлена: достигнут лимит расходов на эту сессию.",
+  "attached image": "прикреплённое изображение",
+  "message copied": "сообщение скопировано",
+  "Go back to before this message": "Вернуться к состоянию до этого сообщения",
+  "file path copied": "путь к файлу скопирован",
+  "reply copied": "ответ скопирован",
+  "Branch in new chat": "Создать ответвление в новом чате",
+  "this session was deleted (moved to Freehand's trash folder)": "эта сессия удалена (перемещена в корзину Freehand)",
+  "Shared with the model: ": "Передано модели: ",
+  "you ran this": "вы запустили эту команду",
+  "The model sees this with your next message": "Модель увидит это вместе с вашим следующим сообщением",
+  "Not shared with the model": "Не передано модели",
+  "The model is editing its context": "Модель редактирует свой контекст",
+  "Compacting context…": "Сжатие контекста…",
+  "You edited the context": "Вы отредактировали контекст",
+  "The model edited its context": "Модель отредактировала свой контекст",
+  "another Freehand window or terminal": "другое окно Freehand или терминал",
+  "The model is done.": "Модель завершила работу.",
+  "Stopped mid-reply: the model has what it wrote so far.": "Ответ прерван: модель сохранила уже написанную часть.",
+  "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+    "Ответ прерван: модель не сохраняет эту часть, и при перезагрузке страницы она исчезнет.",
+  "The turn failed.": "Не удалось завершить ход.",
+  "Not sent: ": "Не отправлено: ",
+  "a session": "сессия",
+  "More rows available in the downloaded file.": "В скачанном файле доступно больше строк.",
+  "Start without a project": "Начать без проекта",
+  "Searching conversations…": "Поиск по чатам…",
+  "sessions sidebar": "боковая панель сессий",
+  "details panel": "панель сведений",
+  "The service this conversation uses": "Сервис, используемый в этом чате",
+  "Set when the model is done, for your next message": "Задайте для следующего сообщения, когда модель завершит работу",
+  "For the session your message starts": "Для сессии, которая начнётся с вашего сообщения",
+  "draft in its input": "черновик в поле ввода",
+  "this session": "эта сессия",
+  "Project menu": "Меню проекта",
+  "path copied": "путь скопирован",
+  "No session matches.": "Подходящих сессий нет.",
+  "Searching…": "Поиск…",
+  "Open one, then Unarchive it from its menu to list it again.":
+    "Чтобы вернуть сессию в список, откройте её и выберите в меню «Извлечь из архива».",
+  "pinned to the top of the list": "закреплено вверху списка",
+  "back in the list": "снова в списке",
+  "moved to the trash": "перемещено в корзину",
+  "This page is from a server that does not issue session tickets; reload it.":
+    "Эта страница загружена с сервера, который не выдаёт токены сессий. Перезагрузите страницу.",
+  "The conversation took too long to open. Try again.": "Превышено время ожидания открытия чата. Повторите попытку.",
+  "Reading contents…": "Чтение содержимого…",
+  "Could not read this image": "Не удалось прочитать изображение",
+  "Too many pixels · limit 40 MP": "Слишком много пикселей · максимум 40 Мп",
+  "Could not resize this image": "Не удалось изменить размер изображения",
+  "Too large after resizing": "Слишком большой размер даже после уменьшения",
+  "Eight images at most": "Не более восьми изображений",
+  "Not a text file": "Не текстовый файл",
+  "Could not read this file": "Не удалось прочитать файл",
+  "This image could not be read back": "Не удалось повторно прочитать изображение",
+  "take back": "отозвать",
+  "Back to the question, before the model reads it": "Вернуться к вопросу, пока модель его не прочитала",
+  "Back into the input, before the model reads it": "Вернуть в поле ввода, пока модель не прочитала сообщение",
+  "Write a command after ! to run it in your shell (!! keeps its output from the model).":
+    "Введите команду после !, чтобы выполнить её в своей оболочке (!! скрывает вывод от модели).",
+  "start a new session in this folder": "начать новую сессию в этой папке",
+  "switch the model": "сменить модель",
+  "reasoning effort": "глубина рассуждений",
+  "what the files changed since your last message":
+    "посмотреть изменения в файлах с момента вашего последнего сообщения",
+  "put the files back as they were before your last message":
+    "вернуть файлы в состояние до вашего последнего сообщения",
+  "go back to before one of your messages": "вернуться к состоянию до одного из ваших сообщений",
+  "look inside the model's context": "просмотреть контекст модели",
+  "give this session a title": "дать название этой сессии",
+  "there is no session yet": "сессии пока нет",
+  "save this session as a web page": "сохранить эту сессию как веб-страницу",
+  "copy the model's last reply": "скопировать последний ответ модели",
+  "pin this session to the top of its project, or unpin it":
+    "закрепить эту сессию вверху списка сессий проекта или открепить её",
+  "archive this session (search still finds it)": "архивировать эту сессию (она останется доступна в поиске)",
+  "the skills a session here is told about": "навыки, о которых модель получает сведения в сессиях здесь",
+  "sign in, or add an API key": "войти или добавить ключ API",
+  "keys and commands": "клавиши и команды",
+  "nothing to copy yet": "пока нечего копировать",
+  "a new line": "новая строка",
+  "what you sent before": "предыдущие отправленные сообщения",
+  "stop the model; close a menu or panel": "остановить модель; закрыть меню или панель",
+  "new session": "новая сессия",
+  "show or hide the sidebar": "показать или скрыть боковую панель",
+  "this list": "этот список",
+  "rename this session": "переименовать эту сессию",
+  "find in this conversation": "найти в этом чате",
+  "mention a file": "упомянуть файл",
+  "run in your own shell and share it": "выполнить в своей оболочке и передать вывод модели",
+  "run without sharing": "выполнить без передачи вывода модели",
+  "Remove from favorites": "Удалить из избранного",
+  "Add to favorites": "Добавить в избранное",
+  "Current": "Текущий",
+  "since your last message": "с момента вашего последнего сообщения",
+  "no session yet": "сессии пока нет",
+  "No file has changed": "Ни один файл не изменён",
+  "What that turn changed": "Изменения за этот ход",
+  "this waits until the model is done": "нужно дождаться завершения работы модели",
+  "no file has changed since your last message": "с момента вашего последнего сообщения ни один файл не изменился",
+  "The model is told with your next message.": "Модель узнает об этом вместе с вашим следующим сообщением.",
+  "Undo these changes?": "Отменить эти изменения?",
+  "Yes, restore these files": "Да, восстановить эти файлы",
+  "This waits until the model is done.": "Нужно дождаться завершения работы модели.",
+  "There is no such message to go back to.": "Нет такого сообщения, к которому можно вернуться.",
+  "Revert anyway": "Всё равно откатить",
+  "Overwrites your changes": "Ваши изменения будут перезаписаны",
+  "Keeps your changes": "Ваши изменения сохранятся",
+  "still stopping — try again in a moment": "остановка ещё не завершена — повторите попытку чуть позже",
+  "branched into a new chat": "создано ответвление в новом чате",
+  "nothing to go back to yet": "пока не к чему возвращаться",
+  "You": "Вы",
+  "The model": "Модель",
+  "Commands": "Команды",
+  "Output": "Вывод",
+  "Notes": "Заметки",
+  "The model's context": "Контекст модели",
+  "Restart local service?": "Перезапустить локальный сервис?",
+  ["Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts "
+    + "are kept."]:
+    "Пока агент выполняет задачи, перезапуск невозможен. Локальные терминалы будут закрыты. Чаты и "
+      + "сохранённые черновики останутся.",
+  "Restart": "Перезапустить",
+  "code copied": "код скопирован",
+  "Unwrap lines": "Отключить перенос строк",
+  "Wrap lines": "Включить перенос строк",
+  "working directory copied": "путь к рабочему каталогу скопирован",
+  "A folder on this machine to work in, as a path.": "Путь к рабочей папке на этом компьютере.",
+  "this is the folder Freehand was opened in: it stays":
+    "Freehand открыт в этой папке, поэтому она останется на панели",
+  "removed from the sidebar; its sessions are kept": "папка удалена с боковой панели, её сессии сохранены",
+  "That session is not here: deleted, or from another machine.":
+    "Здесь нет этой сессии: она удалена или создана на другом компьютере.",
+  "Save a copy": "Сохранить копию",
+  "Absolute destination path, including the new name. Existing files are never overwritten.":
+    "Абсолютный путь назначения, включая новое имя. Существующие файлы никогда не перезаписываются.",
+  "Move to project": "Переместить в проект",
+  ["Choose a new absolute project folder. Files will be copied or moved there. You will choose how to "
+    + "preserve the original files next."]:
+    "Укажите абсолютный путь к новой папке проекта. Файлы будут скопированы или перемещены туда. На "
+      + "следующем шаге вы выберете, как сохранить исходные файлы.",
+  "Copy or move working files?": "Скопировать или переместить рабочие файлы?",
+  ["The original conversation and its context stay in place. Moving leaves its working folder empty and "
+    + "old file links may no longer work. Shared workspaces can only be copied."]:
+    "Исходный чат и его контекст останутся на месте. После перемещения его рабочая папка будет пуста, а "
+      + "старые ссылки на файлы могут перестать работать. Общие рабочие пространства можно только копировать.",
+  "Copy (keep original)": "Скопировать (сохранить оригинал)",
+  "Move files": "Переместить файлы",
+  "Project ready. Start a new conversation there; the original conversation history is preserved.":
+    "Проект готов. Начните в нём новый чат. История исходного чата сохранена.",
+  ["Use this branch's configured remote? Git credentials and hooks are used. Pull is fast-forward only; "
+    + "push never force-pushes."]:
+    "Использовать удалённый репозиторий, настроенный для этой ветки? Будут использованы учётные данные и "
+      + "хуки Git. Pull выполняется только в режиме fast-forward, а push — всегда без принудительной отправки.",
+  "Set upstream": "Задать отслеживаемую ветку",
+  "Remote name for this branch": "Имя удалённого репозитория для этой ветки",
+  "Select files first.": "Сначала выберите файлы.",
+  "Discard unstaged changes?": "Отбросить изменения, не добавленные в индекс?",
+  "Discard": "Отбросить",
+  "Commit staged files?": "Создать коммит из файлов в индексе?",
+  "Git hooks and signing run as configured. Only the index is committed.":
+    "Хуки Git и подпись выполняются согласно настройкам. В коммит войдёт только содержимое индекса.",
+  "Resolve conflicting files in your editor, then stage.":
+    "Разрешите конфликты в файлах в редакторе, затем добавьте файлы в индекс.",
+  "Delete branch?": "Удалить ветку?",
+  "Only merged branches can be deleted here. Worktrees are kept.":
+    "Здесь можно удалять только ветки, для которых уже выполнено слияние. Рабочие деревья сохранятся.",
+  "Merge branch?": "Выполнить слияние веток?",
+  "Branch name": "Имя ветки",
+  "Git uses its own credentials. Do not put passwords in remote URLs.":
+    "Git использует собственные учётные данные. Не указывайте пароли в URL удалённых репозиториев.",
+  "Local branches and commits are kept.": "Локальные ветки и коммиты сохранятся.",
+  "Remote name": "Имя удалённого репозитория",
+  "For example: origin": "Например: origin",
+  "Remote URL": "URL удалённого репозитория",
+  "HTTPS or git@host:repository; no embedded passwords.": "HTTPS или git@host:repository; без паролей в адресе.",
+  ["Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index "
+    + "while sharing repository history."]:
+    "Параллельные чаты в одной папке могут мешать друг другу. Рабочее дерево изолирует файлы и индекс "
+      + "Git, сохраняя общую историю репозитория.",
+  ["Only a clean worktree without active conversations can be removed. Git refuses dirty trees. The "
+    + "branch and history are kept."]:
+    "Удалить можно только чистое рабочее дерево без активных чатов. Git не удаляет деревья с "
+      + "незакоммиченными изменениями. Ветка и история сохранятся.",
+  "New branch name. The folder is managed under Freehand/worktrees.":
+    "Имя новой ветки. Freehand будет управлять папкой в каталоге Freehand/worktrees.",
+  "Use a different local development port, not Freehand's own service. Example: http://localhost:3000":
+    "Используйте другой локальный порт для разработки, а не порт сервиса Freehand. Пример: "
+      + "http://localhost:3000",
+  "Custom": "Свой вариант",
+  "Flex (flex)": "Flex (flex)",
+  "Fast (fast)": "Fast (fast)",
+  "Ultrafast (ultrafast)": "Ultrafast (ultrafast)",
+  "Scale (scale)": "Scale (scale)",
+  "Override service_tier": "Переопределить service_tier",
+  "Skill files are limited to 1 MB.": "Размер файла навыка не должен превышать 1 МБ.",
+  "Replace skill?": "Заменить навык?",
+  "New conversations can discover these instructions.": "Эти инструкции будут доступны для обнаружения в новых чатах.",
+  "Reset invalid configuration?": "Сбросить некорректную конфигурацию?",
+  "The original file is backed up, never discarded.":
+    "Исходный файл всегда сохраняется в резервной копии и никогда не удаляется безвозвратно.",
+  "Back up & reset": "Создать резервную копию и сбросить",
+  "Copy Markdown": "Скопировать Markdown",
+  "Copy code": "Скопировать код",
+  "unsupported math": "неподдерживаемая формула",
+  "Binary files": "Двоичные файлы",
+  "Attached image": "Прикреплённое изображение",
+  "Merge $1 into $2?": "Влить $1 в $2?",
+  "Too large · limit $1": "Слишком большой размер · максимум $1",
+  ["This is the transcript the model reads on every step and edits itself: when something is no longer "
+    + "needed, it cuts it out. Nothing here changes it."]:
+    "Это история сообщений, которую модель читает на каждом шаге и редактирует сама: когда что-то больше "
+      + "не нужно, она это удаляет. Никакие действия здесь не меняют историю.",
+  "Current branch": "Текущая ветка",
+  "Remove remote?": "Удалить удалённый репозиторий из настроек?",
+  "Unable to connect to the local service.": "Не удалось подключиться к локальному сервису.",
+  "Delete branch": "Удалить ветку",
+  "Remove worktree?": "Удалить рабочее дерево?",
+  "Remove skill?": "Удалить навык?",
+  "restored": "Восстановлено",
 };

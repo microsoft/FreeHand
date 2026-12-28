@@ -1595,4 +1595,252 @@ export default {
   "↑ $1 on $2": "↑ $1 di $2",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ untuk memilih · Enter untuk membuka · Esc untuk menutup",
   "↓ $1 on $2": "↓ $1 di $2",
+  "The request failed.": "Permintaan gagal.",
+  "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+    "Server Freehand tidak dapat dijangkau. Apakah `freehand web` masih berjalan? Teks yang Anda ketik "
+      + "tetap tersimpan.",
+  ["This page is from a server that has since restarted. Open the address `freehand web` printed "
+    + "(running it again prints it); what you typed is kept."]:
+    "Halaman ini berasal dari server yang telah dimulai ulang. Buka alamat yang ditampilkan oleh "
+      + "`freehand web` (jalankan lagi untuk menampilkan alamatnya); teks yang Anda ketik tetap tersimpan.",
+  "This conversation has no asset ticket; reopen it.":
+    "Percakapan ini tidak memiliki tiket aset; buka kembali percakapan ini.",
+  "diagnostics copied": "diagnostik disalin",
+  "Something went wrong.": "Terjadi kesalahan.",
+  "could not reach the clipboard": "tidak dapat mengakses papan klip",
+  "New content · Back to latest ↓": "Konten baru · Kembali ke yang terbaru ↓",
+  "Bash command": "Perintah Bash",
+  "Command output": "Output perintah",
+  "Skipped.": "Dilewati.",
+  "Work details": "Detail pekerjaan",
+  "The provider's safety classifier stopped this response; nothing from it was kept.":
+    "Pengklasifikasi keamanan penyedia menghentikan respons ini; tidak ada bagian respons yang disimpan.",
+  "The conversation no longer fits the model's context window.":
+    "Percakapan ini tidak lagi muat dalam jendela konteks model.",
+  "Usage limit reached.": "Batas penggunaan tercapai.",
+  "Stopped at the limit of model calls for one turn.":
+    "Dihentikan karena batas panggilan model untuk satu giliran tercapai.",
+  "Stopped at this session's cost limit.": "Dihentikan karena batas biaya sesi ini tercapai.",
+  "attached image": "gambar terlampir",
+  "message copied": "pesan disalin",
+  "Go back to before this message": "Kembali ke sebelum pesan ini",
+  "file path copied": "path file disalin",
+  "reply copied": "balasan disalin",
+  "Branch in new chat": "Buat cabang di obrolan baru",
+  "this session was deleted (moved to Freehand's trash folder)":
+    "sesi ini dihapus (dipindahkan ke folder sampah Freehand)",
+  "Shared with the model: ": "Dibagikan kepada model: ",
+  "you ran this": "Anda menjalankan ini",
+  "The model sees this with your next message": "Model akan melihat ini bersama pesan Anda berikutnya",
+  "Not shared with the model": "Tidak dibagikan kepada model",
+  "The model is editing its context": "Model sedang mengedit konteksnya",
+  "Compacting context…": "Memadatkan konteks…",
+  "You edited the context": "Anda mengedit konteks",
+  "The model edited its context": "Model mengedit konteksnya",
+  "another Freehand window or terminal": "jendela Freehand lain atau terminal lain",
+  "The model is done.": "Model telah selesai.",
+  "Stopped mid-reply: the model has what it wrote so far.":
+    "Dihentikan di tengah balasan: model menyimpan apa yang telah ditulisnya sejauh ini.",
+  "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+    "Dihentikan di tengah balasan: model tidak menyimpan bagian ini, dan bagian ini akan hilang saat "
+      + "halaman dimuat ulang.",
+  "The turn failed.": "Giliran gagal.",
+  "Not sent: ": "Tidak terkirim: ",
+  "a session": "sebuah sesi",
+  "More rows available in the downloaded file.": "Baris lainnya tersedia dalam file yang diunduh.",
+  "Start without a project": "Mulai tanpa proyek",
+  "Searching conversations…": "Mencari percakapan…",
+  "sessions sidebar": "bilah sisi sesi",
+  "details panel": "panel detail",
+  "The service this conversation uses": "Layanan yang digunakan percakapan ini",
+  "Set when the model is done, for your next message": "Atur setelah model selesai, untuk pesan Anda berikutnya",
+  "For the session your message starts": "Untuk sesi yang dimulai oleh pesan Anda",
+  "draft in its input": "draf di kolom inputnya",
+  "this session": "sesi ini",
+  "Project menu": "Menu proyek",
+  "path copied": "path disalin",
+  "No session matches.": "Tidak ada sesi yang cocok.",
+  "Searching…": "Mencari…",
+  "Open one, then Unarchive it from its menu to list it again.":
+    "Buka salah satu sesi, lalu pilih Keluarkan dari arsip di menunya agar sesi muncul kembali dalam daftar.",
+  "pinned to the top of the list": "disematkan di bagian teratas daftar",
+  "back in the list": "kembali dalam daftar",
+  "moved to the trash": "dipindahkan ke sampah",
+  "This page is from a server that does not issue session tickets; reload it.":
+    "Halaman ini berasal dari server yang tidak menerbitkan tiket sesi; muat ulang halaman ini.",
+  "The conversation took too long to open. Try again.": "Percakapan terlalu lama dibuka. Coba lagi.",
+  "Reading contents…": "Membaca konten…",
+  "Could not read this image": "Tidak dapat membaca gambar ini",
+  "Too many pixels · limit 40 MP": "Terlalu banyak piksel · batas 40 MP",
+  "Could not resize this image": "Tidak dapat mengubah ukuran gambar ini",
+  "Too large after resizing": "Masih terlalu besar setelah ukurannya diubah",
+  "Eight images at most": "Maksimal delapan gambar",
+  "Not a text file": "Bukan file teks",
+  "Could not read this file": "Tidak dapat membaca file ini",
+  "This image could not be read back": "Gambar ini tidak dapat dibaca kembali",
+  "take back": "tarik kembali",
+  "Back to the question, before the model reads it": "Kembali ke pertanyaan sebelum model membacanya",
+  "Back into the input, before the model reads it": "Kembalikan ke kolom input sebelum model membacanya",
+  "Write a command after ! to run it in your shell (!! keeps its output from the model).":
+    "Ketik perintah setelah ! untuk menjalankannya di shell Anda (!! mencegah outputnya dibagikan kepada "
+      + "model).",
+  "start a new session in this folder": "mulai sesi baru di folder ini",
+  "switch the model": "ganti model",
+  "reasoning effort": "tingkat upaya penalaran",
+  "what the files changed since your last message": "lihat perubahan file sejak pesan terakhir Anda",
+  "put the files back as they were before your last message": "kembalikan file ke kondisi sebelum pesan terakhir Anda",
+  "go back to before one of your messages": "kembali ke sebelum salah satu pesan Anda",
+  "look inside the model's context": "lihat isi konteks model",
+  "give this session a title": "beri judul sesi ini",
+  "there is no session yet": "belum ada sesi",
+  "save this session as a web page": "simpan sesi ini sebagai halaman web",
+  "copy the model's last reply": "salin balasan terakhir model",
+  "pin this session to the top of its project, or unpin it":
+    "sematkan sesi ini di bagian teratas proyeknya atau lepas sematannya",
+  "archive this session (search still finds it)": "arsipkan sesi ini (masih dapat ditemukan melalui pencarian)",
+  "the skills a session here is told about": "skill yang diberitahukan kepada sesi di sini",
+  "sign in, or add an API key": "masuk atau tambahkan kunci API",
+  "keys and commands": "tombol dan perintah",
+  "nothing to copy yet": "belum ada yang dapat disalin",
+  "a new line": "baris baru",
+  "what you sent before": "yang Anda kirim sebelumnya",
+  "stop the model; close a menu or panel": "hentikan model; tutup menu atau panel",
+  "new session": "sesi baru",
+  "show or hide the sidebar": "tampilkan atau sembunyikan bilah sisi",
+  "this list": "daftar ini",
+  "rename this session": "ganti nama sesi ini",
+  "find in this conversation": "cari dalam percakapan ini",
+  "mention a file": "sebutkan file",
+  "run in your own shell and share it": "jalankan di shell Anda sendiri dan bagikan hasilnya",
+  "run without sharing": "jalankan tanpa membagikan hasilnya",
+  "Remove from favorites": "Hapus dari favorit",
+  "Add to favorites": "Tambahkan ke favorit",
+  "Current": "Saat ini",
+  "since your last message": "sejak pesan terakhir Anda",
+  "no session yet": "belum ada sesi",
+  "No file has changed": "Tidak ada file yang berubah",
+  "What that turn changed": "Perubahan pada giliran tersebut",
+  "this waits until the model is done": "ini akan menunggu hingga model selesai",
+  "no file has changed since your last message": "tidak ada file yang berubah sejak pesan terakhir Anda",
+  "The model is told with your next message.": "Model akan diberi tahu bersama pesan Anda berikutnya.",
+  "Undo these changes?": "Urungkan perubahan ini?",
+  "Yes, restore these files": "Ya, pulihkan file ini",
+  "This waits until the model is done.": "Ini akan menunggu hingga model selesai.",
+  "There is no such message to go back to.": "Tidak ada pesan tersebut untuk kembali ke kondisi sebelumnya.",
+  "Revert anyway": "Tetap kembalikan",
+  "Overwrites your changes": "Menimpa perubahan Anda",
+  "Keeps your changes": "Mempertahankan perubahan Anda",
+  "still stopping — try again in a moment": "masih dalam proses penghentian — coba lagi sebentar lagi",
+  "branched into a new chat": "cabang dibuat di obrolan baru",
+  "nothing to go back to yet": "belum ada titik untuk kembali",
+  "You": "Anda",
+  "The model": "Model",
+  "Commands": "Perintah",
+  "Output": "Output",
+  "Notes": "Catatan",
+  "The model's context": "Konteks model",
+  "Restart local service?": "Mulai ulang layanan lokal?",
+  ["Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts "
+    + "are kept."]:
+    "Tugas agen yang sedang berjalan mencegah mulai ulang. Terminal lokal akan ditutup. Percakapan dan "
+      + "draf yang tersimpan akan dipertahankan.",
+  "Restart": "Mulai ulang",
+  "code copied": "kode disalin",
+  "Unwrap lines": "Nonaktifkan bungkus baris",
+  "Wrap lines": "Bungkus baris",
+  "working directory copied": "direktori kerja disalin",
+  "A folder on this machine to work in, as a path.":
+    "Path folder di perangkat ini untuk digunakan sebagai direktori kerja.",
+  "this is the folder Freehand was opened in: it stays":
+    "ini folder tempat Freehand dibuka: folder ini tidak dapat dihapus",
+  "removed from the sidebar; its sessions are kept": "dihapus dari bilah sisi; sesi-sesinya tetap disimpan",
+  "That session is not here: deleted, or from another machine.":
+    "Sesi tersebut tidak ada di sini: sudah dihapus atau berasal dari perangkat lain.",
+  "Save a copy": "Simpan salinan",
+  "Absolute destination path, including the new name. Existing files are never overwritten.":
+    "Path tujuan absolut, termasuk nama baru. File yang sudah ada tidak akan pernah ditimpa.",
+  "Move to project": "Pindahkan ke proyek",
+  ["Choose a new absolute project folder. Files will be copied or moved there. You will choose how to "
+    + "preserve the original files next."]:
+    "Pilih path absolut folder proyek baru. File akan disalin atau dipindahkan ke sana. Selanjutnya, "
+      + "Anda akan memilih cara mempertahankan file asli.",
+  "Copy or move working files?": "Salin atau pindahkan file kerja?",
+  ["The original conversation and its context stay in place. Moving leaves its working folder empty and "
+    + "old file links may no longer work. Shared workspaces can only be copied."]:
+    "Percakapan asli dan konteksnya tetap di tempat semula. Jika file dipindahkan, folder kerja aslinya "
+      + "akan kosong dan tautan file lama mungkin tidak lagi berfungsi. Ruang kerja bersama hanya dapat disalin.",
+  "Copy (keep original)": "Salin (pertahankan file asli)",
+  "Move files": "Pindahkan file",
+  "Project ready. Start a new conversation there; the original conversation history is preserved.":
+    "Proyek siap. Mulai percakapan baru di sana; riwayat percakapan asli tetap tersimpan.",
+  ["Use this branch's configured remote? Git credentials and hooks are used. Pull is fast-forward only; "
+    + "push never force-pushes."]:
+    "Gunakan remote yang dikonfigurasi untuk branch ini? Kredensial dan hook Git akan digunakan. Pull "
+      + "hanya menggunakan fast-forward; push tidak pernah menggunakan force-push.",
+  "Set upstream": "Atur upstream",
+  "Remote name for this branch": "Nama remote untuk branch ini",
+  "Select files first.": "Pilih file terlebih dahulu.",
+  "Discard unstaged changes?": "Buang perubahan unstaged?",
+  "Discard": "Buang",
+  "Commit staged files?": "Commit file staged?",
+  "Git hooks and signing run as configured. Only the index is committed.":
+    "Hook Git dan penandatanganan dijalankan sesuai konfigurasi. Hanya isi indeks yang di-commit.",
+  "Resolve conflicting files in your editor, then stage.":
+    "Selesaikan konflik file di editor Anda, lalu lakukan stage.",
+  "Delete branch?": "Hapus branch?",
+  "Only merged branches can be deleted here. Worktrees are kept.":
+    "Hanya branch yang sudah di-merge yang dapat dihapus di sini. Worktree tetap dipertahankan.",
+  "Merge branch?": "Merge branch?",
+  "Branch name": "Nama branch",
+  "Git uses its own credentials. Do not put passwords in remote URLs.":
+    "Git menggunakan kredensialnya sendiri. Jangan masukkan kata sandi dalam URL remote.",
+  "Local branches and commits are kept.": "Branch dan commit lokal tetap dipertahankan.",
+  "Remote name": "Nama remote",
+  "For example: origin": "Contoh: origin",
+  "Remote URL": "URL remote",
+  "HTTPS or git@host:repository; no embedded passwords.":
+    "HTTPS atau git@host:repository; tanpa kata sandi yang disematkan.",
+  ["Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index "
+    + "while sharing repository history."]:
+    "Percakapan paralel yang menggunakan folder yang sama dapat saling mengganggu. Worktree mengisolasi "
+      + "file dan indeks Git, tetapi tetap berbagi riwayat repositori.",
+  ["Only a clean worktree without active conversations can be removed. Git refuses dirty trees. The "
+    + "branch and history are kept."]:
+    "Hanya worktree bersih tanpa percakapan aktif yang dapat dihapus. Git menolak penghapusan worktree "
+      + "yang memiliki perubahan. Branch dan riwayat tetap dipertahankan.",
+  "New branch name. The folder is managed under Freehand/worktrees.":
+    "Nama branch baru. Folder dikelola di bawah Freehand/worktrees.",
+  "Use a different local development port, not Freehand's own service. Example: http://localhost:3000":
+    "Gunakan port pengembangan lokal lain, bukan layanan Freehand itu sendiri. Contoh: http://localhost:3000",
+  "Custom": "Kustom",
+  "Flex (flex)": "Flex (flex)",
+  "Fast (fast)": "Cepat (fast)",
+  "Ultrafast (ultrafast)": "Ultracepat (ultrafast)",
+  "Scale (scale)": "Scale (scale)",
+  "Override service_tier": "Timpa service_tier",
+  "Skill files are limited to 1 MB.": "Ukuran file skill dibatasi hingga 1 MB.",
+  "Replace skill?": "Ganti skill?",
+  "New conversations can discover these instructions.": "Percakapan baru dapat menemukan instruksi ini.",
+  "Reset invalid configuration?": "Setel ulang konfigurasi yang tidak valid?",
+  "The original file is backed up, never discarded.": "File asli akan dicadangkan, tidak akan pernah dibuang.",
+  "Back up & reset": "Cadangkan & setel ulang",
+  "Copy Markdown": "Salin Markdown",
+  "Copy code": "Salin kode",
+  "unsupported math": "rumus matematika tidak didukung",
+  "Binary files": "File biner",
+  "Attached image": "Gambar terlampir",
+  "Merge $1 into $2?": "Merge $1 ke $2?",
+  "Too large · limit $1": "Terlalu besar · batas $1",
+  ["This is the transcript the model reads on every step and edits itself: when something is no longer "
+    + "needed, it cuts it out. Nothing here changes it."]:
+    "Ini adalah transkrip yang dibaca model pada setiap langkah dan dieditnya sendiri: saat sesuatu "
+      + "tidak lagi diperlukan, model akan menghapusnya. Tidak ada tindakan di sini yang mengubah transkrip "
+      + "tersebut.",
+  "Current branch": "Branch saat ini",
+  "Remove remote?": "Hapus remote?",
+  "Unable to connect to the local service.": "Tidak dapat terhubung ke layanan lokal.",
+  "Delete branch": "Hapus branch",
+  "Remove worktree?": "Hapus pohon kerja?",
+  "Remove skill?": "Hapus keterampilan?",
+  "restored": "Dipulihkan",
 };

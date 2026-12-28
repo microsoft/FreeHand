@@ -419,7 +419,7 @@ const when = (ts) => {
   const s = Math.max(Date.now() / 1000 - ts, 0);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h`
     : s < 7 * 86400 ? `${Math.floor(s / 86400)}d`
-      : new Date(ts * 1000).toLocaleDateString(document.documentElement.lang, { month: "short", day: "numeric" });
+      : new Date(ts * 1000).toLocaleDateString(freehandI18n.dateLocale(), { month: "short", day: "numeric" });
 };
 // Paths come from the server, not the browser's OS. A backslash in a POSIX filename is literal.
 const windowsPath = (path) => /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
@@ -1921,8 +1921,8 @@ function sayNode(text, cls = "say", turn) {
 function clockTime(ms) {
   const d = new Date(ms);
   const options = { hour: "2-digit", minute: "2-digit" };
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(document.documentElement.lang, options)
-    : d.toLocaleString(document.documentElement.lang, { month: "short", day: "numeric", ...options });
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(freehandI18n.dateLocale(), options)
+    : d.toLocaleString(freehandI18n.dateLocale(), { month: "short", day: "numeric", ...options });
 }
 
 // Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
@@ -1943,7 +1943,7 @@ function answerFoot(node, n, ended) {
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
-    time.title = new Date(ended).toLocaleString(document.documentElement.lang);
+    time.title = new Date(ended).toLocaleString(freehandI18n.dateLocale());
     foot.append(time);
   }
   node.append(foot);
@@ -2295,7 +2295,7 @@ function showEvent(ev) {
         if (failed) {                                   // the mark alone is red: a paragraph of red is hard to read
           const mark = el("span", "mark");
           mark.append(icon("alert"));
-          receipt.append(mark, withLinks(el("span", "said"), text));
+          receipt.append(mark, withLinks(el("span", ev.summary ? "said" : "said builtin"), text));
         } else withLinks(receipt, text);
         if (ev.status === "error" && Number.isSafeInteger(ev.turn)) {
           const again = el("button", "again", "Try again");
@@ -5027,8 +5027,15 @@ function drawThumbs() {
   });
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
-    chip.title = read.name + (read.error ? " · " + read.error : "");
-    chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
+    chip.append(el("span", "file-name", read.name), el("small"));
+    function describeRead() {
+      const error = read.limit ? freehandI18n.tr("Too large · limit $1", fileSize(read.limit))
+        : read.error && freehandI18n.translate(read.error);
+      chip.title = read.name + (error ? " · " + error : "");
+      chip.querySelector("small").textContent = error || freehandI18n.translate("Reading contents…");
+    }
+    describeRead();
+    chip.describeRead = describeRead;
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
@@ -5046,7 +5053,7 @@ function drawThumbs() {
 
 function fileTip(name, count) {
   return freehandI18n.tr(count === 1 ? "$1 · $2 character, sent with the message"
-    : "$1 · $2 characters, sent with the message", null, name, count.toLocaleString(document.documentElement.lang));
+    : "$1 · $2 characters, sent with the message", name, count.toLocaleString(document.documentElement.lang));
 }
 
 addEventListener("freehand-language", () => {
@@ -5054,9 +5061,10 @@ addEventListener("freehand-language", () => {
   for (const time of log.querySelectorAll(".foot time[datetime]")) {
     const date = new Date(time.dateTime);
     time.textContent = clockTime(date.getTime());
-    time.title = date.toLocaleString(document.documentElement.lang);
+    time.title = date.toLocaleString(freehandI18n.dateLocale());
   }
-  for (const chip of $("thumbs").querySelectorAll("[data-characters]")) {
+  for (const chip of document.querySelectorAll("#thumbs .file")) {
+    if (!chip.hasAttribute("data-characters")) { chip.describeRead?.(); continue; }
     chip.title = fileTip(chip.querySelector(".file-name").textContent, Number(chip.dataset.characters));
   }
 });
@@ -5214,7 +5222,7 @@ function attach(files, asPaths = false) {
     const read = { key, name: file.name || "image", image };
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
-    if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
+    if (file.size > limit) { read.limit = limit; read.error = "Too large · limit $1"; continue; }
     if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
       read.error = "Eight images at most";
       continue;

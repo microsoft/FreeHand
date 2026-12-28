@@ -20,8 +20,8 @@ function conversationTimeline(log, beforeJump, loadThrough) {
   // column reads as one control, where marks spread over the whole window read as scattered noise.
   const DOT = 10, BAR = 16, REACH = 168;
   const date = (turn, options) => turn.at
-    ? new Date(turn.at).toLocaleString(document.documentElement.lang, options) : "";
-  const message = (key, ...args) => window.freehandI18n.tr(key, null, ...args);
+    ? new Date(turn.at).toLocaleString(freehandI18n.dateLocale(), options) : "";
+  const message = (key, ...args) => window.freehandI18n.tr(key, ...args);
   const description = (start, end) => start === end
     ? message("Turn $1: $2", start + 1, turns[start].text)
     : message("Turns $1–$2: $3", start + 1, end + 1, turns[start].text);

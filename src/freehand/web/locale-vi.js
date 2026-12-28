@@ -1581,4 +1581,248 @@ export default {
   "↑ $1 on $2": "↑ $1 trên $2",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ để chọn · Enter để mở · Esc để đóng",
   "↓ $1 on $2": "↓ $1 trên $2",
+  "The request failed.": "Yêu cầu thất bại.",
+  "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+    "Không thể kết nối với máy chủ Freehand. `freehand web` có còn chạy không? Nội dung bạn đã nhập vẫn "
+      + "được giữ lại.",
+  ["This page is from a server that has since restarted. Open the address `freehand web` printed "
+    + "(running it again prints it); what you typed is kept."]:
+    "Máy chủ cung cấp trang này đã khởi động lại. Hãy mở địa chỉ mà `freehand web` đã in ra (chạy lại "
+      + "lệnh để xem địa chỉ); nội dung bạn đã nhập vẫn được giữ lại.",
+  "This conversation has no asset ticket; reopen it.":
+    "Cuộc trò chuyện này không có mã truy cập tài nguyên; hãy mở lại.",
+  "diagnostics copied": "đã sao chép thông tin chẩn đoán",
+  "Something went wrong.": "Đã xảy ra lỗi.",
+  "could not reach the clipboard": "không thể truy cập bảng nhớ tạm",
+  "New content · Back to latest ↓": "Có nội dung mới · Về nội dung mới nhất ↓",
+  "Bash command": "Lệnh Bash",
+  "Command output": "Đầu ra của lệnh",
+  "Skipped.": "Đã bỏ qua.",
+  "Work details": "Chi tiết công việc",
+  "The provider's safety classifier stopped this response; nothing from it was kept.":
+    "Bộ phân loại an toàn của nhà cung cấp đã dừng phản hồi này; không có nội dung nào của phản hồi được "
+      + "giữ lại.",
+  "The conversation no longer fits the model's context window.":
+    "Cuộc trò chuyện đã vượt quá cửa sổ ngữ cảnh của mô hình.",
+  "Usage limit reached.": "Đã đạt giới hạn sử dụng.",
+  "Stopped at the limit of model calls for one turn.": "Đã dừng vì đạt giới hạn số lần gọi mô hình trong một lượt.",
+  "Stopped at this session's cost limit.": "Đã dừng vì đạt giới hạn chi phí của phiên này.",
+  "attached image": "ảnh đính kèm",
+  "message copied": "đã sao chép tin nhắn",
+  "Go back to before this message": "Quay lại thời điểm trước tin nhắn này",
+  "file path copied": "đã sao chép đường dẫn tệp",
+  "reply copied": "đã sao chép phản hồi",
+  "Branch in new chat": "Tách nhánh sang cuộc trò chuyện mới",
+  "this session was deleted (moved to Freehand's trash folder)":
+    "phiên này đã bị xóa (đã chuyển vào thư mục thùng rác của Freehand)",
+  "Shared with the model: ": "Đã chia sẻ với mô hình: ",
+  "you ran this": "bạn đã chạy lệnh này",
+  "The model sees this with your next message": "Mô hình sẽ thấy nội dung này cùng với tin nhắn tiếp theo của bạn",
+  "Not shared with the model": "Không chia sẻ với mô hình",
+  "The model is editing its context": "Mô hình đang chỉnh sửa ngữ cảnh của mình",
+  "Compacting context…": "Đang thu gọn ngữ cảnh…",
+  "You edited the context": "Bạn đã chỉnh sửa ngữ cảnh",
+  "The model edited its context": "Mô hình đã chỉnh sửa ngữ cảnh của mình",
+  "another Freehand window or terminal": "một cửa sổ Freehand hoặc terminal khác",
+  "The model is done.": "Mô hình đã xử lý xong.",
+  "Stopped mid-reply: the model has what it wrote so far.":
+    "Đã dừng giữa chừng: mô hình vẫn giữ phần phản hồi đã viết.",
+  "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+    "Đã dừng giữa chừng: mô hình không giữ phần phản hồi này và phần này sẽ mất khi tải lại.",
+  "The turn failed.": "Lượt này thất bại.",
+  "Not sent: ": "Chưa gửi: ",
+  "a session": "một phiên",
+  "More rows available in the downloaded file.": "Tệp tải xuống có thêm các hàng khác.",
+  "Start without a project": "Bắt đầu không cần dự án",
+  "Searching conversations…": "Đang tìm cuộc trò chuyện…",
+  "sessions sidebar": "thanh bên danh sách phiên",
+  "details panel": "bảng chi tiết",
+  "The service this conversation uses": "Dịch vụ mà cuộc trò chuyện này sử dụng",
+  "Set when the model is done, for your next message":
+    "Thiết lập khi mô hình xử lý xong để áp dụng cho tin nhắn tiếp theo",
+  "For the session your message starts": "Áp dụng cho phiên bắt đầu từ tin nhắn của bạn",
+  "draft in its input": "bản nháp trong ô nhập của phiên",
+  "this session": "phiên này",
+  "Project menu": "Menu dự án",
+  "path copied": "đã sao chép đường dẫn",
+  "No session matches.": "Không có phiên nào phù hợp.",
+  "Searching…": "Đang tìm kiếm…",
+  "Open one, then Unarchive it from its menu to list it again.":
+    "Mở một phiên, rồi chọn Bỏ lưu trữ trong menu của phiên để đưa phiên trở lại danh sách.",
+  "pinned to the top of the list": "đã ghim lên đầu danh sách",
+  "back in the list": "đã trở lại danh sách",
+  "moved to the trash": "đã chuyển vào thùng rác",
+  "This page is from a server that does not issue session tickets; reload it.":
+    "Trang này đến từ máy chủ không cấp mã truy cập phiên; hãy tải lại trang.",
+  "The conversation took too long to open. Try again.": "Mở cuộc trò chuyện mất quá nhiều thời gian. Hãy thử lại.",
+  "Reading contents…": "Đang đọc nội dung…",
+  "Could not read this image": "Không thể đọc ảnh này",
+  "Too many pixels · limit 40 MP": "Quá nhiều điểm ảnh · giới hạn 40 MP",
+  "Could not resize this image": "Không thể đổi kích thước ảnh này",
+  "Too large after resizing": "Vẫn quá lớn sau khi đổi kích thước",
+  "Eight images at most": "Tối đa 8 ảnh",
+  "Not a text file": "Không phải tệp văn bản",
+  "Could not read this file": "Không thể đọc tệp này",
+  "This image could not be read back": "Không thể đọc lại ảnh này",
+  "take back": "thu hồi",
+  "Back to the question, before the model reads it": "Quay lại câu hỏi trước khi mô hình đọc",
+  "Back into the input, before the model reads it": "Đưa lại vào ô nhập trước khi mô hình đọc",
+  "Write a command after ! to run it in your shell (!! keeps its output from the model).":
+    "Nhập lệnh sau ! để chạy trong shell của bạn (!! không chia sẻ đầu ra với mô hình).",
+  "start a new session in this folder": "bắt đầu phiên mới trong thư mục này",
+  "switch the model": "đổi mô hình",
+  "reasoning effort": "mức độ suy luận",
+  "what the files changed since your last message": "các thay đổi trong tệp kể từ tin nhắn gần nhất của bạn",
+  "put the files back as they were before your last message":
+    "khôi phục các tệp về trạng thái trước tin nhắn gần nhất của bạn",
+  "go back to before one of your messages": "quay lại thời điểm trước một tin nhắn của bạn",
+  "look inside the model's context": "xem ngữ cảnh của mô hình",
+  "give this session a title": "đặt tiêu đề cho phiên này",
+  "there is no session yet": "chưa có phiên nào",
+  "save this session as a web page": "lưu phiên này dưới dạng trang web",
+  "copy the model's last reply": "sao chép phản hồi gần nhất của mô hình",
+  "pin this session to the top of its project, or unpin it": "ghim phiên này lên đầu dự án hoặc bỏ ghim",
+  "archive this session (search still finds it)": "lưu trữ phiên này (vẫn có thể tìm thấy khi tìm kiếm)",
+  "the skills a session here is told about": "các kỹ năng được giới thiệu cho phiên tại đây",
+  "sign in, or add an API key": "đăng nhập hoặc thêm khóa API",
+  "keys and commands": "phím và lệnh",
+  "nothing to copy yet": "chưa có gì để sao chép",
+  "a new line": "xuống dòng",
+  "what you sent before": "nội dung bạn đã gửi trước đó",
+  "stop the model; close a menu or panel": "dừng mô hình; đóng menu hoặc bảng",
+  "new session": "phiên mới",
+  "show or hide the sidebar": "hiện hoặc ẩn thanh bên",
+  "this list": "danh sách này",
+  "rename this session": "đổi tên phiên này",
+  "find in this conversation": "tìm trong cuộc trò chuyện này",
+  "mention a file": "nhắc đến một tệp",
+  "run in your own shell and share it": "chạy trong shell của bạn và chia sẻ đầu ra",
+  "run without sharing": "chạy mà không chia sẻ",
+  "Remove from favorites": "Xóa khỏi mục yêu thích",
+  "Add to favorites": "Thêm vào mục yêu thích",
+  "Current": "Hiện tại",
+  "since your last message": "kể từ tin nhắn gần nhất của bạn",
+  "no session yet": "chưa có phiên nào",
+  "No file has changed": "Không có tệp nào thay đổi",
+  "What that turn changed": "Các thay đổi trong lượt đó",
+  "this waits until the model is done": "thao tác này sẽ chờ mô hình xử lý xong",
+  "no file has changed since your last message": "không có tệp nào thay đổi kể từ tin nhắn gần nhất của bạn",
+  "The model is told with your next message.": "Mô hình sẽ được thông báo khi bạn gửi tin nhắn tiếp theo.",
+  "Undo these changes?": "Hoàn tác các thay đổi này?",
+  "Yes, restore these files": "Có, khôi phục các tệp này",
+  "This waits until the model is done.": "Thao tác này sẽ chờ mô hình xử lý xong.",
+  "There is no such message to go back to.": "Không có tin nhắn như vậy để quay lại.",
+  "Revert anyway": "Vẫn hoàn nguyên",
+  "Overwrites your changes": "Ghi đè các thay đổi của bạn",
+  "Keeps your changes": "Giữ lại các thay đổi của bạn",
+  "still stopping — try again in a moment": "vẫn đang dừng — hãy thử lại sau giây lát",
+  "branched into a new chat": "đã tách nhánh sang cuộc trò chuyện mới",
+  "nothing to go back to yet": "chưa có gì để quay lại",
+  "You": "Bạn",
+  "The model": "Mô hình",
+  "Commands": "Lệnh",
+  "Output": "Đầu ra",
+  "Notes": "Ghi chú",
+  "The model's context": "Ngữ cảnh của mô hình",
+  "Restart local service?": "Khởi động lại dịch vụ cục bộ?",
+  ["Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts "
+    + "are kept."]:
+    "Không thể khởi động lại khi tác nhân còn đang thực hiện tác vụ. Các terminal cục bộ sẽ bị đóng. Các "
+      + "cuộc trò chuyện và bản nháp đã lưu vẫn được giữ lại.",
+  "Restart": "Khởi động lại",
+  "code copied": "đã sao chép mã",
+  "Unwrap lines": "Tắt ngắt dòng tự động",
+  "Wrap lines": "Bật ngắt dòng tự động",
+  "working directory copied": "đã sao chép thư mục làm việc",
+  "A folder on this machine to work in, as a path.": "Đường dẫn đến thư mục làm việc trên máy này.",
+  "this is the folder Freehand was opened in: it stays": "đây là thư mục dùng để mở Freehand nên sẽ được giữ lại",
+  "removed from the sidebar; its sessions are kept": "đã xóa khỏi thanh bên; các phiên vẫn được giữ lại",
+  "That session is not here: deleted, or from another machine.":
+    "Phiên đó không có ở đây: đã bị xóa hoặc thuộc máy khác.",
+  "Save a copy": "Lưu bản sao",
+  "Absolute destination path, including the new name. Existing files are never overwritten.":
+    "Đường dẫn đích tuyệt đối, bao gồm tên mới. Không bao giờ ghi đè tệp hiện có.",
+  "Move to project": "Chuyển sang dự án",
+  ["Choose a new absolute project folder. Files will be copied or moved there. You will choose how to "
+    + "preserve the original files next."]:
+    "Chọn đường dẫn tuyệt đối đến thư mục dự án mới. Các tệp sẽ được sao chép hoặc di chuyển đến đó. Bạn "
+      + "sẽ chọn cách bảo toàn các tệp gốc ở bước tiếp theo.",
+  "Copy or move working files?": "Sao chép hay di chuyển các tệp làm việc?",
+  ["The original conversation and its context stay in place. Moving leaves its working folder empty and "
+    + "old file links may no longer work. Shared workspaces can only be copied."]:
+    "Cuộc trò chuyện gốc và ngữ cảnh của cuộc trò chuyện vẫn ở nguyên vị trí. Nếu di chuyển, thư mục làm "
+      + "việc gốc sẽ trống và các liên kết tệp cũ có thể không còn hoạt động. Chỉ có thể sao chép không gian "
+      + "làm việc dùng chung.",
+  "Copy (keep original)": "Sao chép (giữ bản gốc)",
+  "Move files": "Di chuyển tệp",
+  "Project ready. Start a new conversation there; the original conversation history is preserved.":
+    "Dự án đã sẵn sàng. Hãy bắt đầu cuộc trò chuyện mới tại đó; lịch sử trò chuyện gốc vẫn được giữ lại.",
+  ["Use this branch's configured remote? Git credentials and hooks are used. Pull is fast-forward only; "
+    + "push never force-pushes."]:
+    "Dùng remote đã cấu hình cho branch này? Git sẽ sử dụng thông tin xác thực và hook. Pull chỉ dùng "
+      + "fast-forward; push không bao giờ dùng force-push.",
+  "Set upstream": "Đặt upstream",
+  "Remote name for this branch": "Tên remote cho branch này",
+  "Select files first.": "Hãy chọn tệp trước.",
+  "Discard unstaged changes?": "Hủy các thay đổi chưa stage?",
+  "Discard": "Hủy thay đổi",
+  "Commit staged files?": "Commit các tệp đã stage?",
+  "Git hooks and signing run as configured. Only the index is committed.":
+    "Git hook và việc ký sẽ chạy theo cấu hình. Chỉ nội dung trong index được commit.",
+  "Resolve conflicting files in your editor, then stage.":
+    "Giải quyết xung đột trong các tệp bằng trình soạn thảo, rồi stage.",
+  "Delete branch?": "Xóa branch?",
+  "Only merged branches can be deleted here. Worktrees are kept.":
+    "Tại đây chỉ có thể xóa các branch đã merge. Các worktree vẫn được giữ lại.",
+  "Merge branch?": "Merge branch?",
+  "Branch name": "Tên branch",
+  "Git uses its own credentials. Do not put passwords in remote URLs.":
+    "Git sử dụng thông tin xác thực riêng. Không đưa mật khẩu vào URL của remote.",
+  "Local branches and commits are kept.": "Các branch và commit cục bộ vẫn được giữ lại.",
+  "Remote name": "Tên remote",
+  "For example: origin": "Ví dụ: origin",
+  "Remote URL": "URL của remote",
+  "HTTPS or git@host:repository; no embedded passwords.": "HTTPS hoặc git@host:repository; không nhúng mật khẩu.",
+  ["Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index "
+    + "while sharing repository history."]:
+    "Các cuộc trò chuyện song song dùng chung thư mục có thể ảnh hưởng lẫn nhau. Worktree tách biệt các "
+      + "tệp và Git index nhưng vẫn dùng chung lịch sử kho mã.",
+  ["Only a clean worktree without active conversations can be removed. Git refuses dirty trees. The "
+    + "branch and history are kept."]:
+    "Chỉ có thể xóa worktree sạch và không có cuộc trò chuyện đang hoạt động. Git từ chối xóa worktree "
+      + "có thay đổi chưa commit. Branch và lịch sử vẫn được giữ lại.",
+  "New branch name. The folder is managed under Freehand/worktrees.":
+    "Tên branch mới. Thư mục được quản lý trong Freehand/worktrees.",
+  "Use a different local development port, not Freehand's own service. Example: http://localhost:3000":
+    "Dùng một cổng phát triển cục bộ khác, không dùng cổng dịch vụ của Freehand. Ví dụ: http://localhost:3000",
+  "Custom": "Tùy chỉnh",
+  "Flex (flex)": "Linh hoạt (flex)",
+  "Fast (fast)": "Nhanh (fast)",
+  "Ultrafast (ultrafast)": "Siêu nhanh (ultrafast)",
+  "Scale (scale)": "Mở rộng (scale)",
+  "Override service_tier": "Ghi đè service_tier",
+  "Skill files are limited to 1 MB.": "Mỗi tệp kỹ năng có dung lượng tối đa 1 MB.",
+  "Replace skill?": "Thay thế kỹ năng?",
+  "New conversations can discover these instructions.": "Các cuộc trò chuyện mới có thể tìm thấy những hướng dẫn này.",
+  "Reset invalid configuration?": "Đặt lại cấu hình không hợp lệ?",
+  "The original file is backed up, never discarded.": "Tệp gốc sẽ được sao lưu, không bao giờ bị loại bỏ.",
+  "Back up & reset": "Sao lưu và đặt lại",
+  "Copy Markdown": "Sao chép Markdown",
+  "Copy code": "Sao chép mã",
+  "unsupported math": "công thức toán học không được hỗ trợ",
+  "Binary files": "Tệp nhị phân",
+  "Attached image": "Ảnh đính kèm",
+  "Merge $1 into $2?": "Merge $1 vào $2?",
+  "Too large · limit $1": "Quá lớn · giới hạn $1",
+  ["This is the transcript the model reads on every step and edits itself: when something is no longer "
+    + "needed, it cuts it out. Nothing here changes it."]:
+    "Đây là bản ghi mà mô hình đọc ở mỗi bước và tự chỉnh sửa: khi nội dung nào không còn cần thiết, mô "
+      + "hình sẽ loại bỏ nội dung đó. Không thao tác nào tại đây làm thay đổi bản ghi.",
+  "Current branch": "Branch hiện tại",
+  "Remove remote?": "Xóa remote?",
+  "Unable to connect to the local service.": "Không thể kết nối với dịch vụ cục bộ.",
+  "Delete branch": "Xóa branch",
+  "Remove worktree?": "Xóa cây làm việc?",
+  "Remove skill?": "Xóa kỹ năng?",
+  "restored": "Đã khôi phục",
 };

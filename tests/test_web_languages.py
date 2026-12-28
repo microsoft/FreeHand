@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import runpy
 import zlib
 
 from freehand import server
@@ -11,6 +12,7 @@ import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
 
+locales = runpy.run_path(str(Path(__file__).parents[1] / "scripts/web_locales.py"))
 client = wb.client
 chrome_page = e2e.chrome_page
 
@@ -70,11 +72,12 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
     page.set_viewport(390, 844)
     page.eval("void freehandWorkbench.open('appearance')")
     page.wait_for("Boolean(document.querySelector('[data-section=appearance] .card'))")
-    catalogs = {}
+    assert list(locales["check"](web)) == []
+    required = locales["catalog"](web / "i18n.js").keys()
     for code in sorted(files):
         code_js = json.dumps(code)
         messages = page.eval(f"import('./locale-' + {code_js} + '.js').then(pack => pack.default)")
-        catalogs[code] = set(messages)
+        assert messages.keys() == required, (code, required ^ messages.keys())
         for key, text in messages.items():
             assert text.strip(), (code, key)
             if key.endswith(' '):
@@ -106,12 +109,9 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
         label = 'All changes are committed on $1 and pushed to $2.'
         branch = 'update-$2'
         expected = messages[label].replace('$2', 'origin/main').replace('$1', branch)
-        assert page.eval(f"freehandI18n.tr('{label}', '', '{branch}', 'origin/main')") == expected, code
+        assert page.eval(f"freehandI18n.tr('{label}', '{branch}', 'origin/main')") == expected, code
     page.eval("freehandLanguage('zh')")
     assert page.eval("freehandI18n.translate('$1.25 estimated · 2 sessions')") == '预估 $1.25 · 2 个会话'
-    required = set.union(*catalogs.values())
-    for code, keys in catalogs.items():
-        assert keys == required, (code, required - keys)
     assert not page.exceptions
 
 
@@ -130,17 +130,17 @@ def test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels(client
     for language in ('fr', 'de', 'en'):
         page.eval(f"freehandLanguage('{language}')")
         assert page.eval("document.querySelector('.overview-editor .menu-label').textContent === "
-                         "freehandI18n.tr('Open in $1', '', 'VS Code')")
+                         "freehandI18n.tr('Open in $1', 'VS Code')")
         assert page.eval("document.querySelector('.overview-changes').title === "
-                         "freehandI18n.tr('What the files changed since “$1”', '', 'Copy $1')")
+                         "freehandI18n.tr('What the files changed since “$1”', 'Copy $1')")
         assert page.eval("filterBox.isConnected && filterBox.value === 'Keep filter' && "
                          "filterBox.placeholder === freehandI18n.translate('Filter this folder')")
         assert page.eval("$('input').value") == 'Keep draft'
         assert page.eval("answer.querySelector('.file-open').textContent") == 'Copy'
         assert page.eval("answer.querySelector('.file-open').title === "
-                         "freehandI18n.tr('Preview $1', '', 'demo$1.js')")
+                         "freehandI18n.tr('Preview $1', 'demo$1.js')")
         assert page.eval("document.querySelector('#thumbs .file').title === freehandI18n.tr("
-                         "'$1 · $2 characters, sent with the message', '', 'Settings', "
+                         "'$1 · $2 characters, sent with the message', 'Settings', "
                          "(12345).toLocaleString(document.documentElement.lang))")
         assert page.eval("answer.querySelector('time').title === "
                          "new Date(1600000000000).toLocaleString(document.documentElement.lang)")
@@ -176,7 +176,39 @@ def test_delayed_startup_pack_updates_existing_controls_and_first_settings_rende
     page.eval("void freehandWorkbench.open('health')")
     page.eval('finishPack()')
     page.wait_for("document.documentElement.lang === 'fr'")
-    assert page.eval("editorButton.textContent === freehandI18n.tr('Open in $1', null, 'VS Code')")
+    assert page.eval("editorButton.textContent === freehandI18n.tr('Open in $1', 'VS Code')")
     page.wait_for("document.querySelector('[data-section=health]')?.textContent.includes("
                   "freehandI18n.translate('Started $1').split('$1')[0])")
     assert not page.exceptions
+
+
+def test_german_controls_do_not_translate_code_or_filenames(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('de')")
+    page.eval(r"""log.replaceChildren(sayNode('```text\nCopy code\n```'));
+        void confirmDialog('Delete branch?', 'feature/123', 'Delete', {danger:true});
+        notice('Something went wrong.');
+        attachmentReads.push({key:draftKey(), name:'Settings', error:'Not a text file'}); drawThumbs()""")
+    page.wait_for("log.querySelector('[data-copy]').title === 'Code kopieren'")
+    assert page.eval("log.querySelector('code').textContent.trim()") == 'Copy code'
+    assert page.eval("log.querySelector('[data-wrap]').title === freehandI18n.tr('Wrap lines')")
+    assert page.eval("document.querySelector('dialog[open]').innerText.includes(freehandI18n.tr('Delete branch?'))")
+    assert page.eval("$('notice').innerText.includes(freehandI18n.tr('Something went wrong.'))")
+    assert page.eval("$('thumbs').innerText.includes('Keine Textdatei')")
+    assert page.eval("$('thumbs').innerText.includes('Settings')")
+    assert not page.exceptions
+
+
+def test_english_keeps_browser_region(client, chrome_page):
+    page = chrome_page
+    page.call('Emulation.setLocaleOverride', {'locale': 'en-GB'})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en')")
+    page.eval('window.afternoon = new Date().setHours(15, 7, 0, 0)')
+    assert page.eval('clockTime(afternoon)') == '15:07'
+    assert page.eval('when(1600000000)') == page.eval(
+        "new Date(1600000000000).toLocaleDateString(undefined, {month:'short', day:'numeric'})")
+    page.eval("freehandLanguage('ja')")
+    assert page.eval('when(1600000000)') == page.eval(
+        "new Date(1600000000000).toLocaleDateString('ja', {month:'short', day:'numeric'})")

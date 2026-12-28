@@ -1637,4 +1637,258 @@ export default {
   "↑ $1 on $2": "↑ $1 sur $2",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ pour choisir · Enter pour ouvrir · Esc pour fermer",
   "↓ $1 on $2": "↓ $1 sur $2",
+  "The request failed.": "La requête a échoué.",
+  "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+    "Impossible de joindre le serveur de Freehand. `freehand web` est-il toujours en cours d’exécution ? "
+      + "Votre saisie est conservée.",
+  ["This page is from a server that has since restarted. Open the address `freehand web` printed "
+    + "(running it again prints it); what you typed is kept."]:
+    "Le serveur qui a fourni cette page a redémarré depuis. Ouvrez l’adresse affichée par `freehand web` "
+      + "(relancez la commande pour la réafficher) ; votre saisie est conservée.",
+  "This conversation has no asset ticket; reopen it.":
+    "Cette conversation n’a pas de ticket d’accès aux ressources ; rouvrez-la.",
+  "diagnostics copied": "diagnostics copiés",
+  "Something went wrong.": "Une erreur est survenue.",
+  "could not reach the clipboard": "impossible d’accéder au presse-papiers",
+  "New content · Back to latest ↓": "Nouveau contenu · Revenir au dernier message ↓",
+  "Bash command": "Commande Bash",
+  "Command output": "Sortie de la commande",
+  "Skipped.": "Ignoré.",
+  "Work details": "Détails du travail",
+  "The provider's safety classifier stopped this response; nothing from it was kept.":
+    "Le classificateur de sécurité du fournisseur a interrompu cette réponse ; rien de son contenu n’a "
+      + "été conservé.",
+  "The conversation no longer fits the model's context window.":
+    "La conversation dépasse désormais la fenêtre de contexte du modèle.",
+  "Usage limit reached.": "Limite d’utilisation atteinte.",
+  "Stopped at the limit of model calls for one turn.":
+    "Arrêt après avoir atteint la limite d’appels au modèle pour un tour.",
+  "Stopped at this session's cost limit.": "Arrêt après avoir atteint le plafond de coût de cette session.",
+  "attached image": "image jointe",
+  "message copied": "message copié",
+  "Go back to before this message": "Revenir à l’état antérieur à ce message",
+  "file path copied": "chemin du fichier copié",
+  "reply copied": "réponse copiée",
+  "Branch in new chat": "Créer une branche dans une nouvelle conversation",
+  "this session was deleted (moved to Freehand's trash folder)":
+    "cette session a été supprimée (déplacée dans la corbeille de Freehand)",
+  "Shared with the model: ": "Partagé avec le modèle : ",
+  "you ran this": "vous avez exécuté cette commande",
+  "The model sees this with your next message": "Le modèle verra ceci avec votre prochain message",
+  "Not shared with the model": "Non partagé avec le modèle",
+  "The model is editing its context": "Le modèle modifie son contexte",
+  "Compacting context…": "Compactage du contexte…",
+  "You edited the context": "Vous avez modifié le contexte",
+  "The model edited its context": "Le modèle a modifié son contexte",
+  "another Freehand window or terminal": "une autre fenêtre ou un autre terminal Freehand",
+  "The model is done.": "Le modèle a terminé.",
+  "Stopped mid-reply: the model has what it wrote so far.":
+    "Réponse interrompue : le modèle conserve ce qu’il a écrit jusqu’ici.",
+  "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+    "Réponse interrompue : le modèle ne conserve pas cette partie, qui disparaîtra au rechargement.",
+  "The turn failed.": "Le tour a échoué.",
+  "Not sent: ": "Non envoyé : ",
+  "a session": "une session",
+  "More rows available in the downloaded file.": "Le fichier téléchargé contient davantage de lignes.",
+  "Start without a project": "Commencer sans projet",
+  "Searching conversations…": "Recherche dans les conversations…",
+  "sessions sidebar": "barre latérale des sessions",
+  "details panel": "panneau des détails",
+  "The service this conversation uses": "Le service utilisé par cette conversation",
+  "Set when the model is done, for your next message":
+    "À définir une fois que le modèle a terminé, pour votre prochain message",
+  "For the session your message starts": "Pour la session que votre message démarrera",
+  "draft in its input": "brouillon dans son champ de saisie",
+  "this session": "cette session",
+  "Project menu": "Menu du projet",
+  "path copied": "chemin copié",
+  "No session matches.": "Aucune session correspondante.",
+  "Searching…": "Recherche…",
+  "Open one, then Unarchive it from its menu to list it again.":
+    "Ouvrez une session, puis sélectionnez Désarchiver dans son menu pour la réafficher dans la liste.",
+  "pinned to the top of the list": "épinglée en haut de la liste",
+  "back in the list": "de retour dans la liste",
+  "moved to the trash": "déplacée dans la corbeille",
+  "This page is from a server that does not issue session tickets; reload it.":
+    "Cette page provient d’un serveur qui ne délivre pas de tickets de session ; rechargez-la.",
+  "The conversation took too long to open. Try again.":
+    "L’ouverture de la conversation a pris trop de temps. Réessayez.",
+  "Reading contents…": "Lecture du contenu…",
+  "Could not read this image": "Impossible de lire cette image",
+  "Too many pixels · limit 40 MP": "Trop de pixels · limite de 40 MP",
+  "Could not resize this image": "Impossible de redimensionner cette image",
+  "Too large after resizing": "Image trop volumineuse après redimensionnement",
+  "Eight images at most": "Huit images maximum",
+  "Not a text file": "Ce n’est pas un fichier texte",
+  "Could not read this file": "Impossible de lire ce fichier",
+  "This image could not be read back": "Impossible de relire cette image",
+  "take back": "reprendre",
+  "Back to the question, before the model reads it": "Revenir à la question avant que le modèle ne la lise",
+  "Back into the input, before the model reads it":
+    "Remettre dans le champ de saisie avant que le modèle ne lise le message",
+  "Write a command after ! to run it in your shell (!! keeps its output from the model).":
+    "Saisissez une commande après ! pour l’exécuter dans votre shell (!! masque sa sortie au modèle).",
+  "start a new session in this folder": "démarrer une nouvelle session dans ce dossier",
+  "switch the model": "changer de modèle",
+  "reasoning effort": "effort de raisonnement",
+  "what the files changed since your last message":
+    "voir les modifications apportées aux fichiers depuis votre dernier message",
+  "put the files back as they were before your last message":
+    "restaurer les fichiers dans leur état antérieur à votre dernier message",
+  "go back to before one of your messages": "revenir à l’état antérieur à l’un de vos messages",
+  "look inside the model's context": "examiner le contexte du modèle",
+  "give this session a title": "donner un titre à cette session",
+  "there is no session yet": "aucune session pour le moment",
+  "save this session as a web page": "enregistrer cette session sous forme de page web",
+  "copy the model's last reply": "copier la dernière réponse du modèle",
+  "pin this session to the top of its project, or unpin it":
+    "épingler cette session en tête de son projet ou la désépingler",
+  "archive this session (search still finds it)": "archiver cette session (elle reste accessible via la recherche)",
+  "the skills a session here is told about": "les compétences signalées aux sessions dans ce dossier",
+  "sign in, or add an API key": "se connecter ou ajouter une clé API",
+  "keys and commands": "touches et commandes",
+  "nothing to copy yet": "rien à copier pour le moment",
+  "a new line": "insérer un saut de ligne",
+  "what you sent before": "retrouver vos envois précédents",
+  "stop the model; close a menu or panel": "arrêter le modèle ; fermer un menu ou un panneau",
+  "new session": "nouvelle session",
+  "show or hide the sidebar": "afficher ou masquer la barre latérale",
+  "this list": "cette liste",
+  "rename this session": "renommer cette session",
+  "find in this conversation": "rechercher dans cette conversation",
+  "mention a file": "mentionner un fichier",
+  "run in your own shell and share it": "exécuter dans votre propre shell et partager la sortie",
+  "run without sharing": "exécuter sans partager la sortie",
+  "Remove from favorites": "Retirer des favoris",
+  "Add to favorites": "Ajouter aux favoris",
+  "Current": "Actuel",
+  "since your last message": "depuis votre dernier message",
+  "no session yet": "aucune session pour le moment",
+  "No file has changed": "Aucun fichier n’a été modifié",
+  "What that turn changed": "Modifications apportées lors de ce tour",
+  "this waits until the model is done": "cette action attendra que le modèle ait terminé",
+  "no file has changed since your last message": "aucun fichier n’a été modifié depuis votre dernier message",
+  "The model is told with your next message.": "Le modèle en sera informé avec votre prochain message.",
+  "Undo these changes?": "Annuler ces modifications ?",
+  "Yes, restore these files": "Oui, restaurer ces fichiers",
+  "This waits until the model is done.": "Cette action attendra que le modèle ait terminé.",
+  "There is no such message to go back to.": "Aucun message correspondant auquel revenir.",
+  "Revert anyway": "Rétablir quand même",
+  "Overwrites your changes": "Écrase vos modifications",
+  "Keeps your changes": "Conserve vos modifications",
+  "still stopping — try again in a moment": "arrêt toujours en cours — réessayez dans un instant",
+  "branched into a new chat": "branche créée dans une nouvelle conversation",
+  "nothing to go back to yet": "aucun état antérieur pour le moment",
+  "You": "Vous",
+  "The model": "Le modèle",
+  "Commands": "Commandes",
+  "Output": "Sortie",
+  "Notes": "Notes",
+  "The model's context": "Contexte du modèle",
+  "Restart local service?": "Redémarrer le service local ?",
+  ["Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts "
+    + "are kept."]:
+    "Les tâches d’agent en cours empêchent le redémarrage. Les terminaux locaux seront fermés. Les "
+      + "conversations et les brouillons enregistrés seront conservés.",
+  "Restart": "Redémarrer",
+  "code copied": "code copié",
+  "Unwrap lines": "Désactiver le retour automatique à la ligne",
+  "Wrap lines": "Activer le retour automatique à la ligne",
+  "working directory copied": "chemin du répertoire de travail copié",
+  "A folder on this machine to work in, as a path.": "Chemin d’un dossier de travail sur cette machine.",
+  "this is the folder Freehand was opened in: it stays":
+    "Freehand a été ouvert dans ce dossier : il ne peut pas être retiré",
+  "removed from the sidebar; its sessions are kept": "retiré de la barre latérale ; ses sessions sont conservées",
+  "That session is not here: deleted, or from another machine.":
+    "Cette session est introuvable ici : elle a été supprimée ou provient d’une autre machine.",
+  "Save a copy": "Enregistrer une copie",
+  "Absolute destination path, including the new name. Existing files are never overwritten.":
+    "Chemin absolu de destination, nouveau nom compris. Les fichiers existants ne sont jamais écrasés.",
+  "Move to project": "Déplacer vers un projet",
+  ["Choose a new absolute project folder. Files will be copied or moved there. You will choose how to "
+    + "preserve the original files next."]:
+    "Choisissez le chemin absolu d’un nouveau dossier de projet. Les fichiers y seront copiés ou "
+      + "déplacés. Vous choisirez ensuite comment conserver les fichiers d’origine.",
+  "Copy or move working files?": "Copier ou déplacer les fichiers de travail ?",
+  ["The original conversation and its context stay in place. Moving leaves its working folder empty and "
+    + "old file links may no longer work. Shared workspaces can only be copied."]:
+    "La conversation d’origine et son contexte restent en place. Le déplacement laisse son dossier de "
+      + "travail vide et les anciens liens vers les fichiers risquent de ne plus fonctionner. Les espaces de "
+      + "travail partagés peuvent uniquement être copiés.",
+  "Copy (keep original)": "Copier (conserver l’original)",
+  "Move files": "Déplacer les fichiers",
+  "Project ready. Start a new conversation there; the original conversation history is preserved.":
+    "Projet prêt. Démarrez-y une nouvelle conversation ; l’historique de la conversation d’origine est "
+      + "conservé.",
+  ["Use this branch's configured remote? Git credentials and hooks are used. Pull is fast-forward only; "
+    + "push never force-pushes."]:
+    "Utiliser le dépôt distant configuré pour cette branche ? Les identifiants et les hooks Git seront "
+      + "utilisés. Le pull autorise uniquement l’avance rapide ; le push n’est jamais forcé.",
+  "Set upstream": "Définir la branche amont",
+  "Remote name for this branch": "Nom du dépôt distant pour cette branche",
+  "Select files first.": "Sélectionnez d’abord des fichiers.",
+  "Discard unstaged changes?": "Abandonner les modifications non indexées ?",
+  "Discard": "Abandonner",
+  "Commit staged files?": "Créer un commit avec les fichiers indexés ?",
+  "Git hooks and signing run as configured. Only the index is committed.":
+    "Les hooks Git et la signature s’exécutent selon la configuration. Seul le contenu de l’index est "
+      + "inclus dans le commit.",
+  "Resolve conflicting files in your editor, then stage.":
+    "Résolvez les conflits dans votre éditeur, puis indexez les fichiers.",
+  "Delete branch?": "Supprimer la branche ?",
+  "Only merged branches can be deleted here. Worktrees are kept.":
+    "Seules les branches fusionnées peuvent être supprimées ici. Les arbres de travail sont conservés.",
+  "Merge branch?": "Fusionner la branche ?",
+  "Branch name": "Nom de la branche",
+  "Git uses its own credentials. Do not put passwords in remote URLs.":
+    "Git utilise ses propres identifiants. N’incluez pas de mots de passe dans les URL des dépôts distants.",
+  "Local branches and commits are kept.": "Les branches et les commits locaux sont conservés.",
+  "Remote name": "Nom du dépôt distant",
+  "For example: origin": "Par exemple : origin",
+  "Remote URL": "URL du dépôt distant",
+  "HTTPS or git@host:repository; no embedded passwords.": "HTTPS ou git@host:repository ; aucun mot de passe intégré.",
+  ["Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index "
+    + "while sharing repository history."]:
+    "Des conversations parallèles partageant un dossier peuvent interférer entre elles. Un arbre de "
+      + "travail isole les fichiers et l’index Git tout en partageant l’historique du dépôt.",
+  ["Only a clean worktree without active conversations can be removed. Git refuses dirty trees. The "
+    + "branch and history are kept."]:
+    "Seul un arbre de travail propre, sans conversation active, peut être supprimé. Git refuse les "
+      + "arbres comportant des modifications non validées. La branche et l’historique sont conservés.",
+  "New branch name. The folder is managed under Freehand/worktrees.":
+    "Nom de la nouvelle branche. Le dossier est géré sous Freehand/worktrees.",
+  "Use a different local development port, not Freehand's own service. Example: http://localhost:3000":
+    "Utilisez un autre port de développement local, et non celui du service Freehand. Exemple : "
+      + "http://localhost:3000",
+  "Custom": "Personnalisé",
+  "Flex (flex)": "Flex (flex)",
+  "Fast (fast)": "Rapide (fast)",
+  "Ultrafast (ultrafast)": "Ultrarapide (ultrafast)",
+  "Scale (scale)": "Scale (scale)",
+  "Override service_tier": "Remplacer la valeur de service_tier",
+  "Skill files are limited to 1 MB.": "La taille des fichiers de compétences est limitée à 1 Mo.",
+  "Replace skill?": "Remplacer la compétence ?",
+  "New conversations can discover these instructions.":
+    "Les nouvelles conversations pourront détecter ces instructions.",
+  "Reset invalid configuration?": "Réinitialiser la configuration non valide ?",
+  "The original file is backed up, never discarded.": "Le fichier d’origine est sauvegardé, jamais supprimé.",
+  "Back up & reset": "Sauvegarder et réinitialiser",
+  "Copy Markdown": "Copier le Markdown",
+  "Copy code": "Copier le code",
+  "unsupported math": "expression mathématique non prise en charge",
+  "Binary files": "Fichiers binaires",
+  "Attached image": "Image jointe",
+  "Merge $1 into $2?": "Fusionner $1 dans $2 ?",
+  "Too large · limit $1": "Trop volumineux · limite de $1",
+  ["This is the transcript the model reads on every step and edits itself: when something is no longer "
+    + "needed, it cuts it out. Nothing here changes it."]:
+    "Voici la transcription que le modèle lit à chaque étape et modifie lui-même : il en retire ce qui "
+      + "n’est plus nécessaire. Aucune action ici ne la modifie.",
+  "Current branch": "Branche actuelle",
+  "Remove remote?": "Retirer le dépôt distant ?",
+  "Unable to connect to the local service.": "Impossible de se connecter au service local.",
+  "Delete branch": "Supprimer la branche",
+  "Remove worktree?": "Supprimer l’arbre de travail ?",
+  "Remove skill?": "Supprimer la compétence ?",
+  "restored": "Restauration effectuée",
 };
