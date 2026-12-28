@@ -811,9 +811,13 @@ class Agent:
         self._interactive = True
 
     @property
+    def _user_input_enabled(self) -> bool:
+        return self._interactive and self.user_input is not None and self.cfg.get("request_user_input", True) is True
+
+    @property
     def tools(self) -> list[dict[str, Any]]:
         specs = tool_specs(self.user, interactive=self._interactive)
-        if self._interactive and self.user_input is not None:
+        if self._user_input_enabled:
             specs.append(self.user_input.spec)
         return specs
 
@@ -957,8 +961,9 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            if "progress_updates" in data and type(data["progress_updates"]) is not bool:
-                raise ValueError("progress_updates must be true or false")
+            for key in ("progress_updates", "request_user_input"):
+                if key in data and type(data[key]) is not bool:
+                    raise ValueError(f"{key} must be true or false")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -980,7 +985,7 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
-        if self._interactive and self.user_input is not None:
+        if self._user_input_enabled:
             self.prompt = self.prompt.replace("Tool: bash.", "Tools: bash, request_user_input.", 1)
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -2188,7 +2193,7 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
-                        elif name == "request_user_input" and interactive and self.user_input is not None:
+                        elif name == "request_user_input" and self._user_input_enabled:
                             result = self.user_input(args, self._check_cancel)
                             self.journal("tool_result", tool=name, result=result)
                         else:

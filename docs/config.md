@@ -285,6 +285,13 @@ No extra inference request is needed, and no reasoning summary is required.
 
 When disabled, neither the extra prompt nor new reminders are added; earlier conversation history is left intact.
 
+### Questions from the model
+
+Set `"request_user_input": false` in `~/.freehand/config.json` to turn off
+[structured questions](usage.md#questions-from-the-model) for new terminal, web and desktop sessions.
+For an existing session, edit its own `config.json` before resuming it. The default is `true`.
+When disabled, the model can still ask a question in a normal reply, which ends the turn.
+
 ### Optional next-question suggestions (web and desktop)
 
 **Settings → General → Next question** is off by default and has its own cost confirmation and scope selector.

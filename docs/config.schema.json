@@ -67,6 +67,10 @@
       "description": "Brief progress reports. On by default in interactive sessions, off in headless runs.",
       "type": "boolean"
     },
+    "request_user_input": {
+      "description": "Let the model ask structured questions in the terminal, browser and desktop app.",
+      "type": "boolean", "default": true
+    },
     "next_question": {
       "description": "Suggest a follow-up question in web and desktop with an extra model call.",
       "type": "boolean", "default": false

@@ -375,6 +375,30 @@ def test_answer_during_work_reaches_the_next_step_once(tmp_path, isolated_home):
         srv.close()
 
 
+def test_disabled_questions_are_neither_advertised_nor_executed(tmp_path, isolated_home):
+    session.save_setting("request_user_input", False)
+    srv = FakeResponses([[ask()], [say("Done.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        ctl.worker.join(5)
+        body = srv.requests[0]
+        assert [t["name"] for t in body["tools"]] == ["bash"]
+        assert "request_user_input" not in body["instructions"]
+        assert "unknown tool request_user_input" in str(srv.requests[1]["input"])
+        assert not ctl.state()["questions"]
+    finally:
+        srv.close()
+
+
+def test_session_can_reenable_questions(tmp_path, isolated_home):
+    session.save_setting("request_user_input", False)
+    directory = session.create(tmp_path, interactive=True, overrides={"request_user_input": True})
+    ctl = control.Controller(directory, tmp_path, user_input=True)
+    assert "request_user_input" in ctl.agent.prompt
+    assert "request_user_input" in [t["name"] for t in ctl.agent.tools]
+    assert session.read_settings()["request_user_input"] is False
+
+
 def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated_home):
     srv = FakeResponses([[say("Ready.")], [ask(wait=True)], [say("Done.")]])
     try:
