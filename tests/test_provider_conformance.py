@@ -209,3 +209,43 @@ def test_deepseek_native_and_gateway_effort_protocols_are_unchanged(effort):
     body = providers.Chat().body(_dummy_agent(model, "https://openrouter.ai/api/v1", effort=effort))
     assert body["reasoning"] == {"effort": effort}
     assert "thinking" not in body and "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("model", ["deepseek-v4-1-flash-1017", "glm-5-latest", "glm-5-latest-short"])
+def test_mistral_hosted_reasoning_models_omit_reasoning_replay_by_default(model):
+    items = [
+        {"role": "user", "content": "read a.txt"},
+        {"role": "assistant", "content": "", "reasoning_content": "thinking...", "reasoning_details": [{"x": 1}],
+         "tool_calls": [{"id": "call_123456789", "type": "function",
+                         "function": {"name": "bash", "arguments": '{"command":"cat a.txt"}'}}]},
+        {"role": "tool", "tool_call_id": "call_123456789", "content": "hello"},
+    ]
+    agent = _dummy_agent(model, "https://api.mistral.ai/v1", items=items)
+    body = providers.Chat().body(agent)
+    assistant = body["messages"][2]
+    assert assistant["role"] == "assistant"
+    assert "reasoning_content" not in assistant
+    assert "reasoning" not in assistant
+    assert "reasoning_details" not in assistant
+
+    # Explicit send_reasoning=True still overrides the default.
+    agent.cfg["send_reasoning"] = True
+    explicit_body = providers.Chat().body(agent)
+    assert explicit_body["messages"][2]["reasoning_content"] == "thinking..."
+
+
+@pytest.mark.parametrize("base, model", [
+    ("https://api.deepseek.com/v1", "deepseek-v4-1-flash-1017"),
+    ("https://api.z.ai/api/paas/v4", "glm-5-latest"),
+    ("https://openrouter.ai/api/v1", "deepseek/deepseek-v4-1-flash-1017"),
+])
+def test_non_mistral_hosts_still_replay_reasoning_by_default(base, model):
+    items = [
+        {"role": "user", "content": "read a.txt"},
+        {"role": "assistant", "content": "", "reasoning_content": "thinking...",
+         "tool_calls": [{"id": "call_123456789", "type": "function",
+                         "function": {"name": "bash", "arguments": '{"command":"cat a.txt"}'}}]},
+        {"role": "tool", "tool_call_id": "call_123456789", "content": "hello"},
+    ]
+    body = providers.Chat().body(_dummy_agent(model, base, items=items))
+    assert body["messages"][2]["reasoning_content"] == "thinking..."
