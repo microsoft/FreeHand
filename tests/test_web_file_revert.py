@@ -60,3 +60,30 @@ def test_confirm_whole_file_and_put_it_back(project, chrome_page, status, langua
     page.wait_for("diffData.data.files.length === 1")
     assert not path.exists() if status == "D" else path.read_text() == mine
     assert not page.exceptions and c.agent.meta["model_calls"] == 0
+
+
+def test_russian_changes_summary_keeps_counts_and_message_separate(project, chrome_page):
+    c, page = conversation(project), chrome_page
+    label = 'Search $1 🧪\n' + 'я\n' * 51 + 'конец'
+    (c.cwd / 'Settings').write_text('before\n')
+    commit = message(c, label)
+    (c.cwd / 'Settings').write_text('after\n')
+    (c.cwd / 'Search').write_text('Copy\n')
+    finish(c, commit)
+    start(page, project, c.dir.name)
+    page.wait_for("view.stream?.readyState === EventSource.OPEN && sessionReady === null")
+    set_language(page, 'ru')
+    open_changes(page)
+    page.wait_for("document.querySelector('.undo-these').textContent.includes('Отменить')")
+    summary = page.eval("document.querySelector('#drawer .lede').textContent")
+    assert summary.startswith('Файлов: 2 · +2 −1 после «Search $1 🧪')
+    click(page, '.undo-these')
+    page.wait_for("dialog.open && dialog.innerText.includes('Отменить')")
+    quote = page.eval("dialog.querySelector('p').textContent")
+    assert 'Search $1 🧪' in quote and '\n' not in quote
+    listing = page.eval("dialog.querySelector('.files-list').textContent").splitlines()
+    columns = {row.split()[-1]: row.rindex(row.split()[-1]) for row in listing}
+    assert columns['Search'] == columns['Settings']
+    click(page, '#dialog .row button:first-child')
+    assert (c.cwd / 'Search').read_text() == 'Copy\n'
+    assert not page.exceptions and c.agent.meta['model_calls'] == 0

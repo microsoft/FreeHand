@@ -2,8 +2,7 @@
 // These are the person's actions: none runs a model or adds a tool to its context.
 (() => {
   const T = window.FreehandTerminal;
-  const zh = () => document.documentElement.lang === "zh-CN";
-  const tr = (en, cn) => (zh() && cn ? cn : en);
+  const tr = window.freehandLabel;
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
   let scriptsRevision = 0;
 
@@ -38,8 +37,8 @@
     workspaceButton.disabled = !hasPlace;
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;
-    panelToggle.title = `${panelOpen ? tr("Hide the side panel", "隐藏侧边面板")
-      : tr("Show the side panel: changes, files, Git, preview", "显示侧边面板：改动、文件、Git、预览")} (${MOD}${ALT}B)`;
+    const action = panelOpen ? "Hide the side panel" : "Show the side panel: changes, files, Git, preview";
+    panelToggle.title = `${action} (${MOD}${ALT}B)`;
     panelToggle.setAttribute("aria-label", panelToggle.title);
     panelToggle.setAttribute("aria-pressed", String(panelOpen));
     const terminalLabel = document.querySelector(".workspace-overview .overview-terminal .menu-label");
@@ -445,14 +444,13 @@
   });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
-  const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"]];
+  const TABS = [["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"]];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
-  tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
+  tabs.setAttribute("aria-label", "Side panel");
   $("drawer-title").before(tabs);
   // a file opened from the list (or a link) goes back to the list, as a folder does in Finder
-  const back = button("icon drawer-back", tr("Files", "文件"), icon("back"));
+  const back = button("icon drawer-back", "Files", icon("back"));
   back.hidden = true;
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
@@ -471,8 +469,8 @@
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
-    tabs.replaceChildren(...TABS.map(([key, en, cn]) => {
-      const b = button(key === active ? "on" : "", "", tr(en, cn));
+    tabs.replaceChildren(...TABS.map(([key, en]) => {
+      const b = button(key === active ? "on" : "", "", en);
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
       b.addEventListener("click", () => openPanel(key));

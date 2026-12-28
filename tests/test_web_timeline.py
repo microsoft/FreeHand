@@ -130,6 +130,20 @@ def test_wheel_interrupts_a_timeline_jump(page):
     assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
 
 
+def test_russian_timeline_switches_existing_marks_without_translating_excerpts(page):
+    events = history(143)
+    events[0]['text'] = 'Search $1 🧪'
+    draw(page, events)
+    page.eval("freehandLanguage('ru')")
+    hover(page, '.timeline-mark.group')
+    page.wait_for("Boolean(document.querySelector('.timeline-row'))")
+    assert page.eval("document.querySelector('.timeline-row').ariaLabel") == 'Запрос 1: Search $1 🧪'
+    assert page.eval("document.querySelector('.timeline-mark').ariaLabel").startswith('Запросы 1–')
+    assert 'из 143' in page.eval("document.querySelector('.timeline-meta').innerText")
+    page.eval("freehandLanguage('en')")
+    assert page.eval("document.querySelector('.timeline-mark').ariaLabel").startswith('Turns 1–')
+
+
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
     page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")

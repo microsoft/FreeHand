@@ -76,6 +76,7 @@ const stack = document.getElementById("stack");
 const bridge = window.freehandNotice;
 const WORDS = {
   en: { done: "Reply is ready", now: "now", close: "Dismiss", stopped: "Stopped" },
+  ru: { done: "Ответ готов", now: "сейчас", close: "Закрыть", stopped: "Остановлено" },
   zh: { done: "回复已完成", now: "刚刚", close: "关闭", stopped: "已停止" },
 };
 const CHECK = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"'
@@ -139,7 +140,8 @@ function ring(ok) {
 }
 
 function show(note) {
-  const words = WORDS[String(note.lang || "").startsWith("zh") ? "zh" : "en"];
+  const lang = String(note.lang || "").split("-")[0];
+  const words = Object.hasOwn(WORDS, lang) ? WORDS[lang] : WORDS.en;
   document.documentElement.classList.toggle("dark", Boolean(note.dark));
   document.documentElement.lang = note.lang || "en";
   for (const slot of [...stack.children]) if (note.id && slot.dataset.id === note.id) remove(slot);
@@ -154,7 +156,8 @@ function show(note) {
   art.append(icon, mark);
   const text = el("div", "text"), head = el("div", "head"), status = el("div", "status");
   head.append(el("span", "title", note.title || "Freehand"), el("span", "when", words.now));
-  status.append(el("span", "body", note.ok ? words.done : (note.body || words.stopped)));
+  const stopped = !note.body || note.body === "Stopped";
+  status.append(el("span", "body", note.ok ? words.done : stopped ? words.stopped : note.body));
   text.append(head, status);
   const close = el("button", "close");
   close.title = words.close;

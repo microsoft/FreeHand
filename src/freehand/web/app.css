@@ -843,6 +843,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.models .seg { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--hover); }
 .pop.models .seg button { flex: 1; justify-content: center; padding: 4px 0; font-size: var(--text-s);
                           border-radius: var(--radius-s); color: var(--muted); }
+:root:lang(ru) .pop.models .seg { flex-wrap: wrap; }
+:root:lang(ru) .pop.models .seg button { flex: 1 0 auto; padding-inline: 5px; }
 .pop.models .seg.with-persistent { flex-wrap: wrap; }
 .pop.models .seg.with-persistent button { width: auto; flex: 1 0 auto; padding-inline: 5px; }
 @media (max-width: 400px) {
@@ -1441,6 +1443,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
               linear-gradient(-45deg, transparent 44%, currentColor 44% 56%, transparent 56%); }
 input[type="search"]::-webkit-search-cancel-button:hover { color: var(--ink); }
 :root:lang(zh-CN) #head h1.archived::after { content: "已归档"; }
+:root:lang(ru) #head h1.archived::after { content: "В архиве"; }
 /* "New session" is where you are only while no session is open; otherwise it is one more place to go */
 .new { background: none; color: var(--soft); }
 .new[aria-current="page"] { background: var(--press); color: var(--ink); }
@@ -1658,6 +1661,10 @@ dialog.settings .card.config-path .what { flex-basis: 220px; }
   dialog.settings .tabs { grid-template-columns: minmax(0, 1fr); }
   dialog.settings .tabs nav { display: none; }
   .settings-page { padding: 20px 16px 40px; }
+  :root:lang(ru) dialog.settings :is(.card:has(> .seg), [data-section="health"] .card:has(> button),
+    [data-tab="mcp"] .wb-field) { flex-wrap: wrap; row-gap: 10px; }
+  :root:lang(ru) dialog.settings :is(.card:has(> .seg), [data-section="health"] .card:has(> button)) > .what,
+  :root:lang(ru) dialog.settings [data-tab="mcp"] .wb-field > span { flex-basis: 130px; }
   dialog.settings :is(input[type="text"], input[type="password"], input[type="url"]) { width: 180px; }
   .settings-close { top: 12px; right: 10px; }
 }
@@ -1748,6 +1755,7 @@ dialog.settings .usage-stat { padding: 14px 24px 16px; min-width: 0; }
 dialog.settings .usage-stat + .usage-stat { border-left: 1px solid var(--hair); }
 dialog.settings .usage-stat span { display: block; font-size: var(--text-s); color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
+:root:lang(ru) dialog.settings .usage-stat span { white-space: normal; overflow-wrap: anywhere; }
 dialog.settings .usage-stat b { display: block; margin-top: 4px; font-size: var(--text-xl); font-weight: 500;
   letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink); }
 
@@ -1904,6 +1912,7 @@ dialog.settings .service-tile:hover { border-color: color-mix(in srgb, var(--ink
   background: color-mix(in srgb, var(--ink) 3%, var(--set-card)); }
 dialog.settings .service-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 dialog.settings .service-tile .words { min-width: 0; }
+:root:lang(ru) dialog.settings .service-tile b { white-space: normal; overflow-wrap: anywhere; }
 dialog.settings .service-tile b { display: block; font-size: var(--text-m); font-weight: 500; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 dialog.settings .service-tile .words span { display: block; margin-top: 2px; font-size: var(--text-s);

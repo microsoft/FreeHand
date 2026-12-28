@@ -52,6 +52,215 @@ def test_sidebar_updates_skip_translated_history(client, chrome_page):
     assert page.eval("[summary.textContent, log.lastChild.textContent, badge.title]") == ["Worked", "Copy", "Close"]
 
 
+def test_russian_appearance_and_original_titles(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('appearance')")
+    select = "document.querySelector('dialog.settings option[value=ru]')?.parentElement"
+    page.wait_for(f"Boolean({select})")
+    change = "(() => { const s = " + select + "; s.value = LANG; s.dispatchEvent(new Event('change')); })()"
+    page.eval(change.replace("LANG", "'ru'"))
+    page.wait_for("$('settings').textContent === 'Настройки'")
+    assert page.eval("document.documentElement.lang") == "ru"
+    assert page.eval("['new', 'quick', 'inbox'].map(id => $(id).querySelector('span').textContent)") == [
+        "Новый чат", "Поиск", "Активность"]
+    headings = "[$('conversations-heading').textContent, $('projects-heading').textContent]"
+    assert page.eval(headings) == ["Чаты", "Проекты"]
+    assert page.eval("$('input').placeholder") == "Задайте вопрос или опишите задачу"
+    assert page.eval("$('input').getAttribute('aria-label')") == "Сообщение для модели"
+    assert page.eval("freehandLabel('View all conversations')") == "Все чаты"
+    assert page.eval("['low','medium','high','xhigh','max'].map(level => effortName(level))") == [
+        "Низкая", "Средняя", "Высокая", "Очень высокая", "Максимальная"]
+    assert page.eval("effortName('high', ['none', 'high'])") == "Вкл."
+    assert page.eval("freehandLabel('New conversation in A$1')") == "Новый чат в A$1"
+    page.eval("""const sample = sessionRow({id: 'example', title: 'Search', updated: 1, pinned: true});
+        $('conversation-list').append(sample); freehandLanguage('ru');""")
+    assert page.eval("[sample.title, sample.querySelector('.name').textContent]") == ["Search", "Search"]
+    assert page.eval("sample.querySelector('.name [role=img]:not([aria-hidden])').ariaLabel") == "закреплено"
+    page.eval(change.replace("LANG", "'zh'"))
+    page.wait_for("$('inbox').querySelector('span').textContent === '活动'")
+    page.eval(change.replace("LANG", "'en'"))
+    page.wait_for("$('settings').textContent === 'Settings'")
+    assert page.eval("$('quick').querySelector('span').textContent") == "Search"
+    assert page.eval("$('inbox').title") == "Activity: running, failed and unread conversations"
+    page.eval(change.replace("LANG", "'ru'"))
+    page.eval("freehandStorage.flush()")
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("document.documentElement.lang === 'ru' && $('settings').textContent === 'Настройки'")
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
+def test_russian_work_summary_and_literal_content(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('ru');
+        const turn = el('details', 'turn'), summary = el('summary', '', 'Worked for 1h 23m');
+        const counts = [1, 2, 5, 11, 14, 21, 22, 111].map(n => el('span', 'n', n + ' failed'));
+        summary.append(...counts); turn.append(summary, el('div', 'say', 'Search'));
+        log.replaceChildren(turn); freehandLanguage('ru');""")
+    assert page.eval('summary.firstChild.data') == 'Время работы: 1 ч 23 мин'
+    assert page.eval('counts.map(n => n.textContent)') == [
+        '1 ошибка', '2 ошибки', '5 ошибок', '11 ошибок', '14 ошибок', '21 ошибка', '22 ошибки', '111 ошибок']
+    assert page.eval("turn.querySelector('.say').textContent") == 'Search'
+    page.eval("freehandLanguage('en')")
+    assert page.eval('[summary.firstChild.data, counts[0].textContent]') == ['Worked for 1h 23m', '1 failed']
+    assert not page.exceptions
+
+
+def test_russian_dialog_preserves_multiline_chat_title(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    title = 'Connect $1\nРабота 🧪'
+    page.eval(f"freehandLanguage('ru'); void deleteSession(view.session, {json.dumps(title)})")
+    page.wait_for("Boolean(document.querySelector('dialog[open] p'))")
+    page.eval("freehandLanguage('ru')")
+    text = page.eval("document.querySelector('dialog[open] p').textContent")
+    assert text.startswith(f'«{title}»\nЧат будет перемещён в корзину')
+    page.eval("document.querySelector('dialog[open] .row button').click()")
+    assert page.eval("freehandLabel('Connect $1.txt: Not a text file')") == 'Connect $1.txt: это не текстовый файл.'
+    assert not page.exceptions
+
+
+def test_russian_settings_fit_a_narrow_window(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(380, 820)
+    start(page, client, create(client))
+    page.eval("freehandLanguage('ru')")
+    for tab, selector in [('appearance', '.seg'), ('mcp', '.wb-field'), ('about', '[data-section=health] .card')]:
+        page.eval(f"void openSettings('{tab}')")
+        page.wait_for(f"Boolean(document.querySelector('dialog.settings {selector}'))")
+        assert page.eval("""(() => {
+            const pane = document.querySelector('dialog.settings .settings-page');
+            return pane.scrollWidth <= pane.clientWidth && [...pane.querySelectorAll('.what b, .wb-field > span')]
+                .every(n => n.scrollWidth <= n.clientWidth + 1);
+        })()"""), tab
+    assert not page.exceptions
+
+
+def test_russian_file_names_and_cells_are_not_labels(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    (client.hub.cwd / 'data.csv').write_text('Copy,Settings\nSearch,Save\n')
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("Boolean(document.querySelector('#drawer .data-table'))")
+    page.eval("""view.files = [{name: 'Search', text: 'Copy'}]; drawThumbs(); freehandLanguage('ru')""")
+    assert page.eval("$('settings').textContent") == 'Настройки'
+    assert page.eval("$('thumbs').querySelector('.file > span:nth-child(2)').textContent") == 'Search'
+    assert page.eval("[...$('drawer').querySelectorAll('td')].map(n => n.textContent)") == ['Search', 'Save']
+    # A cached table can be detached by another panel while the language changes twice.
+    page.eval("void showChanges()")
+    page.wait_for("view.drawer === 'changes'")
+    page.eval("freehandLanguage('zh'); freehandLanguage('en')")
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("!$('drawer').hidden && $('drawer').innerText.includes('Read only')")
+    assert page.eval("[...$('drawer').querySelectorAll('td')].map(n => n.textContent)") == ['Search', 'Save']
+    assert page.eval("view.files[0].text") == 'Copy'
+    assert not page.exceptions
+
+
+def test_russian_rejected_attachments_keep_original_filenames(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    start(page, client, sid)
+    page.eval(r"""freehandLanguage('ru'); attach([
+        new File(['test'], 'Search $1 🧪.pdf', {type:'application/pdf'}),
+        new File(['a\x00b'], 'Copy.txt', {type:'text/plain'}),
+        new File([new Uint8Array(TEXT_MAX + 1)], 'Save $1.txt', {type:'text/plain'})])""")
+    page.wait_for("$('toasts').innerText.includes('Search $1 🧪.pdf: здесь можно прикреплять только изображения')")
+    page.wait_for("$('thumbs').innerText.includes('Это не текстовый файл')")
+    titles = "[...$('thumbs').querySelectorAll('.bad')].map(n => n.title)"
+    pdf, binary, large = page.eval(titles)
+    assert pdf == 'Search $1 🧪.pdf · Нужен путь к локальному файлу'
+    assert binary == 'Copy.txt · Это не текстовый файл'
+    assert large.startswith('Save $1.txt · Файл слишком большой. Ограничение: ')
+    page.eval("freehandLanguage('en')")
+    assert page.eval(titles)[1] == 'Copy.txt · Not a text file'
+    assert not page.exceptions and client.hub.controller(sid).agent.meta['model_calls'] == 0
+
+
+def test_russian_toasts_match_the_capitalized_message(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('ru'); toast('path copied'); toast('model: example-$1');
+        toast('model: example-$1, for this new session · Глубина рассуждений: Высокая');
+        notice('The app was updated. The local service will switch to the new version when running tasks finish.')""")
+    page.wait_for("$('notice').innerText.includes('Приложение обновлено')")
+    messages = page.eval("[...document.querySelectorAll('.toast-message')].map(e => e.textContent)")
+    assert 'Путь скопирован' in messages and 'Модель: example-$1' in messages
+    assert 'Модель для нового чата: example-$1 · Глубина рассуждений: Высокая' in messages
+    assert not page.exceptions
+
+
+def test_russian_attachment_labels_do_not_translate_filenames_or_messages(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('ru'); attachmentReads.push({key: draftKey(), name: 'Search'});
+        view.images = [{name: 'Copy $1.png', url: 'data:,'}]; drawThumbs();
+        show({type:'user', text:'2 images attached', images:2, n:0})""")
+    page.wait_for("log.querySelector('.you .tag')?.textContent === 'Прикреплено изображений: 2'")
+    assert page.eval("log.querySelector('.you .text').textContent") == '2 images attached'
+    assert page.eval("document.querySelector('#thumbs .reading').title") == 'Search'
+    assert page.eval("document.querySelector('.image-remove').ariaLabel") == 'Убрать изображение Copy $1.png'
+    assert not page.exceptions
+
+
+def test_changing_language_in_open_panels_keeps_filters_and_git_drafts(client, chrome_page):
+    page, cwd = chrome_page, client.hub.cwd
+    sid = create(client)
+    git(cwd, 'init', '-b', 'Search')
+    (cwd / 'Copy').write_text('notes')
+    start(page, client, sid)
+    page.eval("freehandLanguage('ru'); void freehandPanels.openPanel('files')")
+    page.wait_for("!!document.querySelector('.file-row') && $('drawer-title').textContent === 'Файлы'")
+    page.eval("""const filter = document.querySelector('.wb-filter'); filter.value = 'test';
+        filter.dispatchEvent(new Event('input')); freehandLanguage('en')""")
+    assert page.eval("filter.isConnected && filter.value === 'test' && filter.placeholder === 'Filter this folder'")
+    assert page.eval("$('drawer').innerText.includes('Nothing here matches.')")
+    page.eval("freehandLanguage('ru'); void freehandPanels.openPanel('git')")
+    page.wait_for("!!document.querySelector('.git-files input') && $('drawer').innerText.includes('Изменения')")
+    page.eval("""const draft = document.querySelector('.git-commit input, .git-commit textarea');
+        draft.value = 'Search $1'; document.querySelector('.git-files input').click();
+        freehandLanguage('zh'); freehandLanguage('en')""")
+    assert page.eval("draft.isConnected && draft.value === 'Search $1'")
+    assert page.eval("document.querySelector('.git-files input').checked")
+    assert page.eval("document.querySelector('.git-branch b').textContent") == 'Search'
+    assert page.eval("document.querySelector('.panel-toggle').ariaLabel").startswith('Hide the side panel (')
+    assert page.eval("document.querySelector('.drawer-tabs').innerText.includes('Changes')")
+    assert not page.exceptions
+
+
+def test_language_picker_retains_keyboard_focus(client, chrome_page):
+    from browser_ui import key
+
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("void openSettings('appearance')")
+    picker = "document.querySelector('dialog.settings select:has(option[value=ru])')"
+    page.wait_for(f"Boolean({picker})")
+    page.eval(f"{picker}.focus()")
+    for press, lang in [('End', 'ru'), ('ArrowUp', 'zh-CN'), ('Home', 'en')]:
+        key(page, press)
+        page.wait_for(f"document.documentElement.lang === '{lang}'")
+        assert page.eval(f"document.activeElement === {picker}")
+    assert not page.exceptions
+
+
+def test_russian_interruption_keeps_the_partial_answer_literal(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('ru'); show({type:'user',n:0,text:'Check this'});
+        show({type:'model_call',turn:1}); show({type:'text',delta:'Stopped'});
+        show({type:'turn_end',status:'interrupted',kept:true})""")
+    page.wait_for("log.querySelector('.receipt')?.textContent === 'Остановлено'")
+    assert page.eval("log.querySelector('.say.cut').dataset.raw") == 'Stopped'
+    assert page.eval("log.querySelector('.note').textContent").startswith('Ответ прерван.')
+    page.eval("freehandLanguage('en')")
+    assert page.eval("log.querySelector('.note').textContent").startswith('Stopped mid-reply:')
+    assert not page.exceptions
+
+
 def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
     page = chrome_page
     sid = create(client)

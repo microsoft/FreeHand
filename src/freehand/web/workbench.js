@@ -8,7 +8,7 @@
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
   // The active language may change after the startup preferences were loaded.
-  const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
+  const tr = window.freehandLabel;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
@@ -192,7 +192,7 @@
   const active = (body) => body.isConnected
     && (!body.closest("dialog") || body.closest("dialog").open)
     && (!body.closest("#drawer") || !$("drawer").hidden);
-  const size = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : fileSize(n || 0);
+  const size = (n) => n >= 1e9 ? `${fixedAmount(n / 1e9, 2)} GB` : fileSize(n || 0);
   const newSession = async () => { await ensureSession(); return Boolean(view.session); };
   const explainFolder = (body) => body.append(panelEmpty("folder", tr("No conversation yet", "还没有会话"), tr(
     "A conversation's files, Git and preview show here. Starting one does not call a model.",
@@ -246,13 +246,14 @@
       openSettings(settingsTab[key]);                 // not awaited: it settles when the window closes
       return;
     }
-    if (!sections.some((s) => s[0] === key)) return;
+    const section = sections.find((s) => s[0] === key);
+    if (!section) return;
     selected = key;
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), () => open(key), "refresh")],
-      [body]);
+    // Give the DOM translator the originals. Changing language must not reset a filter, Git selection or preview.
+    openDrawer("workbench", section[1], [iconButton("refresh", "Refresh", () => open(key), "refresh")], [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
@@ -264,22 +265,27 @@
   }
   // Spending through the period as one rising line: what was spent by each day, each session counted whole on the
   // day it was last used (by month for all time). A shape of the spending, not an invoice.
-  const money = (n) => n > 0 && n < 0.01 ? "<$0.01"
-    : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  function money(n) {
+    const locale = uiLocale();
+    const tiny = n > 0 && n < 0.01;
+    const amount = tiny ? 0.01 : n;
+    const value = amount.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `${tiny ? "<" : ""}$${value}`;
+  }
   function usageBuckets(found, period) {
     const byMonth = period === "year";
     const key = (t) => { const d = new Date(t * 1000);
       return byMonth ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
     const buckets = [], now = new Date();
-    const name = (d) => d.toLocaleDateString(undefined, byMonth ? { month: "short" }
-      : { month: "short", day: "numeric" });
+    const month = document.documentElement.lang === "ru" ? "long" : "short";
+    const dates = new Intl.DateTimeFormat(uiLocale(), byMonth ? { month } : { month, day: "numeric" });
     if (byMonth) {                                  // the whole year, the months still to come drawn empty
       for (let m = 0; m < 12; m++) { const d = new Date(now.getFullYear(), m, 1);
-        buckets.push({ key: key(d / 1000), label: name(d), cost: 0 }); }
+        buckets.push({ key: key(d / 1000), label: dates.format(d), cost: 0 }); }
     } else {
       const days = period === "week" ? 7 : now.getDate();
       for (let i = days - 1; i >= 0; i--) { const d = new Date(now); d.setDate(now.getDate() - i);
-        buckets.push({ key: key(d / 1000), label: name(d), cost: 0 }); }
+        buckets.push({ key: key(d / 1000), label: dates.format(d), cost: 0 }); }
     }
     const at = new Map(buckets.map((b) => [b.key, b]));
     for (const s of found) {
@@ -501,7 +507,7 @@
       // the filter says what it is in the field itself, as a search field does
       const search = el("input", "wb-filter");
       search.type = "search";
-      search.placeholder = tr("Filter this folder", "筛选当前文件夹");
+      search.placeholder = "Filter this folder";
       search.setAttribute("aria-label", search.placeholder);
       search.autocomplete = "off";
       search.spellcheck = false;
@@ -546,8 +552,8 @@
           tree.append(item);
         }
         if (!found.length) {
-          tree.append(text(search.value ? tr("Nothing here matches.", "没有匹配的文件。")
-            : tr("This folder is empty.", "此文件夹为空。"), "lede empty"));
+          tree.append(text(search.value ? "Nothing here matches."
+            : "This folder is empty.", "lede empty"));
         }
       };
       const load = async () => {
@@ -565,11 +571,12 @@
         const steps = [];
         const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
         const inside = relative.split("/").filter(Boolean);
-        const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
+        const top = root === "session" ? "Conversation data" : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
           const target = joinPath(data.root, inside.slice(0, i).join("/"));
           if (i) steps.push(el("span", "crumb-sep", "/"));
           const step = button(name, () => { folder = target; return load(); }, "crumb");
+          if (i || root !== "session") step.classList.add("raw");
           step.title = target;
           step.disabled = i === inside.length;
           steps.push(step);
@@ -596,8 +603,8 @@
       };
       const tools = el("button", "icon");
       tools.type = "button";
-      tools.title = tr("View options and actions", "显示选项与操作");
-      tools.setAttribute("aria-label", tr("Folder actions", "文件夹操作"));
+      tools.title = "View options and actions";
+      tools.setAttribute("aria-label", "Folder actions");
       tools.setAttribute("aria-haspopup", "menu");
       tools.append(icon("more"));
       const show = (toRoot, toMode) => () => { root = toRoot; mode = toMode; folder = "."; guard(load)(); };
@@ -606,7 +613,7 @@
         tr("Show", "显示"),
         [tr("All files", "全部文件"), show("work", "all"), "", "", root === "work" && mode === "all"],
         [tr("Changed files", "改动的文件"), show("work", "changed"), "", "", root === "work" && mode === "changed"],
-        [tr("Conversation data", "会话数据"), show("session", "all"), "", "", root === "session"],
+        ["Conversation data", show("session", "all"), "", "", root === "session"],
         "-",
         tr("Sort by", "排序"),
         [tr("Name", "名称"), sort("name"), "", "", order === "name"],
@@ -625,9 +632,8 @@
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.repo === false) {                      // nothing went wrong and nothing would change on a second try
-        body.replaceChildren(panelEmpty("gitbranch", tr("Not a Git repository", "不是 Git 仓库"), tr(
-          "This conversation's folder is not inside a Git repository, so there are no changes or history to show.",
-          "此会话的文件夹不在 Git 仓库内，因此没有可显示的改动或历史。")));
+        body.replaceChildren(panelEmpty("gitbranch", "Not a Git repository",
+          "This conversation's folder is not inside a Git repository, so there are no changes or history to show."));
         return;
       }
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
@@ -654,15 +660,15 @@
         }
       };
       const summary = el("span", "git-branch");
-      const branch = el("b", "", data.branch || tr("Detached HEAD", "游离 HEAD"));
+      const branch = el("b", data.branch ? "raw" : "", data.branch || "Detached HEAD");
       // cut with a mark when the panel is narrow: the whole name is in the hint
       branch.title = data.branch || "";
       summary.append(icon("gitbranch"), branch);
       const sync = data.ahead || data.behind ? `↑${data.ahead} ↓${data.behind}`
-        : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
+        : data.upstream ? "Up to date" : "No upstream";
       summary.append(el("span", "git-sync", sync));
-      summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
-      const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
+      summary.title = [data.root, data.upstream].filter(Boolean).join("\n");
+      const more = iconButton("more", "Git actions", () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
         "-",
@@ -688,10 +694,10 @@
             if (!active(body)) return;
             // coloured as the conversation's diffs are, and opened with the file rather than below the fold
             patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
-            if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
-            if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+            if (!diff.patch) patch.textContent = "No textual difference.";
+            if (diff.cut) patch.append(text("Diff truncated"));
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
-            detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
+            detail.replaceChildren(row(text(staged ? "Staged" : "Working tree"),
               button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
               button("Feedback", () => feedback(file.path)),
               button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
@@ -714,16 +720,15 @@
             name.title = f.path;
             const line = row(check, name);
             if (f.unchecked) {
-              line.title = tr("A content filter this repository configures was not run, so this file may not have "
-                + "changed", "此仓库配置的内容过滤器未运行，该文件可能并未改动");
-              line.append(el("span", "git-unchecked", tr("not checked", "未计算")));
+              line.title = "A content filter this repository configures was not run, so this file may not have changed";
+              line.append(el("span", "git-unchecked", "not checked"));
             }
             line.dataset.path = f.path;
             if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
             list.append(line);
           }
-          if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
-            tr("Working tree clean", "工作区干净")));
+          if (!data.files.length) list.append(panelEmpty("checkCircle", "Nothing to commit",
+            "Working tree clean"));
           const message = field("Commit message");
           message.wrap.classList.add("git-message");
           message.input.placeholder = "Commit message";
@@ -835,7 +840,7 @@
       const tool = iconButton;
       const address = textBox(saved[sid] || "", "text", "localhost:3000");
       address.className = "preview-address";
-      address.setAttribute("aria-label", tr("Development server URL", "开发服务器地址"));
+      address.setAttribute("aria-label", "Development server URL");
       const stage = el("div", "preview-stage");
       const problem = el("p", "preview-problem");
       // a page as wide as the panel, or as a phone is
@@ -856,27 +861,26 @@
         frame.src = u.href;
         saved[sid] = typed; keep("freehand.previewURLs", saved);
         stage.replaceChildren(frame);
-        problem.textContent = tr("A blank page? The server may refuse to be framed: open it in your browser.",
-          "页面空白？服务器可能禁止嵌入，请在浏览器中打开。");
+        problem.textContent = "A blank page? The server may refuse to be framed: open it in your browser.";
       };
       const connect = () => { try { load(); } catch (error) { problem.textContent = error.message; } };
       const form = el("form", "preview-bar");
-      const wide = tool("monitor", tr("As wide as the panel", "与面板同宽"), () => { phone = false;
+      const wide = tool("monitor", "As wide as the panel", () => { phone = false;
         keep("freehand.previewPhone", false); fit(); }, "toggle");
-      const narrow = tool("phone", tr("As wide as a phone", "手机宽度"), () => { phone = true;
+      const narrow = tool("phone", "As wide as a phone", () => { phone = true;
         keep("freehand.previewPhone", true); fit(); }, "toggle");
       const devices = el("span", "preview-devices");
       devices.append(wide, narrow);
-      form.append(tool("refresh", tr("Load again", "重新加载"), connect), address, devices,
-        tool("external", tr("Open in your browser", "在浏览器中打开"), () => {
+      form.append(tool("refresh", "Load again", connect), address, devices,
+        tool("external", "Open in your browser", () => {
           connect(); if (frame.src) window.open(frame.src, "_blank", "noopener,noreferrer");
         }));
       form.addEventListener("submit", (event) => { event.preventDefault(); connect(); });
-      const terminal = button(tr("Open a terminal", "打开终端"), () => window.freehandPanels?.terminal.show());
-      const go = button(tr("Open", "打开"), connect, "ink");
-      stage.append(panelEmpty("globe", tr("Preview a local site", "预览本地网站"), tr("Start your dev server in a "
-        + "terminal, then type its address above. Only addresses on this computer open here.", "先在终端里启动开发"
-        + "服务器，再在上方输入它的地址。这里只能打开本机地址。"), terminal, go));
+      const terminal = button("Open a terminal", () => window.freehandPanels?.terminal.show());
+      const go = button("Open", connect, "ink");
+      stage.append(panelEmpty("globe", "Preview a local site",
+        "Start your dev server in a terminal, then type its address above. Only addresses on this computer open here.",
+        terminal, go));
       fit();
       body.replaceChildren(form, stage, problem);
       if (saved[sid]) connect();
@@ -1133,7 +1137,8 @@
       const periods = seg(PERIODS, period, (v) => { period = v; draw(); });
       periods.setAttribute("role", "group");
       periods.setAttribute("aria-label", tr("Period", "时间范围"));
-      const tokens = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
+      const tokens = (n) => n >= 1e9 ? `${fixedAmount(n / 1e9, 1)}B`
+        : n >= 1e6 ? `${fixedAmount(n / 1e6, 1)}M`
         : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
       const since = (p, back = 0) => {
         const d = new Date();
@@ -1158,7 +1163,7 @@
         }
 
         const overview = el("div", "usage-overview"), head = el("div", "usage-head"), total = el("div", "usage-total");
-        const whole = money(cost), cents = /^\$[\d,]+\.\d\d$/.test(whole) ? whole.slice(-3) : "";
+        const whole = money(cost), cents = /^\$.*[.,]\d{2}$/.test(whole) ? whole.slice(-3) : "";
         const figure = el("b", "", cents ? whole.slice(0, -3) : whole);
         if (cents) figure.append(el("small", "", cents));
         const caption = onPlan() ? { month: tr("Covered by your plan this month, at API prices",
@@ -1184,7 +1189,7 @@
         const figures = el("div", "usage-figures");
         const stat = (label, n) => { const box = el("div", "usage-stat");
           box.append(el("span", "", label), el("b", "", n)); return box; };
-        figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
+        figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString(uiLocale())),
           stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
           stat(tr("Input tokens", "输入 tokens"), tokens(found.reduce((n, s) => n + (s.input || 0), 0))),
           stat(tr("Output tokens", "输出 tokens"), tokens(found.reduce((n, s) => n + (s.output || 0), 0))));
@@ -1731,7 +1736,10 @@
         const efforts = [["", tr("Default", "默认")], ["low", tr("Low", "低")], ["medium", tr("Medium", "中")],
           ["high", tr("High", "高")]];
         const effortNow = p.config.reasoning_effort || "";
-        if (effortNow && !efforts.some(([v]) => v === effortNow)) efforts.push([effortNow, effortNow]);
+        if (effortNow && !efforts.some(([v]) => v === effortNow)) {
+          const label = ["none", "xhigh", "max", "persistent"].includes(effortNow) ? effortName(effortNow) : effortNow;
+          efforts.push([effortNow, document.documentElement.lang === "ru" ? label : effortNow]);
+        }
         rows.push(sub(tr("Thinking", "思考强度"), tr("How hard the model thinks before it answers.",
           "模型回答前思考的深度。"), seg(efforts, effortNow, guard(async (v) => {
           await save(p, { reasoning_effort: v || null });
@@ -1790,8 +1798,8 @@
           "quiet-btn back-link");
         back.prepend(icon("back"));
         const name = preset.id === "chatgpt" ? "ChatGPT" : preset.id === "custom" ? "" : preset.name;
-        nodes.push(back, heading(tr(`Connect ${name || "a compatible service"}`,
-          `连接 ${name || "兼容服务"}`), ...(cancel ? [cancel] : [])));
+        const connect = name ? `${tr("Connect", "连接")} ${name}` : tr("Connect a compatible service", "连接 兼容服务");
+        nodes.push(back, heading(connect, ...(cancel ? [cancel] : [])));
         const rows = [];
         const config = { ...preset.config };
         const fieldsOf = {};
@@ -2626,8 +2634,19 @@
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
       const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
+      const language = select([["en", "English"], ["zh", "简体中文"], ["ru", "Русский"]], prefs.language, (v) => {
+        const focused = document.activeElement === language;
+        change("language", v);
+        drawModel();
+        drawSessions();
+        if (active(body)) {
+          open("appearance");
+          // Rebuilding the translated options must not end keyboard navigation after a single key.
+          if (focused) settingsHost.querySelector(".language-picker")?.focus();
+        }
+      });
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
+      language.className = "language-picker";
       language.setAttribute("aria-label", "Language");
       body.append(el("h3", "", tr("Theme and spacing", "主题与间距")),    // the page itself is "Appearance"
         card(tr("Theme", "主题"), tr("System follows your computer's light or dark setting",
@@ -2743,7 +2762,7 @@
         }
       }, "danger"));
       body.replaceChildren(el("h3", "", tr("Local service", "本机服务")),
-        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString()}`,
+        card(tr("Status", "状态"), tr(`Started ${new Date(data.started * 1000).toLocaleString(uiLocale())}`,
           `启动于 ${new Date(data.started * 1000).toLocaleString()}`), value(data.busy ? tr("Working", "运行中")
           : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
@@ -2779,7 +2798,7 @@
     }
   }, true);
   function applyAppearance() {
-    document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
+    window.freehandLanguage(prefs.language);
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
@@ -2788,9 +2807,10 @@
     for (const [selector, labels] of Object.entries(translations)) {
       const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);
     }
+    input.setAttribute("aria-label", tr("Message to the model", "发给模型的消息"));
+    document.querySelector(".term-input")?.setAttribute("aria-label", tr("Terminal input", "终端输入"));
     input.placeholder = tr("Ask anything, or describe a task", "问个问题，或描述你想完成的任务");
     if (!view.state?.title && !$("title").isContentEditable) $("title").textContent = tr("New conversation", "新建会话");
-    window.freehandLanguage?.(prefs.language);
   }
   const inbox = $("inbox");
   inbox.prepend(activityGlyph());

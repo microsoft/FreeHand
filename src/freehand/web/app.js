@@ -403,8 +403,14 @@ async function copy(text, said = "copied", button = null) {
   }
 }
 
-const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
-  : String(n || 0);
+// Leave browser preferences and the compact display used by the other languages alone.
+const uiLocale = () => document.documentElement.lang === "ru" ? "ru-RU" : undefined;
+function fixedAmount(n, digits) {
+  const value = n.toFixed(digits);
+  return uiLocale() ? value.replace(".", ",") : value;
+}
+const tokens = (n) => n >= 1e6 ? `${fixedAmount(n / 1e6, 1)}M`
+  : n >= 1000 ? `${fixedAmount(n / 1000, n >= 1e5 ? 0 : 1)}K` : String(n || 0);
 const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
   ? "~" + path.slice(view.overview.home.length) : path;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -419,7 +425,7 @@ const when = (ts) => {
   const s = Math.max(Date.now() / 1000 - ts, 0);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h`
     : s < 7 * 86400 ? `${Math.floor(s / 86400)}d`
-      : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      : new Date(ts * 1000).toLocaleDateString(uiLocale(), { month: "short", day: "numeric" });
 };
 // Paths come from the server, not the browser's OS. A backslash in a POSIX filename is literal.
 const windowsPath = (path) => /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
@@ -431,9 +437,12 @@ function joinPath(root, relative) {
   return root + (root.endsWith(sep) ? "" : sep) + relative.replaceAll("/", sep);
 }
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
-const effortName = (effort, offered) => (effort === "none" ? "Off"
-  : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
-  : ({ xhigh: "Extra high" })[effort] || cap(effort));
+const effortName = (effort, offered) => {
+  const name = effort === "none" ? "Off"
+    : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
+    : ({ xhigh: "Extra high" })[effort] || cap(effort);
+  return document.documentElement.lang === "ru" ? window.freehandLabel(name) : name;
+};
 // The levels in order, as the server has them (session.fit_effort): the nearest offered one, a higher one on a tie,
 // and thinking is never turned off in place of a level.
 const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -1912,8 +1921,8 @@ function sayNode(text, cls = "say", turn) {
 function clockTime(ms) {
   const d = new Date(ms);
   const options = { hour: "2-digit", minute: "2-digit" };
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], options)
-    : d.toLocaleString([], { month: "short", day: "numeric", ...options });
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(uiLocale(), options)
+    : d.toLocaleString(uiLocale(), { month: "short", day: "numeric", ...options });
 }
 
 // Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
@@ -1934,7 +1943,7 @@ function answerFoot(node, n, ended) {
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
-    time.title = new Date(ended).toLocaleString();
+    time.title = new Date(ended).toLocaleString(uiLocale());
     foot.append(time);
   }
   node.append(foot);
@@ -2236,7 +2245,7 @@ function showEvent(ev) {
     case "interrupt":
       closeBlocks();
       endGroup();
-      add(el("div", "receipt", "Stopped"));
+      add(el("div", "receipt interruption", "Stopped"));
       break;
     case "stopping":
       setStopping(true);
@@ -2262,7 +2271,7 @@ function showEvent(ev) {
       if (!view.replaying) catchUpReplies();
       if (cut) {                                      // what it had written stays in the conversation, for it too
         cut.classList.add("cut");
-        cut.after(el("div", "note", ev.kept ? "Stopped mid-reply: the model has what it wrote so far."
+        cut.after(el("div", "note interruption", ev.kept ? "Stopped mid-reply: the model has what it wrote so far."
           : "Stopped mid-reply: the model does not keep this part, and it is gone on a reload."));
       }
       if (view.tool) { endTool(view.tool, { ok: false, status: "stopped", output: view.tool.live }); view.tool = null; }
@@ -2282,7 +2291,9 @@ function showEvent(ev) {
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
         const failed = ev.status !== "interrupted";
-        const receipt = add(el("div", "receipt " + (failed ? "err" : "")));
+        const receipt = add(el("div", "receipt"));
+        if (failed) receipt.classList.add("err");
+        else if (!ev.summary) receipt.classList.add("interruption");
         if (failed) {                                   // the mark alone is red: a paragraph of red is hard to read
           const mark = el("span", "mark");
           mark.append(icon("alert"));
@@ -2340,7 +2351,8 @@ function ended(id, title, body) {
   }
   if (!window.Notification || Notification.permission !== "granted") return;
   try {
-    const note = new Notification(title || "Freehand", { body, tag: `freehand-${id}` });
+    const message = body === "The model is done." || body === "Stopped" ? freehandLabel(body) : body;
+    const note = new Notification(title || "Freehand", { body: message, tag: `freehand-${id}` });
     note.onclick = () => {
       window.focus();
       if (desktop && desktop.focus) desktop.focus();
@@ -3300,7 +3312,7 @@ function setState(state) {
   // Opening a different conversation already redraws the list with its selection.
   if (previous && state && state.id === view.session && busy !== atWork(previous) && view.overview) drawSessions();
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = state?.title || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
+    $("title").textContent = state?.title || window.freehandLabel("New conversation", "新建会话");
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
   drawTitle();
@@ -3525,9 +3537,13 @@ function drawModel() {
     }
     chip.append(label);
   }
-  chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
-    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
+  const detail = !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
+    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts";
+  const hint = document.documentElement.lang === "ru" ? window.freehandLabel(detail) : detail;
+  const account = view.state?.account || "";
+  const login = account === "Not signed in: sign in under Settings, or set OPENAI_API_KEY"
+    ? window.freehandLabel(account) : account;
+  chip.title = [model, source, hint, login].filter(Boolean).join("\n");
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
@@ -3739,9 +3755,11 @@ function sessionRow(s, meta = sessionTime(s), project = false) {
     event.stopPropagation();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  const name = el("span", "name", s.title || "(no title)");
+  const name = el("span", "name");
+  name.append(s.title ? el("span", "raw", s.title) : "(no title)");
   if (s.pinned) {
     const pin = icon("pin");
+    pin.removeAttribute("aria-hidden");
     pin.setAttribute("aria-label", "pinned");
     pin.setAttribute("role", "img");
     name.prepend(pin);
@@ -4974,10 +4992,10 @@ function drawThumbs() {
   view.files.forEach((file, i) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
-    chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
+    chip.title = `${file.name} · ${file.text.length.toLocaleString(uiLocale())} characters, sent with the message`;
     const type = el("span", "attachment-type");
     type.innerHTML = fileIcon(file.name);
-    chip.append(type, el("span", "", file.name),
+    chip.append(type, el("span", "raw", file.name),
                 el("small", "sub", `Contents · ${file.size ? fileSize(file.size) : file.text.length + " chars"}`));
     const remove = el("button", "icon");
     remove.type = "button";
@@ -5018,7 +5036,7 @@ function drawThumbs() {
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
     chip.title = read.name + (read.error ? " · " + read.error : "");
-    chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
+    chip.append(el("span", "raw", read.name), el("small", "", read.error || "Reading contents…"));
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
@@ -5096,7 +5114,8 @@ function insertPaths(paths) {
 
 const attachmentReads = [];
 const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
-const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+const fileSize = (n) => n < 1000 ? `${n} B`
+  : n < 1e6 ? `${fixedAmount(n / 1000, 1)} KB` : `${fixedAmount(n / 1e6, 1)} MB`;
 // Keep the wire payload small even when several Retina screenshots are dropped together. Decode
 // large originals one at a time; the preview, draft and message all use the same prepared bytes.
 let imageWork = Promise.resolve();
@@ -5878,6 +5897,10 @@ function effortsFor(model) {
 function effortChange(before, model) {
   const after = effortNow(), offered = effortsFor(model);
   if (!before || !after || after === before || !offered.length) return "";
+  if (document.documentElement.lang === "ru") {
+    const names = offered.map((e) => effortName(e, offered)).join(", ");
+    return ` · Глубина рассуждений: ${effortName(before)} → ${effortName(after, offered)} (${model}: ${names})`;
+  }
   return ` · reasoning effort ${effortName(before)} → ${effortName(after, offered)} (${model} takes `
     + `${offered.map((e) => effortName(e, offered)).join(", ")})`;
 }
@@ -6221,7 +6244,7 @@ function pickEffort(anchor) {
   const offered = effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
-    effortName(effort, offered).toLowerCase(),
+    document.documentElement.lang === "ru" ? effortName(effort, offered) : effortName(effort, offered).toLowerCase(),
     guard(async () => { await setEffort(effort); input.focus(); }), "", "", effort === effortNow()])]);
 }
 
@@ -6288,8 +6311,19 @@ function closeDrawer() {
 }
 
 // Overview counts use the same checkpoint as Undo and the Changes panel, not the repository's working-tree count.
-const since = (label) => (label ? `since “${label.length > 60 ? label.slice(0, 59) + "…" : label}”`
-  : "since your last message");
+// Keep a long multiline message from pushing the files out of the undo dialog.
+function changeExcerpt(label) {
+  const line = (label || "").trim().replace(/\s+/g, " ");
+  if (line.length <= 60) return line;
+  const parts = new Intl.Segmenter().segment(line);
+  let count = 0, cut = 0;
+  for (const { index } of parts) {
+    if (++count === 60) cut = index;
+    if (count > 60) return line.slice(0, cut) + "…";
+  }
+  return line;
+}
+const since = (label) => label ? `since “${changeExcerpt(label)}”` : "since your last message";
 let changesRequest = 0;
 function setChanges(data) {
   changesRequest += 1;
@@ -6481,12 +6515,14 @@ const undo = guard(async () => {
   const data = await api(at("changes"));
   if (data.off) { notice(data.off); return; }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
-  const verbs = { A: "remove ", M: "restore", D: "restore" };
-  const lines = data.files.map((f) => `${verbs[f.status] || f.status}  ${f.path}`);
-  const listing = el("div", "files-list", lines.join("\n"));
+  const verbs = { A: freehandLabel("remove"), M: freehandLabel("restore"), D: freehandLabel("restore") };
+  const width = Math.max(verbs.A.length, verbs.M.length);
+  const lines = data.files.map((f) => `${(verbs[f.status] || f.status).padEnd(width)}  ${f.path}`);
+  const listing = el("div", "files-list raw", lines.join("\n"));
   listing.style.whiteSpace = "pre";
-  const about = `The files go back to how they were before “${data.label}”. `
-    + "The model is told with your next message.";
+  const excerpt = changeExcerpt(data.label);
+  const before = excerpt ? `“${excerpt}”` : "your last message";
+  const about = `The files go back to how they were before ${before}. The model is told with your next message.`;
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
   if (!sure) return;
   const done = await api(at("undo"), {});
@@ -7104,6 +7140,7 @@ async function openSettings(tab = null, adding = null) {
           });
           const row = card(server.name, server.target, ...(confirming === `mcp:${server.name}` ? [] : [check]),
                            ...remove);
+          row.querySelector(".what").classList.add("raw");
           row.querySelector(".what span")?.classList.add("mono");
           pane.append(row, tools);
         }
@@ -7192,7 +7229,7 @@ async function openSettings(tab = null, adding = null) {
           button.type = "button";
           button.addEventListener("click", () => copy(path, "path copied"));
           const row = card(label, short(path), button);
-          row.querySelector(".what span")?.classList.add("mono");
+          row.querySelector(".what span")?.classList.add("mono", "raw");
           if (path === data.paths.config) {
             const open = el("button", "btn", "Open file");
             open.type = "button";

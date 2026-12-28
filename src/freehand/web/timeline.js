@@ -19,7 +19,8 @@ function conversationTimeline(log, beforeJump, loadThrough) {
   // Pixel pitch of a dot and of a bar (kept in step with app.css), and the most height the rail may take: a short
   // column reads as one control, where marks spread over the whole window read as scattered noise.
   const DOT = 10, BAR = 16, REACH = 168;
-  const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
+  const date = (turn, options) => turn.at
+    ? new Date(turn.at).toLocaleString(document.documentElement.lang === "ru" ? "ru-RU" : undefined, options) : "";
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
     || rail.contains(document.activeElement) || preview.contains(document.activeElement);
@@ -79,6 +80,21 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     }
     jumpFrame = requestAnimationFrame(step);
   }
+  function turnLabel(start, end = start) {
+    const ru = document.documentElement.lang === "ru";
+    const name = start === end ? (ru ? "Запрос" : "Turn") : (ru ? "Запросы" : "Turns");
+    const range = start === end ? start + 1 : `${start + 1}–${end + 1}`;
+    return `${name} ${range}: ${turns[start].text}`;
+  }
+  // Language changes don't rebuild the rail. Only the labels change, not the quoted messages.
+  new MutationObserver(() => {
+    rail.setAttribute("aria-label", freehandLabel("Conversation turns"));
+    preview.setAttribute("aria-label", freehandLabel("Conversation preview"));
+    for (const button of marks.children) {
+      button.setAttribute("aria-label", turnLabel(+button.dataset.start, +button.dataset.end));
+    }
+    if (anchor) show(anchor, +anchor.dataset.start, +anchor.dataset.end);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
   function show(button, start, end) {
     clearTimeout(closeTimer);
     hide();
@@ -88,13 +104,17 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     preview.replaceChildren(make("div", "timeline-title", first.text));
     const meta = make("div", "timeline-meta");
     if (start === end) {
-      meta.append(make("span", "", `${start + 1} of ${turns.length}`), make("span", "", date(first)));
+      const of = document.documentElement.lang === "ru" ? "из" : "of";
+      meta.append(make("span", "", `${start + 1} ${of} ${turns.length}`), make("span", "", date(first)));
     } else {
       const day = date(first, { month: "short", day: "numeric" });
       const lastDay = date(last, { month: "short", day: "numeric" });
       const range = first.at && last.at ? `${day}, ${time(first)} – `
         + `${day === lastDay ? "" : lastDay + ", "}${time(last)} · ` : "";
-      meta.textContent = `${range}${end - start + 1} turns · ${start + 1}–${end + 1} of ${turns.length}`;
+      const total = end - start + 1;
+      meta.textContent = document.documentElement.lang === "ru"
+        ? `${range}Запросов: ${total} · ${start + 1}–${end + 1} из ${turns.length}`
+        : `${range}${total} turns · ${start + 1}–${end + 1} of ${turns.length}`;
     }
     preview.append(meta);
     if (start !== end) {
@@ -104,7 +124,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
         row.type = "button";
         row.append(make("span", "timeline-time", time(turns[i]) || `${i + 1}`),
           make("span", "timeline-excerpt", turns[i].text));
-        row.setAttribute("aria-label", `Turn ${i + 1}: ${turns[i].text}`);
+        row.setAttribute("aria-label", turnLabel(i));
         row.addEventListener("click", () => jump(i));
         list.append(row);
       }
@@ -118,8 +138,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     button.type = "button";
     button.dataset.start = start;
     button.dataset.end = end;
-    button.setAttribute("aria-label", start === end ? `Turn ${start + 1}: ${turns[start].text}`
-      : `Turns ${start + 1}–${end + 1}: ${turns[start].text}`);
+    button.setAttribute("aria-label", turnLabel(start, end));
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
     button.addEventListener("mouseenter", () => show(button, start, end));

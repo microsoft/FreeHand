@@ -80,3 +80,16 @@ def test_the_cards_never_scroll_sideways(notice):
     notice.eval("document.querySelector('.close').focus(); document.querySelector('.close').scrollIntoView()")
     assert notice.eval("[document.scrollingElement.scrollLeft, document.body.scrollLeft, scrollX]") == [0, 0, 0]
     assert notice.eval("document.querySelector('.icon').getBoundingClientRect().left") > 0, "the icon stays in sight"
+
+
+def test_russian_notice_localizes_the_card_but_not_its_title_or_failure_details(notice):
+    show(notice, lang='ru', title='Search $1')
+    assert notice.eval("document.querySelector('.title').textContent") == 'Search $1'
+    assert notice.eval("document.querySelector('.body').textContent") == 'Ответ готов'
+    assert notice.eval("document.querySelector('.when').textContent") == 'сейчас'
+    assert notice.eval("document.querySelector('.close').ariaLabel") == 'Закрыть'
+    show(notice, lang='ru', id='s2', ok=False, body='Stopped')
+    assert notice.eval("document.querySelector('.body').textContent") == 'Остановлено'
+    show(notice, lang='ru', id='s3', ok=False, body='HTTP 503: Search')
+    assert notice.eval("document.querySelector('.body').textContent") == 'HTTP 503: Search'
+    assert not notice.exceptions

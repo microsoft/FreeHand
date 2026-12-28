@@ -28,9 +28,50 @@ FAKE_USAGE = """(() => {
 })()"""
 
 
+def start_usage(page, client):
+    # Make the dollar amounts deterministic and exercise Russian formatting on a non-Russian system.
+    page.call("Emulation.setLocaleOverride", {"locale": "en_US"})
+    start(page, client, wb.create(client))
+
+
+def test_russian_usage_and_context(client, chrome_page):
+    page = chrome_page
+    start_usage(page, client)
+    page.set_viewport(1280, 1150)
+    page.eval(FAKE_USAGE)
+    page.eval("freehandLanguage('ru'); void openSettings('usage')")
+    page.wait_for("Boolean(document.querySelector('.usage-chart .axis'))")
+    assert page.eval("$('dialog').textContent.includes('Все расходы на чат учитываются')")
+    assert page.eval("document.querySelector('.usage-ring .middle b').textContent") == "$161,00"
+    assert page.eval("document.querySelectorAll('.usage-stat b')[2].textContent") == "64,4M"
+    last = "document.querySelector('.usage-chart .axis span:last-child').textContent"
+    today = page.eval("new Date().toLocaleDateString('ru-RU', {month:'long', day:'numeric'})")
+    assert page.eval(last) == today
+    page.eval("document.querySelector('.hits > div:last-child').dispatchEvent(new MouseEvent('mouseenter'))")
+    assert page.eval("document.querySelector('.usage-tip span').textContent") == today
+    click(page, "dialog.settings .usage-head .seg button:nth-child(2)")
+    page.wait_for("document.querySelectorAll('.usage-chart .hits > div').length === new Date().getDate()")
+    assert page.eval(last) == today
+    click(page, "dialog.settings .usage-head .seg button:nth-child(3)")
+    page.wait_for("document.querySelector('.usage-chart .axis span').textContent === 'январь'")
+    assert page.eval("[...document.querySelectorAll('.usage-chart .hits > div')].map(b => {"
+                     "b.dispatchEvent(new MouseEvent('mouseenter'));"
+                     "return document.querySelector('.usage-tip span').textContent;})") == [
+        "январь", "февраль", "март", "апрель", "май", "июнь",
+        "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+    for width in (921, 320):
+        page.set_viewport(width, 780)
+        assert page.eval("[...document.querySelectorAll('.usage-stat span')]"
+                         ".every(n => n.scrollWidth <= n.clientWidth + 1)")
+    page.set_viewport(1280, 1150)
+    page.eval("void freehandWorkbench.open('compaction')")
+    page.wait_for("$('dialog').textContent.includes('модель сама управляет контекстом')")
+    assert page.eval("$('dialog').textContent.includes('На создание сводки расходуются токены')")
+    assert not page.exceptions
+
+
 def test_usage_page_leads_with_the_total_and_shows_each_models_share(client, chrome_page):
-    sid = wb.create(client)
-    start(chrome_page, client, sid)
+    start_usage(chrome_page, client)
     chrome_page.set_viewport(1280, 1150)
     chrome_page.eval(FAKE_USAGE)
     chrome_page.eval("void openSettings('usage')")
@@ -79,8 +120,7 @@ def test_usage_page_leads_with_the_total_and_shows_each_models_share(client, chr
 
 
 def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_money_spent(client, chrome_page):
-    sid = wb.create(client)
-    start(chrome_page, client, sid)
+    start_usage(chrome_page, client)
     mine = chrome_page.eval("view.state.service")
     assert mine
     chrome_page.eval("""(() => {
@@ -116,3 +156,28 @@ def test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_mone
     chrome_page.eval(choose % "")
     chrome_page.wait_for(f"{total} === '$47.00'")
     assert chrome_page.eval("document.querySelector('.usage-total .label').textContent") == "Spent in the last 7 days"
+
+
+def test_russian_usage_localizes_resets_and_explains_the_missing_cli(client, chrome_page):
+    page = chrome_page
+    start_usage(page, client)
+    page.eval("""freehandLanguage('ru');
+        const fetchUsage = window.fetch, service = view.state.service, now = Date.now() / 1000;
+        const limits = [{name:'ChatGPT', service, state:'ok', windows:[
+            {minutes:300, used_percent:4, resets_at:now + 2400},
+            {minutes:10080, used_percent:41, resets_at:now + 190800}]},
+            {name:'ChatGPT', service, source:'Codex CLI', state:'missing', install:'npm install -g @openai/codex',
+             login:'codex login', can_install:true}];
+        window.fetch = (url, opts) => String(url).startsWith('/api/workbench/limits')
+            ? Promise.resolve(new Response(JSON.stringify({items:limits}))) : fetchUsage(url, opts);
+        void openSettings('usage')""")
+    page.wait_for("!!document.querySelector('.usage-limit-hint .ink')")
+    message = page.eval("document.querySelector('.usage-limits').innerText")
+    assert 'Сброс через 40 мин' in message and 'Сброс через 2 дн. 5 ч' in message
+    assert 'Установите Codex CLI' in message
+    click(page, '.usage-limit-hint .ink')
+    prompt = "document.querySelector('dialog[open]:not(.settings)')"
+    page.wait_for(f"{prompt}?.innerText.includes('npm uninstall -g @openai/codex')")
+    assert 'Для входа выполните «codex login»' in page.eval(f'{prompt}.innerText')
+    click(page, 'dialog[open]:not(.settings) .row button:first-child')
+    assert not page.exceptions
