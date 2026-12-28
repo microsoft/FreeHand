@@ -402,9 +402,17 @@ that release's matching GitHub tag in a separate directory, checks `freehand --v
 for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
 place. An explicit `freehand update` still installs from GitHub `main`.
 
-Set `"auto_update": false` in `~/.freehand/config.json` for notices only. Existing installations, custom
-`FREEHAND_INSTALL_SPEC` sources and direct uv, pipx and pip installs are not enrolled, even with `auto_update` set to
-`true`. If an update is still available at the next start, the terminal shows:
+**Direct `pip install freehand-ai` installs in writable virtual environments or the Python user site also update
+by default.** Freehand downloads the exact release wheel from public PyPI and waits up to a day for CLI sessions
+using that installation to exit. pip checks the installation plan offline. If new dependencies are needed or the
+installed pip cannot preview the plan, the update is left for `freehand update`. Automatic installs do not upgrade
+other packages. pip updates in place; `--rollback` is only for managed script installs. If interrupted, reinstall
+with `python -m pip install --force-reinstall freehand-ai` in the same environment.
+
+Set `"auto_update": false` in `~/.freehand/config.json` for notices only, especially if using a private package
+index or pinned environment. pip does not record the index or the original version constraint. Older releases need
+one manual upgrade to gain this behavior. Direct uv tool and pipx installs, shared system packages, Git and local
+source installs stay manual. If an update is still available at the next start, the terminal shows:
 
 ```
 Freehand 0.2.1 is available: freehand update

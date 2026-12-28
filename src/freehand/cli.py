@@ -1279,7 +1279,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         print("This CLI ships with Freehand Desktop. Check for updates in Desktop, or rebuild a local build.")
         return 0
-    from freehand import managed
+    from freehand import managed, pip_updates
     rollback = getattr(args, "rollback", False)
     if managed.layout() is not None:
         if managed.upgrade(rollback=rollback):
@@ -1292,6 +1292,8 @@ def cmd_update(args: argparse.Namespace) -> int:
         return 1
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
+    if pip_updates.location():
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", DIST]
     if cmd is None:
         print(f"Freehand {__version__} runs from a source checkout at {Path(freehand.__file__).resolve().parents[2]}; "
               "update it with git pull.")

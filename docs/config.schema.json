@@ -60,7 +60,7 @@
       "description": "Check for newer releases at terminal startup.", "type": "boolean", "default": true
     },
     "auto_update": {
-      "description": "Install updates in the background on new default install.sh installations only.",
+      "description": "Install updates in the background on eligible pip and install.sh installations.",
       "type": "boolean", "default": true
     },
     "progress_updates": {

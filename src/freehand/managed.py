@@ -31,7 +31,11 @@ def _active(build: Path) -> bool:
 
 def enabled() -> bool:
     build = layout()
-    if not build or not _active(build) or os.environ.get('FREEHAND_NO_UPDATE_CHECK'):
+    return bool(build and _active(build) and allowed())
+
+
+def allowed() -> bool:
+    if os.environ.get('FREEHAND_NO_UPDATE_CHECK'):
         return False
     try:
         settings = session.read_settings()
