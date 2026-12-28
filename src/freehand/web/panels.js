@@ -2,8 +2,7 @@
 // These are the person's actions: none runs a model or adds a tool to its context.
 (() => {
   const T = window.FreehandTerminal;
-  const zh = () => document.documentElement.lang === "zh-CN";
-  const tr = (en, cn) => (zh() && cn ? cn : en);
+  const { tr } = window.freehandI18n;
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
   let scriptsRevision = 0;
 
@@ -56,10 +55,12 @@
     const row = document.querySelector(".workspace-overview .overview-changes");
     if (!row) return;
     const count = view.changes?.files.length || 0;
-    row.querySelector(".overview-hint").textContent = count ? tr(plural(count, "file"), `${count} 个文件`) : "";
+    row.querySelector(".overview-hint").textContent = count
+      ? tr(count === 1 ? "$1 file" : "$1 files", "$1 个文件", count) : "";
     const label = view.changes?.label;
-    row.title = tr(`What the files changed ${since(label)}`,
-      label ? `自“${label}”以来的文件改动` : "自上一条消息以来的文件改动");
+    row.title = label ? tr("What the files changed since “$1”", "自“$1”以来的文件改动",
+      label.length > 60 ? label.slice(0, 59) + "…" : label)
+      : tr("What the files changed since your last message", "自上一条消息以来的文件改动");
   }
   addEventListener("freehand-changes", drawChangeCount);
   // The editor chosen in Settings, by name and, for VS Code, by its own blue mark.
@@ -75,7 +76,7 @@
       svg.innerHTML = FILE_ICONS.symbols.vscode;
       glyph = svg;
     }
-    return overviewRow(name ? tr(`Open in ${name}`, `在 ${name} 中打开`) : tr("Open in editor", "在编辑器中打开"),
+    return overviewRow(name ? tr("Open in $1", "在 $1 中打开", name) : tr("Open in editor", "在编辑器中打开"),
       () => guard(() => window.freehandWorkbench.editor("."))(), glyph, "", "overview-editor");
   }
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
@@ -115,14 +116,14 @@
     const s = summary || {};
     const to = s.push_to || s.upstream || (s.remote ? `${s.remote}/${s.branch}` : "");
     return {
-      commit: tr(`Commit all ${s.changes} changed files on ${s.branch}`, `提交 ${s.branch} 上全部 ${s.changes} 个改动文件`),
-      "commit-push": tr(`Commit all changes and push to ${to}`, `提交全部改动并推送到 ${to}`),
-      "commit-push-pr": tr(`Commit, push to ${to} and open a pull request into ${s.default}`,
-        `提交、推送到 ${to}，并向 ${s.default} 发起 PR`),
-      push: tr(`Push ${s.ahead} commits to ${to}`, `推送 ${s.ahead} 个提交到 ${to}`),
-      "push-pr": tr(`Push and open a pull request into ${s.default}`, `推送并向 ${s.default} 发起 PR`),
-      pr: tr(`Open a pull request into ${s.default}`, `向 ${s.default} 发起 PR`),
-      pull: tr(`Pull ${s.behind} commits from ${to}`, `从 ${to} 拉取 ${s.behind} 个提交`),
+      commit: tr("Commit all $1 changed files on $2", "提交 $2 上全部 $1 个改动文件", s.changes, s.branch),
+      "commit-push": tr("Commit all changes and push to $1", "提交全部改动并推送到 $1", to),
+      "commit-push-pr": tr("Commit, push to $1 and open a pull request into $2", "提交、推送到 $1，并向 $2 发起 PR", to,
+        s.default),
+      push: tr("Push $1 commits to $2", "推送 $1 个提交到 $2", s.ahead, to),
+      "push-pr": tr("Push and open a pull request into $1", "推送并向 $1 发起 PR", s.default),
+      pr: tr("Open a pull request into $1", "向 $1 发起 PR", s.default),
+      pull: tr("Pull $1 commits from $2", "从 $2 拉取 $1 个提交", s.behind, to),
       "view-pr": s.pr?.url || "",
     }[action] || "";
   }
@@ -171,8 +172,8 @@
       toast(tr("Committed", "已提交"));
     } else if (action === "commit-push") {
       const message = await commitMessage(); if (!message) return;
-      if (!await sure(tr("Commit and push?", "提交并推送？"), tr(`All changes are committed on ${s.branch} and `
-        + `pushed to ${to}.`, `全部改动将提交到 ${s.branch} 并推送到 ${to}。`), tr("Commit & push", "提交并推送"))) return;
+      if (!await sure(tr("Commit and push?", "提交并推送？"), tr("All changes are committed on $1 and pushed to $2.",
+        "全部改动将提交到 $1 并推送到 $2。", s.branch, to), tr("Commit & push", "提交并推送"))) return;
       result = await post("git", { action: "commit-push", message, confirm: true, expect });
       toast(tr("Committed and pushed", "已提交并推送"));
     } else if (action === "commit-push-pr" || action === "push-pr" || action === "pr") {
@@ -180,20 +181,20 @@
       if (action === "commit-push-pr" && !message) return;
       const how = s.gh ? tr("with the GitHub CLI (gh)", "使用 GitHub CLI（gh）")
         : tr("on the repository's web page, where you write it", "在仓库网页上，由你填写");
-      if (!await sure(tr("Open a pull request?", "发起 PR？"), tr(`${s.branch} is pushed to ${s.remote} and a pull `
-        + `request into ${s.default} is opened ${how}.`, `${s.branch} 将推送到 ${s.remote}，并${how}向 ${s.default} `
-        + "发起 PR。"), tr("Continue", "继续"))) return;
+      if (!await sure(tr("Open a pull request?", "发起 PR？"),
+        tr("$1 is pushed to $2 and a pull request into $3 is opened $4.",
+          "$1 将推送到 $2，并$4向 $3 发起 PR。", s.branch, s.remote, s.default, how), tr("Continue", "继续"))) return;
       result = await post("git", { action: "create-pr", message, confirm: true, expect });
       if (result.url) openUrl(result.url);
       toast(result.created ? tr("Pull request opened", "PR 已创建") : tr("Opened the pull request page",
         "已打开 PR 页面"));
     } else if (action === "push") {
-      if (!await sure(tr("Push?", "推送？"), tr(`${s.ahead} commits on ${s.branch} go to ${to}.`,
-        `${s.branch} 上的 ${s.ahead} 个提交将推送到 ${to}。`), tr("Push", "推送"))) return;
+      if (!await sure(tr("Push?", "推送？"), tr("$1 commits on $2 go to $3.", "$2 上的 $1 个提交将推送到 $3。", s.ahead,
+        s.branch, to), tr("Push", "推送"))) return;
       result = await post("git", { action: "push-auto", confirm: true, expect });
       toast(tr("Pushed", "已推送"));
     } else if (action === "pull") {
-      if (!await sure(tr("Pull?", "拉取？"), tr(`Fast-forward ${s.branch} to ${to}.`, `将 ${s.branch} 快进到 ${to}。`),
+      if (!await sure(tr("Pull?", "拉取？"), tr("Fast-forward $1 to $2.", "将 $1 快进到 $2。", s.branch, to),
         tr("Pull", "拉取"))) return;
       result = await post("git", { action: "pull", confirm: true });
       toast(tr("Pulled", "已拉取"));
@@ -201,11 +202,11 @@
       openUrl(s.pr?.url);
     } else if (action === "merge-back") {
       const main = summary.main;
-      if (!await sure(tr("Merge into the main folder?", "合并回主目录？"), tr(`The commits of ${s.branch} are merged `
-        + `into the branch checked out in ${short(main)}. A merge that conflicts is undone.`, `${s.branch} 的提交将合并到 `
-        + `${short(main)} 当前检出的分支。若有冲突，将撤销合并。`), tr("Merge", "合并"))) return;
+      if (!await sure(tr("Merge into the main folder?", "合并回主目录？"),
+        tr("The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is "
+            + "undone.", "$1 的提交将合并到 $2 当前检出的分支。若有冲突，将撤销合并。", s.branch, short(main)), tr("Merge", "合并"))) return;
       result = await post("git", { action: "merge-back", confirm: true });
-      toast(tr(`Merged into ${result.into}`, `已合并到 ${result.into}`));
+      toast(tr("Merged into $1", "已合并到 $1", result.into));
     }
     await refresh();
     return result;
@@ -291,11 +292,11 @@
     if (branchChip.hidden) return;
     const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
       : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
-    branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
+    branchChip.replaceChildren(icon("gitbranch"), el("span", "raw", label), icon("down"));
     branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-    const what = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
-      + `${next.base || s.branch}`, `会话将在新目录中开始，分支 ${next.branch}，基于 ${next.base || s.branch}`)
-      : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
+    const what = next ? tr("The conversation starts in a new folder on branch $1, from $2",
+      "会话将在新目录中开始，分支 $1，基于 $2", next.branch, next.base || s.branch)
+      : s.worktree ? tr("A worktree of $1", "$1 的工作树", short(s.main))
         : tr("The branch the work is on", "当前工作所在分支");
     // a long branch name is cut in the bar: the whole of it is in the hint
     branchChip.title = next ? what : `${label}\n${what}`;
@@ -306,9 +307,10 @@
     return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
   };
   async function chooseWorktree(base) {
-    const branch = await askText(tr("New worktree", "新工作树"), tr(`The conversation gets a folder of its own on a new `
-      + `branch from ${base}, so it can work beside others without touching your checkout. Name the branch:`,
-    `会话将获得独立目录，基于 ${base} 新建分支，可与其他会话并行而不影响当前检出。分支名：`), suggestBranch(),
+    const branch = await askText(tr("New worktree", "新工作树"),
+      tr("The conversation gets a folder of its own on a new branch from $1, so it can work beside "
+          + "others without touching your checkout. Name the branch:",
+        "会话将获得独立目录，基于 $1 新建分支，可与其他会话并行而不影响当前检出。分支名：", base), suggestBranch(),
     { action: tr("Use worktree", "使用工作树") });
     if (!branch) return;
     view.nextWorktree = { branch: branch.trim(), base };
@@ -355,7 +357,7 @@
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
       for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
-        const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
+        const b = button("raw", "", switching ? tr("Switch to $1", "切换到 $1", name) : name);
         b.title = name;
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
@@ -411,7 +413,7 @@
         tr("Where the conversation works", "会话工作位置"),
         [`${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => { view.nextWorktree = null; drawBranch(); },
           !view.nextWorktree],
-        [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
+        [tr("New worktree from $1…", "基于 $1 新建工作树…", s.branch || "HEAD"),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
       ], others, guard(chooseWorktree));
@@ -421,13 +423,13 @@
       `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
     ], others, guard(async (branch) => {
       await post("git", { action: "switch", branch });
-      toast(tr(`On ${branch}`, `已切换到 ${branch}`));
+      toast(tr("On $1", "已切换到 $1", branch));
       await refresh();
     }), [
       "-",
       [tr("New branch…", "新建分支…"), () => guard(async () => {
-        const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
-          `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
+        const name = await askText(tr("New branch", "新建分支"), tr("From $1; your changes come along.",
+          "基于 $1；未提交的改动会一起带过去。", s.branch || "HEAD"), suggestBranch(), { action: tr("Create", "创建") });
         if (!name) return;
         await post("git", { action: "branch", branch: name.trim() }); await refresh();
       })()],

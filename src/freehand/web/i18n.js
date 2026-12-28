@@ -274,29 +274,40 @@
     "(no title)": "（无标题）",
   };
   // strings with a number or a name in them
+  // The English template is the catalog key. Captures are substituted only after selecting a translation.
   const patterns = [
     [/^Enter sends · (⌘|Ctrl\+)Enter queues · Shift\+Enter new line$/, "Enter 发送 · $1Enter 排队 · Shift+Enter 换行",
       "Enter sends · $1Enter queues · Shift+Enter new line"],
-    [/^(\d+) of (\d+)$/, "$1 / $2"],
+    [/^(\d+) of (\d+)$/, "$1 / $2", "$1 of $2"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "
       + "Restore other files individually or use Git for this repository\\.$"),
-    "无法还原文件：此操作会影响内嵌 Git 仓库「$1」。检查点未备份该仓库的文件和历史。"
-      + "未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。"],
-    [/^Read only · (.+)$/, "只读 · $1"],
+      "无法还原文件：此操作会影响内嵌 Git 仓库「$1」。检查点未备份该仓库的文件和历史。"
+      + "未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。",
+      "Cannot restore files: nested Git repository at $1. The checkpoint does not contain its files or "
+      + "history. No files were changed; checkpoints were kept. Restore other files individually or use Git "
+      + "for this repository."],
+    [/^Read only · (.+)$/, "只读 · $1", "Read only · $1"],
     [/^Retrying in (\d+)s$/, "$1 秒后重试", "Retrying in $1s"],
-    [/^Asked (\d+) questions$/, "问了 $1 个问题"],
-    [/^Reconnecting (\d+\/\d+)$/, "正在重新连接 $1"],
-    [/^Retrying request (\d+\/\d+)$/, "正在重试请求 $1"],
-    [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
-    [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
-    [/^ since “(.+)”$/, " 自“$1”以来"],
+    [/^Asked (\d+) questions$/, "问了 $1 个问题", "Asked $1 questions"],
+    [/^Reconnecting (\d+\/\d+)$/, "正在重新连接 $1", "Reconnecting $1"],
+    [/^Retrying request (\d+\/\d+)$/, "正在重试请求 $1", "Retrying request $1"],
+    [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1", "Retrying empty reply $1"],
+    [/^Changes since “(.+)”$/, "自“$1”以来的改动", "Changes since “$1”"],
+    [/^(\d+) files? ·$/, "$1 个文件 · ", "$1 files · ", "$1 file · "],
+    [/^since “(.+)”$/, " 自“$1”以来", " since “$1”"],
     [/^Worked for (.+)$/, "已工作 $1", "Worked for $1"],
-    [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
-    [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
-    [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
-    [/^(\d+) sessions?$/, "$1 个会话"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
+    [/^(\d+) commands?$/, "$1 条命令", "$1 commands", "$1 command"],
+    [/^(\d+) failed$/, "$1 条失败", "$1 failed"],
+    [/^(\d+) stopped$/, "$1 条已停止", "$1 stopped"],
+    [/^Ran (\d+) commands?$/, "运行了 $1 条命令", "Ran $1 commands", "Ran $1 command"],
+    [/^· (\d+) failed$/, "· $1 条失败", "· $1 failed"],
+    [/^(\d+) files? changed$/, "$1 个文件有改动", "$1 files changed", "$1 file changed"],
+    [/^(\d+) files?$/, "$1 个文件", "$1 files", "$1 file"],
+    [/^(\d+) sessions?$/, "$1 个会话", "$1 sessions", "$1 session"],
+    [/^(\d+)m$/, "$1 分钟", "$1 min"],
+    [/^(\d+)h$/, "$1 小时", "$1 h"],
   ];
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
     "Medium": "中", "Low": "低", "Minimal": "最低", "Max": "最高", "Extra high": "极高" });
@@ -397,10 +408,14 @@
   patterns.push(
     [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
       + "Use a container for code you do not trust\\.$"),
-     "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
+     "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。",
+      "$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container for "
+      + "code you do not trust."],
     [new RegExp("^“(.+)”\\nIt is moved to the trash folder in Freehand's home, not erased\\. "
       + "The files it changed stay as they are\\.$"),
-     "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
+     "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。",
+      "“$1”\nIt is moved to the trash folder in Freehand's home, not erased. The files it changed stay as "
+      + "they are."],
   );
   // what the foot of the page says after an action (said with a capital)
   Object.assign(zh, {
@@ -425,28 +440,39 @@
       "工作树已创建，在这里新建的会话会使用独立的工作文件夹。",
   });
   patterns.push(
-    [/^(\d+) files? restored$/, "已恢复 $1 个文件"], [/^Reverted (\d+) files?$/, "已还原 $1 个文件"],
-    [/^Delete “(.+)”\?$/, "删除“$1”？"], [/^Restore “(.+)”\?$/, "恢复“$1”？"], [/^Revert “(.+)”\?$/, "还原“$1”？"],
-    [/^Reverted “(.+)”$/, "已还原“$1”"], [/^Deleted “(.+)”$/, "已删除“$1”"], [/^Restored “(.+)”$/, "已恢复“$1”"],
-    [/^(\d+) files? put back$/, "已找回 $1 个文件的改动"],
+    [/^(\d+) files? restored$/, "已恢复 $1 个文件", "$1 files restored", "$1 file restored"],
+    [/^Reverted (\d+) files?$/, "已还原 $1 个文件", "Reverted $1 files", "Reverted $1 file"],
+    [/^Delete “(.+)”\?$/, "删除“$1”？", "Delete “$1”?"],
+    [/^Restore “(.+)”\?$/, "恢复“$1”？", "Restore “$1”?"],
+    [/^Revert “(.+)”\?$/, "还原“$1”？", "Revert “$1”?"],
+    [/^Reverted “(.+)”$/, "已还原“$1”", "Reverted “$1”"],
+    [/^Deleted “(.+)”$/, "已删除“$1”", "Deleted “$1”"],
+    [/^Restored “(.+)”$/, "已恢复“$1”", "Restored “$1”"],
+    [/^(\d+) files? put back$/, "已找回 $1 个文件的改动", "$1 files put back", "$1 file put back"],
     [/^The files could not be restored: Cannot restore (.+): a folder is in the way\. No files were changed\.$/,
-      "无法还原“$1”：此路径已有文件夹。未改动任何文件。"],
-    [/^Model: (.+), for this new session$/, "模型：$1，用于这个新会话"],
-    [/^Model: (.+), from your next message$/, "模型：$1，从下一条消息起生效"],
-    [/^“(.+)” is done$/, "“$1”已完成"],
-    [/^Add to favorites \((.+)\)$/, "加入收藏（$1）"], [/^Remove from favorites \((.+)\)$/, "取消收藏（$1）"],
-    [/^Hide the sidebar \((.+)\)$/, "隐藏侧栏（$1）"], [/^Show the sidebar \((.+)\)$/, "显示侧栏（$1）"],
-    [/^Sessions, projects and actions \((.+)\)$/, "会话、项目与操作（$1）"],
+      "无法还原“$1”：此路径已有文件夹。未改动任何文件。",
+      "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed."],
+    [/^Model: (.+), for this new session$/, "模型：$1，用于这个新会话", "Model: $1, for this new session"],
+    [/^Model: (.+), from your next message$/, "模型：$1，从下一条消息起生效", "Model: $1, from your next message"],
+    [/^“(.+)” is done$/, "“$1”已完成", "“$1” is done"],
+    [/^Add to favorites \((.+)\)$/, "加入收藏（$1）", "Add to favorites ($1)"],
+    [/^Remove from favorites \((.+)\)$/, "取消收藏（$1）", "Remove from favorites ($1)"],
+    [/^Hide the sidebar \((.+)\)$/, "隐藏侧栏（$1）", "Hide the sidebar ($1)"],
+    [/^Show the sidebar \((.+)\)$/, "显示侧栏（$1）", "Show the sidebar ($1)"],
+    [/^Sessions, projects and actions \((.+)\)$/, "会话、项目与操作（$1）", "Sessions, projects and actions ($1)"],
     // by name: a session called "Rotate the API key" keeps its title
     [new RegExp("^((?:OpenAI|Anthropic|OpenRouter|Google Gemini|DeepSeek|Moonshot Kimi|Alibaba Qwen|Z\\.ai GLM"
-      + "|Zhipu GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"), "$1 API 密钥"],
-    [/^More providers \((\d+)\)…$/, "更多服务商（$1）…"],
-    [/^New sessions use the (.+) API at (.+)\.$/, "新会话使用 $1 接口，地址为 $2。"],
-    [/^New sessions use the (.+) API\.$/, "新会话使用 $1 接口。"],
-    [/^No file has changed since “(.+)”\.$/, "自“$1”以来没有文件改动。"],
-    [/^\$([\d.,]+) estimated · (\d+) sessions?$/, "预估 $$$1 · $2 个会话"],
-    [/^([\d,]+) input tokens · ([\d,]+) output tokens$/, "输入 $1 tokens · 输出 $2 tokens"],
-    [/^(.+) in managed workspaces · (.+) disk space available$/, "托管工作空间占用 $1 · 磁盘可用 $2"],
+      + "|Zhipu GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"), "$1 API 密钥", "$1 API key"],
+    [/^More providers \((\d+)\)…$/, "更多服务商（$1）…", "More providers ($1)…"],
+    [/^New sessions use the (.+) API at (.+)\.$/, "新会话使用 $1 接口，地址为 $2。", "New sessions use the $1 API at $2."],
+    [/^New sessions use the (.+) API\.$/, "新会话使用 $1 接口。", "New sessions use the $1 API."],
+    [/^No file has changed since “(.+)”\.$/, "自“$1”以来没有文件改动。", "No file has changed since “$1”."],
+    [/^\$([\d.,]+) estimated · (\d+) sessions?$/, "预估 $$1 · $2 个会话", "USD $1 estimated · $2 sessions",
+      "USD $1 estimated · $2 session"],
+    [/^([\d,]+) input tokens · ([\d,]+) output tokens$/, "输入 $1 tokens · 输出 $2 tokens",
+      "$1 input tokens · $2 output tokens"],
+    [/^(.+) in managed workspaces · (.+) disk space available$/, "托管工作空间占用 $1 · 磁盘可用 $2",
+      "$1 in managed workspaces · $2 disk space available"],
   );
   // the settings window and the side panel, as redrawn: pages of grouped rows, a panel with tabs in its header
   Object.assign(zh, {
@@ -566,32 +592,55 @@
     "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
   });
   patterns.push(
-    [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
-    [/^(\d+)-day limit$/, "$1 天限额"], [/^Weekly limit$/, "每周限额"],
-    [/^(.+) · Through your gateway$/, "$1 · 通过你的网关"],
-    [/^(.+) · The (.+) API, at (.+)$/, "$1 · $2 接口，地址 $3"],
-    [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
-    [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
-    [/^The (.+) API$/, "$1 接口"],
+    [/^(\d+)% left$/, "剩余 $1%", "$1% left"],
+    [/^Resets in (.+)$/, "$1 后重置", "Resets in $1"],
+    [/^(\d+)h limit$/, "$1 小时限额", "$1h limit"],
+    [/^(\d+)-day limit$/, "$1 天限额", "$1-day limit"],
+    [/^Weekly limit$/, "每周限额", "Weekly limit"],
+    [/^(.+) · Through your gateway$/, "$1 · 通过你的网关", "$1 · Through your gateway"],
+    [/^(.+) · The (.+) API, at (.+)$/, "$1 · $2 接口，地址 $3", "$1 · The $2 API, at $3"],
+    [/^(.+) · The (.+) API$/, "$1 · $2 接口", "$1 · The $2 API"],
+    [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关", "The $1 API, through your gateway"],
+    [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2", "The $1 API, at $2"],
+    [/^The (.+) API$/, "$1 接口", "The $1 API"],
     [/^New conversation in (.+)$/, "在 $1 中新建会话", "New conversation in $1"],
-    [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
-    [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
-    [/^Questions (\d+–\d+)$/, "第 $1 题"], [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题"],
-    [/^(\d+) to answer$/, "$1 个待回答"],
-    [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
+    [/^Running: (\d+)$/, "运行中：$1", "Running: $1"],
+    [/^Needs review: (\d+)$/, "待查看：$1", "Needs review: $1"],
+    [/^(\d+) conversations? working$/, "$1 个会话正在运行", "$1 conversations working", "$1 conversation working"],
+    [/^(\d+) questions for you$/, "$1 个问题等你回答", "$1 questions for you"],
+    [/^Questions (\d+–\d+)$/, "第 $1 题", "Questions $1"],
+    [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题", "Waiting for answers $1"],
+    [/^(\d+) to answer$/, "$1 个待回答", "$1 to answer"],
+    [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看",
+      "$1 conversations finished since you last looked", "$1 conversation finished since you last looked"],
     // a picker group pick, with the connection's name and the model both captured
-    [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2"],
+    [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2", "New conversations will use $1 with $2"],
     [/^Saved (.+) as (.+)'s default; new conversations will use (.+)$/,
-      "$1 已保存为 $2 的默认模型；新会话将使用 $3"],
-    [/^New conversations will use (.+)$/, "新会话将使用 $1"], [/^Paste ([A-Z][A-Z0-9_]*)…$/, "粘贴 $1…"],
-    [/^(.+) saved; new conversations will use it$/, "$1 已保存，新会话将使用它"],
-    [/^Remove (.+)\?$/, "移除 $1？"], [/^(.+) removed$/, "已移除 $1"], [/^(.+) added$/, "已添加 $1"],
-    [/^Put every file back as it was since “(.+)”$/, "把所有文件恢复到“$1”之前"],
+      "$1 已保存为 $2 的默认模型；新会话将使用 $3", "Saved $1 as $2's default; new conversations will use $3"],
+    [/^New conversations will use (.+)$/, "新会话将使用 $1", "New conversations will use $1"],
+    [/^Paste ([A-Z][A-Z0-9_]*)…$/, "粘贴 $1…", "Paste $1…"],
+    [/^(.+) saved; new conversations will use it$/, "$1 已保存，新会话将使用它", "$1 saved; new conversations will use it"],
+    [/^Remove (.+)\?$/, "移除 $1？", "Remove $1?"],
+    [/^(.+) removed$/, "已移除 $1", "$1 removed"],
+    [/^(.+) added$/, "已添加 $1", "$1 added"],
+    [/^Put every file back as it was since “(.+)”$/, "把所有文件恢复到“$1”之前", "Put every file back as it was since “$1”"],
     [/^No file has changed since “(.+)”\. What the model edits shows up here, to review before you keep it\.$/,
-      "自“$1”以来没有文件改动。模型编辑的内容会显示在这里，供你检查后保留。"],
-    [/^(.+), given to the model at the start of every conversation$/, "$1，在每个会话开始时交给模型"],
+      "自“$1”以来没有文件改动。模型编辑的内容会显示在这里，供你检查后保留。",
+      "No file has changed since “$1”. What the model edits shows up here, to review before you keep it."],
+    [/^(.+), given to the model at the start of every conversation$/, "$1，在每个会话开始时交给模型",
+      "$1, given to the model at the start of every conversation"],
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
-      "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
+      "尚未创建。写好 $1 后，模型会在每个会话开始时读取。",
+      "Not written yet. Write $1 and the model reads it at the start of every conversation."],
+  );
+  patterns.push(
+    [/^The service could not list models \(HTTP (\d+)\)\. Try again later\.$/,
+      "服务无法列出模型（HTTP $1），请稍后重试。", "The service could not list models (HTTP $1). Try again later."],
+    [new RegExp("^Model list endpoint not found or unsupported \\(HTTP (404|405)\\)\\. "
+      + "Check the address; a model ID can still be entered manually\\.$"),
+      "未找到模型列表接口或接口不受支持（HTTP $1），请检查地址；仍可手动填写模型 ID。",
+      "Model list endpoint not found or unsupported (HTTP $1). "
+      + "Check the address; a model ID can still be entered manually."],
   );
   // Keep the original preference value for Simplified Chinese. Only registered packs may be imported.
   const languages = new Map([
@@ -604,18 +653,31 @@
   let messages = null, scheduled = false, revision = 0;
   function translate(source) {
     if (!messages) return source;
+    if (Object.hasOwn(messages, source)) return messages[source];
     const key = source.trim();
-    if (Object.hasOwn(messages, key)) return messages[key];
-    for (const [re, cn, id] of patterns) {
-      const template = messages === zh ? cn : id && messages[id];
-      if (template && re.test(key)) return key.replace(re, template);
+    if (key !== source && Object.hasOwn(messages, key)) return messages[key];
+    for (const [re, cn, id, singular] of patterns) {
+      const match = re.exec(key);
+      if (!match) continue;
+      // In count labels with two values (cost and sessions), the last capture is the count.
+      const name = singular && match.at(-1) === "1" ? singular : id;
+      const template = messages === zh ? cn : messages[name];
+      if (template) return format(template, match);
     }
     // Keyboard shortcuts are platform-specific and are not part of the translated label.
     const shortcut = key.match(/^(.+) (\([^)]+\))$/);
     if (shortcut && Object.hasOwn(messages, shortcut[1])) return `${messages[shortcut[1]]} ${shortcut[2]}`;
     return source;
   }
-  window.freehandI18n = { languages, translate };
+  // One pass: a branch or title containing “$2” must not be treated as another placeholder.
+  function format(template, args) {
+    return template.replace(/\$(\d+)/g, (_, index) => args[index]);
+  }
+  function tr(en, cn, ...values) {
+    const template = document.documentElement.lang === "zh-CN" && cn ? cn : translate(en);
+    return values.length ? format(template, [null, ...values]) : template;
+  }
+  window.freehandI18n = { languages, translate, tr };
 
   // Keep the English source alongside the last write. A new tooltip or label from the app replaces both.
   function localize(node, key, current) {

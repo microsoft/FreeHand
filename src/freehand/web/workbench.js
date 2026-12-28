@@ -7,9 +7,8 @@
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
-  const { languages } = window.freehandI18n;
+  const { languages, tr } = window.freehandI18n;
   if (!languages.has(prefs.language)) prefs.language = "en";
-  const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
@@ -178,7 +177,7 @@
       status.textContent = !check ? tr("Lists models using the saved address and credentials.",
         "使用已保存的地址和凭据获取模型列表。") : tr("Saved · ", "已保存 · ") + (check.pending
         ? tr("Checking connection…", "正在检查连接…") : check.error ? discoveryMessage(check.error)
-          : check.models?.length ? tr(`${check.models.length} models found.`, `已获取 ${check.models.length} 个模型。`)
+          : check.models?.length ? tr("$1 models found.", "已获取 $1 个模型。", check.models.length)
             : tr("No models listed; a model ID can still be entered manually.", "未返回模型，仍可手动填写模型 ID。"));
       if (active(node) && (rendered !== check || pending !== check?.pending)) {
         rendered = check; pending = check?.pending; changed(check);
@@ -301,11 +300,11 @@
       const mins = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)), d = Math.floor(mins / 1440);
       const h = Math.floor(mins % 1440 / 60), m = mins % 60;
       const span = d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
-      return tr(`Resets in ${span}`, `${span} 后重置`);
+      return tr("Resets in $1", "$1 后重置", span);
     };
     const name = (w) => w.minutes >= 10080 ? tr("Weekly limit", "每周限额")
-      : w.minutes >= 1440 ? tr(`${Math.round(w.minutes / 1440)}-day limit`, `${Math.round(w.minutes / 1440)} 天限额`)
-        : w.minutes ? tr(`${Math.round(w.minutes / 60)}h limit`, `${Math.round(w.minutes / 60)} 小时限额`)
+      : w.minutes >= 1440 ? tr("$1-day limit", "$1 天限额", Math.round(w.minutes / 1440))
+        : w.minutes ? tr("$1h limit", "$1 小时限额", Math.round(w.minutes / 60))
           : tr("Limit", "限额");
     for (const item of items) {
       const group = el("div", "usage-limit-group"), head = el("div", "usage-limit-head");
@@ -319,18 +318,19 @@
           const ring = el("span", "ring" + (left <= 10 ? " low" : ""));
           ring.style.setProperty("--left", String(left));
           ring.setAttribute("aria-hidden", "true");
-          row.append(what, el("span", "left", tr(`${left}% left`, `剩余 ${left}%`)), ring);
+          row.append(what, el("span", "left", tr("$1% left", "剩余 $1%", left)), ring);
           group.append(row);
         }
       } else {
         const missing = item.state === "missing", hint = el("div", "usage-limit-hint");
-        hint.append(text(missing ? tr(`${item.name} reports what is left of a plan only through the ${item.source}, `
-          + "which is not installed on this computer. Install it and sign in to see your limits here.",
-          `${item.name} 只通过 ${item.source} 提供订阅的剩余额度，而这台电脑尚未安装。安装并登录后即可在这里查看。`)
-          : item.state === "signed_out" ? tr(`The ${item.source} is installed but not signed in.`,
-            `${item.source} 已安装但尚未登录。`)
-            : tr(`The ${item.source} could not report your limits.`, `${item.source} 未能返回额度。`)
-              + (item.detail ? ` ${item.detail}` : "")));
+        hint.append(text(missing ?
+          tr("$1 reports what is left of a plan only through the $2, which is not installed on this "
+              + "computer. Install it and sign in to see your limits here.",
+            "$1 只通过 $2 提供订阅的剩余额度，而这台电脑尚未安装。安装并登录后即可在这里查看。", item.name, item.source)
+            : item.state === "signed_out" ? tr("The $1 is installed but not signed in.", "$1 已安装但尚未登录。",
+              item.source)
+              : tr("The $1 could not report your limits.", "$1 未能返回额度。", item.source)
+                + (item.detail ? ` ${item.detail}` : "")));
         const steps = el("div", "steps");
         for (const command of missing ? [item.install, item.login] : [item.login]) {
           if (command) steps.append(el("code", "", command));
@@ -339,14 +339,14 @@
           steps.append(button(tr("Install Codex CLI…", "安装 Codex CLI…"), async () => {
             // the button only asks; what will run is spelled out, and nothing runs until the person agrees
             const yes = await confirmDialog(tr("Install the Codex CLI?", "安装 Codex CLI？"),
-              tr(`Freehand will run “${item.install}” on this computer. That downloads OpenAI's Codex command-line `
-                + "program from the npm registry and installs it for your user account, next to your other global "
-                + "npm programs. Nothing else is changed, and Freehand does not read Codex's sign-in. Afterwards, "
-                + `run “${item.login}” in a terminal to sign in. You can remove it later with `
-                + "“npm uninstall -g @openai/codex”.",
-              `Freehand 将在这台电脑上运行“${item.install}”：从 npm 仓库下载 OpenAI 的 Codex 命令行程序，并安装到`
-                + "你的用户账号下（与其他全局 npm 程序放在一起）。不会改动其他内容，Freehand 也不会读取 Codex 的登录"
-                + `信息。安装后请在终端运行“${item.login}”登录。之后可用“npm uninstall -g @openai/codex”卸载。`),
+              tr("Freehand will run “$1” on this computer. That downloads OpenAI's Codex command-line "
+                  + "program from the npm registry and installs it for your user account, next to your "
+                  + "other global npm programs. Nothing else is changed, and Freehand does not read "
+                  + "Codex's sign-in. Afterwards, run “$2” in a terminal to sign in. You can remove it "
+                  + "later with “npm uninstall -g @openai/codex”.",
+                "Freehand 将在这台电脑上运行“$1”：从 npm 仓库下载 OpenAI 的 Codex 命令行程序，并安装到你的用户账号下（与其他全局 npm "
+                  + "程序放在一起）。不会改动其他内容，Freehand 也不会读取 Codex 的登录信息。安装后请在终端运行“$2”登录。之后可用“npm uninstall -g "
+                  + "@openai/codex”卸载。", item.install, item.login),
               tr("Install", "安装"));
             if (!yes) return;
             const done = await post("limits-install", { service: item.id, confirm: true });
@@ -360,8 +360,7 @@
         group.append(hint);
       }
       const foot = el("p", "lede fine-print", item.state === "ok"
-        ? tr(`Reported by the ${item.source} for the account it is signed in to. `,
-          `由 ${item.source} 按其登录的账号报告。`) : "");
+        ? tr("Reported by the $1 for the account it is signed in to. ", "由 $1 按其登录的账号报告。", item.source) : "");
       if (item.manage) {
         const link = el("a", "", tr("Manage usage ↗", "管理用量 ↗"));
         link.href = item.manage; link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -389,7 +388,7 @@
       tip.style.bottom = `calc(${heights[i]}% + 12px)`;
       tip.style.transform = `translateX(${-at}%)`;                  // the first and last stay inside the card
       tip.replaceChildren(el("span", "", label), el("b", "", money(buckets[i].cost)),
-        el("span", "", tr(`${money(total)} to date`, `累计 ${money(total)}`)));
+        el("span", "", tr("$1 to date", "累计 $1", money(total))));
       chart.classList.add("reading");
     };
     buckets.forEach((b, i) => {
@@ -429,8 +428,8 @@
     const paint = el("div", "paint"), ranked = [...models].sort((a, b) => b[1].cost - a[1].cost);
     const middle = el("div", "middle"), centre = (big, small) => middle.replaceChildren(el("b", "", big),
       el("span", "", small));
-    const whole = () => centre(money(cost), tr(`${ranked.length} model${ranked.length === 1 ? "" : "s"}`,
-      `${ranked.length} 个模型`));
+    const whole = () => centre(money(cost), tr(ranked.length === 1 ? "$1 model" : "$1 models", "$1 个模型",
+      ranked.length));
     // where each priced model's stretch starts and ends, as fractions of the way round
     const spans = [];
     let at = 0;
@@ -462,7 +461,7 @@
       const line = el("div", "usage-model"), what = el("div", "what"), dot = el("span", "dot");
       dot.style.background = spans[i] ? hue((spans[i][0] + spans[i][1]) / 2) : "var(--fill-strong)";
       what.append(el("b", "", shown), el("span", "", [twin ? name : "",
-        tr(`${m.count} conversation${m.count === 1 ? "" : "s"}`, `${m.count} 个会话`)].filter(Boolean).join(" · ")));
+        tr(m.count === 1 ? "$1 conversation" : "$1 conversations", "$1 个会话", m.count)].filter(Boolean).join(" · ")));
       line.append(dot, what, el("span", "share", share ? `${share}%` : ""),
         el("span", "amount", m.cost > 0 || m.priced ? money(m.cost) : tr("No price", "无价格")));
       line.title = name || "";
@@ -898,9 +897,9 @@
       const tests = { running: (s) => s.busy, failed: (s) => failed(s) && unread(s), unread, all: () => true };
       const ago = (ts) => {
         const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
-        return m < 1 ? tr("just now", "刚刚") : m < 60 ? tr(`${m} min ago`, `${m} 分钟前`)
-          : m < 1440 ? tr(`${Math.round(m / 60)} h ago`, `${Math.round(m / 60)} 小时前`)
-            : tr(`${Math.round(m / 1440)} d ago`, `${Math.round(m / 1440)} 天前`);
+        return m < 1 ? tr("just now", "刚刚") : m < 60 ? tr("$1 min ago", "$1 分钟前", m)
+          : m < 1440 ? tr("$1 h ago", "$1 小时前", Math.round(m / 60))
+            : tr("$1 d ago", "$1 天前", Math.round(m / 1440));
       };
       const clock = (since) => {
         const t = Math.max(0, Math.floor(Date.now() / 1000 - since));
@@ -911,7 +910,7 @@
       const doingText = (d) => !d ? tr("Working in another window", "在另一个窗口中运行")
         : { thinking: tr("Working", "工作中"), writing: tr("Writing a reply", "正在写回复"),
           retrying: tr("Retrying…", "正在重试…"), compacting: tr("Compacting the context…", "正在压缩上下文…"),
-          tool: tr(`Using ${d.text}…`, `正在使用 ${d.text}…`) }[d.kind] || d.text || tr("Working…", "运行中…");
+          tool: tr("Using $1…", "正在使用 $1…", d.text) }[d.kind] || d.text || tr("Working…", "运行中…");
       const statusText = (s) => ({ replied: tr("Done", "已完成"), error: tr("Failed", "失败"),
         failed: tr("Failed", "失败"), interrupted: tr("Interrupted", "已中断") })[s.status]
         || (s.status ? s.status.replace(/_/g, " ") : tr("Idle", "空闲"));
@@ -931,7 +930,7 @@
         }
         drawTabs();
         toast(ids.length === 1 ? tr("Marked as reviewed", "已标为已查看")
-          : tr(`${ids.length} marked as reviewed`, `已将 ${ids.length} 个标为已查看`), [tr("Undo", "撤销"), () => {
+          : tr("$1 marked as reviewed", "已将 $1 个标为已查看", ids.length), [tr("Undo", "撤销"), () => {
           for (const [id, at] of before) unmarkSeen(id, at);
           drawSessions();
           load().catch(() => {});
@@ -989,8 +988,8 @@
         title.textContent = s.title || tr("(no title)", "（无标题）");
         // where, with what, and how far it has got: one quiet line
         const project = s.project === "No project" ? tr("Conversation", "对话") : s.project;
-        const progress = s.busy ? [s.steps ? tr(`${s.steps} steps`, `${s.steps} 步`) : "",
-          s.commands ? tr(`${s.commands} commands`, `${s.commands} 条命令`) : ""] : [];
+        const progress = s.busy ? [s.steps ? tr("$1 steps", "$1 步", s.steps) : "",
+          s.commands ? tr(s.commands === 1 ? "$1 command" : "$1 commands", "$1 条命令", s.commands) : ""] : [];
         sub.textContent = [project, s.branch, modelLabel(s.model), ...progress].filter(Boolean).join(" · ");
         if (s.busy) {
           // what the conversation's own live line says: its latest step's description, kept while the model
@@ -1093,8 +1092,8 @@
       const data = await request("workspaces");
       if (!active(body)) return;
       const total = data.items.reduce((n, w) => n + w.bytes, 0);
-      body.replaceChildren(card(tr("Space used", "已用空间"), tr(`${size(data.free)} free on this disk`,
-        `磁盘剩余 ${size(data.free)}`), value(size(total))), el("h3", "", tr("Folders", "目录")));
+      body.replaceChildren(card(tr("Space used", "已用空间"), tr("$1 free on this disk", "磁盘剩余 $1",
+        size(data.free)), value(size(total))), el("h3", "", tr("Folders", "目录")));
       for (const w of data.items) {
         const owners = w.owners.map((o) => o.title || o.id);
         const files = `${w.files}${w.partial ? "+" : ""} ${tr(w.files === 1 ? "file" : "files", "个文件")}`;
@@ -1104,9 +1103,9 @@
         const live = w.owners.filter((o) => !o.trash);
         if (live.length === 1) row.append(button(tr("Open", "打开"), () => openSession(live[0].id)));
         if (!w.owners.length) row.append(button(tr("Clean up…", "清理…"), async () => {
-          const confirm = await askText(tr("Permanently remove workspace", "永久删除工作空间"), tr(`Type ${w.id} to `
-            + "delete these files. This cannot be undone. Export anything important first.",
-          `输入 ${w.id} 以删除这些文件。此操作无法撤销，请先导出重要内容。`));
+          const confirm = await askText(tr("Permanently remove workspace", "永久删除工作空间"),
+            tr("Type $1 to delete these files. This cannot be undone. Export anything important first.",
+              "输入 $1 以删除这些文件。此操作无法撤销，请先导出重要内容。", w.id));
           if (confirm) { await post("cleanup", { id: w.id, confirm }); await open("workspaces"); }
         }, "danger"));
         body.append(row);
@@ -1174,7 +1173,7 @@
             "前 7 天"), year: tr("the same days last year", "去年同期") }[period];
           const pct = `${Math.abs(Math.round(change * 100))}%`;
           total.append(el("span", "change", change >= 0
-            ? tr(`↑ ${pct} on ${was}`, `较${was}上升 ${pct}`) : tr(`↓ ${pct} on ${was}`, `较${was}下降 ${pct}`)));
+            ? tr("↑ $1 on $2", "较$2上升 $1", pct, was) : tr("↓ $1 on $2", "较$2下降 $1", pct, was)));
         }
         head.append(total, periods);
         overview.append(head);
@@ -1236,9 +1235,9 @@
       body.replaceChildren();
       for (const s of data.items) {
         const forget = button(tr("Delete…", "删除…"), async () => {
-          if (!await danger(tr("Delete for good?", "永久删除？"), tr(`“${s.title || s.id}” and its history cannot `
-            + "be brought back. The files it changed stay as they are.", `“${s.title || s.id}”及其记录将无法恢复。`
-            + "它改动过的文件保持不变。"), tr("Delete", "删除"))) return;
+          if (!await danger(tr("Delete for good?", "永久删除？"),
+            tr("“$1” and its history cannot be brought back. The files it changed stay as they are.",
+              "“$1”及其记录将无法恢复。它改动过的文件保持不变。", s.title || s.id), tr("Delete", "删除"))) return;
           await post("purge", { id: s.id, confirm: s.id }); await open("trash");
         }, "danger");
         forget.title = tr("Delete permanently", "永久删除");
@@ -1429,7 +1428,7 @@
             await loadOverview();
             data = await request("connections");
             if (active(body)) draw();
-            toast(tr(`New conversations will use ${p.name}`, `新会话将使用 ${p.name}`));
+            toast(tr("New conversations will use $1", "新会话将使用 $1", p.name));
           });
           use.classList.add("reveal");
           line.append(use);
@@ -1514,7 +1513,7 @@
           const option = (value, label) => { const o = el("option", "", label); o.value = value; o.title = value;
             picker.append(o); };
           const fallback = p.default_model ? nameOf(p.default_model) : "";
-          option("", fallback ? tr(`Service default (${fallback})`, `服务默认（${fallback}）`)
+          option("", fallback ? tr("Service default ($1)", "服务默认（$1）", fallback)
             : tr("Service default", "服务默认"));
           names.forEach((n) => option(n, nameOf(n)));
           option("\u0000other", tr("Other model…", "其他模型…"));
@@ -1533,8 +1532,8 @@
             if (!view.session) { view.models = null; drawModel(); }
             data = await request("connections");
             if (active(body)) draw();
-            toast(tr(`New conversations will use ${modelLabel(model)}; another can be chosen here`,
-              `新会话将使用 ${modelLabel(model)}，可在这里更换`));
+            toast(tr("New conversations will use $1; another can be chosen here", "新会话将使用 $1，可在这里更换",
+              modelLabel(model)));
           } else toast(tr("Model saved", "模型已保存"));
         };
         picker.addEventListener("change", guard(async () => {
@@ -1650,13 +1649,13 @@
           modelTools.hidden = checklist.hidden = mode === "all";
           modelStatus.textContent = mode === "all"
             ? (listed?.length
-              ? tr(`Everything the service offers (${listed.length} right now), asked each time the picker opens.`,
-                `服务提供的全部模型（目前 ${listed.length} 个），每次打开选择器时询问。`)
+              ? tr("Everything the service offers ($1 right now), asked each time the picker opens.",
+                "服务提供的全部模型（目前 $1 个），每次打开选择器时询问。", listed.length)
               : tr("Everything the service offers, asked each time the picker opens.",
                 "服务提供的全部模型，每次打开选择器时询问。"))
             : chosen.size
-              ? tr(`Only the ${chosen.size} turned on below. The service is not asked.`,
-                `只有下面打开的 ${chosen.size} 个，不再询问服务。`)
+              ? tr("Only the $1 turned on below. The service is not asked.", "只有下面打开的 $1 个，不再询问服务。",
+                chosen.size)
               : tr("Turn on the models to list. Until then the picker shows everything the service offers.",
                 "打开要列出的模型。在此之前选择器仍显示服务提供的全部模型。");
           if (mode === "all") { checklist.replaceChildren(); return; }
@@ -1687,7 +1686,7 @@
           if (query && !all.includes(query)) {
             const add = el("button", "model-row model-row-add");
             add.type = "button";
-            add.append(icon("plus"), el("span", "model-row-name", tr(`Add “${query}”`, `添加“${query}”`)));
+            add.append(icon("plus"), el("span", "model-row-name", tr("Add “$1”", "添加“$1”", query)));
             add.addEventListener("click", () => guard(addTyped)());
             checklist.append(add);
           }
@@ -1791,8 +1790,8 @@
           "quiet-btn back-link");
         back.prepend(icon("back"));
         const name = preset.id === "chatgpt" ? "ChatGPT" : preset.id === "custom" ? "" : preset.name;
-        nodes.push(back, heading(tr(`Connect ${name || "a compatible service"}`,
-          `连接 ${name || "兼容服务"}`), ...(cancel ? [cancel] : [])));
+        nodes.push(back, heading(name ? tr("Connect $1", "连接 $1", name)
+          : tr("Connect a compatible service", "连接兼容服务"), ...(cancel ? [cancel] : [])));
         const rows = [];
         const config = { ...preset.config };
         const fieldsOf = {};
@@ -1845,8 +1844,8 @@
           const known = data.items.find((p) => p.config.api_key_env && p.config.api_key_env === config.api_key_env
             && p.credential?.ready);
           rows.push(card(tr("API key", "API 密钥"), known ? tr("Already on this computer; leave empty to use it.",
-            "本机已有这个服务的密钥，留空即可使用。") : tr(`From your ${name || "service"} account.`,
-            `在你的 ${name || "服务"} 账户中获取。`), key));
+            "本机已有这个服务的密钥，留空即可使用。") : name ? tr("From your $1 account.", "在你的 $1 账户中获取。", name)
+              : tr("From your service account.", "在你的服务账户中获取。"), key));
         }
         // Vertex AI: no key; requests are signed with the Google Cloud sign-in Google's own tools keep
         if (config.auth === "google") rows.push(card(tr("Google Cloud sign-in", "Google Cloud 登录"),
@@ -1866,8 +1865,8 @@
             let address = preset.address;
             for (const { place, spec, title, box } of places) {
               const value = box.value.trim();
-              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr(`Enter ${spec.what}.`,
-                `请填写有效的${title}。`));
+              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr("Enter $1.",
+                "请填写有效的$1。", tr(spec.what, title)));
               address = address.replace(`{${place}}`, value);
             }
             config.api_base = address;
@@ -1929,11 +1928,10 @@
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
-          const ask = el("div", "card signin-consent", tr("Freehand runs the official Copilot runtime with its "
-            + "system keychain turned off, so your GitHub sign-in is kept in a file under "
-            + `${signin.consent} instead of the keychain.`,
-            "Freehand 运行官方 Copilot 运行时时关闭了系统钥匙串，因此你的 GitHub 登录信息会保存在 "
-            + `${signin.consent} 下的文件中，而不是钥匙串里。`));
+          const ask = el("div", "card signin-consent",
+            tr("Freehand runs the official Copilot runtime with its system keychain turned off, so your "
+                + "GitHub sign-in is kept in a file under $1 instead of the keychain.",
+              "Freehand 运行官方 Copilot 运行时时关闭了系统钥匙串，因此你的 GitHub 登录信息会保存在 $1 下的文件中，而不是钥匙串里。", signin.consent));
           ask.setAttribute("role", "group");
           ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
             button(tr("Continue", "继续"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
@@ -1954,7 +1952,7 @@
               const link = el("a", "", tr("Open sign-in page", "打开登录页面"));
               link.href = signin.url; link.target = "_blank"; link.rel = "noopener noreferrer";
               notice.replaceChildren(text(signin.code
-                ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
+                ? tr("Enter code $1 on GitHub.", "在 GitHub 上输入设备码 $1。", signin.code)
                 : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")), link);
             }
             if (signin?.done) { await then(); notice.remove(); return; }
@@ -2082,7 +2080,7 @@
               await post("connection", { id: p.id, operation: "activate" });
               await loadOverview();
               await reload(p.id);
-              toast(tr(`New conversations will use ${p.name}`, `新会话将使用 ${p.name}`));
+              toast(tr("New conversations will use $1", "新会话将使用 $1", p.name));
             });
             makeDefault.classList.add("reveal");
             row.append(makeDefault);
@@ -2111,7 +2109,7 @@
         add.prepend(icon("plus"));
         add.disabled = !profile.id;
         const editor = el("div", "connection-editor");
-        const title = profile.id ? tr(`Edit ${profile.name}`, `编辑 ${profile.name}`)
+        const title = profile.id ? tr("Edit $1", "编辑 $1", profile.name)
           : tr("New connection", "新连接");
         body.replaceChildren(heading(tr("Connections", "连接"), add), list, heading(title), editor);
         const footer = [];
@@ -2487,7 +2485,7 @@
             try {
               next[name] = JSON.parse(typed);
               if (!next[name] || Array.isArray(next[name]) || typeof next[name] !== "object") throw new Error();
-            } catch { throw new Error(tr(`${name} must be a JSON object.`, `${name} 必须是 JSON 对象。`)); }
+            } catch { throw new Error(tr("$1 must be a JSON object.", "$1 必须是 JSON 对象。", name)); }
           } else next[name] = !typed ? null : numbers.has(name) ? Number(typed) : typed;
         }
         next.model_options = Object.keys(overrides).length ? overrides : null;
@@ -2744,13 +2742,13 @@
       }, "danger"));
       const started = new Date(data.started * 1000).toLocaleString(document.documentElement.lang);
       body.replaceChildren(el("h3", "", tr("Local service", "本机服务")),
-        card(tr("Status", "状态"), tr(`Started ${started}`, `启动于 ${started}`),
+        card(tr("Status", "状态"), tr("Started $1", "启动于 $1", started),
           value(data.busy ? tr("Working", "运行中") : tr("Healthy · idle", "正常 · 空闲"))),
         card(tr("Process", "进程"), "", value(`PID ${data.pid}`)),
         card("Git", "", value(data.git ? tr("Available", "可用") : tr("Not found", "未找到"))),
-        card(tr("Storage", "存储"), tr(`${size(data.ui_bytes)} of interface data · ${data.terminals} terminals`,
-          `界面数据 ${size(data.ui_bytes)} · ${data.terminals} 个终端`), value(tr(`${size(data.disk_free)} free`,
-          `剩余 ${size(data.disk_free)}`))),
+        card(tr("Storage", "存储"), tr("$1 of interface data · $2 terminals", "界面数据 $1 · $2 个终端",
+          size(data.ui_bytes), data.terminals), value(tr("$1 free", "剩余 $1",
+            size(data.disk_free)))),
         config,
         ...(draftError ? [text(draftError, "lede warn")] : []),
         el("h3", "", tr("Help", "帮助")), ...help);

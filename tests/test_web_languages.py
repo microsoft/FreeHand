@@ -86,8 +86,26 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
         assert page.eval("freehandI18n.translate('New conversation in Copy $1')") == \
             messages['New conversation in $1'].replace('$1', 'Copy $1')
         assert page.eval("freehandI18n.translate('Untranslated label')") == 'Untranslated label'
-    # Traditional Chinese also covers the legacy Chinese catalog.
-    required = set.union(*(keys for lang, keys in catalogs.items() if lang != 'zh-TW'))
+        for source, key, values in [
+            ('1 file changed', '$1 file changed', ['1']),
+            ('24 files changed', '$1 files changed', ['24']),
+            ('$0.19 estimated · 1 session', 'USD $1 estimated · $2 session', ['0.19', '1']),
+            ('The service could not list models (HTTP 503). Try again later.',
+             'The service could not list models (HTTP $1). Try again later.', ['503']),
+            ('Changes since “Save $2”', 'Changes since “$1”', ['Save $2']),
+            ('OpenAI API key', '$1 API key', ['OpenAI']),
+            ('12 input tokens · 25 output tokens', '$1 input tokens · $2 output tokens', ['12', '25']),
+            ('Demo · The Responses API, at localhost', '$1 · The $2 API, at $3', ['Demo', 'Responses', 'localhost']),
+        ]:
+            expected = re.sub(r'\$(\d+)', lambda m: values[int(m[1]) - 1], messages[key])
+            assert page.eval(f'freehandI18n.translate({json.dumps(source)})') == expected, (code, source)
+        label = 'All changes are committed on $1 and pushed to $2.'
+        branch = 'update-$2'
+        expected = messages[label].replace('$2', 'origin/main').replace('$1', branch)
+        assert page.eval(f"freehandI18n.tr('{label}', '', '{branch}', 'origin/main')") == expected, code
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("freehandI18n.translate('$1.25 estimated · 2 sessions')") == '预估 $1.25 · 2 个会话'
+    required = set.union(*catalogs.values())
     for code, keys in catalogs.items():
-        assert not required - keys, (code, required - keys)
+        assert keys == required, (code, required - keys)
     assert not page.exceptions

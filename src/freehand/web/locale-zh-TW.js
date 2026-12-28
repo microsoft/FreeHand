@@ -1,4 +1,66 @@
 export default {
+  " since “$1”": " 自“$1”以來",
+  ["$1\nEither way, commands run with your permissions: Freehand has no sandbox. Use a container "
+      + "for code you do not trust."]:
+    "$1\n無論如何選擇，命令都以你的許可權執行：Freehand 沒有沙箱。不信任的程式碼請放在容器中執行。",
+  "$1 API key": "$1 API 金鑰",
+  "$1 added": "已新增 $1",
+  "$1 command": "$1 條命令",
+  "$1 commands": "$1 條命令",
+  "$1 commits on $2 go to $3.": "$2 上的 $1 個提交將推送到 $3。",
+  "$1 conversation": "$1 個會話",
+  "$1 conversation finished since you last looked": "$1 個會話已完成，尚未檢視",
+  "$1 conversation working": "$1 個會話正在執行",
+  "$1 conversations": "$1 個會話",
+  "$1 conversations finished since you last looked": "$1 個會話已完成，尚未檢視",
+  "$1 conversations working": "$1 個會話正在執行",
+  "$1 d ago": "$1 天前",
+  "$1 failed": "$1 條失敗",
+  "$1 file": "$1 個檔案",
+  "$1 file changed": "$1 個檔案有改動",
+  "$1 file put back": "已找回 $1 個檔案的改動",
+  "$1 file restored": "已恢復 $1 個檔案",
+  "$1 file · ": "$1 個檔案 · ",
+  "$1 files": "$1 個檔案",
+  "$1 files changed": "$1 個檔案有改動",
+  "$1 files put back": "已找回 $1 個檔案的改動",
+  "$1 files restored": "已恢復 $1 個檔案",
+  "$1 files · ": "$1 個檔案 · ",
+  "$1 free": "剩餘 $1",
+  "$1 free on this disk": "磁碟剩餘 $1",
+  "$1 h": "$1 小時",
+  "$1 h ago": "$1 小時前",
+  "$1 in managed workspaces · $2 disk space available": "託管工作空間佔用 $1 · 磁碟可用 $2",
+  "$1 input tokens · $2 output tokens": "輸入 $1 tokens · 輸出 $2 tokens",
+  "$1 is pushed to $2 and a pull request into $3 is opened $4.": "$1 將推送到 $2，並$4向 $3 發起 PR。",
+  "$1 marked as reviewed": "已將 $1 個標為已檢視",
+  "$1 min": "$1 分鐘",
+  "$1 min ago": "$1 分鐘前",
+  "$1 model": "$1 個模型",
+  "$1 models": "$1 個模型",
+  "$1 models found.": "已獲取 $1 個模型。",
+  "$1 must be a JSON object.": "$1 必須是 JSON 物件。",
+  "$1 of $2": "$1 / $2",
+  "$1 of interface data · $2 terminals": "介面資料 $1 · $2 個終端",
+  "$1 questions for you": "$1 個問題等你回答",
+  "$1 removed": "已移除 $1",
+  ["$1 reports what is left of a plan only through the $2, which is not installed on this "
+      + "computer. Install it and sign in to see your limits here."]:
+    "$1 只透過 $2 提供訂閱的剩餘額度，而這臺電腦尚未安裝。安裝並登入後即可在這裡檢視。",
+  "$1 saved; new conversations will use it": "$1 已儲存，新會話將使用它",
+  "$1 session": "$1 個會話",
+  "$1 sessions": "$1 個會話",
+  "$1 steps": "$1 步",
+  "$1 stopped": "$1 條已停止",
+  "$1 to answer": "$1 個待回答",
+  "$1 to date": "累計 $1",
+  "$1 · The $2 API": "$1 · $2 介面",
+  "$1 · The $2 API, at $3": "$1 · $2 介面，地址 $3",
+  "$1 · Through your gateway": "$1 · 透過你的閘道器",
+  "$1% left": "剩餘 $1%",
+  "$1, given to the model at the start of every conversation": "$1，在每個會話開始時交給模型",
+  "$1-day limit": "$1 天限額",
+  "$1h limit": "$1 小時限額",
   "(next turn)": "（下一輪）",
   "(no title)": "（無標題）",
   "/ commands · @ files · ! your own shell": "/ 命令 · @ 檔案 · ! 你自己的 shell",
@@ -7,31 +69,33 @@ export default {
   "A blank page? The server may refuse to be framed: open it in your browser.": "頁面空白？伺服器可能禁止嵌入，請在瀏覽器中開啟。",
   "A content filter this repository configures was not run, so this file may not have changed":
     "此倉庫配置的內容過濾器未執行，該檔案可能並未改動",
-  ["A conversation counts in the period it was last used in, whole; this is not an invoice. Not every "
-      + "service reports its quota, and none is made up here."]:
+  ["A conversation counts in the period it was last used in, whole; this is not an invoice. Not "
+      + "every service reports its quota, and none is made up here."]:
     "會話按最後使用時間整體計入；這不是賬單。並非所有服務都會報告額度，這裡不會編造。",
   "A conversation's files, Git and preview show here. Starting one does not call a model.":
     "會話的檔案、Git 與預覽會顯示在這裡。新建會話不會呼叫模型。",
   "A known service, or any compatible endpoint.": "選擇已知服務，或任意相容介面。",
   "A level your model supports, such as low, medium or high.": "填寫模型支援的級別，例如 low、medium 或 high。",
   "A notification, while you are in another window or conversation": "當你在其他視窗或會話中時傳送通知",
-  ["A project folder is yours and is never cleaned up here. A workspace of a conversation in the Trash "
-      + "stays until that conversation is deleted for good."]:
+  ["A project folder is yours and is never cleaned up here. A workspace of a conversation in the "
+      + "Trash stays until that conversation is deleted for good."]:
     "專案目錄屬於你，這裡不會清理。廢紙簍中會話的工作空間會保留，直到該會話被永久刪除。",
-  ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists a "
-      + "server's tools only when it wants them."]:
+  ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists "
+      + "a server's tools only when it wants them."]:
     "會話只會被告知這些服務的名稱；模型在 bash 中透過 `freehand mcp` 訪問它們，需要時才列出某個服務的工具。",
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
-  ["A summary loses detail and costs tokens of its own. A start above the window, less the headroom, is "
-      + "capped there."]:
+  ["A summary loses detail and costs tokens of its own. A start above the window, less the "
+      + "headroom, is capped there."]:
     "摘要會丟失細節，併產生額外用量。超過“視窗減預留”的閾值會被截到該值。",
   "A system notification": "傳送一條系統通知",
   "A terminal belongs to a conversation. Send a first message, or create one.": "終端屬於某個會話。請先傳送一條訊息，或新建會話。",
   "A title for this session.": "為這個會話起個標題。",
+  "A worktree of $1": "$1 的工作樹",
   "API key": "API 金鑰",
   "API key environment variable": "API 金鑰變數名",
   "About": "關於",
+  "Access denied (HTTP 403). Check this credential's permissions.": "訪問被拒絕（HTTP 403），請檢查憑據許可權。",
   "Account": "賬戶",
   "Accounts and keys": "賬戶與金鑰",
   "Actions": "操作",
@@ -53,7 +117,10 @@ export default {
   "Add images or files (or paste, or drop them here)": "新增圖片或檔案（也可以貼上或拖入）",
   "Add model override": "新增模型覆蓋",
   "Add remote…": "新增遠端倉庫…",
+  "Add script…": "新增指令碼…",
   "Add server": "新增伺服器",
+  "Add to favorites ($1)": "加入收藏（$1）",
+  "Add “$1”": "新增“$1”",
   "Added": "新增",
   "Additional folder added": "已新增額外資料夾",
   "Additional folder removed": "已移除額外資料夾",
@@ -65,6 +132,7 @@ export default {
   "Advanced…": "高階…",
   "All": "全部",
   "All caught up": "都看過了",
+  "All changes are committed on $1 and pushed to $2.": "全部改動將提交到 $1 並推送到 $2。",
   "All connections": "所有連線",
   "All files": "全部檔案",
   "All from the service": "服務提供的全部",
@@ -74,8 +142,8 @@ export default {
   "All time": "全部時間",
   "Already on this computer; leave empty to use it.": "本機已有這個服務的金鑰，留空即可使用。",
   "Another conversation is working in this folder. Only the conversation will be undone.": "另一個會話正在使用此目錄，本次僅回退對話。",
-  ["Another session overlapped this turn in the same folder. Authorship is ambiguous; review the diff "
-      + "and restore individual changes in Git, or use separate worktrees for parallel work."]:
+  ["Another session overlapped this turn in the same folder. Authorship is ambiguous; review the "
+      + "diff and restore individual changes in Git, or use separate worktrees for parallel work."]:
     "另一個會話在同一目錄裡與這一輪同時改過檔案，無法確定哪些改動屬於誰。請檢視差異並在 Git 中逐項恢復，或為並行的工作使用獨立的工作樹。",
   "Answer to continue from here.": "回答後將繼續此任務。",
   "Answered": "已回答",
@@ -84,8 +152,8 @@ export default {
   "Appearance": "外觀",
   "Appearance & keys": "外觀與快捷鍵",
   "Application": "應用",
-  ["Applied when saving. Shared key variables affect other connections too; environment variables stay "
-      + "unchanged."]:
+  ["Applied when saving. Shared key variables affect other connections too; environment variables "
+      + "stay unchanged."]:
     "儲存時生效。不會刪除環境變數；使用同一金鑰變數的其他連線也會受影響。",
   "Applies after the current turn": "將在當前輪次結束後生效",
   "Apply next-question suggestions to": "下一問建議應用於",
@@ -102,12 +170,14 @@ export default {
   "Ask anything, or describe a task": "問個問題，或描述你想完成的任務",
   "Ask the server which tools it offers": "詢問伺服器提供哪些工具",
   "Asked": "已提問",
+  "Asked $1 questions": "問了 $1 個問題",
   "Asked 1 question": "問了 1 個問題",
   "Asking…": "正在詢問…",
   "At most 1000 models can be chosen.": "最多可選 1000 個模型。",
   "Attach images or files": "附加圖片或檔案",
   "Attached files": "附件",
   "Authentication": "認證方式",
+  "Authentication failed (HTTP 401). Check the API key or sign in again.": "認證失敗（HTTP 401），請檢查 API 金鑰或重新登入。",
   "Authorize with a GitHub device code. Requires freehand-ai[copilot].": "透過 GitHub 裝置碼授權。需要安裝 freehand-ai[copilot]。",
   "Auto": "自動",
   "Automatic": "自動",
@@ -135,10 +205,15 @@ export default {
   "By model": "按模型",
   "Cancel": "取消",
   "Cancel changes": "取消修改",
+  ["Cannot restore files: nested Git repository at $1. The checkpoint does not contain its files "
+      + "or history. No files were changed; checkpoints were kept. Restore other files individually or "
+      + "use Git for this repository."]:
+    "無法還原檔案：此操作會影響內嵌 Git 倉庫「$1」。檢查點未備份該倉庫的檔案和歷史。未改動任何檔案，檢查點已保留。請單獨還原其他檔案，或使用 Git 處理此倉庫。",
   "Changed": "修改",
   "Changed files": "改動檔案",
   "Changes": "改動",
   "Changes are not tracked here": "這裡不跟蹤改動",
+  "Changes since “$1”": "自“$1”以來的改動",
   "Change…": "更改…",
   "Chat Completions only. For example: {\"temperature\": 0.7}. Not applied to Responses or Anthropic.":
     "僅用於 Chat Completions，例如 {\"temperature\": 0.7}；不作用於 Responses 或 Anthropic。",
@@ -181,15 +256,20 @@ export default {
   "Command or address": "命令或地址",
   "Command timeout": "命令超時",
   "Commands and network": "命令與網路",
-  ["Commands you run often in this project. Run starts one in a terminal of the conversation's folder; "
-      + "nothing is sent to the model. They are kept in your Freehand settings, not in the repository."]:
+  ["Commands you run often in this project. Run starts one in a terminal of the conversation's "
+      + "folder; nothing is sent to the model. They are kept in your Freehand settings, not in the repository."]:
     "此專案中常用的命令。點選“執行”會在會話目錄的終端中啟動，不會傳送給模型。儲存在你的 Freehand 設定中，而不是倉庫裡。",
   "Comment / feedback": "評論 / 反饋",
+  "Commit": "提交",
   "Commit & push": "提交併推送",
+  "Commit all $1 changed files on $2": "提交 $2 上全部 $1 個改動檔案",
+  "Commit all changes and push to $1": "提交全部改動並推送到 $1",
   "Commit all changes…": "提交全部改動…",
   "Commit and push?": "提交併推送？",
   "Commit message": "提交說明",
   "Commit staged": "提交暫存改動",
+  "Commit, push & PR": "提交、推送並開 PR",
+  "Commit, push to $1 and open a pull request into $2": "提交、推送到 $1，並向 $2 發起 PR",
   "Committed": "已提交",
   "Committed and pushed": "已提交併推送",
   "Compact": "緊湊",
@@ -200,12 +280,15 @@ export default {
   "Confirm": "確認",
   "Confirm undo": "確認回退",
   "Connect": "連線",
+  "Connect $1": "連線 $1",
   "Connect / reload": "連線 / 過載",
+  "Connect a compatible service": "連線相容服務",
   "Connect a model": "連線模型",
   "Connect a model to send this. Your message stays here until you do.": "連線一個模型後才能傳送，訊息會一直留在這裡。",
   "Connect a model to start": "連線模型即可開始",
   "Connection added": "連線已新增",
   "Connection check": "連線檢查",
+  "Connection check timed out. Try again later.": "連線檢查超時，可稍後重試。",
   "Connection interrupted — reconnecting…": "連線中斷，正在重新連線…",
   "Connection name": "連線名稱",
   "Connection saved": "連線已儲存",
@@ -234,9 +317,14 @@ export default {
   "Copy the last reply": "複製最後一條回覆",
   "Copy working directory": "複製工作目錄",
   "Could not create config.json. Check the settings folder permissions.": "無法建立 config.json，請檢查設定目錄許可權。",
+  ["Could not load models. This service may not support model discovery; a model ID can still be "
+      + "entered manually."]:
+    "無法載入模型列表，服務可能不支援此功能；仍可手動填寫模型 ID。",
   "Could not load this image.": "無法載入此圖片。",
   "Could not reach the clipboard": "無法訪問剪貼簿",
+  "Could not reach the service. Check the address, network and TLS certificates.": "無法訪問服務，請檢查地址、網路和 TLS 證書。",
   "Could not read the local catalog. You can still enter limits manually.": "暫時無法讀取本地目錄，仍可手動填寫限額。",
+  "Could not refresh the sign-in. Check the network or sign in again.": "無法重新整理登入，請檢查網路或重新登入。",
   "Could not save this image.": "無法儲存此圖片。",
   "Could not save update preference": "無法儲存更新設定",
   "Covered by your plan in the last 7 days, at API prices": "最近 7 天由訂閱承擔（按 API 價格折算）",
@@ -244,8 +332,10 @@ export default {
   "Covered by your plan this year, at API prices": "今年由訂閱承擔（按 API 價格折算）",
   "Create": "建立",
   "Create & switch branch…": "新建並切換分支…",
+  "Create PR": "建立 PR",
   "Create pull request…": "建立 PR…",
   "Credentials": "憑據",
+  "Credentials are unavailable. Check the key variable or sign in again.": "憑據不可用，請檢查金鑰變數或重新登入。",
   "Current connection": "當前連線",
   "Custom API endpoint": "自定義 API 地址",
   "Custom compatible service": "自定義相容服務",
@@ -272,10 +362,12 @@ export default {
   "Delete permanently": "永久刪除",
   "Delete permanently…": "永久刪除…",
   "Delete this session?": "刪除這個會話？",
+  "Delete “$1”?": "刪除“$1”？",
   ["Deleted conversations can be restored with their history, attachments and snapshots. Permanent "
       + "deletion does not delete their working files."]:
     "已刪除的會話可以連同歷史、附件和快照一起恢復。永久刪除不會刪除它們的工作檔案。",
   "Deleted conversations, with their history, until you delete them for good.": "已刪除的會話及其記錄，直到你永久刪除。",
+  "Deleted “$1”": "已刪除“$1”",
   "Delete…": "刪除…",
   "Density": "密度",
   "Deployment": "部署名",
@@ -306,10 +398,12 @@ export default {
   "Each override needs a unique model ID.": "每項覆蓋需要填寫不重複的模型 ID。",
   "Earlier": "更早",
   "Edit": "編輯",
+  "Edit $1": "編輯 $1",
+  "Edit scripts…": "編輯指令碼…",
   "Edit this connection": "編輯這個連線",
   "Editor": "編輯器",
-  ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code "
-      + "you do not trust."]:
+  ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for "
+      + "code you do not trust."]:
     "無論如何選擇，命令都以你的許可權執行：Freehand 沒有沙箱。不信任的程式碼請放在容器中執行。",
   "Empty: the service's own. OpenAI APIs usually include /v1.": "留空使用服務預設地址。OpenAI 相容介面通常需要包含 /v1。",
   "Enable next-question suggestions?": "開啟下一問建議？",
@@ -318,6 +412,8 @@ export default {
   "Endpoint & gateway": "服務地址與閘道器",
   "Endpoint and authentication": "介面與認證",
   "Endpoint key": "介面金鑰",
+  "Enter $1.": "請填寫有效的$1。",
+  "Enter code $1 on GitHub.": "在 GitHub 上輸入裝置碼 $1。",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops": "Enter 下一步讀入 · Ctrl+Enter 排隊 · Esc 停止",
   "Enter sends for the next step · ⌘Enter queues · Esc stops": "Enter 下一步讀入 · ⌘Enter 排隊 · Esc 停止",
   "Enter sends · $1Enter queues · Shift+Enter new line": "Enter 傳送 · $1Enter 排入佇列 · Shift+Enter 換行",
@@ -329,12 +425,13 @@ export default {
   "Enter the service's address.": "請填寫服務地址。",
   "Environment": "環境變數",
   "Environment (or headers, for an address): NAME=VALUE, separated by spaces": "環境變數（或 HTTP 請求頭）：NAME=VALUE，空格分隔",
-  ["Environment first, then saved credentials. Use a separate variable for a custom service to avoid "
-      + "reusing another service's key."]:
+  ["Environment first, then saved credentials. Use a separate variable for a custom service to "
+      + "avoid reusing another service's key."]:
     "優先讀取環境變數，其次讀取已儲存的憑據。自定義服務請使用獨立變數名，避免誤用其他服務的金鑰。",
   "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 為下一步排隊一條訊息",
   "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作時引導它",
   "Estimated cost over time": "預估費用趨勢",
+  "Everything the service offers ($1 right now), asked each time the picker opens.": "服務提供的全部模型（目前 $1 個），每次開啟選擇器時詢問。",
   "Everything the service offers, asked each time the picker opens.": "服務提供的全部模型，每次開啟選擇器時詢問。",
   "Exact model ID. Custom IDs are welcome; empty uses the service default.": "填寫完整模型 ID，也支援自定義模型；留空使用服務預設值。",
   "Exited": "已退出",
@@ -350,6 +447,7 @@ export default {
   "Failed": "失敗",
   "Failed / interrupted": "失敗 / 中斷",
   "Falling back from WebSockets to HTTPS transport.": "正在從 WebSocket 切換到 HTTPS 連線。",
+  "Fast-forward $1 to $2.": "將 $1 快進到 $2。",
   "Favorites": "收藏",
   "Feedback": "反饋",
   "Feedback added to draft": "反饋已加入草稿",
@@ -376,13 +474,25 @@ export default {
   "Font size": "字型大小",
   "Found on this computer.": "已在本機找到。",
   "Found on this computer; requests are signed with it.": "已在本機找到，請求將用它簽名。",
+  ["Freehand runs the official Copilot runtime with its system keychain turned off, so your GitHub "
+      + "sign-in is kept in a file under $1 instead of the keychain."]:
+    "Freehand 執行官方 Copilot 執行時時關閉了系統鑰匙串，因此你的 GitHub 登入資訊會儲存在 $1 下的檔案中，而不是鑰匙串裡。",
   "Freehand talks to the model service you choose, with your own account or key.": "Freehand 直接連線你選擇的模型服務，使用你自己的賬戶或金鑰。",
   "Freehand talks to the service directly, with your own account or key.": "Freehand 直接連線服務，使用你自己的賬戶或金鑰。",
+  ["Freehand will run “$1” on this computer. That downloads OpenAI's Codex command-line program "
+      + "from the npm registry and installs it for your user account, next to your other global npm "
+      + "programs. Nothing else is changed, and Freehand does not read Codex's sign-in. Afterwards, run "
+      + "“$2” in a terminal to sign in. You can remove it later with “npm uninstall -g @openai/codex”."]:
+    "Freehand 將在這臺電腦上執行“$1”：從 npm 倉庫下載 OpenAI 的 Codex 命令列程式，並安裝到你的使用者賬號下（與其他全域性 npm "
+      + "程式放在一起）。不會改動其他內容，Freehand 也不會讀取 Codex 的登入資訊。安裝後請在終端執行“$2”登入。之後可用“npm uninstall -g @openai/codex”解除安裝。",
+  "From $1; your changes come along.": "基於 $1；未提交的改動會一起帶過去。",
   "From environment": "來自環境變數",
   "From the environment variable": "來自環境變數",
   "From this project": "來自此專案",
   "From this saved connection. You can also type a custom ID below.": "來自當前編輯的已儲存連線，也可以在下方填寫自定義 ID。",
+  "From your $1 account.": "在你的 $1 賬戶中獲取。",
   "From your environment.": "來自環境變數。",
+  "From your service account.": "在你的服務賬戶中獲取。",
   "Full": "完整",
   "Gateway": "閘道器",
   "Gateway (JSON)": "閘道器（JSON）",
@@ -411,6 +521,7 @@ export default {
   "Hide terminal": "隱藏終端",
   "Hide the side panel": "隱藏側邊面板",
   "Hide the sidebar": "隱藏側欄",
+  "Hide the sidebar ($1)": "隱藏側欄（$1）",
   "Hide the terminal": "隱藏終端",
   "High": "高",
   "History": "歷史",
@@ -433,8 +544,8 @@ export default {
   "Install": "安裝",
   "Install & edit skills": "安裝與編輯技能",
   "Install Codex CLI…": "安裝 Codex CLI…",
-  ["Install a local SKILL.md or paste text below. Review it before installing. Only user skills are "
-      + "editable here. Project skills stay in their project. No installer is run."]:
+  ["Install a local SKILL.md or paste text below. Review it before installing. Only user skills "
+      + "are editable here. Project skills stay in their project. No installer is run."]:
     "安裝本地的 SKILL.md，或在下方貼上內容。安裝前請先檢查。這裡只能編輯使用者技能，專案技能留在各自的專案中，不會執行任何安裝程式。",
   "Install the Codex CLI?": "安裝 Codex CLI？",
   "Instructions for every conversation": "每個會話的說明",
@@ -453,8 +564,8 @@ export default {
   "Keep recent (tokens)": "保留最近（tokens）",
   "Keep retrying while the connection is down": "斷網時持續重試",
   "Kept free for the model's reply": "為模型回覆預留",
-  ["Kept in auth.json in Freehand's home, readable by your account only. A key is never shown again "
-      + "once saved."]:
+  ["Kept in auth.json in Freehand's home, readable by your account only. A key is never shown "
+      + "again once saved."]:
     "儲存在 Freehand 主目錄的 auth.json 中，僅你的系統賬戶可讀。金鑰儲存後不會再次顯示。",
   "Key": "金鑰",
   "Key from environment": "金鑰來自環境變數",
@@ -463,8 +574,8 @@ export default {
   "Key variable": "金鑰變數",
   "Keyboard shortcuts": "快捷鍵",
   "Keys and commands": "快捷鍵與命令",
-  ["Keys are kept in auth.json in Freehand's home, readable by your account only, and never shown again "
-      + "once saved."]:
+  ["Keys are kept in auth.json in Freehand's home, readable by your account only, and never shown "
+      + "again once saved."]:
     "金鑰儲存在 Freehand 目錄的 auth.json 中，僅你的賬戶可讀，儲存後不會再顯示。",
   "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷鍵。點選後按下新的組合鍵。",
   "LM Studio (local)": "LM Studio（本地）",
@@ -504,6 +615,7 @@ export default {
   "Medium": "中",
   "Merge": "合併",
   "Merge into the main folder?": "合併回主目錄？",
+  "Merged into $1": "已合併到 $1",
   "Merge…": "合併…",
   "Message not sent. It is kept as a draft where you wrote it.": "訊息未傳送，已儲存為原處的草稿。",
   "Message to the model": "發給模型的訊息",
@@ -514,13 +626,19 @@ export default {
   "Model and reasoning effort": "模型與推理強度",
   "Model limits filled in · Saved for this model only. Your entries are kept; service limits may differ.":
     "已自動填入模型限額 · 自動值僅為此模型儲存，保留手動填寫值；服務實際限額可能不同。",
+  ["Model list endpoint not found or unsupported (HTTP $1). Check the address; a model ID can "
+      + "still be entered manually."]:
+    "未找到模型列表介面或介面不受支援（HTTP $1），請檢查地址；仍可手動填寫模型 ID。",
   "Model saved": "模型已儲存",
+  "Model: $1, for this new session": "模型：$1，用於這個新會話",
+  "Model: $1, from your next message": "模型：$1，從下一條訊息起生效",
   "Models": "模型",
   "Models in the picker": "選擇器裡的模型",
   "Monospace": "等寬字型",
   "Monthly budget (USD, informational; does not stop models)": "每月預算（美元，僅供參考，不會停止模型）",
   "More actions…": "更多操作…",
   "More providers": "更多服務商",
+  "More providers ($1)…": "更多服務商（$1）…",
   "More services": "更多服務",
   "More…": "更多…",
   "Move to project…": "遷移到專案…",
@@ -534,6 +652,7 @@ export default {
   "Needs a key": "需要金鑰",
   "Needs an API key": "需要 API 金鑰",
   "Needs review": "待檢視",
+  "Needs review: $1": "待檢視：$1",
   "Needs you to sign in": "需要登入",
   "New branch": "新建分支",
   "New branch…": "新建分支…",
@@ -547,13 +666,19 @@ export default {
   "New conversations use these.": "新會話使用這些設定。",
   "New conversations use this connection": "新會話使用這個連線",
   "New conversations use this service": "新會話使用這個服務",
+  "New conversations will use $1": "新會話將使用 $1",
+  "New conversations will use $1 with $2": "新會話將使用 $1 的 $2",
+  "New conversations will use $1; another can be chosen here": "新會話將使用 $1，可在這裡更換",
   "New conversations will use this service": "新會話將使用這個服務",
   "New isolated worktree…": "新建隔離工作樹…",
   "New session": "新增工作階段",
   "New session here": "在此新建會話",
+  "New sessions use the $1 API at $2.": "新會話使用 $1 介面，地址為 $2。",
+  "New sessions use the $1 API.": "新會話使用 $1 介面。",
   "New skill": "新建技能",
   "New terminal": "新建終端",
   "New worktree": "新工作樹",
+  "New worktree from $1…": "基於 $1 新建工作樹…",
   "New worktree from another branch": "基於其他分支新建工作樹",
   "Next": "下一題",
   "Next image": "下一張",
@@ -573,6 +698,9 @@ export default {
   "No conversations yet": "還沒有對話",
   "No file changes to revert.": "沒有需要回退的檔案改動。",
   "No file has changed since your last message": "自你上一條訊息以來沒有檔案改動",
+  "No file has changed since “$1”.": "自“$1”以來沒有檔案改動。",
+  "No file has changed since “$1”. What the model edits shows up here, to review before you keep it.":
+    "自“$1”以來沒有檔案改動。模型編輯的內容會顯示在這裡，供你檢查後保留。",
   "No key needed": "無需金鑰",
   "No limits in the local catalog. Enter your service's limits, or leave empty for defaults.":
     "本地目錄暫無此模型的限額。可按服務說明填寫，或留空使用預設值。",
@@ -585,8 +713,8 @@ export default {
   "No other branches": "沒有其他分支",
   "No price": "無價格",
   "No project": "無專案",
-  ["No project folders are persistent, not temporary. Forks can share one folder. Trash still owns its "
-      + "files; only unreferenced workspaces can be cleaned."]:
+  ["No project folders are persistent, not temporary. Forks can share one folder. Trash still owns "
+      + "its files; only unreferenced workspaces can be cleaned."]:
     "無專案會話的資料夾是持久儲存的，不是臨時目錄。分支會話可以共用同一個資料夾；廢紙簍中的會話仍佔有其檔案，只有不再被引用的工作空間才能清理。",
   "No project matches": "沒有匹配的專案",
   "No projects yet": "還沒有專案",
@@ -606,6 +734,7 @@ export default {
   "Not pending": "無需等待",
   "Not saved yet": "尚未儲存",
   "Not used by a conversation": "未被會話使用",
+  "Not written yet. Write $1 and the model reads it at the start of every conversation.": "尚未建立。寫好 $1 後，模型會在每個會話開始時讀取。",
   "Nothing changed": "沒有改動",
   "Nothing failed": "沒有失敗的會話",
   "Nothing here matches.": "沒有匹配的檔案。",
@@ -618,11 +747,11 @@ export default {
   "Nothing to revert": "沒有可還原的改動",
   "Nothing used on this plan in this period.": "這段時間沒有使用該訂閱。",
   "Notifications": "通知",
-  ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
-      + "choose Notify again."]:
+  ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
+      + "then choose Notify again."]:
     "此頁面的通知已被阻止：請在瀏覽器的網站設定中允許通知，然後再次選擇“通知”。",
-  ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
-      + "turn this on again."]:
+  ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
+      + "then turn this on again."]:
     "此頁面的通知已被阻止：請在瀏覽器的站點設定中允許通知，然後再次開啟。",
   "Notify": "通知",
   "Notify when a reply is ready": "回覆完成時通知",
@@ -630,22 +759,26 @@ export default {
   "Of Freehand's own words; the model answers in yours": "介面語言；模型會用你的語言回答",
   "Of conversations and the message box": "用於對話與輸入框",
   "Off": "關閉",
-  ["Off: the model manages its own context. On: older messages are summarized once the context fills "
-      + "up, and the original is archived."]:
+  ["Off: the model manages its own context. On: older messages are summarized once the context "
+      + "fills up, and the original is archived."]:
     "關閉：模型自主管理上下文。開啟：上下文將滿時總結較早訊息，並歸檔原文。",
   "Ollama (local)": "Ollama（本地）",
   "On": "開啟",
+  "On $1": "已切換到 $1",
   "One loop, one bash tool, and a transcript the model edits itself.": "一個迴圈，一個 bash 工具，一份模型自己編輯的記錄。",
   "Only archived sessions": "只有已歸檔的會話",
   "Only chosen": "只顯示選中的",
+  "Only the $1 turned on below. The service is not asked.": "只有下面開啟的 $1 個，不再詢問服務。",
   "Only this saved connection is removed. Existing conversations and saved keys are kept.": "僅刪除此連線配置；已有會話和已儲存的金鑰會保留。",
   "Open": "開啟",
   "Open a project to manage additional folders.": "開啟專案以管理額外資料夾。",
+  "Open a pull request into $1": "向 $1 發起 PR",
   "Open a pull request?": "發起 PR？",
   "Open a session to use this file.": "請先開啟一個會話再使用此檔案。",
   "Open a terminal": "開啟終端",
   "Open file": "開啟檔案",
   "Open files in": "開啟檔案方式",
+  "Open in $1": "在 $1 中開啟",
   "Open in Preview": "在預覽中開啟",
   "Open in app": "用應用開啟",
   "Open in browser": "在瀏覽器中開啟",
@@ -673,6 +806,7 @@ export default {
   "Override model ID": "覆蓋模型 ID",
   "Override reasoning_effort": "覆蓋推理強度",
   "Override request_extra": "覆蓋請求引數",
+  "Paste $1…": "貼上 $1…",
   "Paste an Anthropic API key": "貼上 Anthropic API 金鑰",
   "Paste an OpenAI API key": "貼上 OpenAI API 金鑰",
   "Paste the key from your account with this service.": "貼上你在這個服務上的賬戶金鑰。",
@@ -721,14 +855,20 @@ export default {
   "Protocol": "協議",
   "Protocol, endpoint and limits": "協議、地址與限制",
   "Pull": "拉取",
+  "Pull $1 commits from $2": "從 $2 拉取 $1 個提交",
   "Pull request opened": "PR 已建立",
   "Pull?": "拉取？",
   "Pulled": "已拉取",
   "Push": "推送",
+  "Push $1 commits to $2": "推送 $1 個提交到 $2",
+  "Push & create PR": "推送並建立 PR",
+  "Push and open a pull request into $1": "推送並向 $1 發起 PR",
   "Push?": "推送？",
   "Pushed": "已推送",
+  "Put every file back as it was since “$1”": "把所有檔案恢復到“$1”之前",
   "Put them back": "找回改動",
   "Question": "提問",
+  "Questions $1": "第 $1 題",
   "Questions already pending": "已有待回答的問題",
   "Questions for you": "待回答問題",
   "Queued for after this turn": "排隊中，當前輪結束後傳送",
@@ -736,18 +876,24 @@ export default {
   "Quick switcher": "快速切換",
   "Quick switcher results": "快速切換結果",
   "Quiet": "靜默",
+  "Ran $1 command": "執行了 $1 條命令",
+  "Ran $1 commands": "執行了 $1 條命令",
+  "Read only · $1": "只讀 · $1",
   "Read only · first 1,000 rows / 100 columns": "只讀預覽 · 最多顯示 1,000 行、100 列",
   "Ready": "可以使用",
   "Reasoning effort": "推理強度",
   "Recently active": "最近活躍",
   "Recently modified": "最近修改",
   "Reconnecting": "正在重新連線",
+  "Reconnecting $1": "正在重新連線 $1",
   "Reconnects": "重連次數",
   "Refresh": "重新整理",
   "Region": "區域",
   "Remotes": "遠端倉庫",
   "Remove": "移除",
+  "Remove $1?": "移除 $1？",
   "Remove folder": "移除資料夾",
+  "Remove from favorites ($1)": "取消收藏（$1）",
   "Remove from the sidebar": "從側欄移除",
   "Remove model override": "移除模型覆蓋",
   "Remove saved key": "移除已儲存的金鑰",
@@ -759,20 +905,22 @@ export default {
   "Rename…": "重新命名…",
   "Rendered": "預覽",
   "Replace": "替換",
+  "Reported by the $1 for the account it is signed in to. ": "由 $1 按其登入的賬號報告。",
   "Request retries": "請求重試",
   "Requires a local file path": "需要本地檔案路徑",
   "Requires the optional official SDK; uses your Copilot subscription.": "需要安裝可選的官方 SDK；使用你的 Copilot 訂閱。",
   "Reset shortcuts": "重置快捷鍵",
+  "Resets in $1": "$1 後重置",
   "Resize details panel": "調整側邊面板寬度",
   "Resize sessions sidebar": "調整側欄寬度",
   "Resource": "資源名",
   "Restart required": "需要重啟服務",
   "Restart service…": "重啟服務…",
-  ["Restart the local service to use next-question suggestions. Reloading the window only refreshes the "
-      + "interface."]:
+  ["Restart the local service to use next-question suggestions. Reloading the window only "
+      + "refreshes the interface."]:
     "重啟本地服務後即可使用下一問建議，僅重新載入視窗不會更新後端服務。",
-  ["Restart the local service to use next-question suggestions. Reloading the window only refreshes the "
-      + "interface. Stop and restart freehand web, then reopen its address."]:
+  ["Restart the local service to use next-question suggestions. Reloading the window only "
+      + "refreshes the interface. Stop and restart freehand web, then reopen its address."]:
     "重啟本地服務後即可使用下一問建議。請停止並重新啟動 freehand web，然後開啟新的地址；僅重新整理頁面不會更新後端。",
   "Restart the local service to use progress updates. Reloading the window only refreshes the interface.":
     "重啟本地服務後即可使用進度彙報，僅重新載入視窗不會更新後端服務。",
@@ -783,20 +931,28 @@ export default {
   "Restore": "恢復",
   "Restore defaults": "恢復預設",
   "Restore file": "恢復檔案",
+  "Restore “$1”?": "恢復“$1”？",
   "Restored": "已恢復",
-  ["Restoring brings back the history, attachments and snapshots. Deleting for good does not touch the "
-      + "files a conversation changed."]:
+  "Restored “$1”": "已恢復“$1”",
+  ["Restoring brings back the history, attachments and snapshots. Deleting for good does not touch "
+      + "the files a conversation changed."]:
     "恢復會帶回記錄、附件與快照。永久刪除不會改動會話改過的檔案。",
   "Retry wait budget": "累計重試等待上限",
   "Retry wait cap (seconds, optional)": "累計重試等待上限（秒，可選）",
   "Retrying empty reply": "正在重試空回覆",
+  "Retrying empty reply $1": "正在重試空回覆 $1",
   "Retrying in $1s": "$1 秒後重試",
   "Retrying now": "正在重試",
   "Retrying request": "正在重試請求",
+  "Retrying request $1": "正在重試請求 $1",
   "Retrying…": "正在重試…",
   "Revert entire file": "還原整個檔案",
   "Revert file changes": "同時回退檔案改動",
   "Revert this file…": "還原此檔案…",
+  "Revert “$1”?": "還原“$1”？",
+  "Reverted $1 file": "已還原 $1 個檔案",
+  "Reverted $1 files": "已還原 $1 個檔案",
+  "Reverted “$1”": "已還原“$1”",
   "Review a skill before you save it: conversations follow it.": "儲存前請檢查：會話會照做。",
   "Review feedback": "評審反饋",
   "Reviewed ones leave this list; All still has them.": "標為已檢視後會離開這個列表，“全部”裡仍然能找到。",
@@ -808,6 +964,7 @@ export default {
   "Run in new worktrees": "新工作樹中自動執行",
   "Running": "執行中",
   "Running turns stop a restart. Terminals close; conversations and drafts are kept.": "執行中的任務會阻止重啟。終端會關閉，會話與草稿會保留。",
+  "Running: $1": "執行中：$1",
   "Runs on this computer": "在本機執行",
   "Save": "儲存",
   "Save & use": "儲存並使用",
@@ -821,6 +978,7 @@ export default {
   "Save skill": "儲存技能",
   "Save this connection before loading models.": "請先儲存連線，再載入模型列表。",
   "Saved": "已儲存",
+  "Saved $1 as $2's default; new conversations will use $3": "$1 已儲存為 $2 的預設模型；新會話將使用 $3",
   "Saved connections": "已儲存的連線",
   "Saved for new conversations": "已儲存，新會話生效",
   "Saved on this computer.": "已儲存在本機。",
@@ -856,12 +1014,14 @@ export default {
   "Servers": "伺服器",
   "Service": "服務",
   "Service default": "服務預設",
+  "Service default ($1)": "服務預設（$1）",
   "Service health": "服務健康",
   "Service health & recovery": "服務健康與恢復",
   "Service preset": "服務預設",
   "Session menu": "會話選單",
   "Sessions": "工作階段",
   "Sessions, projects and actions": "會話、專案與操作",
+  "Sessions, projects and actions ($1)": "會話、專案與操作（$1）",
   "Set by the model": "由模型決定",
   "Settings": "設定",
   "Settings for one model ID of this connection. Empty fields use the connection's own.": "按完整模型 ID 單獨設定；留空沿用連線的設定。",
@@ -885,6 +1045,7 @@ export default {
   "Show rendered Markdown": "顯示 Markdown 渲染結果",
   "Show the side panel: changes, files, Git, preview": "顯示側邊面板：改動、檔案、Git、預覽",
   "Show the sidebar": "顯示側欄",
+  "Show the sidebar ($1)": "顯示側欄（$1）",
   "Shown as text, as one line each to open, or not at all": "以正文顯示、摺疊為可展開的標題，或完全不顯示",
   "Side by side": "左右對比",
   "Side panel": "側邊面板",
@@ -933,9 +1094,10 @@ export default {
   ["Start your dev server in Terminal, then connect here. This does not start commands or proxy "
       + "credentials. Only local servers are allowed."]:
     "先在終端啟動開發伺服器，再在這裡連線。這裡不會執行命令，也不會代理憑據，只允許本機服務。",
-  ["Start your dev server in a terminal, then type its address above. Only addresses on this computer "
-      + "open here."]:
+  ["Start your dev server in a terminal, then type its address above. Only addresses on this "
+      + "computer open here."]:
     "先在終端裡啟動開發伺服器，再在上方輸入它的地址。這裡只能開啟本機地址。",
+  "Started $1": "啟動於 $1",
   "Starting sign-in…": "正在啟動登入…",
   "Starting the conversation…": "正在開始會話…",
   "Stash (including untracked)": "貯藏（含未跟蹤檔案）",
@@ -955,19 +1117,34 @@ export default {
   "Suggestions": "建議",
   "Summarize automatically": "自動壓縮",
   "Switch": "切換",
+  "Switch to $1": "切換到 $1",
+  "Sync": "同步",
   "System": "跟隨系統",
   "System follows your computer's light or dark setting": "“系統”跟隨電腦的淺色或深色設定",
   "Terminal": "終端機",
   "Terminal drawer": "終端抽屜",
   "Terminal input": "終端輸入",
   "Text": "正文",
+  "The $1 API": "$1 介面",
+  "The $1 API, at $2": "$1 介面，地址 $2",
+  "The $1 API, through your gateway": "$1 介面，經由你的閘道器",
+  "The $1 could not report your limits.": "$1 未能返回額度。",
+  "The $1 is installed but not signed in.": "$1 已安裝但尚未登入。",
   "The branch the work is on": "當前工作所在的分支",
   "The checkpoint changed. Review the latest changes and try again.": "檢查點已更新，請檢視最新改動後重試。",
   "The command that starts it, or its address": "啟動命令或服務地址",
+  "The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is undone.":
+    "$1 的提交將合併到 $2 當前檢出的分支。若有衝突，將撤銷合併。",
+  ["The conversation gets a folder of its own on a new branch from $1, so it can work beside "
+      + "others without touching your checkout. Name the branch:"]:
+    "會話將獲得獨立目錄，基於 $1 新建分支，可與其他會話並行而不影響當前檢出。分支名：",
+  "The conversation starts in a new folder on branch $1, from $2": "會話將在新目錄中開始，分支 $1，基於 $2",
   "The conversation will go back to before this message.": "對話將回退到這條訊息傳送之前。",
   "The diff is long; only its beginning is shown.": "差異較長，僅顯示開頭部分。",
   "The editor that Open in editor uses": "“在編輯器中開啟”使用的編輯器",
   "The file checkpoint is still being saved. Only the conversation will be undone.": "檔案檢查點仍在儲存中，本次僅回退對話。",
+  "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
+    "無法還原“$1”：此路徑已有資料夾。未改動任何檔案。",
   "The files could not be restored: The selected files changed. Review the latest changes and try again.":
     "無法還原：所選檔案已更改，請檢視最新改動後重試。",
   "The list is too large to save.": "列表過大，無法儲存。",
@@ -982,6 +1159,7 @@ export default {
   "The newest messages, kept word for word": "最新訊息原樣保留",
   "The saved connection will not change.": "不會修改已儲存的連線。",
   "The selected model changed. Review its limits and save again.": "所選模型已更改，請確認限額後重新儲存。",
+  "The service could not list models (HTTP $1). Try again later.": "服務無法列出模型（HTTP $1），請稍後重試。",
   "The service returned an invalid file preview.": "本地服務返回的檔案預覽格式不正確。",
   "The service's API address, usually ending in /v1.": "服務的 API 地址，通常以 /v1 結尾。",
   "The service's state for a bug report, without your files or keys": "用於反饋問題的服務狀態，不含檔案與金鑰",
@@ -1013,9 +1191,9 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "此檔案是二進位制檔案或不是 UTF-8 文字，可以下載後檢視。",
   "This is the folder Freehand was opened in: it stays": "這是 Freehand 啟動時所在的資料夾，會一直保留",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this conversation's "
-      + "model in a separate request, not included in its cost counter. Cancelling cannot undo tokens "
-      + "already billed. Suggestions never send themselves."]:
+  ["This may increase your costs. Each suggestion sends recent conversation text to this "
+      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
+      + "cannot undo tokens already billed. Suggestions never send themselves."]:
     "這可能會增加您的費用。每條建議會透過獨立請求，將近期對話文字發給當前會話所用的模型，不計入會話內的費用統計。取消無法撤銷已計費的 tokens。建議絕不會自動傳送。",
   "This model inherits connection defaults. Empty output uses the runtime default.": "此模型沿用連線預設限額，輸出上限留空時使用執行時預設值。",
   "This month": "本月",
@@ -1023,19 +1201,19 @@ export default {
       + "edits will be lost."]:
     "整個檔案將還原到你傳送上一條訊息之前的狀態，之後的手動修改也會丟失。",
   "This restores the file as it was before your last message.": "檔案將恢復到你傳送上一條訊息之前的狀態。",
-  ["This running service cannot preview this message. You can still choose whether to revert files; "
-      + "they will be checked when you confirm."]:
+  ["This running service cannot preview this message. You can still choose whether to revert "
+      + "files; they will be checked when you confirm."]:
     "當前本地服務不支援預覽這條訊息。你仍可選擇是否回退檔案，確認時會檢查。",
-  ["This running service cannot queue a separate turn. Your message has not been sent. Wait for running "
-      + "tasks to finish, then restart the local service; reloading the window is not enough."]:
+  ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
+      + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "當前本地服務不支援排隊到下一輪，訊息尚未傳送。請等待正在執行的任務結束後重啟本地服務；僅重新整理視窗不夠。",
   "This service does not list its models. Type a model's name to use it.": "該服務沒有提供模型列表。輸入模型名稱即可使用。",
   "This session was deleted (moved to Freehand's trash folder)": "該會話已刪除（已移入 Freehand 的廢紙簍）",
   "This waits until the model is done": "請等模型完成當前工作",
   "This year": "本年",
   "Through your gateway": "透過你的閘道器",
-  ["Time filters include whole sessions last updated in the period, not exact invoice periods. Provider "
-      + "quota is not exposed by all APIs; no balance is invented here."]:
+  ["Time filters include whole sessions last updated in the period, not exact invoice periods. "
+      + "Provider quota is not exposed by all APIs; no balance is invented here."]:
     "時間篩選按會話最後更新時間歸入整段會話，並非精確的賬單週期。並非所有服務都提供額度資訊，這裡不會估造餘額。",
   "Titles": "僅標題",
   "To answer": "待回答",
@@ -1052,7 +1230,11 @@ export default {
   "Try again": "重試",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "開啟要列出的模型。在此之前選擇器仍顯示服務提供的全部模型。",
+  "Type $1 to delete these files. This cannot be undone. Export anything important first.":
+    "輸入 $1 以刪除這些檔案。此操作無法撤銷，請先匯出重要內容。",
   "Type your answer…": "輸入你的回答…",
+  "USD $1 estimated · $2 session": "預估 $1 美元 · $2 個會話",
+  "USD $1 estimated · $2 sessions": "預估 $1 美元 · $2 個會話",
   "Unarchive": "取消歸檔",
   "Unarchived": "已取消歸檔",
   "Undo": "撤銷",
@@ -1063,9 +1245,9 @@ export default {
   "Unpin": "取消置頂",
   "Unpinned": "已取消置頂",
   "Unspecified (server default)": "未指定（跟隨服務端）",
-  ["Unspecified sends no tier. Model and effort stay unchanged. Availability and pricing depend on the "
-      + "service; Priority/Fast can cost more. ChatGPT plan support is not confirmed. Applies to new "
-      + "conversations only."]:
+  ["Unspecified sends no tier. Model and effort stay unchanged. Availability and pricing depend on "
+      + "the service; Priority/Fast can cost more. ChatGPT plan support is not confirmed. Applies to "
+      + "new conversations only."]:
     "未指定時不傳送檔位，不改變模型和推理強度。支援情況和計費由服務決定，優先處理可能費用更高；ChatGPT 訂閱支援情況尚未確認。儲存後僅影響新會話。",
   "Unstage": "取消暫存",
   "Untracked": "未跟蹤",
@@ -1073,8 +1255,8 @@ export default {
   "Updates": "更新",
   "Usage": "用量",
   "Use": "使用",
-  ["Use Continue with ChatGPT in Accounts and keys below to sign in. Signing in and choosing a default "
-      + "connection are separate steps."]:
+  ["Use Continue with ChatGPT in Accounts and keys below to sign in. Signing in and choosing a "
+      + "default connection are separate steps."]:
     "請使用下方“賬號和金鑰”中的“使用 ChatGPT 繼續”完成登入；登入與選擇預設連線是兩個獨立操作。",
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "請使用大寫金鑰變數名，例如 CUSTOM_API_KEY。",
   "Use folder name": "使用資料夾名",
@@ -1084,7 +1266,9 @@ export default {
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
       + "routes by model name."]:
     "包含 api_base、api_key_env、accounts，可另設 anthropic_api_base。覆蓋上面的地址，並按模型名稱路由。",
+  "Using $1…": "正在使用 $1…",
   "Valid": "有效",
+  "View PR": "檢視 PR",
   "View all conversations": "檢視全部會話",
   "View all projects": "檢視全部專案",
   "View all sessions": "檢視全部會話",
@@ -1094,16 +1278,20 @@ export default {
   "Wait for the attached files to finish reading": "請等待附件讀取完成",
   "Wait for the network": "等待網路恢復",
   "Waiting": "等待回答",
+  "Waiting for answers $1": "等待回答第 $1 題",
   "Waiting for network": "正在等待網路恢復",
   "Waiting for your answer": "等待你的回答",
   "Waiting for your answer.": "正在等待你的回答。",
   "Waiting messages": "待傳送訊息",
   "Waiting to be sent": "等待傳送",
+  "Web preview": "網頁預覽",
   "Weekly limit": "每週限額",
   "What happens when a long conversation outgrows the model's context window.": "長對話超出模型上下文視窗時的處理方式。",
   "What should the model do?": "希望模型做些什麼？",
   "What starts it, or its http(s) address": "啟動它的命令，或它的 http(s) 地址",
   "What the files changed": "檔案改動",
+  "What the files changed since your last message": "自上一條訊息以來的檔案改動",
+  "What the files changed since “$1”": "自“$1”以來的檔案改動",
   "What you are writing is saved as you type": "輸入的內容會隨時儲存",
   "What your conversations cost, estimated from the tokens they used.": "根據用量估算的會話花費。",
   "When a reply is ready": "回覆完成時",
@@ -1124,6 +1312,7 @@ export default {
   "Working files": "工作檔案",
   "Working in another Freehand window or terminal: followed here as it goes": "正在另一個 Freehand 視窗或終端中工作：這裡同步顯示",
   "Working in another window": "在另一個視窗中執行",
+  "Working tree": "工作目錄",
   "Working tree clean": "工作目錄乾淨",
   "Working…": "執行中…",
   "Workspace": "工作區",
@@ -1159,6 +1348,8 @@ export default {
   "changed": "個改動",
   "detached": "遊離 HEAD",
   "e.g. Work gateway": "例如：工作閘道器",
+  "file": "個檔案",
+  "files": "個檔案",
   "in use": "使用中",
   "just now": "剛剛",
   "key removed": "金鑰已移除",
@@ -1177,5 +1368,13 @@ export default {
   "the same days last year": "去年同期",
   "with the GitHub CLI (gh)": "使用 GitHub CLI（gh）",
   "worktree": "工作樹",
+  "· $1 failed": "· $1 條失敗",
+  ["“$1”\nIt is moved to the trash folder in Freehand's home, not erased. The files it changed stay "
+      + "as they are."]:
+    "“$1”\n它會被移到 Freehand 主目錄的廢紙簍，而不是被抹除。它改動過的檔案保持原樣。",
+  "“$1” and its history cannot be brought back. The files it changed stay as they are.": "“$1”及其記錄將無法恢復。它改動過的檔案保持不變。",
+  "“$1” is done": "“$1”已完成",
+  "↑ $1 on $2": "較$2上升 $1",
   "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ 選擇 · Enter 開啟 · Esc 關閉",
+  "↓ $1 on $2": "較$2下降 $1",
 };
