@@ -1118,6 +1118,7 @@ dialog.picture .picture-error { color: inherit; }
 /* an image the model shows in a reply: within the column, whole on a click */
 .say img.md-img { display: block; max-width: min(400px, 100%); max-height: 200px; object-fit: contain; margin: 10px 0;
                   border-radius: var(--radius-m); border: 1px solid var(--hair); cursor: zoom-in; }
+.say :is(a, button) img.md-img { display: inline-block; margin: 0; vertical-align: middle; cursor: pointer; }
 
 /* Conversation navigation shares the log's height, never the composer's or the page's scroll position. */
 /* the composer keeps to the same column, so its edges and the text's are one line */
