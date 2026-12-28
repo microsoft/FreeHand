@@ -611,13 +611,37 @@ def test_fallback_needs_a_known_window_before_the_overflow(tmp_path):
     assert not a.compact_context() and seen == []
 
 
-def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path):
+@pytest.mark.parametrize("detail", ["Request Entity Too Large", "Payload too large (independent of context window)"])
+def test_http_413_preserves_images_without_summarizing_or_retrying(tmp_path, detail):
+    server = FakeChat([("error", 413, {"error": {"message": detail}})])
+    try:
+        a, _ = agent(tmp_path, server.url, providers.CHAT, context_window=1048576, compaction={"enabled": False})
+        image = {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
+        a.items.append(a.provider.user([image]))
+        a.save_transcript()
+        original = copy.deepcopy(a.items)
+        status, message = a.run_turn(interactive=True)
+        assert len(server.requests) == 1
+        assert status == "error" and "HTTP 413" in message and detail in message
+        assert "images" in message and "attachments" in message
+        assert a.items == transcript(a.h) == original
+        assert not list(a.out_dir.glob("compaction-*.json"))
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("status, body", [
+    (400, "prompt is too long"),
+    (413, "Copilot prompt token limit exceeded (205,000 > 200,000 tokens)."),
+    (413, json.dumps({"error": {"code": "context_length_exceeded"}})),
+])
+def test_fallback_summarizes_once_on_overflow_then_retries(tmp_path, status, body):
     a, mod = agent(tmp_path, compaction={"enabled": False})
     seen = []
     def respond():
         seen.append(a._compacting)
         if len(seen) == 1:
-            raise mod.ModelError(400, "prompt is too long")
+            raise mod.ModelError(status, body)
         return {"status": "completed", "output": [say("checkpoint" if a._compacting else "finished")],
                 "usage": {"input_tokens": 100, "output_tokens": 20}}
     a.call_model = respond

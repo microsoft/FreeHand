@@ -1351,7 +1351,9 @@ class Agent:
             return (f"{host} does not know the model {self.cfg.get('model')!s} or the address (HTTP 404): {detail} "
                     "Pick another model with /model, or check api_base.")
         if status == 413:
-            return f"The request is too large for {host} (HTTP 413): {detail}"
+            return (f"The request is too large for {host} (HTTP 413): {detail} "
+                    "Earlier images count toward the size limit. Try fewer or smaller attachments, "
+                    "or start a new conversation.")
         if status == 429:
             return f"{host} is limiting requests from this account (HTTP 429){retried}: {detail}"
         if status >= 500:
@@ -2051,6 +2053,8 @@ class Agent:
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                if exc.status == 413:
+                    return "error", self.failure_text(exc)
                 last_good = self.state_dir / "transcript.last_good.json"
                 # Only a manual edit should revert immediately. A compacted tail may just need the same
                 # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.
