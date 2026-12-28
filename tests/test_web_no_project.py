@@ -144,20 +144,35 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
         assert page.eval("getComputedStyle(document.querySelector('#projects .row')).paddingLeft") == "24px"
         # An old folded 'No project' preference must not hide the independent Conversations list.
         page.eval("view.folded.add(null); drawSessions()")
-        assert page.eval(f"{rows}.length") == 3
-        page.eval("document.querySelector('#conversations .all').click()")
+        assert page.eval(f"{rows}.length") == 8
         rows = "document.querySelectorAll('#history-list .row')"
-        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        # Read in the same JS task, before even a localhost response can arrive.
+        assert page.eval(f"document.querySelector('#conversations .all').click(); {rows}.length") == server.MAX_LISTED
         assert page.eval("$('history-find').placeholder") == "Search conversations"
         page.eval("$('history-find').focus()")
         page.call("Input.insertText", {"text": "conversation 00"})
         page.wait_for(f"{rows}.length === 1 && {rows}[0].innerText.includes('conversation 00')")
         e2e._press(page, "Escape", 27)
-        assert page.eval("$('sidebar-history').hidden && document.querySelectorAll('#conversations .row').length === 3")
-        page.eval("document.querySelector('#conversations .all').click()")
+        assert page.eval("$('sidebar-history').hidden && document.querySelectorAll('#conversations .row').length === 8")
+        # A scroll and two refreshes while the first page is in flight must not lose the scroll or pile up reads.
+        page.eval("""window.sidebarCalls = 0;
+            const sidebarFetch = window.fetch;
+            window.fetch = (url, ...args) => {
+                if (String(url).startsWith('/api/sidebar?') && ++sidebarCalls === 1) {
+                    return new Promise(resolve => window.resumePage = () => resolve(sidebarFetch(url, ...args)));
+                }
+                return sidebarFetch(url, ...args);
+            };
+            document.querySelector('#conversations .all').click();
+            void loadSidebarPage(); void loadSidebarPage();""")
         page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
         page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        page.wait_for("view.sidebar.request?.scrolled")
+        assert page.eval("sidebarCalls") == 1
+        page.eval("resumePage()")
         page.wait_for(f"{rows}.length === {count}")
+        assert page.eval("sidebarCalls") == 3
+        page.eval("window.fetch = sidebarFetch; void 0")
         assert page.eval("view.overview.no_project.sessions.length") == server.MAX_LISTED
         page.eval(menu)
         page.eval(pick % "Pin to the top")
@@ -199,7 +214,7 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
         page.eval("search(false)")
         assert page.eval("!$('conversations').hidden && !$('projects').hidden && $('session-search').hidden")
         assert page.eval("document.querySelectorAll('#projects .row.current').length") == 1
-        assert page.eval("document.querySelectorAll('#conversations .row').length") == 3
+        assert page.eval("document.querySelectorAll('#conversations .row').length") == 8
         page.eval("document.querySelector('#conversations .row:last-of-type').focus()")
         e2e._press(page, "ArrowDown", 40)
         assert page.eval("document.activeElement.closest('#projects') !== null")
@@ -220,7 +235,7 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
 def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chrome_page, isolated_home):
     from test_no_project import record
 
-    folders = [tmp_path / f"proj{i}" for i in range(8)]
+    folders = [tmp_path / f"proj{i}" for i in range(9)]
     made = {}
     for i, folder in enumerate(folders):
         folder.mkdir()

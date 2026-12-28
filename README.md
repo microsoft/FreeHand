@@ -49,7 +49,7 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 ## News
 
 - **[2026.12]** 🪟 **Native Windows support is now in preview.** Run the CLI, web interface and x64 desktop app
-  without WSL. [Build from source](docs/windows.md).
+  without WSL. [Get started](docs/windows.md).
 - **[2026.12]** ⭐ Thank you to everyone who starred Freehand! See them all on the [stargazers page](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Released the [Freehand paper](https://arxiv.org/abs/2612.02442) and open-sourced `freehand-ai` on [PyPI](https://pypi.org/project/freehand-ai/).
 
@@ -71,11 +71,12 @@ pip install freehand-ai
 # or: uv tool install freehand-ai
 ```
 
-**Native Windows (Preview):** The published PyPI 0.1.6 does not include Windows support.
+**Native Windows (Preview):** Requires Freehand 0.2.0 or later.
 
-- **Desktop:** [Build the Windows x64 app](#windows-x64). No separate CLI installation is needed.
+- **Desktop:** [Install the Windows x64 app](#windows-x64). No separate CLI installation is needed.
 - **CLI and web:** Install [Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/).
-  From the root of this checkout, run `.\install.ps1` in PowerShell, then `freehand doctor` to check Git Bash.
+  In PowerShell, run `uv tool install --python 3.12 freehand-ai`, then `freehand doctor` to check Git Bash.
+  To install from a checkout instead, run `.\install.ps1` in its root.
 
 See the [Windows guide](docs/windows.md) for updates and limitations.
 
@@ -115,20 +116,10 @@ Sign in from the app, or with `freehand login`. More in [desktop/README.md](desk
 
 #### Windows x64
 
-The Windows preview is available from source. Install [Git for Windows](https://git-scm.com/download/win),
-[uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or later. Open PowerShell at the root of
-this repository and run:
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-Double-click `Freehand-Beta-Setup-*.exe` in `desktop\dist` and open **Freehand** from the Start menu. The local
-installer is unsigned and includes the CLI. To try the app without installing it, run `npm start` instead of
-`npm run dist`.
+Install [Git for Windows](https://git-scm.com/download/win), then download and run `Freehand-Setup-*.exe` from
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Open **Freehand** from the Start menu. The app includes the
+CLI. The preview installer is unsigned: if SmartScreen stops it, check the file against `SHA256SUMS-desktop.txt`, then
+choose **More info** and **Run anyway**. You can also [build it from source](docs/windows.md#build-the-desktop-app).
 
 #### macOS and Linux
 
@@ -237,7 +228,7 @@ See [Benchmark runs](docs/benchmarks.md) for setup and configuration.
 | Amazon Bedrock | `freehand login bedrock` (Claude) or `freehand login bedrock-openai`, with a Bedrock API key and a region |
 | Azure OpenAI, Claude in Microsoft Foundry | `freehand login azure` or `freehand login azure-claude`, with an API key, the resource and the deployment |
 | Google Vertex AI | `pip install 'freehand-ai[vertex]'` and `gcloud auth application-default login`, then `freehand login vertex` (Gemini) or `freehand login vertex-claude`, with the project |
-| Any OpenAI-compatible Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
+| Any OpenAI-compatible Chat Completions API | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | A gateway such as LiteLLM, for GPT, Claude and Gemini behind one key | [docs/gateway.md](docs/gateway.md) |
 
 `/model` switches the model, and the provider with it, in a running session.

@@ -64,6 +64,78 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     assert client.request(prefix + "image.png")[1]["kind"] == "image"
 
 
+def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns(page):
+    table = "| Sender | Summary |\n| --- | --- |\n| Microsoft Teams | Example " + "message " * 40 + "|"
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(table)}))")
+    left, right, y, sender, lines = page.eval("""(async () => {
+      await document.fonts.ready;
+      const [from, summary] = log.querySelectorAll('td');
+      const range = document.createRange();
+      range.setStart(summary.firstChild, 0);
+      range.setEnd(summary.firstChild, 'Example'.length);
+      const word = range.getBoundingClientRect();
+      range.selectNodeContents(from);
+      const rects = range.getClientRects();
+      return [word.left, word.right, word.y + word.height / 2, rects[0].left, rects.length];
+    })()""")
+    assert lines == 2
+
+    def pointer(kind, x):
+        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left",
+                                               "buttons": int(kind != "mouseReleased"), "clickCount": 1})
+
+    pointer("mousePressed", right)
+    pointer("mouseMoved", left - 4)
+    assert page.eval("getSelection().toString()") == "Example"
+    pointer("mouseMoved", sender + 1)
+    pointer("mouseReleased", sender + 1)
+    assert page.eval("getSelection().toString()").split() == ["Microsoft", "Teams", "Example"]
+
+
+def test_markdown_fence_preview_source_and_copy_while_streaming(page):
+    page.call('Emulation.setDeviceMetricsOverride', dict(width=375, height=812, deviceScaleFactor=1, mobile=True))
+    body = '## Release notes\n\nA **change** to `example()` with <tag> & ' + 'details ' * 60
+    start = '```markdown\n' + body
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(start)}, 'say final'))")
+    assert page.eval("log.querySelector('h2')?.innerText") == 'Release notes'
+    assert page.eval("log.querySelector('strong').innerText") == 'change'
+    assert page.eval("[...log.querySelectorAll('.code-bar, .md-preview')].every(n => n.scrollWidth <= n.clientWidth)")
+    assert not page.eval("!!log.querySelector('tag') || log.querySelector('[data-wrap]').checkVisibility()")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("Object.defineProperty(navigator, 'clipboard', {configurable:true, "
+              "value:{writeText: async t => {window.copiedText=t}}})")
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body
+    page.eval("log.querySelector('[data-md-view=source]').click()")
+    assert page.eval("log.querySelector('pre').checkVisibility() && !log.querySelector('h2').checkVisibility()")
+    assert page.eval("log.querySelector('pre').scrollWidth <= log.querySelector('pre').clientWidth")
+    page.eval("log.querySelector('[data-wrap]').click(); log.querySelector('[data-wrap]').focus()")
+    end = '\n\n- Done'
+    finished = start + end + '\n```'
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(finished)})")
+    assert page.eval("document.activeElement.hasAttribute('data-wrap')")
+    assert page.eval("log.querySelector('pre').scrollWidth > log.querySelector('pre').clientWidth")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body + end
+    page.eval("log.querySelector('[data-md-view=preview]').click()")
+    assert page.eval("log.querySelector('li').innerText") == 'Done'
+    assert not page.eval("log.querySelector('pre').checkVisibility()")
+
+
+def test_markdown_preview_keeps_nested_code_independent(page):
+    body = '## Example\n\n```js\nconst x = 1;\n```\n\n```md\n# Literal\n```'
+    source = '````MD\n' + body + '\n````'
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    assert page.eval("log.querySelectorAll('[data-md-view=preview]').length") == 1
+    page.eval("log.querySelector('.md-preview [data-wrap]').click()")
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(source)} + '\\nmore')")
+    assert page.eval("Array.from(log.querySelectorAll('pre'), p => getComputedStyle(p).whiteSpace)") == [
+        'pre-wrap', 'pre-wrap', 'pre']
+    assert page.eval("log.querySelector('.md-preview .t-k').textContent") == 'const'
+    assert not page.eval("!!log.querySelector('h1')")
+
+
 def test_code_toolbar_preserves_wrap_focus_scroll_selection_and_original_copy(page):
     source = "```python\n" + "print('hello') " * 100 + "\n```\n\n```text\nsecond\n```"
     page.eval(f"log.replaceChildren(sayNode({json.dumps(source)})); window.source = {json.dumps(source)}")
@@ -192,8 +264,8 @@ def test_slow_attachment_survives_switch_away_and_back_before_completion(page):
 
 def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.eval("view.overview.projects = [{name:'Garden',path:'/garden',sessions:[{id:'one',title:'Plant trees'}]}]; "
-              "window.realApi=api; window.queries=[]; api=(url,body) => url.startsWith('/api/search') "
-              "? new Promise(resolve=>queries.push({url,resolve})) : realApi(url,body); commandPalette()")
+              "window.realApi=api; window.queries=[]; api=(url,body,signal) => url.startsWith('/api/search') "
+              "? new Promise(resolve=>queries.push({url,resolve,signal})) : realApi(url,body); commandPalette()")
     page.wait_for("document.activeElement.classList.contains('palette-search')")
     assert page.eval("[...document.querySelectorAll('.palette .model-heading')].map(n=>n.textContent)") \
         == ["Sessions", "Projects", "Actions"]
@@ -201,6 +273,7 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.wait_for("queries.length===1")
     page.eval("document.activeElement.value='second'; document.activeElement.dispatchEvent(new Event('input'))")
     page.wait_for("queries.length===2")
+    assert page.eval("queries[0].signal?.aborted && !queries[1].signal.aborted")
     page.eval("queries[1].resolve({hits:[{id:'two',title:'Second result'}],projects:[]}); "
               "queries[0].resolve({hits:[{id:'one',title:'Stale result'}],projects:[]})")
     page.wait_for("document.querySelector('.palette-results').textContent.includes('Second result')")
@@ -215,7 +288,25 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     assert page.eval("view.session") is None  # /new uses the existing UI action; nothing is sent to a model
 
 
+def test_closing_either_search_aborts_the_pending_fetch(page):
+    page.eval("window.realFetch=fetch; window.pendingSearch=[]; fetch=(path,opts) => "
+              "String(path).startsWith('/api/search?') ? new Promise(() => pendingSearch.push(opts.signal)) "
+              ": realFetch(path,opts); commandPalette()")
+    page.wait_for("document.activeElement.matches('.palette-search')")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===1")
+    e2e._press(page, "Escape", 27)
+    page.wait_for("pendingSearch[0].aborted")
+    page.eval("search(true)")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===2")
+    page.eval("search(false)")
+    assert page.eval("pendingSearch[1].aborted")
+
+
 def test_model_favorites_keep_effort_and_custom_names(page):
+    # Replacing prefetchModels cannot stop a request already in flight from replacing the fixture list.
+    page.wait_for("!view.modelsLoading")
     page.eval("view.models=['alpha','beta','gamma']; prefetchModels=async()=>{}; chooseModel('beta')")
     page.eval("pickModelAndEffort()")
     assert page.eval("!document.querySelector('.model-heading')")

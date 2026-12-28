@@ -148,13 +148,18 @@ def _url(block: dict[str, Any]) -> str | None:
     return None
 
 
-def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str], str | None]) -> list[dict[str, Any]]:
+def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str], str | None],
+             inline: bool = False) -> list[dict[str, Any]]:
     def part(block: Any) -> Any:
         if not isinstance(block, dict):
             return block
         if block.get("type") == "tool_result" and isinstance(block.get("content"), list):
             return message(block)
         url = _url(block)
+        if inline and block.get("type") == "image":
+            source = block.get("source")
+            if isinstance(source, dict) and source.get("type") == "base64":
+                url = f"data:{source.get('media_type')};base64,{source.get('data')}"
         if not isinstance(url, str) or not url:
             return block
         cache = {"cache_control": block["cache_control"]} if "cache_control" in block else {}
@@ -193,8 +198,13 @@ def _replace(items: list[dict[str, Any]], provider: str, convert: Callable[[str]
     return items if all(a is b for a, b in zip(items, result)) else result
 
 
-def capture(agent: Any) -> list[dict[str, Any]]:
+def capture(agent: Any, pending: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     def freeze(url: str) -> str | None:
+        if pending is not None and url.startswith("data:image/") and ";base64," in url:
+            data = base64.b64decode(url.split(";base64,", 1)[1], validate=True)
+            if len(data) > MAX_BYTES or not _looks_complete(data):
+                raise ValueError("invalid or oversized image attachment.")
+            return _store(agent.h, data)
         drive = osutil.WINDOWS and re.match(r"^[A-Za-z]:[/\\]", url)
         if not drive and url[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
             return None
@@ -203,6 +213,8 @@ def capture(agent: Any) -> list[dict[str, Any]]:
         limit = min(cap, MAX_BYTES) if type(cap) is int and cap > 0 else MAX_BYTES
         return _store(agent.h, local_data(url, workdir, agent.h, limit))
 
+    if pending is not None:
+        return _replace([pending], agent.provider.name, freeze, inline=True)
     return _replace(agent.items, agent.provider.name, freeze)
 
 

@@ -835,7 +835,8 @@ def test_favorites_show_their_connection_and_route_in_the_list_and_composer(clie
     page.eval("closeMenus()")
     page.eval(f"openSession({json.dumps(sid)})")
     assert mp.picker(page) == models[A_BASE]
-    assert page.eval(sources) == ["OpenRouter"] * 3 and page.eval(chip) == "OpenRouter"
+    page.wait_for(f"Boolean({SWITCH})")  # a conversation names its connection in the switcher too
+    assert page.eval(sources) == [] and page.eval(chip) == "OpenRouter"
     clean(page)
 
 
@@ -874,4 +875,32 @@ def test_browsing_is_local_and_clicking_keeps_the_same_panel(client, chrome_page
     assert page.eval(f"document.elementFromPoint({x}, {y}) === $('input')")
     click_at(page, x, y)
     assert page.eval("!document.querySelector('.pop.models') && document.activeElement === $('input')")
+    clean(page)
+
+
+def test_a_conversation_moves_to_another_connections_model(client, chrome_page, monkeypatch):
+    page = chrome_page
+    a, b, c = services(client, monkeypatch)
+    sid = wb.create(client)
+    start(page, client, sid)
+    open_picker(page)
+    page.eval(f"{SWITCH}.click()")
+    assert page.eval(ITEMS) == ["A", "OpenAI", "B", "C"]
+    assert page.eval("document.querySelector('.picker-item[aria-checked=true]').textContent") == "ACurrent"
+    page.eval(f"{SWITCH}.click()")
+    browse(page, b)
+    page.wait_for(f"Boolean({option(b, DEEPSEEK[1])})")
+    page.eval(f"{option(b, DEEPSEEK[1])}.click()")
+    page.wait_for(f"pickerConnection() === {b!r} && modelNow() === {DEEPSEEK[1]!r} "
+                  "&& !document.querySelector('.pop.models')")
+    toasts = page.eval("[...document.querySelectorAll('.toast')].map((t) => t.textContent)")
+    assert f"This conversation now uses {DEEPSEEK[1]} on B" in toasts
+    cfg = client.hub.controller(sid).agent.cfg
+    assert cfg["connection_id"] == b and cfg["api_base"] == B_BASE and cfg["provider"] == "openai-chat"
+    assert wb.get(client, "connections")[1]["active"] == a      # new conversations keep their default
+    page.wait_for("!view.modelsLoading")
+    assert page.eval(CHIP) == DEEPSEEK[1]
+    assert mp.picker(page) == [*DEEPSEEK, "shared"]              # the conversation's own list is B's now
+    page.wait_for(f"Boolean({SWITCH})")
+    assert page.eval(f"{CURRENT}.title") == DEEPSEEK[1]
     clean(page)

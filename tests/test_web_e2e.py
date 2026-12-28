@@ -64,7 +64,9 @@ class CDPPage:
         # A command-line page can still be navigating when DevTools becomes available on Windows.
         # Start without a window: the test creates the only tab, and its first real navigation is the app.
         args.append("--no-startup-window")
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        # Chrome can fill an undrained stderr pipe and stop answering DevTools commands.
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.timed_out = False
         try:
             ws_url = self._wait_ws_url()
             self.ws = wsclient.WebSocket(ws_url, {}, timeout=45.0)
@@ -92,13 +94,15 @@ class CDPPage:
         port = 0
         while time.time() < deadline:
             if port_file.is_file():
-                lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                try:
+                    lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:                 # Windows denies the read while Chrome still has the file open
+                    lines = []
                 if lines and lines[0].strip().isdigit():
                     port = int(lines[0].strip())
                     break
-            if self.proc.poll() is not None:
-                err = self.proc.stderr.read().decode("utf-8", "replace") if self.proc.stderr else ""
-                raise RuntimeError(f"Chrome exited early: {err[:500]}")
+            if (status := self.proc.poll()) is not None:
+                raise RuntimeError(f"Chrome exited before publishing its DevTools port (status {status})")
             time.sleep(0.05)
         if not port:
             raise RuntimeError("Chrome did not write DevToolsActivePort")
@@ -122,7 +126,13 @@ class CDPPage:
         wanted = self.seq
         self.ws.send_json({"id": wanted, "method": method, "params": params or {}})
         while True:
-            msg = self.ws.recv_json()
+            try:
+                msg = self.ws.recv_json()
+            except TimeoutError as exc:
+                self.timed_out = True
+                status = self.proc.poll()
+                state = "running" if status is None else f"exited with status {status}"
+                raise TimeoutError(f"CDP {method} timed out (Chrome {state})") from exc
             if not isinstance(msg, dict):
                 continue
             if "id" not in msg:
@@ -170,6 +180,9 @@ class CDPPage:
         raise AssertionError(f"timed out waiting for: {expr} (notice, focus: {page}; JS errors: {self.exceptions})")
 
     def capture_failure(self, directory: str, name: str) -> None:
+        # A screenshot on the same stalled socket can add a second full timeout.
+        if self.timed_out:
+            return
         folder = Path(directory)
         folder.mkdir(parents=True, exist_ok=True)
         stem = re.sub(r"[^\w.-]", "_", name)[-180:]
@@ -198,6 +211,7 @@ class CDPPage:
             self.proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
             self.proc.kill()
+            self.proc.wait(timeout=5)
         shutil.rmtree(self.user_dir, ignore_errors=True)
 
 
@@ -951,6 +965,8 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         assert not chrome_page.eval("[...document.querySelectorAll('#log .step')].some((d) => d.checkVisibility())")
         chrome_page.eval("openFind()")                    # the desktop app's ⌘F
         chrome_page.call("Input.insertText", {"text": "NEEDLE-in"})
+        assert chrome_page.eval("!$('findwork').hidden && !document.querySelector('#log > details').open")
+        chrome_page.eval("$('findwork').click()")
         # two: the command and its output
         chrome_page.wait_for("document.getElementById('findcount').textContent === '1 of 2'")
         assert chrome_page.eval("CSS.highlights.get('find-here').size") == 1
