@@ -57,6 +57,8 @@ All notable changes to Freehand are recorded here. The format follows
   On Windows and Linux, use Ctrl+= to zoom in or the numeric keypad's plus and minus to zoom in and out (#1141).
 
 ### Fixed
+- Starting a new conversation while the sidebar is loading now restores the current project's draft and
+  attachments. A late response from another project no longer switches the draft back (#1174).
 - Changing the model list in Settings no longer leaves old options in the browser or desktop model picker when
   an earlier request finishes late (#1167).
 - `/undo` no longer treats existing ignored files such as `.env` as new files to delete when a turn changes

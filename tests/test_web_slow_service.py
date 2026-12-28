@@ -382,6 +382,53 @@ def test_live_replies_do_not_wait_for_a_project_overview(page):
     assert page.eval("asked.filter(p => p.startsWith('/api/commands?')).length") == 1
 
 
+@pytest.mark.parametrize("project", [True, False], ids=["project", "no-project"])
+def test_new_conversation_uses_the_open_session_project_while_the_sidebar_loads(page, tmp_path, project):
+    folder = page.eval("view.cwd")
+    sid = session.create(tmp_path if project else None, interactive=True).name
+    if not project:
+        page.eval("openFolder(null)")
+    key = page.eval("draftKey()")
+    page.eval("setInput('Keep this draft'); grow(); attach([new File(['notes'], 'sample.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval(f"openFolder({json.dumps(None if project else folder)})")
+    page.eval("setInput('Other draft'); grow()")
+
+    page.eval(HOLD % "path.startsWith('/api/state')")
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("held.length") == 1
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Keep this draft"]
+    assert page.eval("view.files.map(f => f.name)") == ["sample.txt"]
+    assert page.eval("held.length") == 1  # The new conversation reuses the outstanding lookup.
+    page.eval("setInput('Edited while loading'); grow(); release()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+    assert page.eval("view.cwd") == (folder if project else None)
+    assert page.eval("[draftKey(), input.value, view.files[0].text]") == [key, "Edited while loading", "notes"]
+
+
+@pytest.mark.parametrize("via_session", [True, False], ids=["session", "folder"])
+def test_a_late_project_cannot_take_over_a_newer_draft(page, tmp_path, other, via_session):
+    home = session.create(tmp_path, interactive=True).name
+    key = page.eval("setInput('Home draft'); grow(); draftKey()")
+    page.eval(HOLD % PROJECT)
+    if via_session:
+        away = session.create(other, interactive=True).name
+        page.eval(f"openSession('{away}')")
+        page.eval("$('new').click()")
+    else:
+        page.eval(f"void openFolder({json.dumps(other)})")
+    page.eval("setInput('Away draft'); grow()")
+    assert page.eval("held.length") == 1
+    page.eval(f"openSession('{home}')")
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size && !view.opening")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    assert page.eval(f"drafts[{json.dumps('new:' + other)}]") == "Away draft"
+
+
 def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):
     first, last = timeline.long_session(1), timeline.long_session(1)
     page.eval(HOLD % f"path.startsWith('/api/commands?') && path.includes('{first}')")
