@@ -1,5 +1,6 @@
-// Exercise the builder's actual glob consumers: a security override must not silently change packaged files.
+// Exercise the builder's actual consumers: dependency overrides must preserve the packaging APIs.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const root = path.resolve(__dirname, "..", "desktop");
@@ -8,6 +9,16 @@ const builderRequire = createRequire(desktopRequire.resolve("app-builder-lib"));
 const universalRequire = createRequire(builderRequire.resolve("@electron/universal"));
 const { FileMatcher } = builderRequire("./fileMatcher");
 const config = desktopRequire("./package.json");
+
+// plist 5 is ESM, but all three macOS packaging tools still load it with require().
+const signingRequire = createRequire(builderRequire.resolve("@electron/osx-sign"));
+const entitlements = fs.readFileSync(path.join(root, config.build.mac.entitlements), "utf8");
+for (const load of [builderRequire, universalRequire, signingRequire]) {
+  const plist = load("plist");
+  const parsed = plist.parse(entitlements);
+  assert.equal(parsed["com.apple.security.cs.allow-jit"], true);
+  assert.deepEqual(plist.parse(plist.build(parsed)), parsed);
+}
 
 const files = new FileMatcher(root, "/unused-output", (value) => value, config.build.files).createFilter();
 const stat = { isDirectory: () => false };
@@ -53,7 +64,47 @@ async function validateLinuxPackageMetadata() {
     });
   }
 }
-validateLinuxPackageMetadata().then(() => {
+async function validateMacDiskImage() {
+  const { AppInfo } = builderRequire("./appInfo");
+  const { DmgTarget } = builderRequire("dmg-builder");
+  const info = { metadata: config, config: config.build };
+  const target = Object.create(DmgTarget.prototype);
+  target.packager = {
+    appInfo: new AppInfo(info),
+    platformSpecificBuildOptions: config.build.mac,
+    resourceList: Promise.resolve([]),
+    buildResourcesDir: path.join(root, "build"),
+    getIconPath: async () => path.join(root, config.build.mac.icon),
+    getResource: async (value) => value,
+  };
+  target.options = config.build.dmg || {};
+  const image = await target.computeDmgOptions("/unused/Freehand.app");
+  const picture = "build/dmg-background.tiff";
+  const drawn = JSON.parse(fs.readFileSync(path.join(root, "build", "icons.json"), "utf8")).disk_image;
+  assert.equal(image.background, picture, "The install window shows the slogan picture");
+  assert.equal(target.computeVolumeName("arm64", target.options.title), config.productName);
+  // A volume icon is a dot file in the volume, and a Finder that shows hidden files lays it out next to the
+  // application in the install window.
+  assert.equal(image.icon, null, "The disk image must not carry a volume icon file");
+  const [width, height] = drawn.window;
+  const half = image.iconSize / 2;
+  const [application, applications, hidden] = image.contents;
+  assert.deepEqual(image.contents.map((item) => item.type), [undefined, "link", "file"]);
+  const centre = 2 * drawn.slogan.left + drawn.slogan.width;
+  assert.equal(application.x + applications.x, centre, "The icons are not centred under the slogan");
+  // Finder may add its tab, path and status bars to the window: with the title bar they take about 120 points
+  // of its height, and an icon or label below what is left is cut off.
+  for (const item of [application, applications]) {
+    assert.ok(item.x - half >= 0 && item.x + half <= width, `Icon outside the install window: ${item.x}`);
+    assert.ok(item.y - half >= drawn.slogan.top + drawn.slogan.height, `Icon over the slogan: ${item.y}`);
+    assert.ok(item.y + half + 2 * image.iconTextSize <= height - 120, `Icon label too low: ${item.y}`);
+  }
+  // The picture is a dot file in the volume as well. This entry copies the same file under the name it already
+  // has there, which gives it a place below the window instead of one beside the application.
+  assert.deepEqual([hidden.path, hidden.name], [picture, ".background.tiff"]);
+  assert.ok(hidden.y - half > height, `The background picture's own icon is inside the window: ${hidden.y}`);
+}
+validateLinuxPackageMetadata().then(validateMacDiskImage).then(() => {
   console.log("Desktop build dependency contracts passed.");
 }).catch((error) => {
   console.error(error);

@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import test_web_e2e as e2e
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
 from freehand import server, session
 from freehand.runtime.agent import Agent
@@ -143,6 +144,28 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_reply_notifications_default_to_desktop_only(tmp_path, isolated_home, page, desktop):
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for("view.notify === null")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("__desk.length") == 1
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == str(desktop).lower()
+        assert "notify" not in session.load_settings()
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -153,7 +176,17 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
+        page.wait_for("view.notify === 'bell'")
+        assert session.load_settings()["notify"] == "bell"
+        page.call("Page.reload")
+        page.wait_for("typeof view !== 'undefined' && view.notify === 'bell'")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__desk.length") == 0
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
@@ -194,6 +227,8 @@ def test_the_drawer_leaves_the_input_in_sight_and_closes_from_beside_it(tmp_path
             page.set_viewport(width, 800)
             page.eval("showChanges()")
             page.wait_for("!$('drawer').hidden && view.drawer === 'changes'")
+            # The sidebar slides off screen at the breakpoint. Measure the final layout, not an in-between frame.
+            page.wait_for("!$('side').getAnimations().some(a => a.transitionProperty === 'transform')")
             assert page.eval(clear), f"the drawer covers the input at {width}px"
             assert page.eval("$('side').getBoundingClientRect().right <= 0") == (width <= 1320)
             assert page.eval("document.documentElement.scrollWidth - innerWidth") <= 1
@@ -374,8 +409,12 @@ def test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it(tmp_path, is
     assert "Half of a reply" in json.dumps(srv.requests[1]["input"])
 
 
-def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home, page):
+@pytest.mark.parametrize("after_tool", [False, True])
+def test_try_again_keeps_images_and_completed_steps(tmp_path, isolated_home, page, after_tool, monkeypatch):
     bodies = []
+    answer = "Build #42 passed." if after_tool else "answer 2"
+    if after_tool:
+        monkeypatch.setattr(Agent, "_retry_limit", lambda self, key: 0)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -383,11 +422,18 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 
         def do_POST(self):
             bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            if len(bodies) == 1:
-                send_json(self, 401, {"error": {"message": "bad key"}})
+            if len(bodies) == (2 if after_tool else 1):
+                if after_tool:
+                    send_json(self, 502, {"error": {"message": "Bad Gateway"}})
+                else:
+                    send_json(self, 401, {"error": {"message": "bad key"}})
                 return
+            output = [say(answer)]
+            if after_tool and len(bodies) == 1:
+                output = [call("bash", 1, command="echo checkpoint-42; echo done >> progress.txt",
+                               description="Check the latest build")]
             send_sse(self, stream_events({"id": "r", "status": "completed", "model": "fake",
-                                          "output": [say(f"answer {len(bodies)}")], "usage": {}}))
+                                          "output": output, "usage": {}}))
     fake = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     project = tmp_path / "project"
@@ -396,10 +442,26 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     try:
         page.eval(f"view.images.push({{name: 'dot.png', data: {base64.b64encode(PNG).decode()!r}, "
                   "url: 'data:image/png;base64,' + " + repr(base64.b64encode(PNG).decode()) + "}); drawThumbs()")
-        send(page, "what is in it")
+        send(page, "Check the latest build for this change." if after_tool else "what is in it")
         page.wait_for("Boolean(document.querySelector('.receipt.err .again'))", timeout=20)
+        if after_tool:
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && Boolean(document.querySelector('.again'))")
+            review_screenshots(page, "try-again-error")
         page.eval("document.querySelector('.receipt.err .again').click()")
-        page.wait_for(f"{IDLE} && document.body.innerText.includes('answer 2')", timeout=20)
+        page.wait_for(f"{IDLE} && document.body.innerText.includes('{answer}')", timeout=20)
+        if after_tool:
+            review_screenshots(page, "try-again-resumed")
+            assert any(i.get("type") == "function_call_output" and "checkpoint-42" in i["output"]
+                       for i in bodies[-1]["input"])
+            assert (project / "progress.txt").read_text().splitlines() == ["done"]
+            controller = hub.controller(page.eval("view.session"))
+            assert len(controller.messages()) == controller.asked_count() == 1
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && document.body?.innerText.includes('{answer}')")
+            assert not page.eval("Boolean(document.querySelector('.again'))")
         assert page.eval("document.querySelectorAll('.you').length") == 1
         assert page.eval("document.querySelectorAll('.you .pics img').length") == 1
         assert not page.exceptions, page.exceptions
@@ -407,7 +469,9 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
         stop(httpd)
         fake.shutdown()
         fake.server_close()
-    assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert len(bodies) == (3 if after_tool else 2)
+    assert all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert bodies[-1]["input"] == bodies[-2]["input"]
 
 
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
@@ -455,6 +519,31 @@ def _listed(d, title, asked):
     (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
 
 
+def test_sidebar_limits_apply_independently_without_limiting_history(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    for i in range(4):
+        folder = tmp_path / f"project-{i}"
+        folder.mkdir()
+        _listed(session.create(None, interactive=True), f"Conversation {i}", 1000 + i)
+        for j in range(3):
+            _listed(session.create(folder, interactive=True), f"Session {j}", 2000 + i * 10 + j)
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "sessions": 2, "projects": 3})
+    httpd, hub = serve(folder, srv.url, page)
+    try:
+        counts = "['#conversation-list .row', '#project-list .here .row', '#project-list .proj']" \
+                 ".map(s => document.querySelectorAll(s).length)"
+        assert page.eval(counts) == [1, 2, 3]
+        page.eval("document.querySelector('#conversation-list .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 4")
+        page.eval("$('history-back').click()")
+        assert page.eval(counts) == [1, 2, 3]
+        session.save_setting("web_sidebar_limits", {"projects": 1, "sessions": 0})
+        page.eval("void loadOverview()")
+        page.wait_for(f"JSON.stringify({counts}) === '[4,3,1]'")
+    finally:
+        stop(httpd, srv)
+
+
 def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(tmp_path, isolated_home, page):
     srv = FakeResponses([])
     here = (tmp_path / "here").resolve()
@@ -466,17 +555,54 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
     crowded = (tmp_path / "proj-00").resolve()
     for i in range(server.MAX_LISTED):
         _listed(session.create(crowded, interactive=True), f"more {i}", 500.0 + i)
+    for i in range(9):
+        _listed(session.create(here, interactive=True), f"recent {i}", 3000.0 + i)
     httpd, hub = serve(here, srv.url, page)
     try:
-        page.set_viewport(1280, 900)
+        page.set_viewport(1280, 540)
         assert page.eval("document.querySelector('#conversations h2').textContent") == "Conversations"
-        assert page.eval("document.querySelectorAll('#sessions .proj').length") == server.MAX_LISTED
-        page.eval("[...document.querySelectorAll('#sessions .all.projects')][0].click()")
-        page.wait_for(f"document.querySelectorAll('#sessions .proj').length === {server.MAX_LISTED + 3}")
-        box = "[...document.querySelectorAll('#sessions .proj')].find(p => p.querySelector('.proj-head').title"
-        box += ".endsWith('proj-00'))"
-        page.eval(f"{box}.querySelector('.all').click()")
-        page.wait_for(f"{box}.querySelectorAll('.row').length === {server.MAX_LISTED + 1}")
+        assert page.eval("document.querySelectorAll('#sessions .proj').length") == 8
+        assert page.eval("document.querySelectorAll('#project-list .proj.here .row').length") == 8
+        assert page.eval("document.querySelectorAll('#project-list .proj .all').length") == 1
+        page.eval("document.querySelector('#project-list .proj.here .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 9")
+        assert page.eval("document.querySelector('#history-list .period').textContent") == "Earlier"
+        page.eval("$('history-back').click()")
+        page.eval("document.querySelector('#project-list .proj.here .proj-head').click()")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        top = page.eval("$('sessions').scrollTop")
+        assert top > 0
+        page.eval("document.querySelector('#project-list > .all').click()")
+        rows = "document.querySelectorAll('#history-list .row')"
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        assert page.eval("$('projects').hidden && $('history-find').placeholder === 'Search projects'")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED + 3}")
+        page.eval("$('history-back').click()")
+        page.eval("document.querySelector('#project-list > .all').click()")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        # A search covers even projects beyond the first page, without changing the chat on the right.
+        page.eval("$('history-find').focus()")
+        page.call("Input.insertText", {"text": "proj-00"})
+        page.wait_for(f"{rows}.length === 1 && {rows}[0].innerText.includes('proj-00')")
+        assert page.eval(f"{rows}[0].querySelectorAll('.tools button').length") == 2
+        page.eval(f"{rows}[0].click()")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        assert page.eval("$('history-find').placeholder") == "Search sessions"
+        page.eval("freehandLanguage('zh')")
+        assert page.eval("$('history-find').placeholder") == "搜索会话"
+        assert page.eval("$('history-back').textContent").startswith("proj-00")
+        page.eval("freehandLanguage('en')")
+        assert page.eval("view.cwd.endsWith('here')")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED + 1}")
+        assert page.eval(f"{rows}[{server.MAX_LISTED}].innerText.includes('more 0')")
+        page.eval("$('history-back').click()")
+        assert page.eval("$('history-find').value") == "proj-00"
+        page.eval("$('history-back').click()")
+        assert page.eval("$('sessions').scrollTop") == top
+        assert page.eval("document.querySelector('#project-list .proj.here .row') === null")
+        assert page.eval("!$('projects').hidden && $('sidebar-history').hidden")
         page.eval("search(true)")
         page.call("Input.insertText", {"text": "proj-01"})
         page.wait_for("Boolean(document.querySelector('#sessions .row.project'))")
@@ -695,6 +821,47 @@ def test_a_message_sent_while_a_chosen_project_loads_goes_there_and_its_conversa
         stop(httpd, srv)
 
 
+def test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading(tmp_path, isolated_home, page):
+    # The sidebar reloads on its own (every three seconds while a conversation works, when a turn ends) and names no
+    # folder. Sent while a chosen project was still loading, that reload asked for the project being left and, as the
+    # later request, was the only one applied: the page stayed in the old project and the next conversation was made
+    # there.
+    srv = FakeResponses([])
+    first, other, gone = tmp_path / "first", tmp_path / "other", tmp_path / "gone"
+    first.mkdir()
+    other.mkdir()
+    httpd, hub = serve(first, srv.url, page)
+    session.set_trust(other, True)
+
+    def asked():
+        return [os.path.realpath(p) for p in json.loads(page.eval("JSON.stringify(asked)"))]
+
+    try:
+        page.eval("window.asked = []; window.inFlight = 0; window.realApi = api; window.api = (path, body) => {"
+                  " if (!path.startsWith('/api/state?')) return realApi(path, body);"
+                  " const cwd = new URLSearchParams(path.split('?')[1]).get('cwd');"
+                  " asked.push(cwd); inFlight += 1;"
+                  " return new Promise((ok, no) => setTimeout(() => cwd.endsWith('gone') ? no(new Error('gone'))"
+                  " : ok(realApi(path, body)), 400)).finally(() => { inFlight -= 1; }); }")
+        page.eval(f"void openFolder({json.dumps(str(other))})")
+        page.eval("void loadOverview(undefined, undefined, false)")              # what the timer does
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert page.eval("document.querySelector('#log .welcome .where b').textContent") == "other"
+        # the reload is not dropped (a conversation may have ended meanwhile): it follows the project
+        assert asked() == [os.path.realpath(other)] * 2
+        # and a project that fails to load does not hold the reloads back
+        page.eval("asked.length = 0")
+        page.eval(f"void openFolder({json.dumps(str(gone))})")
+        page.eval("void loadOverview(undefined, undefined, false)")
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert asked() == [os.path.realpath(gone), os.path.realpath(other)]
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered(tmp_path, isolated_home, page):
     entered, release = threading.Event(), threading.Event()
 
@@ -770,11 +937,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         page.wait_for("Array.isArray(view.models) && view.models.length && document.querySelector('.pop.models')")
         page.eval(f"[...document.querySelectorAll('.pop.models .model-list button')]"
                   f".find(b => b.title === '{model}').click()")
-        page.wait_for(f"!document.querySelector('.pop') && $('model').title.startsWith('{model}')")
+        page.wait_for(f"$('model').title.startsWith('{model}') && document.querySelector('.model-list .current')"
+                      f"?.title === '{model}'")
 
     def offered(model):
-        page.eval("$('model').click()")
-        page.wait_for("document.querySelector('.pop.models')")
+        assert page.eval("Boolean(document.querySelector('.pop.models'))")
         shown = page.eval(seg), page.eval("document.querySelector('.pop.models .efforts').textContent")
         e2e._press(page, "Escape", 27)
         page.wait_for("!document.querySelector('.pop')")

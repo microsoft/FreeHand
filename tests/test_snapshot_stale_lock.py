@@ -131,11 +131,11 @@ def test_transient_error_clears_disabled_once_resolved(tmp_path, monkeypatch):
     real_commit = snaps._commit
     fail_once = {"fail": True}
 
-    def flaky_commit(message: str) -> str:
+    def flaky_commit(message: str, **kwargs: bool) -> str:
         if fail_once["fail"]:
             fail_once["fail"] = False
             raise SnapshotError("temporary failure")
-        return real_commit(message)
+        return real_commit(message, **kwargs)
 
     monkeypatch.setattr(snaps, "_commit", flaky_commit)
     assert snaps.checkpoint("first") is None
