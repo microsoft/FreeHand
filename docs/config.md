@@ -63,6 +63,7 @@ own `config.json`.
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
+| `cache_instructions` | boolean | `false` | [Cache the OpenAI session prompt](#caching-the-session-prompt) |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `instruction_fallbacks` | list of file names | `["CLAUDE.md"]` | in a trusted folder, a directory with no `AGENTS.md` reads the first of these that exists instead; never both. `[]` turns it off |
@@ -76,6 +77,18 @@ own `config.json`.
 
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
+
+### Caching the session prompt
+
+Set `"cache_instructions": true` in `~/.freehand/config.json` before starting a new session. This works with
+`gpt-6.2-astra`, `gpt-6.2-sol` and `gpt-6.3-astra` at OpenAI via ChatGPT sign-in or an API key.
+These models place top-level `instructions` after the last
+[cacheable boundary](https://developers.openai.com/api/docs/guides/prompt-caching/). With this option, Freehand
+sends the same text as the first `developer` message instead. This changes instruction order, not `transcript.json`.
+Changing the option mid-session changes the prefix and can cause a cache miss.
+
+Other models, gateways, custom endpoints, compaction requests and Persistent mode are unchanged.
+This option does not change the cache key or send extra requests. Cache hits are not guaranteed.
 
 ### Models settings (web and desktop)
 

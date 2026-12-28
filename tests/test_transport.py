@@ -35,6 +35,113 @@ def test_requests_stream_and_share_one_prompt_cache_key(tmp_path):
     assert affinity == {str(uuid.UUID(meta(h)["session_id"]))}
 
 
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"])
+@pytest.mark.parametrize("auth", ["chatgpt", "api_key"])
+@pytest.mark.parametrize("websocket", [False, True])
+def test_cache_instructions_only_prefixes_the_outgoing_request(tmp_path, isolated_home, monkeypatch, model, auth,
+                                                              websocket):
+    from freehand import session
+
+    signed_in_store(isolated_home, access="plan-token")
+    monkeypatch.setenv("FREEHAND_TEST_KEY", "api-test-key")
+    (isolated_home / "config.json").write_text(json.dumps({"cache_instructions": True}))
+    config = session.new_config(tmp_path, interactive=True)
+    server = fake_ws.FakeResponsesWS if websocket else FakeResponses
+    srv = server([[call("bash", 1, command="echo done")], [say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url, model=model, auth=auth, api_key_env="FREEHAND_TEST_KEY",
+                         mid_turn_steering=websocket, cache_instructions=config["cache_instructions"])
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod._providers.Responses, "api_base", srv.url)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.steerable = websocket
+        assert agent.submit("go") == ("replied", "ok")
+    finally:
+        srv.close()
+    first, second = srv.creates if websocket else srv.requests
+    assert agent.meta["auth"] == auth
+    assert first["model"] == model and first["reasoning"] == {"effort": "high"}
+    assert not any(tool["type"] == "clock" for tool in first["tools"])
+    prefix = agent.provider.note(agent.prompt)
+    assert "instructions" not in first and "instructions" not in second
+    assert first["input"][0] == prefix and first["input"][1]["role"] == "user"
+    assert second["input"][:len(first["input"])] == first["input"]
+    assert second["input"].count(prefix) == 1 and prefix not in fakes.transcript(h)
+    assert first["prompt_cache_key"] == second["prompt_cache_key"] == agent.meta["session_id"]
+
+
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"])
+@pytest.mark.parametrize("auth", ["chatgpt", "api_key"])
+def test_cache_instructions_retries_and_trace_match_the_wire(tmp_path, isolated_home, monkeypatch, model, auth):
+    from freehand.runtime import calltrace
+
+    signed_in_store(isolated_home, access="plan-token")
+    monkeypatch.setenv("FREEHAND_TEST_KEY", "api-test-key")
+    sent = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            sent.append(self.rfile.read(int(self.headers["Content-Length"])))
+            if len(sent) == 1:
+                return send_json(self, 503, {"error": {"message": "try again"}})
+            send_sse(self, stream_events(finish_response()))
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, model=model, auth=auth, api_key_env="FREEHAND_TEST_KEY",
+                         cache_instructions=True, request_max_retries=1)
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod._providers.Responses, "api_base", url)
+        agent = mod.Agent(h)
+        monkeypatch.setattr(agent, "_sleep", lambda seconds: None)
+        assert agent.run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert trace.responses[1][0]["status"] == 503 and trace.responses[2][0]["ok"]
+    prefix = agent.provider.note(agent.prompt)
+    for n in (1, 2):
+        body = trace.body(n)
+        assert trace.check(n) and json.dumps(body).encode() == sent[n - 1]
+        assert "instructions" not in body and body["input"].count(prefix) == 1
+    assert prefix not in fakes.transcript(h)
+
+
+@pytest.mark.parametrize("kind, settings", [
+    ("chatgpt", {}), ("api_key", {}), ("none", {"cache_instructions": True}),
+    ("chatgpt", {"cache_instructions": "false"}),
+    ("chatgpt", {"cache_instructions": True, "model": "gpt-6.1-sol"}),
+    ("api_key", {"cache_instructions": True, "api_base": "https://example.invalid/v1"}),
+    ("api_key", {"cache_instructions": True, "gateway": {"api_base": "https://example.invalid"}}),
+    ("api_key", {"cache_instructions": True, "accounts": {"gpt-": "team"}}),
+    ("api_key", {"cache_instructions": True, "reasoning_effort": "persistent"}),
+])
+def test_cache_instructions_leaves_other_requests_unchanged(tmp_path, monkeypatch, kind, settings):
+    h = make_session(tmp_path, providers.Responses.api_base, model="gpt-6.3-astra")
+    mod = load_runtime(h)
+    agent = mod.Agent(h)
+    agent.load_config()
+    agent.load_prompt()
+    agent.cfg.update(settings)
+    monkeypatch.setattr(mod._providers, "_post", lambda *args: finish_response())
+    sent = []
+    agent.sending = lambda body, key: sent.append(body)
+    agent.provider.send(agent, None, kind)
+    assert sent == [agent.provider.body(agent, plan=kind == "chatgpt")]
+    assert sent[0]["instructions"] == agent.prompt
+    agent.cfg.update(cache_instructions=True)
+    agent._compacting = True
+    agent.provider.send(agent, None, kind)
+    assert sent[1] == agent.provider.body(agent, plan=kind == "chatgpt")
+    assert sent[1]["instructions"] == agent.prompt
+
+
 @pytest.mark.parametrize("websocket", [False, True])
 def test_replayed_done_executes_the_tool_once(tmp_path, monkeypatch, websocket):
     def replay(response):

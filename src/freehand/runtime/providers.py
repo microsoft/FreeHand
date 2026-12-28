@@ -228,6 +228,7 @@ class Responses:
     """OpenAI Responses API (also the ChatGPT sign-in route). The transcript is the `input` item list."""
 
     name = RESPONSES
+    CACHE_INSTRUCTION_MODELS = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"}
     PERSISTENT_MODELS = {"gpt-6.3-astra"}
     TIMING = ("reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output")
     api_base = "https://api.openai.com/v1"
@@ -355,7 +356,8 @@ class Responses:
                  for it in self.sendable(imagefiles.outgoing(agent, self.name))
                  if persistent or it.get("type") not in self.TIMING]
         body: dict[str, Any] = {
-            "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
+            "model": deployment(cfg["model"], cfg.get("accounts")),
+            "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
             "reasoning": {"effort": effort},
             "store": False, "include": ["reasoning.encrypted_content"],
@@ -381,6 +383,13 @@ class Responses:
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
         cfg = agent.cfg
         body = self.body(agent, kind == "chatgpt")
+        # GPT-6.2+ places top-level instructions beyond the last cacheable boundary. Prefix only the
+        # outgoing copy, once the sign-in route is known, so retries never change the transcript.
+        if (cfg.get("cache_instructions") is True and kind in ("chatgpt", "api_key")
+                and body["model"] in self.CACHE_INSTRUCTION_MODELS and body["instructions"]
+                and not cfg.get("gateway") and str(cfg["api_base"]).rstrip("/") == self.api_base
+                and cfg.get("reasoning_effort") != "persistent" and not getattr(agent, "_compacting", False)):
+            body["input"].insert(0, self.note(body.pop("instructions")))
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"

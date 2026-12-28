@@ -196,6 +196,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auth": "auto",
     "stream": True,
     "prompt_cache_key": True,
+    "cache_instructions": False,
     "reasoning_effort": "high",
     "reasoning_summary": None,
     "service_tier": None,
@@ -235,6 +236,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "stream": "stream responses as server-sent events; always on with a ChatGPT sign-in, which requires it",
         "prompt_cache_key": "send the session ID as prompt_cache_key and as the session_id header, so the provider routes "
                             "every turn of the session to the same prompt cache",
+        "cache_instructions": "on supported OpenAI Responses models, send the session prompt as a leading "
+                              "developer message for prompt caching",
         "reasoning_effort": "reasoning effort or persistent on supported Responses models",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
         "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
