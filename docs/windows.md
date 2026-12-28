@@ -88,10 +88,13 @@ To install from a checkout instead, run `.\install.ps1` in its root.
 - **Hooks** run in Git Bash, so a hook written for macOS or Linux works unchanged.
 - **Editor integration over ACP** (`freehand acp`) is not available natively yet; use WSL2 for it.
 - **Persistent MCP servers** are started for each call instead of being kept running between calls.
-- **Updates:** Windows locks a running `freehand.exe`. Run `freehand update` for the PowerShell command for your
-  installer, then close running sessions before upgrading. For a checkout, pull the changes and repeat
-  `.\install.ps1`. Desktop offers the new installer for download when there is one; close Freehand
-  before running it. If you built Desktop locally, rebuild it.
+- **CLI updates:** Starting with 0.2.1, [eligible installations](usage.md#updates) update automatically after
+  interactive sessions exit. For a manual upgrade, run `freehand update` for the PowerShell command, then close
+  running sessions before upgrading. For a checkout, pull the changes and repeat `.\install.ps1`.
+- **Desktop updates:** To upgrade from 0.2.0, quit Freehand and run the new installer. Starting with 0.2.1,
+  installed previews download updates by default and try to install them when you quit. Running tasks, open
+  terminals or a failed draft save defer installation. Windows may block unsigned installers. For notices only,
+  turn off **Settings → About → Automatic updates**. If you built Desktop locally, rebuild it.
 
 ## Stopping a command
 

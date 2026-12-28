@@ -214,6 +214,8 @@ const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
     : `cwd=${encodeURIComponent(view.cwd)}`}`;
 const fetchConnectionModels = async (id) => {
+  const saving = modelListSaves.get(id);
+  if (saving) await saving;
   let response;
   try {
     response = await fetch(withCwd(`/api/models?connection=${encodeURIComponent(id)}`),
@@ -5721,14 +5723,29 @@ const fetchModels = () => (view.session ? api(at("models"))
 const modelsScope = () => (view.session ? view.state : view.overview)?.models_scope;
 const modelsContext = () => JSON.stringify([view.session, modelsScope()]);
 
-function syncModels() {
-  const context = modelsContext();
-  if (view.modelsContext === context) return false;
-  view.modelsContext = context;
+function clearModelList() {
   view.models = null;
   view.modelsError = null;
   view.modelsLoading = null;
   view.modelEfforts = {};
+}
+
+// A list edit keeps the connection and any pending model pick, but invalidates even an unfinished discovery.
+const modelListSaves = new Map();
+async function trackModelListSave(id, save) {
+  if (id === pickerConnection()) clearModelList();
+  const done = save.catch(() => {});   // On failure Settings reports the error; the picker reads the unchanged list.
+  modelListSaves.set(id, done);
+  try { await save; } finally {
+    if (modelListSaves.get(id) === done) modelListSaves.delete(id);
+  }
+}
+
+function syncModels() {
+  const context = modelsContext();
+  if (view.modelsContext === context) return false;
+  view.modelsContext = context;
+  clearModelList();
   const pop = document.querySelector(".pop.models");
   // The picker's own activation changes the scope while it stays open. External changes still dismiss it.
   if (pop && (view.session || pop.dataset.activating !== pickerConnection())) closeMenus();
@@ -5741,7 +5758,8 @@ function prefetchModels() {
   const context = view.modelsContext, scope = modelsScope();
   // A response can arrive after switching away and back; only this context's latest request may fill its list.
   const current = () => view.modelsLoading === loading && modelsContext() === context;
-  const loading = fetchModels()
+  const saving = modelListSaves.get(pickerConnection());
+  const loading = (saving ? saving.then(() => current() && fetchModels()) : fetchModels())
     .then((got) => {
       if (!current()) return;
       if (got.models_scope && got.models_scope !== scope) {

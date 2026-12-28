@@ -1596,9 +1596,9 @@
           p.models = names;                // the switch answers the click at once; the save follows
           drawModelsList();
           try {
-            await post("connection", { operation: "models", id: p.id, models: names });
+            const save = post("connection", { operation: "models", id: p.id, models: names });
+            await trackModelListSave(p.id, save);
             await loadOverview();
-            view.models = null;            // the composer's next open starts from the new list, not the old one
             if (!view.session) drawModel();
             data = await request("connections");
           } catch (error) {
@@ -2713,6 +2713,25 @@
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
+      if (desktop?.automaticUpdates) {
+        const enabled = await desktop.automaticUpdates();
+        if (!active(body)) return;
+        const title = tr("Automatic updates", "自动更新");
+        const control = toggle(enabled, async (next) => {
+          control.disabled = true;
+          try { await desktop.automaticUpdates(next); }
+          catch {
+            control.setAttribute("aria-checked", String(!next));
+            toast(tr("Could not save update preference", "无法保存更新设置"));
+          } finally { control.disabled = false; }
+        }, title);
+        const detail = desktop.platform === "darwin"
+          ? tr("Download in the background. Install manually from Finder.",
+            "后台下载，完成后在访达中手动安装。")
+          : tr("Download in the background and install on quit when idle.",
+            "后台下载，退出时没有运行中的任务才安装。");
+        help.push(card(title, detail, control));
+      }
       if (desktop?.checkUpdates) help.push(card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
       const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,

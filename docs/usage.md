@@ -397,15 +397,41 @@ is off when the working directory is your home directory.
 ## Updates
 
 At the start of an interactive terminal session, at most once a day, Freehand asks PyPI in the background for the
-latest release. When there is a newer one, the next session opens with a line that says so:
+latest release. **New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
+that release's matching GitHub tag in a separate directory, checks `freehand --version`, then switches the launcher
+for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
+place. An explicit `freehand update` still installs from GitHub `main`.
+
+**Direct `pip install freehand-ai` installs in writable virtual environments or the Python user site also update
+by default.** Freehand downloads the exact release wheel from public PyPI and waits up to a day for CLI sessions
+using that installation to exit. pip checks the installation plan offline. If new dependencies are needed or the
+installed pip cannot preview the plan, the update is left for `freehand update`. Automatic installs do not upgrade
+other packages. pip updates in place; `--rollback` is only for managed script installs. If interrupted, reinstall
+with `python -m pip install --force-reinstall freehand-ai` in the same environment.
+
+**Plain `uv tool install freehand-ai` and `pipx install freehand-ai` installations update by default.** After
+sessions exit, Freehand confirms the manager still targets this installation and asks it to upgrade that tool to
+the exact release. The manager may update dependencies in the tool environment. These are in-place updates without
+`--rollback`. If a tool is pinned, its receipt is unrecognized, or the manager cannot confirm the target directory,
+use the original manager to update manually.
+
+Set `"auto_update": false` in `~/.freehand/config.json` for notices only, especially if using a private package
+index or pinned environment. pip does not record the index or the original version constraint. Older releases need
+one manual upgrade to gain this behavior. Shared system packages, Git and local
+source installs stay manual. If an update is still available at the next start, the terminal shows:
 
 ```
 Freehand 0.2.1 is available: freehand update
 ```
 
-Nothing is installed until you run `freehand update`. `"update_check": false` in `~/.freehand/config.json`, or
-`FREEHAND_NO_UPDATE_CHECK=1`, turns the check and the line off. Headless runs (`freehand -p`) and source checkouts never
-check, and a repository cannot change the setting.
+`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation.
+Headless runs (`freehand -p`) and source checkouts never check. A repository cannot change these settings.
+
+For managed installs, `freehand update --rollback` restores the previous launcher offline without changing settings
+or conversations. Turn off automatic updates first to stay on that version. Old builds remain in `.freehand-versions`
+beside the launcher (normally `~/.local/bin/freehand`); they take disk space but may still be serving running sessions.
+`previous` in that directory also launches the previous build directly. These private environments are not managed
+by `uv tool upgrade` or `uv tool uninstall`.
 
 ## Long commands and the prompt cache
 

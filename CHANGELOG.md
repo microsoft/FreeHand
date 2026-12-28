@@ -25,6 +25,14 @@ All notable changes to Freehand are recorded here. The format follows
   count of replies that finished in the background (#1139, #1144).
 
 ### Changed
+- Eligible interactive CLI installations now update by default. New default `install.sh` installations on macOS
+  and Linux keep the previous build for `freehand update --rollback`. Eligible pip, uv tool and pipx installations
+  update in place after CLI sessions exit. Set `"auto_update": false` for notices only. See
+  [updates and rollback](docs/usage.md#updates) (#1170).
+- Desktop previews download and verify updates by default. On Windows x64 and Linux x64 (AppImage, deb and RPM),
+  Freehand tries to install when you quit. Active tasks, open terminals or a failed draft save defer installation.
+  On macOS, install the downloaded DMG manually. For notices only, turn off **Settings → About → Automatic updates**
+  (#1171).
 - **Try again** in the browser and desktop app resumes the failed model request with the saved conversation and
   completed tool results. It no longer rewinds the conversation or resends your message. Use the rewind button
   under your message to start over instead (#1150).
@@ -49,6 +57,8 @@ All notable changes to Freehand are recorded here. The format follows
   On Windows and Linux, use Ctrl+= to zoom in or the numeric keypad's plus and minus to zoom in and out (#1141).
 
 ### Fixed
+- Changing the model list in Settings no longer leaves old options in the browser or desktop model picker when
+  an earlier request finishes late (#1167).
 - `/undo` no longer treats existing ignored files such as `.env` as new files to delete when a turn changes
   `.gitignore` or switches branches. Only checkpoints made with this version or later record the excluded paths.
   Ignored file contents are still not backed up (#1096, #1098).

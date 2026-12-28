@@ -288,3 +288,135 @@ test("RPM updates offer a manual RPM download, never native installation or anot
       : `${base}/download/v0.2.0/freehand-desktop-0.2.0.x86_64.rpm`);
   }
 });
+
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { createHash } = require('node:crypto');
+const content = Buffer.from('offline installer');
+const digest = `sha256:${createHash('sha256').update(content).digest('hex')}`;
+async function background(t, platform, packageType, changes = {}) {
+  const { createBackground } = require('../desktop/background-updates');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'updates '));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const calls = [], target = release();
+  for (const asset of target.assets) Object.assign(asset, { size: content.length, digest });
+  const options = { directory, platform, packageType, arch: 'x64', currentVersion: '0.1.0', channel: 'preview',
+    enabled: () => true, releases: async () => [target],
+    download: async (url, file) => { calls.push('download'); await fs.writeFile(file, content); },
+    showMac: async () => { calls.push('mac'); return true; }, reveal: () => calls.push('reveal'),
+    saveDrafts: async () => { calls.push('save'); },
+    callService: async (route) => { calls.push(route); return { busy: false }; },
+    launch: (file, args, options) => {
+      calls.push(path.basename(file));
+      assert.equal(file, path.join(directory, 'Freehand-Setup.exe'));
+      assert.deepEqual(args, ['/S', '--updated']);
+      assert.deepEqual(options, { detached: true, stdio: 'ignore' });
+      const setup = new EventEmitter();
+      setup.unref = () => calls.push('detached');
+      queueMicrotask(() => setup.emit('spawn'));
+      return setup;
+    },
+    install: async (file) => { calls.push(path.basename(file)); }, ...changes };
+  return { ...createBackground(options), calls, target, directory };
+}
+for (const [platform, type, file] of [['win32', '', 'Freehand-Setup.exe'],
+  ['linux', 'AppImage', 'Freehand-0.2.0.AppImage'], ['linux', 'deb', 'freehand-desktop_0.2.0_amd64.deb'],
+  ['linux', 'rpm', 'freehand-desktop-0.2.0.x86_64.rpm']]) {
+  test(`${platform} ${type} only installs the verified package on idle exit`, async (t) => {
+    const b = await background(t, platform, type);
+    await Promise.all([b.check(), b.check()]);
+    assert.deepEqual(b.calls, ['download']);
+    assert.ok(b.ready());
+    await b.apply();
+    const expected = ['download', '/api/ping', 'save', '/api/ping', '/api/shutdown', file];
+    if (platform === 'win32') expected.push('detached');
+    assert.deepEqual(b.calls, expected);
+    assert.equal(b.ready(), false);
+  });
+}
+
+test('Windows rechecks its fixed local installer after service shutdown', async (t) => {
+  let stopped = false;
+  const b = await background(t, 'win32', '', {
+    callService: async (route) => {
+      if (route === '/api/shutdown') {
+        await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'changed');
+        stopped = true;
+      }
+      return { busy: false };
+    },
+  });
+  await b.check();
+  await b.apply();
+  assert.ok(stopped);
+  assert.deepEqual(b.calls, ['download', 'save']);
+});
+
+test('Mac downloads for the exact architecture, reveals it and never runs it', async (t) => {
+  const b = await background(t, 'darwin', '', { arch: 'arm64' });
+  await b.check();
+  assert.ok((await fs.readdir(b.directory)).includes('Freehand-0.2.0-arm64.dmg'));
+  await b.apply();
+  assert.deepEqual(b.calls, ['download', 'mac', 'reveal']);
+});
+
+test('invalid, mismatched or changed assets are never installed', async (t) => {
+  for (const change of ['url', 'missing', 'hash', 'size', 'after']) {
+    const b = await background(t, 'win32', '');
+    const asset = b.target.assets.at(-1);
+    if (change === 'url') asset.browser_download_url = 'https://example.invalid';
+    if (change === 'missing') delete asset.digest;
+    if (change === 'hash') asset.digest = 'sha256:' + '0'.repeat(64);
+    if (change === 'size') asset.size++;
+    await b.check();
+    if (change === 'after') await fs.writeFile(path.join(b.directory, 'Freehand-Setup.exe'), 'tampered');
+    await b.apply();
+    assert.ok(!b.calls.includes('/api/shutdown') && !b.calls.some((call) => call.endsWith('.exe')));
+  }
+});
+
+test('disabled updates, busy services, draft errors and shutdown refusal never launch an installer', async (t) => {
+  for (const failure of ['off', 'late', 'busy', 'unknown', 'race', 'save', 'shutdown']) {
+    let enabled = failure !== 'off', pings = 0;
+    const b = await background(t, 'win32', '', { enabled: () => enabled,
+      saveDrafts: async () => { if (failure === 'save') throw new Error('disk full'); },
+      callService: async (route) => {
+        if (route === '/api/shutdown') {
+          assert.equal(failure, 'shutdown'); throw new Error('refused');
+        }
+        return failure === 'unknown' ? {} : { busy: failure === 'busy' || (failure === 'race' && ++pings > 1) };
+      } });
+    await b.check();
+    if (failure === 'late') enabled = false;
+    await b.apply();
+    assert.deepEqual(b.calls, failure === 'off' ? [] : ['download']);
+  }
+});
+
+test('Mac Later reuses a verified disk image and refuses a changed one', async (t) => {
+  const b = await background(t, 'darwin', '', { showMac: async () => false });
+  await b.check();
+  await b.check();
+  assert.equal(await b.showDownloaded(), true);
+  await fs.writeFile(path.join(b.directory, 'Freehand-0.2.0.dmg'), 'changed');
+  assert.equal(await b.showDownloaded(), false);
+  assert.deepEqual(b.calls, ['download', 'reveal']);
+});
+
+test('AppImage preserves its path and keeps the old executable on verification failure',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const { installPackage } = require('../desktop/background-updates');
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'image '));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const current = path.join(folder, 'Custom.AppImage'), cache = path.join(folder, 'installer');
+    const asset = { digest, size: content.length };
+    await fs.writeFile(current, 'previous');
+    await fs.writeFile(cache, 'broken');
+    await assert.rejects(installPackage(cache, 'AppImage', asset, current), /verification/);
+    assert.equal(await fs.readFile(current, 'utf8'), 'previous');
+    await fs.writeFile(cache, content);
+    await installPackage(cache, 'AppImage', asset, current);
+    assert.deepEqual(await fs.readFile(current), content);
+    assert.ok((await fs.stat(current)).mode & 0o100);
+  });

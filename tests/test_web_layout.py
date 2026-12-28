@@ -538,6 +538,8 @@ def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_
     chrome_page.wait_for("Boolean(document.querySelector('.git-files .file-base'))")
     chrome_page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")     # its narrowest
     chrome_page.wait_for("Math.round($('drawer').getBoundingClientRect().width) === 340")
+    # The entrance transform moves the controls past the viewport without changing the drawer's width.
+    chrome_page.wait_for("!$('drawer').getAnimations().some(a => a.animationName === 'drawer-in')")
     cut = "((n) => n.scrollWidth > n.clientWidth)"
     look = chrome_page.eval(f"""(() => {{
       const row = document.querySelector('.git-files .file-name'), q = (css) => row.querySelector(css);
