@@ -561,11 +561,16 @@ function updateOptions() {
     platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
     callService, saveDrafts: async () => {
       if (!win || win.isDestroyed()) throw new Error("No window to save");
-      await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+      const saved = await win.webContents.executeJavaScript(
+        "keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+      if (saved !== true) throw new Error("Drafts were not saved");
     } };
 }
 
-const automaticUpdates = () => readState().automaticUpdates === true;
+function automaticUpdates() {
+  const value = readState().automaticUpdates;
+  return value === undefined || value === true;
+}
 function checkAfterLaunch() {
   if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
   return automaticUpdates() ? startBackgroundUpdates() : checkUpdates();

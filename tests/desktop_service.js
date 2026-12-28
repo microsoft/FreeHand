@@ -67,7 +67,8 @@ function harness(first) {
     },
     require(name) {
       if (name === "electron") return {
-        app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
+        app: { isPackaged: true, getVersion: () => "0.2.0", getPath: () => "/unused",
+          requestSingleInstanceLock: () => false, quit() {} },
         Menu: { buildFromTemplate: items => ({ popup({ window }) {
           assert.equal(window, h.window);
           h.menu = Array.from(items, item => item.role ? [item.role, item.enabled !== false] : item.type);
@@ -115,6 +116,7 @@ function harness(first) {
     context.setTimeout = setImmediate;
     return context.smokeFrame({ capturePage, executeJavaScript });
   };
+  h.saveForUpdate = () => context.updateOptions().saveDrafts();
   h.updateMode = () => vm.runInContext(`(() => {
     checkUpdates = () => "ask";
     startBackgroundUpdates = () => "download";
@@ -132,9 +134,14 @@ async function check() {
   {
     const h = harness({ url: NEW });
     await h.launch();
+    h.flush = async () => false;
+    await assert.rejects(h.saveForUpdate(), /draft/i);
+    h.flush = async () => true;
+    await h.saveForUpdate();
     for (const value of [undefined, null, false, "true", 1, true]) {
       h.auto = value;
-      assert.equal(h.updateMode(), value === true ? "download" : "ask", "only a saved opt-in permits downloads");
+      const mode = value === undefined || value === true ? "download" : "ask";
+      assert.equal(h.updateMode(), mode, "default on; respect explicit opt-out and reject malformed preferences");
     }
   }
   {

@@ -178,8 +178,9 @@ The official repository is fixed in `updates.js` and `scripts/release-updates.js
 
 ### Checking and installing updates
 
-Installed builds check shortly after startup and ask before downloading by default. **Check for updates** also
-works on demand. Turn on **Settings → About → Automatic updates** for background downloads on subsequent launches.
+Installed builds check shortly after startup. **Settings → About → Automatic updates** is on by default.
+Turn it off to keep notifications without background downloads or automatic installation. **Check for updates**
+also works on demand.
 Development and smoke builds do not check at startup.
 Background downloads require the matching asset from the official release and verify its byte count and SHA-256
 against the GitHub release API before use. This detects damaged downloads, not a compromised publisher; it is not
