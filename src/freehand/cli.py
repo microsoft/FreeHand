@@ -439,9 +439,25 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
     return [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
 
 
+def _check_copilot_policy() -> int:
+    from freehand.runtime import copilot
+    try:
+        policy = copilot.invoke("policy")["policy"]
+    except copilot.CopilotError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if policy == "clear":
+        print("Signed in with GitHub Copilot. No incompatible account or device controls found.")
+        print("This is a preliminary result. Full session checks still apply.")
+        return 0
+    reason = ("Freehand cannot enforce the resolved managed controls." if policy == "unsupported"
+              else "Freehand could not confirm the current policy.")
+    print(f"Signed in with GitHub Copilot. {reason} Use an approved Copilot client.", file=sys.stderr)
+    return 1
+
+
 def cmd_check(args: argparse.Namespace) -> int:
-    """Live check of a provider or the ChatGPT sign-in: model list, then a tiny agent run that streams, calls bash,
-    carries reasoning and harness status messages across requests, and finishes."""
+    """Check Copilot policy alone, or list models and run a small live task with the selected provider."""
     from freehand import session as sess
     ok = True
 
@@ -467,6 +483,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     ) if v}
     cfg = sess.new_config(Path.cwd(), interactive=False, overrides=overrides)
     prov_name = str(cfg.get("provider") or providers.RESPONSES)
+    if args.policy_only:
+        if prov_name != providers.COPILOT or service or args.api_base or args.api_key_env:
+            print("Use --policy-only with --provider copilot and no custom endpoint or key.", file=sys.stderr)
+            return 2
+        return _check_copilot_policy()
     store = auth.Store()
     acct = store.active()
     use_chatgpt = (prov_name == providers.RESPONSES
@@ -1487,6 +1508,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
+    p.add_argument("--policy-only", action="store_true",
+                   help="check Copilot sign-in and managed policy without sending a prompt or running tools")
     p.add_argument("--provider", default=argparse.SUPPRESS, choices=list(providers.PROVIDERS))
     p.add_argument("--api-base", default=argparse.SUPPRESS, help="API base URL")
     p.add_argument("--api-key-env", default=argparse.SUPPRESS, help="environment variable holding the API key")
@@ -1508,7 +1531,7 @@ def main(argv: list[str] | None = None) -> int:
         return startup_error(str(exc), "invalid_settings", json_run)
     if sys.platform == "win32":
         utf8_when_redirected()
-        problem = windows_problem(args.command)
+        problem = None if getattr(args, "policy_only", False) else windows_problem(args.command)
         if problem:
             return startup_error(problem, "environment", json_run)
     if args.command:
