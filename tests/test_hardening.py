@@ -196,7 +196,7 @@ def test_post_bash_hook_can_compact_output_while_preserving_log_and_status(tmp_p
     ("print('{not json')\n", 5),
     ("import json; print(json.dumps({'output': 123}))\n", 5),
     ("import json; print(json.dumps(['output']))\n", 5),
-    ("import sys; sys.stdout.write('{\"output\": \"bad-\\ud83d\"}')\n", 5),
+    ("import sys; sys.stdout.write(r'{\"output\": \"bad-\\ud83d\"}')\n", 5),
     ("import sys; sys.stdout.buffer.write(b'{\"output\": \"\\xff\"}')\n", 5),
     ("import json; pad = 'a' * (512 * 1024 - 14); print(json.dumps({'output': pad}))\n", 5),
     ("import json; pad = 'a' * (512 * 1024 - 20); print(json.dumps({'output': pad}) + ' extra')\n", 5),
