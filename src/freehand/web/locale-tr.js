@@ -64,6 +64,7 @@ export default {
   "$1 must be a JSON object.": "$1 bir JSON nesnesi olmalıdır.",
   "$1 of $2": "$1 / $2",
   "$1 of interface data · $2 terminals": "$1 arayüz verisi · $2 terminal",
+  "$1 questions": "$1 soru",
   "$1 questions for you": "Size $1 soru var",
   "$1 removed": "$1 kaldırıldı",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -87,6 +88,7 @@ export default {
   "(next turn)": "(sonraki tur)",
   "(no title)": "(başlıksız)",
   "/ commands · @ files · ! your own shell": "/ komutlar · @ dosyalar · ! kendi kabuğunuz",
+  "1 question": "1 soru",
   "1 question for you": "Sizin için 1 soru",
   "7 days": "7 gün",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -113,9 +115,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Oturuma sunucuların adları bildirilir. Model, bash üzerinden `freehand mcp` ile sunuculara "
       + "erişir ve bir sunucunun araçlarını yalnızca ihtiyaç duyduğunda listeler.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Yanıttan sonra bir sonraki mesaj için öneri sunulur. Tab veya → ile kabul edebilirsiniz. "
-      + "Hiçbir şey otomatik olarak gönderilmez. Varsayılan olarak kapalı.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Her yanıttan sonra bir soru önerin. Hiçbir şey otomatik olarak gönderilmez.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Özetleme sırasında ayrıntılar kaybolur ve özetin kendisi de token tüketir. Başlangıç eşiği, "
@@ -198,8 +199,8 @@ export default {
     "Kaydederken uygulanır. Paylaşılan anahtar değişkenleri diğer bağlantıları da etkiler. Ortam "
       + "değişkenleri değişmeden kalır.",
   "Applies after the current turn": "Geçerli turdan sonra uygulanır",
-  "Apply next-question suggestions to": "Sonraki soru önerilerinin kapsamı",
-  "Apply progress updates to": "İlerleme bildirimlerinin kapsamı",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Bu ayarlar tüm sohbetler için geçerlidir. Değişiklikler devam eden tur bittikten sonra uygulanır.",
   "Apply to": "Uygulama kapsamı",
   "Archive": "Arşivle",
   "Archived": "Arşivlendi",
@@ -244,9 +245,7 @@ export default {
   "Branch": "Dal",
   "Branched into a new chat": "Yeni bir sohbet dalı oluşturuldu",
   "Branches": "Dallar",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Araçlar kullanılmadan önce, önemli bulgular elde edildiğinde ve bir süre etkinlik olmadığında "
-      + "kısa ilerleme bilgileri verilir. Varsayılan olarak açık.",
+  "Get brief progress updates while the model works.": "Model çalışırken kısa ilerleme bildirimleri alın.",
   "Browse files": "Dosyalara göz at",
   "By model": "Modele göre",
   "Cancel": "İptal",
@@ -305,6 +304,8 @@ export default {
   "Close terminal…": "Terminali kapat…",
   "Close the sidebar": "Kenar çubuğunu kapat",
   "Close this terminal": "Bu terminali kapat",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Pencereyi kapatınca Freehand sistem tepsisine küçülür. Çıkış yaptığınızda yerel hizmet de durur.",
   "Codex CLI was not installed.": "Codex CLI yüklenmedi.",
   "Collapse queued message": "Kuyruktaki mesajı daralt",
   "Comfortable": "Rahat",
@@ -346,6 +347,15 @@ export default {
     "Bu mesajı göndermek için bir model bağlayın. Model bağlayana kadar mesajınız burada kalır.",
   "Connect a model to start": "Başlamak için bir model bağlayın",
   "Connection added": "Bağlantı eklendi",
+  "Connection icon": "Bağlantı simgesi",
+  "One or two characters": "Bir veya iki karakter",
+  "Custom color": "Özel renk",
+  "Blue": "Mavi",
+  "Violet": "Mor",
+  "Pink": "Pembe",
+  "Orange": "Turuncu",
+  "Green": "Yeşil",
+  "Cyan": "Camgöbeği",
   "Connection check": "Bağlantı kontrolü",
   "Connection check timed out. Try again later.": "Bağlantı denetimi zaman aşımına uğradı. Daha sonra tekrar deneyin.",
   "Connection interrupted — reconnecting…": "Bağlantı kesildi — yeniden bağlanılıyor…",
@@ -483,7 +493,8 @@ export default {
       + "(sandbox) yoktur. Güvenmediğiniz kodlar için kapsayıcı kullanın.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Boş bırakılırsa hizmetin kendi adresi kullanılır. OpenAI API'leri genellikle /v1 içerir.",
-  "Enable next-question suggestions?": "Sonraki soru önerileri etkinleştirilsin mi?",
+  "Enable next-question suggestions for all conversations?":
+    "Tüm sohbetlerde sonraki soru önerileri etkinleştirilsin mi?",
   "Enable suggestions": "Önerileri etkinleştir",
   "Endpoint": "Uç nokta",
   "Endpoint & gateway": "Uç nokta ve ağ geçidi",
@@ -691,6 +702,7 @@ export default {
   "Language & shortcuts": "Dil ve kısayollar",
   "Last 7 days": "Son 7 gün",
   "Leave empty to keep the saved key": "Kayıtlı anahtarı korumak için boş bırakın",
+  "Let the model ask you questions while it works.": "Modelin çalışırken size soru sormasına izin verin.",
   "Letters, digits and dashes": "Harfler, rakamlar ve kısa çizgiler",
   "Light": "Açık",
   "Limit": "Sınır",
@@ -801,7 +813,6 @@ export default {
   "Next image": "Sonraki görsel",
   "Next match": "Sonraki eşleşme",
   "Next question": "Sonraki soru",
-  "Next-question suggestions saved": "Sonraki soru önerileri kaydedildi",
   "No": "Hayır",
   "No MCP servers yet.": "Henüz MCP sunucusu yok.",
   "No additional folders.": "Ek klasör yok.",
@@ -896,8 +907,6 @@ export default {
   "Ollama (local)": "Ollama (yerel)",
   "On": "Açık",
   "On $1": "$1 dalında",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Tek bir döngü, tek bir bash aracı ve modelin kendi düzenlediği bir sohbet dökümü.",
   "Only archived sessions": "Yalnızca arşivlenmiş oturumlar",
   "Only chosen": "Yalnızca seçilenler",
   "Only the $1 turned on below. The service is not asked.":
@@ -983,7 +992,6 @@ export default {
   "Process": "İşlem",
   "Processing tier": "İşleme düzeyi",
   "Progress updates": "İlerleme güncellemeleri",
-  "Progress updates saved": "İlerleme güncellemeleri kaydedildi",
   "Project": "Proje",
   "Project name": "Proje adı",
   "Project scripts": "Proje betikleri",
@@ -1005,6 +1013,7 @@ export default {
   "Put every file back as it was since “$1”": "“$1” sonrasında değişen tüm dosyaları önceki hâline döndür",
   "Put them back": "Geri koy",
   "Question": "Soru",
+  "Proactive questions": "Proaktif sorular",
   "Questions $1": "Sorular $1",
   "Questions already pending": "Zaten bekleyen sorular var",
   "Questions for you": "Size yöneltilen sorular",
@@ -1014,6 +1023,7 @@ export default {
   "Quick switcher": "Hızlı geçiş",
   "Quick switcher results": "Hızlı geçiş sonuçları",
   "Quiet": "Sessiz",
+  "Quit Freehand completely": "Freehand’i tamamen kapat",
   "Ran $1 command": "$1 komut çalıştırıldı",
   "Ran $1 commands": "$1 komut çalıştırıldı",
   "Read only · $1": "Salt okunur · $1",
@@ -1055,6 +1065,12 @@ export default {
   "Resource": "Kaynak",
   "Restart required": "Yeniden başlatma gerekli",
   "Restart service…": "Hizmeti yeniden başlat…",
+  "Restart the local service to change proactive question settings.":
+    "Proaktif soru ayarlarını değiştirmek için yerel hizmeti yeniden başlatın.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Proaktif soru ayarlarını değiştirmek için yerel hizmeti yeniden başlatın. freehand web'i durdurup "
+      + "yeniden başlatın ve adresini tekrar açın.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Sonraki soru önerilerini kullanmak için yerel hizmeti yeniden başlatın. Pencereyi yeniden "
@@ -1373,12 +1389,12 @@ export default {
     "Bu dosya ikili biçimde ya da metin kodlaması UTF-8 değil. Dosyayı indirin veya bir uygulamayla açın.",
   "This is the folder Freehand was opened in: it stays":
     "Bu klasör Freehand’in açıldığı klasör olduğu için kaldırılmaz",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Bu, maliyetlerinizi artırabilir. Her öneri için sohbetin son kısmı ayrı bir istekle bu "
-      + "sohbetin modeline gönderilir. Bu istek sohbetin maliyet sayacına dahil edilmez. İptal işlemi, "
-      + "zaten ücretlendirilmiş tokenların ücretini geri almaz. Öneriler hiçbir zaman kendiliğinden gönderilmez.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Bu, maliyetlerinizi artırabilir. Her öneri için sohbetin son kısmı ayrı bir istekle ilgili sohbetin "
+      + "modeline gönderilir. Bu istek sohbetin maliyet sayacına dahil edilmez. İptal işlemi, zaten "
+      + "ücretlendirilmiş tokenların ücretini geri almaz. Öneriler hiçbir zaman kendiliğinden gönderilmez.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Bu model bağlantının varsayılan ayarlarını devralır. Çıktı alanı boş bırakılırsa çalışma "
       + "ortamının varsayılan değeri kullanılır.",

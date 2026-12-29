@@ -64,6 +64,7 @@ export default {
   "$1 must be a JSON object.": "$1 harus berupa objek JSON.",
   "$1 of $2": "$1 dari $2",
   "$1 of interface data · $2 terminals": "$1 data antarmuka · $2 terminal",
+  "$1 questions": "$1 pertanyaan",
   "$1 questions for you": "$1 pertanyaan untuk Anda",
   "$1 removed": "$1 dihapus",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -87,6 +88,7 @@ export default {
   "(next turn)": "(giliran berikutnya)",
   "(no title)": "(tanpa judul)",
   "/ commands · @ files · ! your own shell": "/ perintah · @ berkas · ! shell Anda sendiri",
+  "1 question": "1 pertanyaan",
   "1 question for you": "1 pertanyaan untuk Anda",
   "7 days": "7 hari",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -115,9 +117,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Sesi diberi tahu nama server. Model mengakses server dari bash dengan `freehand mcp` dan hanya "
       + "meminta daftar alat server saat membutuhkannya.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Saran pesan berikutnya setelah ada balasan. Tekan Tab atau → untuk menerima. Tidak ada pesan "
-      + "yang dikirim otomatis. Secara default nonaktif.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Sarankan pertanyaan lanjutan setelah setiap balasan. Tidak ada yang dikirim otomatis.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Ringkasan menghilangkan sebagian detail dan juga menghabiskan token. Ambang awal dibatasi "
@@ -198,8 +199,9 @@ export default {
     "Diterapkan saat disimpan. Variabel kunci yang digunakan bersama juga memengaruhi koneksi lain. "
       + "Variabel lingkungan tidak berubah.",
   "Applies after the current turn": "Berlaku setelah giliran ini",
-  "Apply next-question suggestions to": "Terapkan saran pertanyaan berikutnya pada",
-  "Apply progress updates to": "Terapkan pembaruan progres pada",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Pengaturan ini berlaku untuk semua percakapan. Perubahan diterapkan setelah giliran yang sedang "
+      + "berlangsung selesai.",
   "Apply to": "Terapkan pada",
   "Archive": "Arsipkan",
   "Archived": "Diarsipkan",
@@ -246,9 +248,7 @@ export default {
   "Branch": "Branch",
   "Branched into a new chat": "Dicabangkan ke obrolan baru",
   "Branches": "Branch",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Pembaruan singkat sebelum alat digunakan, saat ada temuan penting, dan saat tidak ada "
-      + "aktivitas yang terlihat. Secara default aktif.",
+  "Get brief progress updates while the model works.": "Terima kabar singkat tentang kemajuan saat model bekerja.",
   "Browse files": "Jelajahi berkas",
   "By model": "Menurut model",
   "Cancel": "Batal",
@@ -306,6 +306,8 @@ export default {
   "Close terminal…": "Tutup terminal…",
   "Close the sidebar": "Tutup bilah samping",
   "Close this terminal": "Tutup terminal ini",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Menutup jendela menyembunyikan Freehand di baki sistem. Keluar juga menghentikan layanan lokal.",
   "Codex CLI was not installed.": "Codex CLI tidak terinstal.",
   "Collapse queued message": "Ciutkan pesan dalam antrean",
   "Comfortable": "Nyaman",
@@ -346,6 +348,15 @@ export default {
     "Hubungkan model untuk mengirim pesan ini. Pesan Anda tetap di sini hingga model terhubung.",
   "Connect a model to start": "Hubungkan model untuk memulai",
   "Connection added": "Koneksi ditambahkan",
+  "Connection icon": "Ikon koneksi",
+  "One or two characters": "Satu atau dua karakter",
+  "Custom color": "Warna khusus",
+  "Blue": "Biru",
+  "Violet": "Ungu",
+  "Pink": "Merah muda",
+  "Orange": "Oranye",
+  "Green": "Hijau",
+  "Cyan": "Sian",
   "Connection check": "Pemeriksaan koneksi",
   "Connection check timed out. Try again later.": "Waktu pemeriksaan koneksi habis. Coba lagi nanti.",
   "Connection interrupted — reconnecting…": "Koneksi terputus — menghubungkan kembali…",
@@ -484,7 +495,8 @@ export default {
       + "sandbox. Gunakan kontainer untuk kode yang tidak Anda percayai.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Kosongkan untuk menggunakan alamat bawaan layanan. URL API OpenAI biasanya menyertakan /v1.",
-  "Enable next-question suggestions?": "Aktifkan saran pertanyaan berikutnya?",
+  "Enable next-question suggestions for all conversations?":
+    "Aktifkan saran pertanyaan lanjutan untuk semua percakapan?",
   "Enable suggestions": "Aktifkan saran",
   "Endpoint": "Endpoint",
   "Endpoint & gateway": "Endpoint & gateway",
@@ -695,6 +707,7 @@ export default {
   "Language & shortcuts": "Bahasa & pintasan",
   "Last 7 days": "7 hari terakhir",
   "Leave empty to keep the saved key": "Kosongkan untuk mempertahankan kunci tersimpan",
+  "Let the model ask you questions while it works.": "Izinkan model bertanya kepada Anda saat bekerja.",
   "Letters, digits and dashes": "Huruf, angka, dan tanda hubung",
   "Light": "Terang",
   "Limit": "Batas",
@@ -804,7 +817,6 @@ export default {
   "Next image": "Gambar berikutnya",
   "Next match": "Kecocokan berikutnya",
   "Next question": "Pertanyaan berikutnya",
-  "Next-question suggestions saved": "Saran pertanyaan berikutnya disimpan",
   "No": "Tidak",
   "No MCP servers yet.": "Belum ada server MCP.",
   "No additional folders.": "Tidak ada folder tambahan.",
@@ -897,8 +909,6 @@ export default {
   "Ollama (local)": "Ollama (lokal)",
   "On": "Aktif",
   "On $1": "Di $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Satu loop, satu alat bash, dan transkrip yang disunting sendiri oleh model.",
   "Only archived sessions": "Hanya sesi yang diarsipkan",
   "Only chosen": "Hanya yang dipilih",
   "Only the $1 turned on below. The service is not asked.":
@@ -985,7 +995,6 @@ export default {
   "Process": "Proses",
   "Processing tier": "Tingkat pemrosesan",
   "Progress updates": "Pembaruan progres",
-  "Progress updates saved": "Pembaruan progres disimpan",
   "Project": "Proyek",
   "Project name": "Nama proyek",
   "Project scripts": "Skrip proyek",
@@ -1007,6 +1016,7 @@ export default {
   "Put every file back as it was since “$1”": "Kembalikan semua berkas ke keadaan saat “$1”",
   "Put them back": "Kembalikan semuanya",
   "Question": "Pertanyaan",
+  "Proactive questions": "Pertanyaan proaktif",
   "Questions $1": "Pertanyaan $1",
   "Questions already pending": "Sudah ada pertanyaan yang menunggu",
   "Questions for you": "Pertanyaan untuk Anda",
@@ -1016,6 +1026,7 @@ export default {
   "Quick switcher": "Beralih cepat",
   "Quick switcher results": "Hasil pengalih cepat",
   "Quiet": "Senyap",
+  "Quit Freehand completely": "Keluar sepenuhnya dari Freehand",
   "Ran $1 command": "Menjalankan $1 perintah",
   "Ran $1 commands": "Menjalankan $1 perintah",
   "Read only · $1": "Hanya baca · $1",
@@ -1057,6 +1068,12 @@ export default {
   "Resource": "Sumber daya",
   "Restart required": "Perlu dimulai ulang",
   "Restart service…": "Mulai ulang layanan…",
+  "Restart the local service to change proactive question settings.":
+    "Mulai ulang layanan lokal untuk mengubah pengaturan pertanyaan proaktif.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Mulai ulang layanan lokal untuk mengubah pengaturan pertanyaan proaktif. Hentikan dan mulai ulang "
+      + "freehand web, lalu buka kembali alamatnya.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Mulai ulang layanan lokal untuk menggunakan saran pertanyaan berikutnya. Memuat ulang jendela "
@@ -1375,11 +1392,11 @@ export default {
     "Berkas ini berupa berkas biner atau bukan teks UTF-8. Unduh atau buka dengan aplikasi.",
   "This is the folder Freehand was opened in: it stays":
     "Freehand dibuka di folder ini, jadi folder ini tidak dapat dikeluarkan",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
     "Biaya Anda mungkin bertambah. Untuk setiap saran, teks percakapan terbaru dikirim ke model "
-      + "percakapan ini dalam permintaan terpisah yang tidak masuk dalam hitungan biaya percakapan. "
+      + "percakapan tersebut dalam permintaan terpisah yang tidak masuk dalam hitungan biaya percakapan. "
       + "Biaya token yang sudah ditagihkan tetap berlaku meski Anda membatalkan permintaan. Saran tidak "
       + "pernah dikirim secara otomatis.",
   "This model inherits connection defaults. Empty output uses the runtime default.":

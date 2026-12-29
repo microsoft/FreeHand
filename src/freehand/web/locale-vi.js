@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 phải là một đối tượng JSON.",
   "$1 of $2": "$1 trên $2",
   "$1 of interface data · $2 terminals": "$1 dữ liệu giao diện · $2 thiết bị đầu cuối",
+  "$1 questions": "$1 câu hỏi",
   "$1 questions for you": "$1 câu hỏi dành cho bạn",
   "$1 removed": "Đã gỡ $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -89,6 +90,7 @@ export default {
   "(next turn)": "(lượt tiếp theo)",
   "(no title)": "(không có tiêu đề)",
   "/ commands · @ files · ! your own shell": "/ lệnh · @ tệp · ! shell của bạn",
+  "1 question": "1 câu hỏi",
   "1 question for you": "Có 1 câu hỏi dành cho bạn",
   "7 days": "7 ngày",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -118,9 +120,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Mỗi phiên được cung cấp tên các máy chủ. Mô hình truy cập các máy chủ từ bash bằng `freehand "
       + "mcp` và chỉ liệt kê công cụ của từng máy chủ khi cần.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Gợi ý tin nhắn tiếp theo sau khi có phản hồi. Nhấn Tab hoặc → để chấp nhận. Tin nhắn không tự "
-      + "động gửi. Mặc định tắt.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Gợi ý câu hỏi tiếp theo sau mỗi câu trả lời. Không tự động gửi.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Việc tóm tắt làm mất chi tiết và cũng tiêu tốn token. Nếu ngưỡng bắt đầu vượt quá kích thước "
@@ -201,8 +202,8 @@ export default {
     "Áp dụng khi lưu. Các biến chứa khóa dùng chung cũng ảnh hưởng đến những kết nối khác. Các biến "
       + "môi trường vẫn giữ nguyên.",
   "Applies after the current turn": "Áp dụng sau lượt hiện tại",
-  "Apply next-question suggestions to": "Áp dụng gợi ý câu hỏi tiếp theo cho",
-  "Apply progress updates to": "Áp dụng cập nhật tiến độ cho",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Các cài đặt này áp dụng cho mọi cuộc trò chuyện. Thay đổi sẽ có hiệu lực khi lượt hiện tại kết thúc.",
   "Apply to": "Áp dụng cho",
   "Archive": "Lưu trữ",
   "Archived": "Đã lưu trữ",
@@ -249,9 +250,7 @@ export default {
   "Branch": "Nhánh",
   "Branched into a new chat": "Đã tách nhánh thành cuộc trò chuyện mới",
   "Branches": "Các nhánh",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Cập nhật ngắn gọn trước khi dùng công cụ, khi có phát hiện quan trọng và khi không có hoạt "
-      + "động nào hiển thị. Mặc định bật.",
+  "Get brief progress updates while the model works.": "Nhận thông báo ngắn về tiến độ khi mô hình làm việc.",
   "Browse files": "Duyệt tệp",
   "By model": "Theo mô hình",
   "Cancel": "Hủy",
@@ -308,6 +307,8 @@ export default {
   "Close terminal…": "Đóng thiết bị đầu cuối…",
   "Close the sidebar": "Đóng thanh bên",
   "Close this terminal": "Đóng thiết bị đầu cuối này",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Khi đóng cửa sổ, Freehand vẫn chạy trong khay hệ thống. Khi thoát, dịch vụ cục bộ cũng dừng.",
   "Codex CLI was not installed.": "Codex CLI chưa được cài đặt.",
   "Collapse queued message": "Thu gọn tin nhắn đang chờ gửi",
   "Comfortable": "Thoáng",
@@ -348,6 +349,15 @@ export default {
     "Kết nối với một mô hình để gửi tin nhắn này. Tin nhắn sẽ được giữ ở đây cho đến khi bạn kết nối.",
   "Connect a model to start": "Kết nối mô hình để bắt đầu",
   "Connection added": "Đã thêm kết nối",
+  "Connection icon": "Biểu tượng kết nối",
+  "One or two characters": "Một hoặc hai ký tự",
+  "Custom color": "Màu tùy chỉnh",
+  "Blue": "Xanh dương",
+  "Violet": "Tím",
+  "Pink": "Hồng",
+  "Orange": "Cam",
+  "Green": "Xanh lá",
+  "Cyan": "Xanh lơ",
   "Connection check": "Kiểm tra kết nối",
   "Connection check timed out. Try again later.": "Đã hết thời gian chờ kiểm tra kết nối. Hãy thử lại sau.",
   "Connection interrupted — reconnecting…": "Kết nối bị gián đoạn — đang kết nối lại…",
@@ -485,7 +495,7 @@ export default {
       + "container cho mã bạn không tin cậy.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Để trống để dùng địa chỉ mặc định của dịch vụ. API OpenAI thường có /v1.",
-  "Enable next-question suggestions?": "Bật gợi ý câu hỏi tiếp theo?",
+  "Enable next-question suggestions for all conversations?": "Bật gợi ý câu hỏi tiếp theo cho mọi cuộc trò chuyện?",
   "Enable suggestions": "Bật gợi ý",
   "Endpoint": "Điểm cuối",
   "Endpoint & gateway": "Điểm cuối và cổng kết nối",
@@ -694,6 +704,7 @@ export default {
   "Language & shortcuts": "Ngôn ngữ và phím tắt",
   "Last 7 days": "7 ngày qua",
   "Leave empty to keep the saved key": "Để trống để giữ khóa đã lưu",
+  "Let the model ask you questions while it works.": "Cho phép mô hình chủ động hỏi bạn khi làm việc.",
   "Letters, digits and dashes": "Chữ cái, chữ số và dấu gạch ngang",
   "Light": "Sáng",
   "Limit": "Giới hạn",
@@ -804,7 +815,6 @@ export default {
   "Next image": "Ảnh tiếp theo",
   "Next match": "Kết quả khớp tiếp theo",
   "Next question": "Câu hỏi tiếp theo",
-  "Next-question suggestions saved": "Đã lưu cài đặt gợi ý câu hỏi tiếp theo",
   "No": "Không",
   "No MCP servers yet.": "Chưa có máy chủ MCP nào.",
   "No additional folders.": "Không có thư mục bổ sung.",
@@ -899,8 +909,6 @@ export default {
   "Ollama (local)": "Ollama (cục bộ)",
   "On": "Bật",
   "On $1": "Trên $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Một vòng lặp, một công cụ bash và một bản ghi hội thoại do mô hình tự chỉnh sửa.",
   "Only archived sessions": "Chỉ các phiên đã lưu trữ",
   "Only chosen": "Chỉ các mục đã chọn",
   "Only the $1 turned on below. The service is not asked.": "Chỉ $1 mô hình được bật bên dưới. Không truy vấn dịch vụ.",
@@ -984,7 +992,6 @@ export default {
   "Process": "Tiến trình",
   "Processing tier": "Cấp xử lý",
   "Progress updates": "Cập nhật tiến độ",
-  "Progress updates saved": "Đã lưu cài đặt cập nhật tiến độ",
   "Project": "Dự án",
   "Project name": "Tên dự án",
   "Project scripts": "Tập lệnh dự án",
@@ -1006,6 +1013,7 @@ export default {
   "Put every file back as it was since “$1”": "Hoàn nguyên mọi thay đổi đối với các tệp kể từ “$1”",
   "Put them back": "Đặt lại chỗ cũ",
   "Question": "Câu hỏi",
+  "Proactive questions": "Chủ động đặt câu hỏi",
   "Questions $1": "Câu hỏi $1",
   "Questions already pending": "Đã có câu hỏi đang chờ trả lời",
   "Questions for you": "Câu hỏi dành cho bạn",
@@ -1015,6 +1023,7 @@ export default {
   "Quick switcher": "Chuyển nhanh",
   "Quick switcher results": "Kết quả trong công cụ chuyển nhanh",
   "Quiet": "Yên lặng",
+  "Quit Freehand completely": "Thoát hẳn Freehand",
   "Ran $1 command": "Đã chạy $1 lệnh",
   "Ran $1 commands": "Đã chạy $1 lệnh",
   "Read only · $1": "Chỉ đọc · $1",
@@ -1057,6 +1066,12 @@ export default {
   "Resource": "Tài nguyên",
   "Restart required": "Cần khởi động lại",
   "Restart service…": "Khởi động lại dịch vụ…",
+  "Restart the local service to change proactive question settings.":
+    "Hãy khởi động lại dịch vụ cục bộ để thay đổi cài đặt chủ động đặt câu hỏi.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Hãy khởi động lại dịch vụ cục bộ để thay đổi cài đặt chủ động đặt câu hỏi. Dừng và khởi động lại "
+      + "freehand web, sau đó mở lại địa chỉ của dịch vụ.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Khởi động lại dịch vụ cục bộ để dùng tính năng gợi ý câu hỏi tiếp theo. Tải lại cửa sổ chỉ làm "
@@ -1365,13 +1380,13 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "Đây là tệp nhị phân hoặc văn bản không dùng mã hóa UTF-8. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
   "This is the folder Freehand was opened in: it stays": "Thư mục này sẽ được giữ lại vì bạn đã mở Freehand tại đây",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Việc này có thể làm tăng chi phí của bạn. Mỗi gợi ý sẽ gửi nội dung trò chuyện gần đây đến mô "
-      + "hình của cuộc trò chuyện này trong một yêu cầu riêng, không được tính vào bộ đếm chi phí của "
-      + "cuộc trò chuyện. Việc hủy không thể hoàn lại chi phí cho các token đã tính phí. Các gợi ý "
-      + "không bao giờ tự động được gửi.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Việc này có thể làm tăng chi phí của bạn. Mỗi gợi ý sẽ gửi nội dung trò chuyện gần đây đến mô hình "
+      + "của cuộc trò chuyện đó trong một yêu cầu riêng, không được tính vào bộ đếm chi phí của cuộc trò "
+      + "chuyện. Việc hủy không thể hoàn lại chi phí cho các token đã tính phí. Các gợi ý không bao giờ tự "
+      + "động được gửi.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Mô hình này kế thừa cài đặt mặc định của kết nối. Nếu để trống trường đầu ra, mô hình sẽ dùng "
       + "giá trị mặc định của môi trường chạy.",

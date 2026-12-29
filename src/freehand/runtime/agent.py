@@ -798,6 +798,7 @@ class Agent:
         self._last_cache_tokens = 0
         self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
+        self.headless_checkpoint: Callable[[str, int], Any] | None = None
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
@@ -1189,13 +1190,22 @@ class Agent:
         if not p.exists():
             return bool(meta)
         raw = _osutil.read_bytes(p)
+        good = self.state_dir / "transcript.last_good.json"
+        saved_sha = meta.get("transcript_sha")
+        raw_sha = sha(raw)
+        # An offline edit leaves the counters behind. Start from the last accepted context so the usual
+        # between-turn edit path can validate the change and keep the new user message on rejection.
+        if saved_sha and saved_sha != raw_sha and good.is_file():
+            raw = _osutil.read_bytes(good)
+            raw_sha = sha(raw)
         try:
             self.items = self._transcript_items(raw)
-            self.transcript_sha = sha(raw)
+            self.transcript_sha = raw_sha
         except (ValueError, KeyError):
-            good = self.state_dir / "transcript.last_good.json"
-            self.items = self._transcript_items(_osutil.read_bytes(good))
+            raw = _osutil.read_bytes(good)
+            self.items = self._transcript_items(raw)
             self.transcript_sha = ""
+        self.saved_bytes = len(raw)
         self.saved_len = len(self.items)
         # A crash can leave the conversation on disk before its counters. Missing spend isn't zero spend.
         if self.items and "cost_usd" not in meta:
@@ -1873,12 +1883,15 @@ class Agent:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
+                self.journal("user", text=task)
                 self.save_transcript()
                 self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
                          f"api={self.cfg['api_base']}")
             else:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
-            status, summary = self.run_turn(interactive=False)
+            checkpoint = self.headless_checkpoint if not resumed else None
+            with checkpoint(task, 0) if checkpoint else contextlib.nullcontext():
+                status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
@@ -1931,6 +1944,7 @@ class Agent:
                 # Another process may have advanced the session since the button was clicked.
                 if isinstance(text, Resume) and not self.can_resume(text.turn):
                     raise ValueError("This failed request is no longer current.")
+                before = len(self.items)
                 self.flush_notes()
                 if isinstance(text, Resume):
                     self.journal("turn_resume")
@@ -1943,7 +1957,9 @@ class Agent:
                 if self.edited_pending:
                     self.save_meta()
                 started = True
-                status, summary = self.run_turn(interactive=interactive)
+                checkpoint = self.headless_checkpoint if not interactive and isinstance(text, str) else None
+                with checkpoint(text, before) if checkpoint else contextlib.nullcontext():
+                    status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
             except (Cancelled, KeyboardInterrupt):

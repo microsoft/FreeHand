@@ -265,11 +265,10 @@ internal deliberation. The extra instructions, messages and reminders use a few 
 **Settings → General → Progress updates**. Headless runs (`freehand -p`) and runs of the bare runtime leave it off
 unless their config sets it.
 
-With a conversation open, choose **This conversation and new ones** or **New conversations**. A change to a working
-conversation takes effect after its current turn; other existing conversations keep their configuration. The same
-setting can be written as `"progress_updates": true` in `~/.freehand/config.json` for new sessions, or in a session's
-`config.json` before resuming it. Set it to `false` to disable it. Sessions created before it became the default
-keep it off until it is turned on.
+Progress updates, proactive questions and next-question suggestions are global preferences. Changes apply to
+new, open and resumed conversations. A turn already in progress finishes with its original settings. Interactive
+sessions read these preferences from `~/.freehand/config.json` rather than their saved session copies. Changing a
+preference does not rewrite session files. To turn off progress updates, set `"progress_updates": false`.
 
 When enabled, the runtime also adds a reminder to an existing continuation request after five consecutive responses
 without assistant text, or after at least one such response and 60 seconds without an update. A reminder re-arms both
@@ -292,17 +291,16 @@ When disabled, neither the extra prompt nor new reminders are added; earlier con
 
 ### Questions from the model
 
-Set `"request_user_input": false` in `~/.freehand/config.json` to turn off
-[structured questions](usage.md#questions-from-the-model) for new terminal, web and desktop sessions.
-For an existing session, edit its own `config.json` before resuming it. The default is `true`.
+To turn off [structured questions](usage.md#questions-from-the-model), disable
+**Settings → General → Proactive questions** in the browser or desktop app, or set `"request_user_input": false`
+in `~/.freehand/config.json`. This applies to all interactive sessions, including the terminal. The default is `true`.
 When disabled, the model can still ask a question in a normal reply, which ends the turn.
 
 ### Optional next-question suggestions (web and desktop)
 
-**Settings → General → Next question** is off by default and has its own cost confirmation and scope selector.
-Choose **This conversation and new ones** or **New conversations**; other existing conversations are unchanged.
-The setting is `"next_question": true` in the user or session `config.json`. It has no effect on headless or terminal
-agent runs.
+**Settings → General → Next question** is off by default. Enabling it asks you to confirm the potential cost
+for all conversations. The setting is `"next_question": true` in `~/.freehand/config.json`. It has no effect on
+headless or terminal agent runs.
 
 After a successful reply, an open conversation with an empty composer may request one short suggestion from its
 own model, using only bounded, recent user/assistant text. This is a separate inference request, not free UI

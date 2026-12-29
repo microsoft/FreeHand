@@ -63,6 +63,7 @@ export default {
   "$1 must be a JSON object.": "$1 должен быть объектом JSON.",
   "$1 of $2": "$1 из $2",
   "$1 of interface data · $2 terminals": "Данные интерфейса: $1 · Терминалов: $2",
+  "$1 questions": "Вопросов: $1",
   "$1 questions for you": "Вопросов к вам: $1",
   "$1 removed": "Убрано: $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +87,7 @@ export default {
   "(next turn)": "(следующий ход)",
   "(no title)": "(без названия)",
   "/ commands · @ files · ! your own shell": "/ команды · @ файлы · ! ваша командная оболочка",
+  "1 question": "1 вопрос",
   "1 question for you": "К вам 1 вопрос",
   "7 days": "7 дней",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -112,9 +114,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Сессии передаются их имена. Модель обращается к ним из bash с помощью `freehand mcp` и "
       + "запрашивает список инструментов сервера только при необходимости.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "После ответа предлагается следующее сообщение. Нажмите Tab или →, чтобы принять его. "
-      + "Автоматически ничего не отправляется. По умолчанию выключено.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Предлагать следующий вопрос после каждого ответа. Ничего не отправляется автоматически.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "При составлении сводки теряются детали и дополнительно расходуются токены. Если порог сжатия "
@@ -199,8 +200,8 @@ export default {
     "Изменения применяются при сохранении. Изменение общих переменных с ключами затрагивает и "
       + "другие подключения. Переменные окружения не меняются.",
   "Applies after the current turn": "Вступит в силу после текущего хода",
-  "Apply next-question suggestions to": "Где предлагать следующий вопрос",
-  "Apply progress updates to": "Где показывать сообщения о ходе работы",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Эти настройки действуют во всех беседах. Изменения вступят в силу после завершения текущего хода.",
   "Apply to": "Применить к",
   "Archive": "Архивировать",
   "Archived": "В архиве",
@@ -246,9 +247,7 @@ export default {
   "Branch": "Ветка",
   "Branched into a new chat": "Создано ответвление в новой беседе",
   "Branches": "Ветки",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Краткие сообщения перед вызовом инструментов, при важных находках и во время долгих пауз. По "
-      + "умолчанию включены.",
+  "Get brief progress updates while the model works.": "Получайте краткие сообщения о ходе работы модели.",
   "Browse files": "Просмотр файлов",
   "By model": "По моделям",
   "Cancel": "Отмена",
@@ -306,6 +305,8 @@ export default {
   "Close terminal…": "Закрыть терминал…",
   "Close the sidebar": "Закрыть боковую панель",
   "Close this terminal": "Закрыть этот терминал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "При закрытии окна Freehand сворачивается в трей. При выходе также останавливается локальная служба.",
   "Codex CLI was not installed.": "Codex CLI не установлен.",
   "Collapse queued message": "Свернуть сообщение в очереди",
   "Comfortable": "Свободно",
@@ -346,6 +347,15 @@ export default {
     "Подключите модель, чтобы отправить сообщение. До тех пор оно останется здесь.",
   "Connect a model to start": "Подключите модель для начала работы",
   "Connection added": "Подключение добавлено",
+  "Connection icon": "Значок подключения",
+  "One or two characters": "Один или два символа",
+  "Custom color": "Свой цвет",
+  "Blue": "Синий",
+  "Violet": "Фиолетовый",
+  "Pink": "Розовый",
+  "Orange": "Оранжевый",
+  "Green": "Зелёный",
+  "Cyan": "Голубой",
   "Connection check": "Проверка подключения",
   "Connection check timed out. Try again later.":
     "Истекло время ожидания при проверке подключения. Повторите попытку позже.",
@@ -485,7 +495,7 @@ export default {
       + "которому вы не доверяете, используйте контейнер.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Если поле пустое, используется адрес самого сервиса. У API OpenAI адрес обычно содержит /v1.",
-  "Enable next-question suggestions?": "Включить подсказки для следующего вопроса?",
+  "Enable next-question suggestions for all conversations?": "Включить подсказки следующего вопроса во всех беседах?",
   "Enable suggestions": "Включить подсказки",
   "Endpoint": "Эндпоинт",
   "Endpoint & gateway": "Эндпоинт и шлюз",
@@ -702,6 +712,7 @@ export default {
   "Language & shortcuts": "Язык и сочетания клавиш",
   "Last 7 days": "Последние 7 дней",
   "Leave empty to keep the saved key": "Оставьте поле пустым, чтобы сохранить прежний ключ",
+  "Let the model ask you questions while it works.": "Разрешить модели задавать вам вопросы во время работы.",
   "Letters, digits and dashes": "Буквы, цифры и дефисы",
   "Light": "Светлая",
   "Limit": "Лимит",
@@ -811,7 +822,6 @@ export default {
   "Next image": "Следующее изображение",
   "Next match": "Следующее совпадение",
   "Next question": "Следующий вопрос",
-  "Next-question suggestions saved": "Настройки подсказок для следующего вопроса сохранены",
   "No": "Нет",
   "No MCP servers yet.": "Серверов MCP пока нет.",
   "No additional folders.": "Дополнительных папок нет.",
@@ -904,8 +914,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Вкл.",
   "On $1": "В ветке $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один инструмент bash и журнал беседы, который модель редактирует сама.",
   "Only archived sessions": "Только архивные сессии",
   "Only chosen": "Только выбранные",
   "Only the $1 turned on below. The service is not asked.":
@@ -992,7 +1000,6 @@ export default {
   "Process": "Процесс",
   "Processing tier": "Уровень обработки",
   "Progress updates": "Сообщения о ходе работы",
-  "Progress updates saved": "Настройки сообщений о ходе работы сохранены",
   "Project": "Проект",
   "Project name": "Название проекта",
   "Project scripts": "Скрипты проекта",
@@ -1014,6 +1021,7 @@ export default {
   "Put every file back as it was since “$1”": "Отменить во всех файлах изменения, внесённые с момента «$1»",
   "Put them back": "Вернуть на место",
   "Question": "Вопрос",
+  "Proactive questions": "Вопросы по инициативе модели",
   "Questions $1": "Вопросы $1",
   "Questions already pending": "Уже есть вопросы, ожидающие ответа",
   "Questions for you": "Вопросы к вам",
@@ -1023,6 +1031,7 @@ export default {
   "Quick switcher": "Быстрый переход",
   "Quick switcher results": "Результаты поиска для быстрого переключения",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Полностью выйти из Freehand",
   "Ran $1 command": "Выполнено команд: $1",
   "Ran $1 commands": "Выполнено команд: $1",
   "Read only · $1": "Только чтение · $1",
@@ -1065,6 +1074,12 @@ export default {
   "Resource": "Ресурс",
   "Restart required": "Требуется перезапуск",
   "Restart service…": "Перезапустить сервис…",
+  "Restart the local service to change proactive question settings.":
+    "Перезапустите локальную службу, чтобы изменить настройки вопросов по инициативе модели.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Перезапустите локальную службу, чтобы изменить настройки вопросов по инициативе модели. Остановите "
+      + "и снова запустите freehand web, затем заново откройте его адрес.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Чтобы использовать подсказки для следующего вопроса, перезапустите локальный сервис. "
@@ -1381,12 +1396,12 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "Это двоичный файл или текст не в кодировке UTF-8. Скачайте файл или откройте его в приложении.",
   "This is the folder Freehand was opened in: it stays": "В этой папке был открыт Freehand, поэтому убрать её нельзя",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Расходы могут увеличиться. Для каждой подсказки последние сообщения беседы отправляются её "
-      + "модели отдельным запросом. Его стоимость не учитывается в счётчике расходов беседы. Отмена не "
-      + "приведёт к возврату платы за уже учтённые токены. Подсказки никогда не отправляются автоматически.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Расходы могут увеличиться. Для каждой подсказки последние сообщения беседы отправляются её модели "
+      + "отдельным запросом. Его стоимость не учитывается в счётчике расходов беседы. Отмена не приведёт к "
+      + "возврату платы за уже учтённые токены. Подсказки никогда не отправляются автоматически.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Эта модель наследует настройки подключения по умолчанию. Если лимит вывода не задан, "
       + "используется значение по умолчанию для среды выполнения.",

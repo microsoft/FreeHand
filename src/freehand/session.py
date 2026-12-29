@@ -20,7 +20,7 @@ from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import modelmetadata, safepath
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
+from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -189,6 +189,26 @@ def load_settings() -> dict[str, Any]:
         return read_settings()
     except SettingsError:
         return {}
+
+
+CONVERSATION_DEFAULTS = {"progress_updates": True, "request_user_input": True, "next_question": False}
+
+
+def apply_conversation_settings(agent: Agent) -> bool:
+    """Overlay preferences between interactive turns without rewriting any session's config.json."""
+    try:
+        settings = read_settings()
+    except SettingsError:
+        return False  # Keep the last good choices while the user repairs the file.
+    changes = {}
+    for key, default in CONVERSATION_DEFAULTS.items():
+        value = settings.get(key, default)
+        if type(value) is bool and agent.cfg.get(key) is not value:
+            changes[key] = value
+    agent.cfg.update(changes)
+    if "progress_updates" in changes or "request_user_input" in changes:
+        agent.load_prompt()
+    return bool(changes)
 
 
 def gateway() -> dict[str, Any] | None:

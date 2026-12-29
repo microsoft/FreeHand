@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 doit être un objet JSON.",
   "$1 of $2": "$1 sur $2",
   "$1 of interface data · $2 terminals": "$1 de données d’interface · Terminaux : $2",
+  "$1 questions": "$1 questions",
   "$1 questions for you": "Questions à votre attention : $1",
   "$1 removed": "$1 retiré",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -88,6 +89,7 @@ export default {
   "(next turn)": "(prochain tour)",
   "(no title)": "(sans titre)",
   "/ commands · @ files · ! your own shell": "/ commandes · @ fichiers · ! votre propre shell",
+  "1 question": "1 question",
   "1 question for you": "1 question pour vous",
   "7 days": "7 jours",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -118,9 +120,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Chaque session reçoit les noms des serveurs. Le modèle y accède depuis bash avec `freehand "
       + "mcp` et ne demande la liste des outils d’un serveur qu’en cas de besoin.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Suggestion de message à envoyer après une réponse. Tab ou → pour l’accepter. Rien n’est envoyé "
-      + "automatiquement. Désactivée par défaut.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Suggérer une question après chaque réponse. Rien n’est envoyé automatiquement.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Un résumé entraîne une perte de détails et consomme lui-même des tokens. Le seuil de "
@@ -205,8 +206,9 @@ export default {
     "Les modifications prennent effet à l’enregistrement. Les variables de clé partagées affectent "
       + "aussi les autres connexions ; les variables d’environnement restent inchangées.",
   "Applies after the current turn": "Prend effet après le tour en cours",
-  "Apply next-question suggestions to": "Appliquer les suggestions de questions suivantes à",
-  "Apply progress updates to": "Appliquer les points d’avancement à",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Ces réglages s’appliquent à toutes les conversations. Les modifications prennent effet à la fin du "
+      + "tour en cours.",
   "Apply to": "Appliquer à",
   "Archive": "Archiver",
   "Archived": "Archivée",
@@ -253,9 +255,8 @@ export default {
   "Branch": "Branche",
   "Branched into a new chat": "Nouvelle conversation créée à partir de celle-ci",
   "Branches": "Branches",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Brefs points d’avancement avant l’utilisation d’outils, lors de découvertes importantes et en "
-      + "l’absence d’activité visible. Activés par défaut.",
+  "Get brief progress updates while the model works.":
+    "Recevez de brefs points d’avancement pendant le travail du modèle.",
   "Browse files": "Parcourir les fichiers",
   "By model": "Par modèle",
   "Cancel": "Annuler",
@@ -316,6 +317,8 @@ export default {
   "Close terminal…": "Fermer le terminal…",
   "Close the sidebar": "Fermer la barre latérale",
   "Close this terminal": "Fermer ce terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Fermer la fenêtre réduit Freehand dans la zone de notification. Quitter arrête aussi le service local.",
   "Codex CLI was not installed.": "Codex CLI n’a pas été installé.",
   "Collapse queued message": "Réduire le message en attente",
   "Comfortable": "Confortable",
@@ -357,6 +360,15 @@ export default {
     "Connectez un modèle pour envoyer ce message. Il restera ici en attendant.",
   "Connect a model to start": "Connectez un modèle pour commencer",
   "Connection added": "Connexion ajoutée",
+  "Connection icon": "Icône de connexion",
+  "One or two characters": "Un ou deux caractères",
+  "Custom color": "Couleur personnalisée",
+  "Blue": "Bleu",
+  "Violet": "Violet",
+  "Pink": "Rose",
+  "Orange": "Orange",
+  "Green": "Vert",
+  "Cyan": "Cyan",
   "Connection check": "Vérification de la connexion",
   "Connection check timed out. Try again later.":
     "Le délai de vérification de la connexion a expiré. Réessayez plus tard.",
@@ -498,7 +510,8 @@ export default {
       + "d’aucun bac à sable. Utilisez un conteneur pour le code auquel vous ne faites pas confiance.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Si le champ est vide, l’adresse du service est utilisée. Les API OpenAI incluent généralement /v1.",
-  "Enable next-question suggestions?": "Activer les suggestions de questions de suivi ?",
+  "Enable next-question suggestions for all conversations?":
+    "Activer les suggestions de questions pour toutes les conversations ?",
   "Enable suggestions": "Activer les suggestions",
   "Endpoint": "Point de terminaison",
   "Endpoint & gateway": "Point de terminaison et passerelle",
@@ -722,6 +735,8 @@ export default {
   "Language & shortcuts": "Langue et raccourcis",
   "Last 7 days": "7 derniers jours",
   "Leave empty to keep the saved key": "Laisser vide pour conserver la clé enregistrée",
+  "Let the model ask you questions while it works.":
+    "Autorisez le modèle à vous poser des questions pendant son travail.",
   "Letters, digits and dashes": "Lettres, chiffres et tirets",
   "Light": "Clair",
   "Limit": "Limite",
@@ -832,7 +847,6 @@ export default {
   "Next image": "Image suivante",
   "Next match": "Occurrence suivante",
   "Next question": "Question suivante",
-  "Next-question suggestions saved": "Suggestions de questions de suivi enregistrées",
   "No": "Non",
   "No MCP servers yet.": "Aucun serveur MCP pour le moment.",
   "No additional folders.": "Aucun dossier supplémentaire.",
@@ -926,8 +940,6 @@ export default {
   "Ollama (local)": "Ollama (local)",
   "On": "Activé",
   "On $1": "Sur $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Une seule boucle, un seul outil bash et une transcription que le modèle modifie lui-même.",
   "Only archived sessions": "Sessions archivées uniquement",
   "Only chosen": "Sélection uniquement",
   "Only the $1 turned on below. The service is not asked.":
@@ -1017,7 +1029,6 @@ export default {
   "Process": "Processus",
   "Processing tier": "Niveau de traitement",
   "Progress updates": "Messages de progression",
-  "Progress updates saved": "Messages de progression enregistrés",
   "Project": "Projet",
   "Project name": "Nom du projet",
   "Project scripts": "Scripts du projet",
@@ -1039,6 +1050,7 @@ export default {
   "Put every file back as it was since “$1”": "Annuler toutes les modifications apportées aux fichiers depuis « $1 »",
   "Put them back": "Les remettre en place",
   "Question": "Question",
+  "Proactive questions": "Questions proactives",
   "Questions $1": "Questions $1",
   "Questions already pending": "Questions déjà en attente",
   "Questions for you": "Questions à votre intention",
@@ -1048,6 +1060,7 @@ export default {
   "Quick switcher": "Accès rapide",
   "Quick switcher results": "Résultats du sélecteur rapide",
   "Quiet": "Discret",
+  "Quit Freehand completely": "Quitter complètement Freehand",
   "Ran $1 command": "$1 commande exécutée",
   "Ran $1 commands": "Commandes exécutées : $1",
   "Read only · $1": "Lecture seule · $1",
@@ -1090,6 +1103,12 @@ export default {
   "Resource": "Ressource",
   "Restart required": "Redémarrage requis",
   "Restart service…": "Redémarrer le service…",
+  "Restart the local service to change proactive question settings.":
+    "Redémarrez le service local pour modifier les paramètres des questions proactives.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Redémarrez le service local pour modifier les paramètres des questions proactives. Arrêtez et "
+      + "redémarrez freehand web, puis rouvrez son adresse.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Redémarrez le service local pour utiliser les suggestions de questions de suivi. Recharger la "
@@ -1419,13 +1438,13 @@ export default {
       + "ouvrez-le avec une application.",
   "This is the folder Freehand was opened in: it stays":
     "C’est le dossier dans lequel Freehand a été ouvert : il est conservé",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Cette option peut augmenter vos coûts. Pour chaque suggestion, le texte récent de la "
-      + "conversation est envoyé au modèle de cette conversation dans une requête distincte, non "
-      + "comptabilisée dans son compteur de coûts. Une annulation ne rembourse pas les tokens déjà "
-      + "facturés. Les suggestions ne sont jamais envoyées automatiquement.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Cette option peut augmenter vos coûts. Pour chaque suggestion, le texte récent de la conversation "
+      + "est envoyé au modèle de la conversation concernée dans une requête distincte, non comptabilisée "
+      + "dans son compteur de coûts. Une annulation ne rembourse pas les tokens déjà facturés. Les "
+      + "suggestions ne sont jamais envoyées automatiquement.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Ce modèle hérite des paramètres par défaut de la connexion. Si le champ de sortie est vide, la "
       + "valeur par défaut de l’environnement d’exécution s’applique.",

@@ -61,6 +61,7 @@ export default {
   "$1 must be a JSON object.": "$1은(는) JSON 객체여야 합니다.",
   "$1 of $2": "$2 중 $1",
   "$1 of interface data · $2 terminals": "인터페이스 데이터 $1 · 터미널 $2개",
+  "$1 questions": "질문 $1개",
   "$1 questions for you": "사용자에게 보낸 질문 $1개",
   "$1 removed": "$1 제거됨",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -83,6 +84,7 @@ export default {
   "(next turn)": "(다음 턴)",
   "(no title)": "(제목 없음)",
   "/ commands · @ files · ! your own shell": "/ 명령어 · @ 파일 · ! 내 셸",
+  "1 question": "질문 1개",
   "1 question for you": "답변이 필요한 질문 1개",
   "7 days": "7일",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -103,8 +105,7 @@ export default {
   ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists "
       + "a server's tools only when it wants them."]:
     "세션에는 서버 이름이 전달됩니다. 모델은 bash에서 `freehand mcp`로 서버에 접근하고, 필요할 때만 서버의 도구 목록을 조회합니다.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "답변을 받은 후 다음 메시지를 제안합니다. Tab 또는 → 키로 제안을 수락할 수 있으며, 자동으로 전송되지는 않습니다. 기본적으로 꺼져 있습니다.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.": "답변 후 다음 질문을 제안합니다. 자동으로 전송되지 않습니다.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "요약하면 세부 정보가 일부 사라지고 요약 자체에도 토큰이 소모됩니다. 압축 시작 기준이 컨텍스트 윈도우 크기에서 여유 공간을 뺀 값을 초과하면 해당 값으로 제한됩니다.",
@@ -179,8 +180,8 @@ export default {
       + "stay unchanged."]:
     "저장할 때 적용됩니다. 키 변수를 공유하는 다른 연결에도 영향을 미치지만 환경 변수는 변경되지 않습니다.",
   "Applies after the current turn": "현재 턴이 끝나면 적용됩니다",
-  "Apply next-question suggestions to": "다음 질문 제안 적용 대상",
-  "Apply progress updates to": "진행 상황 알림 적용 대상",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "이 설정은 모든 대화에 적용됩니다. 작업 중이면 현재 턴이 끝난 후 변경 사항이 적용됩니다.",
   "Apply to": "적용 대상",
   "Archive": "보관",
   "Archived": "보관됨",
@@ -224,8 +225,7 @@ export default {
   "Branch": "브랜치",
   "Branched into a new chat": "새 대화로 분기됨",
   "Branches": "브랜치",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "도구 사용 전, 주요 내용을 발견했을 때, 작업 소식이 한동안 없을 때 진행 상황을 간단히 알려 줍니다. 기본적으로 켜져 있습니다.",
+  "Get brief progress updates while the model works.": "모델이 작업하는 동안 간단한 진행 상황을 받습니다.",
   "Browse files": "파일 찾아보기",
   "By model": "모델별",
   "Cancel": "취소",
@@ -278,6 +278,8 @@ export default {
   "Close terminal…": "터미널 닫기…",
   "Close the sidebar": "사이드바 닫기",
   "Close this terminal": "이 터미널 닫기",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "창을 닫으면 Freehand가 트레이로 숨겨집니다. 완전히 종료하면 로컬 서비스도 중지됩니다.",
   "Codex CLI was not installed.": "Codex CLI가 설치되지 않았습니다.",
   "Collapse queued message": "대기 중인 메시지 접기",
   "Comfortable": "여유롭게",
@@ -317,6 +319,15 @@ export default {
     "이 메시지를 보내려면 모델을 연결하세요. 연결할 때까지 메시지는 여기에 유지됩니다.",
   "Connect a model to start": "모델을 연결하여 시작하세요",
   "Connection added": "연결 추가됨",
+  "Connection icon": "연결 아이콘",
+  "One or two characters": "한두 글자",
+  "Custom color": "사용자 지정 색상",
+  "Blue": "파란색",
+  "Violet": "보라색",
+  "Pink": "분홍색",
+  "Orange": "주황색",
+  "Green": "녹색",
+  "Cyan": "청록색",
   "Connection check": "연결 확인",
   "Connection check timed out. Try again later.": "연결 확인 시간이 초과되었습니다. 나중에 다시 시도하세요.",
   "Connection interrupted — reconnecting…": "연결이 끊겼습니다 — 다시 연결 중…",
@@ -439,7 +450,7 @@ export default {
     "어느 쪽을 선택해도 명령은 사용자 권한으로 실행됩니다. Freehand에는 샌드박스가 없습니다. 신뢰할 수 없는 코드는 컨테이너에서 실행하세요.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "비워 두면 서비스의 기본값을 사용합니다. OpenAI API 주소에는 일반적으로 /v1이 포함됩니다.",
-  "Enable next-question suggestions?": "다음 질문 추천을 사용하시겠어요?",
+  "Enable next-question suggestions for all conversations?": "모든 대화에서 다음 질문 제안을 켤까요?",
   "Enable suggestions": "추천 사용",
   "Endpoint": "엔드포인트",
   "Endpoint & gateway": "엔드포인트 및 게이트웨이",
@@ -629,6 +640,7 @@ export default {
   "Language & shortcuts": "언어 및 단축키",
   "Last 7 days": "최근 7일",
   "Leave empty to keep the saved key": "저장된 키를 유지하려면 비워 두세요",
+  "Let the model ask you questions while it works.": "모델이 작업 중에 먼저 질문할 수 있도록 합니다.",
   "Letters, digits and dashes": "문자, 숫자 및 하이픈",
   "Light": "라이트",
   "Limit": "한도",
@@ -731,7 +743,6 @@ export default {
   "Next image": "다음 이미지",
   "Next match": "다음 일치 항목",
   "Next question": "다음 질문",
-  "Next-question suggestions saved": "다음 질문 추천 설정을 저장했습니다",
   "No": "아니요",
   "No MCP servers yet.": "아직 MCP 서버가 없습니다.",
   "No additional folders.": "추가 폴더가 없습니다.",
@@ -815,7 +826,6 @@ export default {
   "Ollama (local)": "Ollama(로컬)",
   "On": "켜기",
   "On $1": "$1에서 작업",
-  "One loop, one bash tool, and a transcript the model edits itself.": "루프 하나, bash 도구 하나, 그리고 모델이 직접 편집하는 대화 기록.",
   "Only archived sessions": "보관된 세션만",
   "Only chosen": "선택한 항목만",
   "Only the $1 turned on below. The service is not asked.": "아래에서 활성화한 모델 $1개만 표시합니다. 서비스에 모델 목록을 요청하지 않습니다.",
@@ -897,7 +907,6 @@ export default {
   "Process": "프로세스",
   "Processing tier": "처리 등급",
   "Progress updates": "진행 상황 업데이트",
-  "Progress updates saved": "진행 상황 업데이트 설정을 저장했습니다",
   "Project": "프로젝트",
   "Project name": "프로젝트 이름",
   "Project scripts": "프로젝트 스크립트",
@@ -919,6 +928,7 @@ export default {
   "Put every file back as it was since “$1”": "“$1” 이후 변경된 모든 파일을 당시 상태로 되돌리기",
   "Put them back": "원래 위치로 복원",
   "Question": "질문",
+  "Proactive questions": "먼저 질문하기",
   "Questions $1": "질문 $1",
   "Questions already pending": "이미 대기 중인 질문이 있습니다",
   "Questions for you": "답변이 필요한 질문",
@@ -927,6 +937,7 @@ export default {
   "Quick switcher": "빠른 전환",
   "Quick switcher results": "빠른 전환 검색 결과",
   "Quiet": "조용히",
+  "Quit Freehand completely": "Freehand 완전히 종료",
   "Ran $1 command": "명령 $1개 실행함",
   "Ran $1 commands": "명령어 $1개 실행함",
   "Read only · $1": "읽기 전용 · $1",
@@ -968,6 +979,9 @@ export default {
   "Resource": "리소스",
   "Restart required": "재시작 필요",
   "Restart service…": "서비스 재시작…",
+  "Restart the local service to change proactive question settings.": "먼저 질문하기 설정을 변경하려면 로컬 서비스를 다시 시작하세요.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]: "먼저 질문하기 설정을 변경하려면 로컬 서비스를 다시 시작하세요. freehand web을 중지한 후 다시 시작하고 주소를 다시 여세요.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "다음 질문 추천을 사용하려면 로컬 서비스를 재시작하세요. 창을 다시 로드하면 인터페이스만 새로 고쳐집니다.",
@@ -1249,11 +1263,11 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "바이너리 파일이거나 UTF-8 텍스트가 아닙니다. 다운로드하거나 앱에서 여세요.",
   "This is the folder Freehand was opened in: it stays": "Freehand를 연 폴더이므로 제거할 수 없습니다",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "비용이 늘어날 수 있습니다. 제안을 생성할 때마다 최근 대화 내용을 이 대화의 모델에 별도 요청으로 보냅니다. 이 요청의 비용은 대화 비용 집계에 포함되지 않습니다. "
-      + "취소해도 이미 청구된 토큰 비용은 취소되지 않습니다. 제안이 자동으로 전송되는 일은 없습니다.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "비용이 늘어날 수 있습니다. 제안을 생성할 때마다 최근 대화 내용을 해당 대화의 모델에 별도 요청으로 보냅니다. 이 요청의 비용은 대화 비용 집계에 포함되지 않습니다. 취소해도 "
+      + "이미 청구된 토큰 비용은 취소되지 않습니다. 제안이 자동으로 전송되는 일은 없습니다.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "이 모델은 연결의 기본값을 상속합니다. 출력 값을 비워 두면 런타임 기본값이 적용됩니다.",
   "This month": "이번 달",

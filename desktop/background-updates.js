@@ -129,15 +129,18 @@ function createBackground({ directory, platform, arch, packageType, currentVersi
     return pending;
   }
   function ready() { return Boolean(queued && enabled()); }
-  async function apply() {
+  async function apply({ serviceStopped = false } = {}) {
     if (!ready()) return;
     const { file, asset } = queued;
     queued = null;
     try {
-      if (!await verified(file, asset) || (await callService("/api/ping")).busy !== false) return;
-      await saveDrafts();
-      if (!enabled() || (await callService("/api/ping")).busy !== false) return;
-      await callService("/api/shutdown", {});
+      if (!await verified(file, asset)) return;
+      if (!serviceStopped) {
+        if ((await callService("/api/ping")).busy !== false) return;
+        await saveDrafts();
+        if (!enabled() || (await callService("/api/ping")).busy !== false) return;
+        await callService("/api/shutdown", {});
+      }
       if (platform === "win32") await installWindows(directory, asset, launch);
       else await install(file, packageType, asset);
     } catch { /* Ordinary quit still succeeds. The next launch rechecks the release and verifies the cache. */ }

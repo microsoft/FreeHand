@@ -80,6 +80,17 @@ def client(tmp_path):
     c.close()
 
 
+def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
+    stopped = []
+    client.hub.on_shutdown = lambda: stopped.append(True)
+    monkeypatch.setattr(client.hub.workbench, "terminals_running", lambda: True)
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert not stopped
+    # A confirmed restart still intentionally closes integrated terminals.
+    assert client.request("/api/shutdown", {})[0] == 200
+    assert stopped == [True]
+
+
 @pytest.fixture()
 def project(tmp_path):
     """A folder of its own to work in, so what a turn changes is only what the test made it change."""
@@ -1847,6 +1858,32 @@ def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypa
         assert [e["type"] for e in c.buffer if e["type"] in ("user", "idle")] == ["user", "user", "user", "idle"]
         state = [e["state"] for e in c.buffer if e["type"] == "queue_changed"][-1]
         assert state["busy"] and not state["pending"] and state["reasoning_effort"] == "high"
+    finally:
+        srv.close()
+
+
+def test_stop_while_file_changes_are_compared_returns_the_queued_message(project, monkeypatch):
+    srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("Done.")], [say("Next.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        png = b"\x89PNG\r\n\x1a\nqueued"
+        events = []
+        c.listeners.append(events.append)
+
+        def comparing(commit):
+            c.send("next", [("shot.png", png)], mode="queue")
+            c.interrupt()
+
+        monkeypatch.setattr(c, "report_changes", comparing)
+        c.send("start")
+        c.worker.join(10)
+        assert not c.busy and len(srv.requests) == 2
+        assert not [e for e in events if e["type"] == "user" and e.get("text") == "next"]   # never shown as sent
+        [returned] = [e for e in events if e["type"] == "returned"]
+        assert returned["texts"] == ["next"]
+        assert [base64.b64decode(im["data"]) for im in returned["images"]] == [png]
     finally:
         srv.close()
 

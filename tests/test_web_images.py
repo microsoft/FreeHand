@@ -71,15 +71,27 @@ def test_image_tiles_are_compact_wrap_and_preserve_the_draft(page):
           const box = $('thumbs').getBoundingClientRect();
           return [...document.querySelectorAll('.image-thumb')].every(tile => {
             const r = tile.getBoundingClientRect();
-            return r.width === 76 && r.height === 76 && r.left >= box.left && r.right <= box.right + 1
-              && getComputedStyle(tile.querySelector('img')).objectFit === 'contain';
-          }) && document.documentElement.scrollWidth <= innerWidth
+            const img = tile.querySelector('img'), i = img.getBoundingClientRect();
+            const scale = Math.min(1, 220 / img.naturalWidth, 70 / img.naturalHeight);
+            return Math.abs(i.width - img.naturalWidth * scale) < 1
+              && Math.abs(i.height - img.naturalHeight * scale) < 1
+              && Math.abs(r.width - Math.max(36, i.width + 6)) < 1
+              && Math.abs(r.height - Math.max(36, i.height + 6)) < 1
+              && r.left >= box.left && r.right <= box.right + 1 && getComputedStyle(img).objectFit === 'contain';
+          }) && $('thumbs').scrollWidth <= $('thumbs').clientWidth
+            && document.documentElement.scrollWidth <= innerWidth
             && $('composer').getBoundingClientRect().bottom <= innerHeight;
         })()""")
         titles = page.eval("[...document.querySelectorAll('.image-preview')].map(b => b.title)")
         assert any(title.startswith(name + ' · ') for title in titles)
         assert not page.eval("$('thumbs').querySelector('figcaption')")
         review_screenshots(page, f'image-attachments-{width}')
+    assert page.eval("""(() => {
+      const box = $('thumbs');
+      box.scrollTop = box.scrollHeight;
+      const last = box.lastElementChild.getBoundingClientRect();
+      return box.scrollTop > 0 && last.bottom <= box.getBoundingClientRect().bottom;
+    })()""")
     page.eval("document.querySelector('.image-preview').focus()")
     key(page, 'Enter')
     assert_fitted(page)

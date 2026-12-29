@@ -63,6 +63,7 @@ export default {
   "$1 must be a JSON object.": "$1 має бути об’єктом JSON.",
   "$1 of $2": "$1 з $2",
   "$1 of interface data · $2 terminals": "Дані інтерфейсу: $1 · терміналів: $2",
+  "$1 questions": "Запитань: $1",
   "$1 questions for you": "Запитань до вас: $1",
   "$1 removed": "$1 прибрано",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +87,7 @@ export default {
   "(next turn)": "(наступний хід)",
   "(no title)": "(без назви)",
   "/ commands · @ files · ! your own shell": "/ команди · @ файли · ! власна командна оболонка",
+  "1 question": "1 запитання",
   "1 question for you": "До вас 1 запитання",
   "7 days": "7 днів",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -110,9 +112,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "На початку сеансу модель отримує їхні назви. Вона звертається до них із bash за допомогою "
       + "`freehand mcp` і запитує список інструментів сервера лише за потреби.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Підказка для наступного повідомлення після відповіді. Tab або → — прийняти підказку. Нічого не "
-      + "надсилається автоматично. Типово вимкнено.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Пропонувати наступне запитання після кожної відповіді. Нічого не надсилається автоматично.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "У підсумку втрачаються деталі, а на його створення теж витрачаються токени. Якщо поріг початку "
@@ -197,8 +198,8 @@ export default {
     "Зміни застосовуються під час збереження. Спільні змінні для ключів впливають і на інші "
       + "підключення. Змінні середовища залишаються без змін.",
   "Applies after the current turn": "Застосується після поточного ходу",
-  "Apply next-question suggestions to": "Пропонувати наступне запитання для",
-  "Apply progress updates to": "Показувати повідомлення про перебіг роботи для",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Ці налаштування діють для всіх розмов. Зміни застосуються після завершення поточного ходу.",
   "Apply to": "Застосувати до",
   "Archive": "Архівувати",
   "Archived": "В архіві",
@@ -244,9 +245,7 @@ export default {
   "Branch": "Гілка",
   "Branched into a new chat": "Створено відгалуження в новому чаті",
   "Branches": "Гілки",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Короткі повідомлення перед викликом інструментів, у разі важливих знахідок і коли робота довго "
-      + "триває без повідомлень. Типово ввімкнено.",
+  "Get brief progress updates while the model works.": "Отримуйте короткі повідомлення про перебіг роботи моделі.",
   "Browse files": "Переглянути файли",
   "By model": "За моделями",
   "Cancel": "Скасувати",
@@ -305,6 +304,8 @@ export default {
   "Close terminal…": "Закрити термінал…",
   "Close the sidebar": "Закрити бічну панель",
   "Close this terminal": "Закрити цей термінал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Після закриття вікна Freehand згортається в трей. Вихід також зупиняє локальну службу.",
   "Codex CLI was not installed.": "Codex CLI не встановлено.",
   "Collapse queued message": "Згорнути повідомлення в черзі",
   "Comfortable": "Вільно",
@@ -346,6 +347,15 @@ export default {
     "Підключіть модель, щоб надіслати повідомлення. До того часу воно залишиться тут.",
   "Connect a model to start": "Підключіть модель, щоб почати",
   "Connection added": "Підключення додано",
+  "Connection icon": "Піктограма підключення",
+  "One or two characters": "Один або два символи",
+  "Custom color": "Власний колір",
+  "Blue": "Синій",
+  "Violet": "Фіолетовий",
+  "Pink": "Рожевий",
+  "Orange": "Помаранчевий",
+  "Green": "Зелений",
+  "Cyan": "Блакитний",
   "Connection check": "Перевірка підключення",
   "Connection check timed out. Try again later.": "Час очікування перевірки з’єднання вичерпано. Спробуйте пізніше.",
   "Connection interrupted — reconnecting…": "З’єднання перервано — підключаємося знову…",
@@ -485,7 +495,8 @@ export default {
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Якщо залишити порожнім, використовуватиметься адреса самого сервісу. Адреси API OpenAI "
       + "зазвичай містять /v1.",
-  "Enable next-question suggestions?": "Увімкнути підказки щодо наступного запитання?",
+  "Enable next-question suggestions for all conversations?":
+    "Увімкнути пропозиції наступного запитання для всіх розмов?",
   "Enable suggestions": "Увімкнути підказки",
   "Endpoint": "Кінцева точка",
   "Endpoint & gateway": "Кінцева точка та шлюз",
@@ -702,6 +713,7 @@ export default {
   "Language & shortcuts": "Мова й сполучення клавіш",
   "Last 7 days": "Останні 7 днів",
   "Leave empty to keep the saved key": "Залиште поле порожнім, щоб зберегти поточний ключ",
+  "Let the model ask you questions while it works.": "Дозволити моделі ставити вам запитання під час роботи.",
   "Letters, digits and dashes": "Літери, цифри й дефіси",
   "Light": "Світла",
   "Limit": "Ліміт",
@@ -811,7 +823,6 @@ export default {
   "Next image": "Наступне зображення",
   "Next match": "Наступний збіг",
   "Next question": "Наступне запитання",
-  "Next-question suggestions saved": "Налаштування підказок для наступного запитання збережено",
   "No": "Ні",
   "No MCP servers yet.": "Серверів MCP поки немає.",
   "No additional folders.": "Немає додаткових папок.",
@@ -904,8 +915,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Увімкнено",
   "On $1": "На гілці $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один інструмент bash і журнал розмови, який модель редагує сама.",
   "Only archived sessions": "Лише архівовані сеанси",
   "Only chosen": "Лише вибрані",
   "Only the $1 turned on below. The service is not asked.":
@@ -992,7 +1001,6 @@ export default {
   "Process": "Процес",
   "Processing tier": "Рівень обробки",
   "Progress updates": "Повідомлення про перебіг виконання",
-  "Progress updates saved": "Налаштування повідомлень про перебіг виконання збережено",
   "Project": "Проєкт",
   "Project name": "Назва проєкту",
   "Project scripts": "Скрипти проєкту",
@@ -1014,6 +1022,7 @@ export default {
   "Put every file back as it was since “$1”": "Повернути всі файли до стану на момент «$1»",
   "Put them back": "Повернути на місце",
   "Question": "Запитання",
+  "Proactive questions": "Запитання з ініціативи моделі",
   "Questions $1": "Запитання $1",
   "Questions already pending": "Є запитання, що вже очікують на відповідь",
   "Questions for you": "Запитання до вас",
@@ -1023,6 +1032,7 @@ export default {
   "Quick switcher": "Швидкий перехід",
   "Quick switcher results": "Результати в меню швидкого перемикання",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Повністю вийти з Freehand",
   "Ran $1 command": "Виконано команд: $1",
   "Ran $1 commands": "Виконано команд: $1",
   "Read only · $1": "Лише для читання · $1",
@@ -1065,6 +1075,12 @@ export default {
   "Resource": "Ресурс",
   "Restart required": "Потрібен перезапуск",
   "Restart service…": "Перезапустити сервіс…",
+  "Restart the local service to change proactive question settings.":
+    "Перезапустіть локальну службу, щоб змінити налаштування запитань з ініціативи моделі.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Перезапустіть локальну службу, щоб змінити налаштування запитань з ініціативи моделі. Зупиніть і "
+      + "знову запустіть freehand web, потім повторно відкрийте його адресу.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Щоб використовувати підказки для наступного запитання, перезапустіть локальний сервіс. "
@@ -1382,12 +1398,12 @@ export default {
     "Це двійковий файл або текст у кодуванні, відмінному від UTF-8. Завантажте файл або відкрийте "
       + "його в застосунку.",
   "This is the folder Freehand was opened in: it stays": "У цій папці відкрито Freehand, тому вона залишиться",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Це може збільшити ваші витрати. Для кожної пропозиції останній фрагмент розмови надсилається "
-      + "моделі цієї розмови окремим запитом, який не враховується в лічильнику витрат розмови. "
-      + "Скасування не скасовує вже нарахованої плати за токени. Пропозиції ніколи не надсилаються автоматично.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Це може збільшити ваші витрати. Для кожної пропозиції останній фрагмент розмови надсилається її "
+      + "моделі окремим запитом, який не враховується в лічильнику витрат розмови. Скасування не скасовує "
+      + "вже нарахованої плати за токени. Пропозиції ніколи не надсилаються автоматично.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Ця модель успадковує типові налаштування підключення. Якщо поле виводу порожнє, "
       + "використовується типове значення середовища виконання.",

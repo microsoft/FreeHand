@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 deve ser um objeto JSON.",
   "$1 of $2": "$1 de $2",
   "$1 of interface data · $2 terminals": "$1 de dados da interface · Terminais: $2",
+  "$1 questions": "$1 perguntas",
   "$1 questions for you": "Perguntas para você: $1",
   "$1 removed": "Remoção concluída: $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -88,6 +89,7 @@ export default {
   "(next turn)": "(próximo turno)",
   "(no title)": "(sem título)",
   "/ commands · @ files · ! your own shell": "/ comandos · @ arquivos · ! seu próprio shell",
+  "1 question": "1 pergunta",
   "1 question for you": "1 pergunta para você",
   "7 days": "7 dias",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -115,9 +117,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "A sessão recebe os nomes dos servidores. O modelo os acessa pelo bash com `freehand mcp` e só "
       + "lista as ferramentas de cada servidor quando precisa delas.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Sugestão de próxima mensagem após uma resposta. Tab ou → aceita a sugestão. Nada é enviado "
-      + "automaticamente. Desativada por padrão.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Sugira uma pergunta após cada resposta. Nada é enviado automaticamente.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Um resumo perde detalhes e também consome tokens. Se o limite de início ultrapassar o tamanho "
@@ -200,8 +201,9 @@ export default {
     "As alterações são aplicadas ao salvar. Variáveis de chave compartilhadas também afetam outras "
       + "conexões. As variáveis de ambiente permanecem inalteradas.",
   "Applies after the current turn": "Entra em vigor após o turno atual",
-  "Apply next-question suggestions to": "Aplicar sugestões de próxima pergunta a",
-  "Apply progress updates to": "Aplicar atualizações de progresso a",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Estas configurações valem para todas as conversas. As alterações entram em vigor ao fim do turno em "
+      + "andamento.",
   "Apply to": "Aplicar a",
   "Archive": "Arquivar",
   "Archived": "Arquivada",
@@ -247,9 +249,8 @@ export default {
   "Branch": "Branch",
   "Branched into a new chat": "Ramificação criada em uma nova conversa",
   "Branches": "Branches",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Atualizações breves antes de usar ferramentas, ao fazer descobertas importantes e quando o "
-      + "trabalho segue sem atividade visível. Ativadas por padrão.",
+  "Get brief progress updates while the model works.":
+    "Receba atualizações breves do progresso enquanto o modelo trabalha.",
   "Browse files": "Explorar arquivos",
   "By model": "Por modelo",
   "Cancel": "Cancelar",
@@ -309,6 +310,8 @@ export default {
   "Close terminal…": "Fechar terminal…",
   "Close the sidebar": "Fechar a barra lateral",
   "Close this terminal": "Fechar este terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Ao fechar a janela, o Freehand fica na bandeja do sistema. Ao sair, o serviço local também é encerrado.",
   "Codex CLI was not installed.": "O Codex CLI não foi instalado.",
   "Collapse queued message": "Recolher mensagem na fila",
   "Comfortable": "Confortável",
@@ -350,6 +353,15 @@ export default {
     "Conecte um modelo para enviar esta mensagem. Ela ficará aqui até lá.",
   "Connect a model to start": "Conecte um modelo para começar",
   "Connection added": "Conexão adicionada",
+  "Connection icon": "Ícone da conexão",
+  "One or two characters": "Um ou dois caracteres",
+  "Custom color": "Cor personalizada",
+  "Blue": "Azul",
+  "Violet": "Violeta",
+  "Pink": "Rosa",
+  "Orange": "Laranja",
+  "Green": "Verde",
+  "Cyan": "Ciano",
   "Connection check": "Verificação da conexão",
   "Connection check timed out. Try again later.":
     "O tempo limite da verificação de conexão foi atingido. Tente novamente mais tarde.",
@@ -489,7 +501,7 @@ export default {
       + "Use um contêiner para executar código em que você não confia.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Em branco: usa o endereço do próprio serviço. As APIs da OpenAI geralmente incluem /v1.",
-  "Enable next-question suggestions?": "Ativar sugestões para a próxima pergunta?",
+  "Enable next-question suggestions for all conversations?": "Ativar sugestões de perguntas para todas as conversas?",
   "Enable suggestions": "Ativar sugestões",
   "Endpoint": "Endpoint",
   "Endpoint & gateway": "Endpoint e gateway",
@@ -702,6 +714,7 @@ export default {
   "Language & shortcuts": "Idioma e atalhos",
   "Last 7 days": "Últimos 7 dias",
   "Leave empty to keep the saved key": "Deixe em branco para manter a chave salva",
+  "Let the model ask you questions while it works.": "Permita que o modelo faça perguntas a você enquanto trabalha.",
   "Letters, digits and dashes": "Letras, dígitos e hífens",
   "Light": "Claro",
   "Limit": "Limite",
@@ -811,7 +824,6 @@ export default {
   "Next image": "Próxima imagem",
   "Next match": "Próxima ocorrência",
   "Next question": "Próxima pergunta",
-  "Next-question suggestions saved": "Sugestões para a próxima pergunta salvas",
   "No": "Não",
   "No MCP servers yet.": "Ainda não há servidores MCP.",
   "No additional folders.": "Nenhuma pasta adicional.",
@@ -904,8 +916,6 @@ export default {
   "Ollama (local)": "Ollama (local)",
   "On": "Ativado",
   "On $1": "Em $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Um loop, uma ferramenta bash e uma transcrição que o próprio modelo edita.",
   "Only archived sessions": "Apenas sessões arquivadas",
   "Only chosen": "Apenas os selecionados",
   "Only the $1 turned on below. The service is not asked.":
@@ -992,7 +1002,6 @@ export default {
   "Process": "Processo",
   "Processing tier": "Nível de processamento",
   "Progress updates": "Atualizações de progresso",
-  "Progress updates saved": "Atualizações de progresso salvas",
   "Project": "Projeto",
   "Project name": "Nome do projeto",
   "Project scripts": "Scripts do projeto",
@@ -1014,6 +1023,7 @@ export default {
   "Put every file back as it was since “$1”": "Desfazer todas as alterações nos arquivos desde “$1”",
   "Put them back": "Colocar de volta",
   "Question": "Pergunta",
+  "Proactive questions": "Perguntas proativas",
   "Questions $1": "Perguntas $1",
   "Questions already pending": "Já há perguntas pendentes",
   "Questions for you": "Perguntas para você",
@@ -1023,6 +1033,7 @@ export default {
   "Quick switcher": "Troca rápida",
   "Quick switcher results": "Resultados do seletor rápido",
   "Quiet": "Silencioso",
+  "Quit Freehand completely": "Sair completamente do Freehand",
   "Ran $1 command": "$1 comando executado",
   "Ran $1 commands": "Comandos executados: $1",
   "Read only · $1": "Somente leitura · $1",
@@ -1064,6 +1075,12 @@ export default {
   "Resource": "Recurso",
   "Restart required": "É preciso reiniciar",
   "Restart service…": "Reiniciar serviço…",
+  "Restart the local service to change proactive question settings.":
+    "Reinicie o serviço local para alterar as configurações de perguntas proativas.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Reinicie o serviço local para alterar as configurações de perguntas proativas. Pare e reinicie o "
+      + "freehand web e abra o endereço novamente.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Reinicie o serviço local para usar as sugestões para a próxima pergunta. Recarregar a janela "
@@ -1378,11 +1395,11 @@ export default {
     "Este arquivo é binário ou não contém texto em UTF-8. Baixe o arquivo ou abra-o em um aplicativo.",
   "This is the folder Freehand was opened in: it stays":
     "Esta é a pasta em que o Freehand foi aberto. Ela será mantida",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Isso pode aumentar seus custos. Cada sugestão envia o texto recente da conversa ao modelo "
-      + "desta conversa em uma solicitação separada, que não entra no contador de custos da conversa. O "
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Isso pode aumentar seus custos. Cada sugestão envia o texto recente da conversa ao modelo da "
+      + "respectiva conversa em uma solicitação separada, que não entra no contador de custos da conversa. O "
       + "cancelamento não reverte a cobrança de tokens já faturados. As sugestões nunca são enviadas "
       + "automaticamente.",
   "This model inherits connection defaults. Empty output uses the runtime default.":

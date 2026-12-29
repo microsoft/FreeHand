@@ -368,7 +368,7 @@ def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
     # a run of rows is one card: rounded at its two ends, square where two rows meet
     radii = page.eval("[...document.querySelectorAll('#dialog .pane > .card')].map(c => { "
                       "const s = getComputedStyle(c); return [s.borderTopLeftRadius, s.borderBottomLeftRadius]; })")
-    assert radii == [["16px", "0px"], ["0px", "0px"], ["0px", "16px"], ["16px", "16px"]]
+    assert radii == [["16px", "0px"], ["0px", "0px"], ["0px", "0px"], ["0px", "16px"], ["16px", "16px"]]
     # on or off is a switch, as the system draws one
     assert page.eval("document.querySelector('#dialog .pane .switch').getAttribute('role')") == "switch"
     # the keys have their own page; a shortcut reads as the system writes it
@@ -802,7 +802,8 @@ def test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key(page, monke
     assert auth.Store().api_keys()["OPENAI_API_KEY"] == "sk-fixture-only"
     page.wait_for("document.querySelector('#dialog .models-hero .status').textContent.endsWith('Ready')")
     rows = page.eval("[...document.querySelectorAll('#dialog .conn-sub .what b')].map(b => b.textContent)")
-    assert rows == ["API key", "Model", "Connection check", "Models in the picker", "Thinking"]
+    assert rows == ["API key", "Model", "Connection check", "Models in the picker", "Thinking", "Connection icon"]
+    assert page.eval("document.querySelector('#dialog .connection-icons [aria-pressed=true]').textContent") == "Auto"
     assert page.eval("[...document.querySelectorAll('#dialog .conn-links button')].map(b => b.textContent)") \
         == ["Advanced settings"]
 

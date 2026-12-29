@@ -10,6 +10,7 @@ function load(platform) {
   const listeners = {}, overlays = [];
   let template;
   const context = vm.createContext({
+    quitLabel: () => "Quit Freehand completely", quitFreehand() {},
     process: { platform }, readState: () => ({}), tell() {}, pickFolder() {}, checkUpdates() {}, dialog: {},
     Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => { template = items; } },
     ipcMain: { on: (name, fn) => { listeners[name] = fn; } },
@@ -27,6 +28,8 @@ function load(platform) {
 }
 
 const windows = load("win32");
+assert.equal(windows.items.find((item) => item.accelerator === "Ctrl+Q").click, windows.context.quitFreehand);
+assert.ok(load("linux").items.some((item) => item.role === "quit"));
 // Electron's own zoomIn is Ctrl+Plus, which needs Shift: Ctrl+= had no menu item answering it.
 assert.deepEqual(windows.keys("zoomIn"), [["CmdOrCtrl+=", false], ["CmdOrCtrl+numadd", false]]);
 assert.deepEqual(windows.keys("zoomOut"), [["CmdOrCtrl+numsub", false]]);

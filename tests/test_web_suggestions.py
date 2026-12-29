@@ -183,31 +183,30 @@ def test_attachments_cancel_and_stale_sse_results_are_ignored_and_render_as_text
     assert not page.eval(GHOST)
 
 
-def test_current_scope_default_scope_and_mobile_layout_for_next_question(page, tmp_path):
+def test_global_consent_and_mobile_layout_for_next_question(page, tmp_path):
     session.set_trust(tmp_path, True)
     page.eval("api('/api/sessions', {}).then(made => openSession(made.id)).then(() => true)")
     page.wait_for("Boolean(view.session && view.state)")
     sid = page.eval("view.session")
     page.eval("void openSettings('defaults')")
     page.wait_for(f"Boolean(document.querySelector('{SWITCH}'))")
-    page.eval("const scope = document.querySelector('.suggestion-scope select'); scope.value = 'defaults'; "
-              "scope.dispatchEvent(new Event('change', {bubbles:true}))")
+    assert not page.eval("Boolean(document.querySelector('.suggestion-scope'))")
+    config = session.sessions_dir() / sid / "config.json"
+    original = config.read_bytes()
     ui.click(page, SWITCH)
     page.wait_for("Boolean(document.querySelector('dialog.stacked[open]'))")
+    assert "all conversations" in page.eval("document.querySelector('dialog.stacked').textContent")
     ui.click(page, "dialog.stacked .btn.ink")
     page.wait_for(f"document.querySelector('{SWITCH}').getAttribute('aria-checked') === 'true'")
-    assert session.read_settings()["next_question"] is True and not page.eval("view.state.next_question")
-    page.eval("const scope2 = document.querySelector('.suggestion-scope select'); scope2.value = 'current'; "
-              "scope2.dispatchEvent(new Event('change', {bubbles:true}))")
-    ui.click(page, SWITCH)
-    page.wait_for("Boolean(document.querySelector('dialog.stacked[open]'))")
-    ui.click(page, "dialog.stacked .btn.ink")
     page.wait_for("view.state.next_question === true")
-    assert json.loads((session.sessions_dir() / sid / "config.json").read_text())["next_question"] is True
+    assert session.read_settings()["next_question"] is True and config.read_bytes() == original
+    ui.click(page, SWITCH)
+    page.wait_for("view.state.next_question === false")
+    assert session.read_settings()["next_question"] is False and config.read_bytes() == original
     page.set_viewport(390, 844)
-    assert page.eval("document.querySelector('.suggestion-scope').scrollWidth "
-                     "<= document.querySelector('.suggestion-scope').clientWidth")
-    ui.review_screenshots(page, "next-question-scope-mobile")
+    assert page.eval("document.querySelector('.suggestion-setting').scrollWidth "
+                     "<= document.querySelector('.suggestion-setting').clientWidth")
+    ui.review_screenshots(page, "next-question-mobile")
 
 
 @pytest.mark.parametrize("progress_updates", [False, True])

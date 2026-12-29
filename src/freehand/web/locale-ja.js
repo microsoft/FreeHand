@@ -61,6 +61,7 @@ export default {
   "$1 must be a JSON object.": "$1 は JSON オブジェクトである必要があります。",
   "$1 of $2": "$1 / $2",
   "$1 of interface data · $2 terminals": "UI データ $1 · ターミナル $2 個",
+  "$1 questions": "質問 $1 件",
   "$1 questions for you": "あなたへの質問：$1 件",
   "$1 removed": "$1 を取り除きました",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -83,6 +84,7 @@ export default {
   "(next turn)": "（次のターン）",
   "(no title)": "（無題）",
   "/ commands · @ files · ! your own shell": "/ コマンド · @ ファイル · ! 自分のシェルで実行",
+  "1 question": "質問 1 件",
   "1 question for you": "質問が 1 件あります",
   "7 days": "7 日間",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -103,8 +105,7 @@ export default {
   ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists "
       + "a server's tools only when it wants them."]:
     "セッションにはサーバー名が伝えられます。モデルは bash から `freehand mcp` で各サーバーにアクセスし、必要なときだけサーバーのツール一覧を取得します。",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "返信の後に、次のメッセージの候補を表示します。Tab または → で候補を採用できます。自動送信はされません。デフォルトではオフです。",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.": "返信後に次の質問を提案します。自動送信はされません。",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "要約すると細部が失われ、要約自体にもトークンを消費します。圧縮開始のしきい値は、コンテキストウィンドウから予備枠を引いた値が上限です。",
@@ -178,8 +179,8 @@ export default {
       + "stay unchanged."]:
     "保存時に適用されます。キー用の変数を共有する他の接続にも変更が反映されますが、環境変数自体は変更されません。",
   "Applies after the current turn": "現在のターンの終了後に適用されます",
-  "Apply next-question suggestions to": "次の質問の提案の適用先",
-  "Apply progress updates to": "進捗報告の適用先",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "以下の設定はすべての会話に適用されます。処理中の場合は、現在のターンが終わると変更が反映されます。",
   "Apply to": "適用先",
   "Archive": "アーカイブ",
   "Archived": "アーカイブ済み",
@@ -223,8 +224,7 @@ export default {
   "Branch": "ブランチ",
   "Branched into a new chat": "新しいチャットに分岐しました",
   "Branches": "ブランチ",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "ツールの使用前、重要な発見があったとき、作業中にしばらく応答がないときに、進捗を簡潔に報告します。デフォルトではオンです。",
+  "Get brief progress updates while the model works.": "作業中に進捗を簡潔に報告します。",
   "Browse files": "ファイルを参照",
   "By model": "モデル別",
   "Cancel": "キャンセル",
@@ -278,6 +278,8 @@ export default {
   "Close terminal…": "ターミナルを閉じる…",
   "Close the sidebar": "サイドバーを閉じる",
   "Close this terminal": "このターミナルを閉じる",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "ウィンドウを閉じると Freehand はトレイに格納されます。完全に終了するとローカルサービスも停止します。",
   "Codex CLI was not installed.": "Codex CLI はインストールされませんでした。",
   "Collapse queued message": "キュー内のメッセージを折りたたむ",
   "Comfortable": "ゆったり",
@@ -316,6 +318,15 @@ export default {
   "Connect a model to send this. Your message stays here until you do.": "送信するにはモデルを接続してください。接続するまでメッセージはここに残ります。",
   "Connect a model to start": "モデルに接続して開始",
   "Connection added": "接続を追加しました",
+  "Connection icon": "接続アイコン",
+  "One or two characters": "1～2 文字",
+  "Custom color": "カスタムカラー",
+  "Blue": "青",
+  "Violet": "紫",
+  "Pink": "ピンク",
+  "Orange": "オレンジ",
+  "Green": "緑",
+  "Cyan": "シアン",
   "Connection check": "接続の確認",
   "Connection check timed out. Try again later.": "接続の確認がタイムアウトしました。しばらくしてからもう一度お試しください。",
   "Connection interrupted — reconnecting…": "接続が途切れました — 再接続中…",
@@ -439,7 +450,7 @@ export default {
       + "code you do not trust."]:
     "どちらの場合も、コマンドはあなたの権限で実行されます。Freehand にはサンドボックスがありません。信頼できないコードにはコンテナを使用してください。",
   "Empty: the service's own. OpenAI APIs usually include /v1.": "空欄の場合はサービスの既定値を使用します。OpenAI API の場合、通常は /v1 を含めます。",
-  "Enable next-question suggestions?": "次の質問の提案を有効にしますか？",
+  "Enable next-question suggestions for all conversations?": "すべての会話で次の質問の提案を有効にしますか？",
   "Enable suggestions": "提案を有効にする",
   "Endpoint": "エンドポイント",
   "Endpoint & gateway": "エンドポイントとゲートウェイ",
@@ -629,6 +640,7 @@ export default {
   "Language & shortcuts": "言語とショートカット",
   "Last 7 days": "過去 7 日間",
   "Leave empty to keep the saved key": "保存済みのキーを保持するには空欄にしてください",
+  "Let the model ask you questions while it works.": "作業中にモデルが自分から質問できるようにします。",
   "Letters, digits and dashes": "英字、数字、ハイフン",
   "Light": "ライト",
   "Limit": "上限",
@@ -732,7 +744,6 @@ export default {
   "Next image": "次の画像",
   "Next match": "次の一致箇所",
   "Next question": "次の質問",
-  "Next-question suggestions saved": "次の質問の候補に関する設定を保存しました",
   "No": "いいえ",
   "No MCP servers yet.": "MCP サーバーはまだありません。",
   "No additional folders.": "追加のフォルダーはありません。",
@@ -816,7 +827,6 @@ export default {
   "Ollama (local)": "Ollama（ローカル）",
   "On": "オン",
   "On $1": "$1 上",
-  "One loop, one bash tool, and a transcript the model edits itself.": "1 つのループ、1 つの bash ツール、そしてモデル自身が編集する会話記録。",
   "Only archived sessions": "アーカイブ済みのセッションのみ",
   "Only chosen": "選択したもののみ",
   "Only the $1 turned on below. The service is not asked.": "以下で有効にした $1 件のみ。サービスへの問い合わせは行いません。",
@@ -898,7 +908,6 @@ export default {
   "Process": "プロセス",
   "Processing tier": "処理ティア",
   "Progress updates": "進捗通知",
-  "Progress updates saved": "進捗通知の設定を保存しました",
   "Project": "プロジェクト",
   "Project name": "プロジェクト名",
   "Project scripts": "プロジェクトのスクリプト",
@@ -920,6 +929,7 @@ export default {
   "Put every file back as it was since “$1”": "すべてのファイルを「$1」時点の状態に戻す",
   "Put them back": "元に戻す",
   "Question": "質問",
+  "Proactive questions": "自発的な質問",
   "Questions $1": "質問 $1",
   "Questions already pending": "すでに回答待ちの質問があります",
   "Questions for you": "あなたへの質問",
@@ -928,6 +938,7 @@ export default {
   "Quick switcher": "クイック切り替え",
   "Quick switcher results": "クイックスイッチャーの検索結果",
   "Quiet": "控えめ",
+  "Quit Freehand completely": "Freehand を完全に終了",
   "Ran $1 command": "コマンドを $1 件実行しました",
   "Ran $1 commands": "$1 件のコマンドを実行しました",
   "Read only · $1": "読み取り専用 · $1",
@@ -969,6 +980,9 @@ export default {
   "Resource": "リソース",
   "Restart required": "再起動が必要です",
   "Restart service…": "サービスを再起動…",
+  "Restart the local service to change proactive question settings.": "自発的な質問の設定を変更するには、ローカルサービスを再起動してください。",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]: "自発的な質問の設定を変更するには、ローカルサービスを再起動してください。freehand web を停止して再起動し、アドレスを開き直してください。",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "次の質問の候補を表示するには、ローカルサービスを再起動してください。ウィンドウの再読み込みでは、画面のみが更新されます。",
@@ -1249,11 +1263,11 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "このファイルはバイナリファイルか、UTF-8 以外のテキストです。ダウンロードするか、アプリで開いてください。",
   "This is the folder Freehand was opened in: it stays": "Freehand を開いたときのフォルダーのため、取り除けません",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "料金が増える場合があります。候補を生成するたびに、直近の会話のテキストがこの会話のモデルに別のリクエストとして送信されます。その料金は会話の料金カウンターには含まれません。"
-      + "キャンセルしても、すでに課金されたトークンの料金は取り消せません。候補が自動で送信されることはありません。",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "料金が増える場合があります。候補を生成するたびに、直近の会話のテキストがその会話のモデルに別のリクエストとして送信されます。その料金は会話の料金カウンターには含まれません。キャンセルしても、すでに課金"
+      + "されたトークンの料金は取り消せません。候補が自動で送信されることはありません。",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "このモデルは接続のデフォルト設定を継承します。出力欄が空の場合は、ランタイムのデフォルト値が使われます。",
   "This month": "今月",

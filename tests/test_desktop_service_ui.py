@@ -68,3 +68,28 @@ def test_desktop_automatic_update_setting(client, chrome_page, platform):
     page.eval(f'window.refuse = true; {switch}.click()')
     page.wait_for(f'''{switch}.getAttribute('aria-checked') === 'false' && !{switch}.disabled''')
     assert not page.exceptions
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_full_quit_in_about(client, chrome_page, platform):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": '''
+        window.freehandDesktop = {platform: %s, checkUpdates: async () => ({}),
+          quitFreehand: () => { window.quitRequested = true; }};
+    ''' % json.dumps(platform)})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh'); void openSettings('about')")
+    page.wait_for("!!document.querySelector('.settings-more .card button')")
+    assert not page.eval("!!document.querySelector('.about-hero button')")
+    assert not page.eval("!!document.querySelector('.settings-more + .settings-actions')")
+    button = "document.querySelector('.settings-more .card:last-child button[title=\"Ctrl+Q\"]')"
+    if platform == "win32":
+        page.wait_for(f"{button}?.textContent === '完全退出 Freehand'")
+        assert page.eval(f"{button}.closest('.card').querySelector('.what span').textContent.includes('托盘')")
+        page.set_viewport(420, 600)
+        page.wait_for(f"{button}.getBoundingClientRect().right <= innerWidth")
+        page.eval(f"{button}.click()")
+        assert page.eval("window.quitRequested")
+    else:
+        assert not page.eval(f"!!{button}")
+    assert not page.exceptions

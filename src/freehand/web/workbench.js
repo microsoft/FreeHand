@@ -224,6 +224,19 @@
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
   }
+  // A gateway routes different brands of models. Its own mark stays the same when the model changes.
+  const connectionService = (p, presets) => p.config?.gateway ? null
+    : presets.find((x) => x.id === p.preset || x.name === p.name)
+      || presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config?.api_base || "")
+        && x.config.provider === p.config?.provider
+        && (x.config.auth === "chatgpt") === (p.config?.auth === "chatgpt"));
+  const connectionMark = (p, presets) => {
+    const name = p.name || "";
+    if (p.icon || p.config?.gateway) return brandTile([], name, p.icon);
+    const service = connectionService(p, presets);
+    return service ? serviceTile(service.id, name) : brandTile([p.config?.model || p.default_model], name);
+  };
+
   // where Models is: a connection open, adding one, or one's advanced settings; forgotten when Settings opens
   const modelsView = {};
   let settingsHost = null, settingsKey = "";
@@ -897,7 +910,8 @@
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
       // failed ones wait here until looked at, as the unread do: reviewed, they leave, and All still lists them
-      const tests = { running: (s) => s.busy, failed: (s) => failed(s) && unread(s), unread, all: () => true };
+      const tests = { answers: (s) => s.question_count > 0, running: (s) => s.busy,
+        failed: (s) => failed(s) && unread(s), unread, all: () => true };
       const ago = (ts) => {
         const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
         return m < 1 ? tr("just now") : m < 60 ? tr("$1 min ago", m)
@@ -959,13 +973,17 @@
       const fill = (card, s) => {
         const [dot, main, side, actions] = card.children;
         const [title, sub, now] = main.children;
-        const kind = s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
+        const answering = filter === "answers";
+        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
         if (card.dataset.kind !== kind) {
           card.dataset.kind = kind;
           dot.className = `act-dot ${kind}`;
           if (kind === "working") dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
           actions.replaceChildren();
-          if (s.busy) {
+          dot.replaceChildren();
+          if (answering) {
+            dot.append(icon("questionCircle"));
+          } else if (s.busy) {
             // a small round stop, there while the row is pointed at or reached by keyboard
             const stop = el("button", "icon act-stop");
             stop.type = "button";
@@ -991,11 +1009,14 @@
         title.textContent = s.title || tr("(no title)");
         // where, with what, and how far it has got: one quiet line
         const project = s.project === "No project" ? tr("Conversation") : s.project;
-        const progress = s.busy ? [s.steps ? tr(s.steps === 1 ? "$1 step"
+        const progress = s.busy && !answering ? [s.steps ? tr(s.steps === 1 ? "$1 step"
           : "$1 steps", s.steps) : "",
           s.commands ? tr(s.commands === 1 ? "$1 command" : "$1 commands", s.commands) : ""] : [];
         sub.textContent = [project, s.branch, modelLabel(s.model), ...progress].filter(Boolean).join(" · ");
-        if (s.busy) {
+        if (answering) {
+          const count = s.question_count === 1 ? tr("1 question") : tr("$1 questions", s.question_count);
+          side.replaceChildren(count, icon("chev"));
+        } else if (s.busy) {
           // what the conversation's own live line says: its latest step's description, kept while the model
           // thinks between steps; a command only when its step has none, as the conversation shows it
           const d = s.doing, raw = d?.kind === "command" && !d.label;
@@ -1026,6 +1047,7 @@
       const drawTabs = () => {
         for (const tab of tabs.children) {
           const n = tab.dataset.filter === "all" ? 0 : items.filter(tests[tab.dataset.filter]).length;
+          tab.hidden = tab.dataset.filter === "answers" && !n;
           tab.classList.toggle("on", tab.dataset.filter === filter);
           tab.querySelector(".count").textContent = n ? String(n) : "";
         }
@@ -1034,8 +1056,11 @@
         const data = await request("tasks");
         if (!active(body)) return;
         items = data.items;
-        // opened with nothing running, it shows what finished since it was looked at: what its badge counted
-        if (first && !items.some((s) => s.busy) && items.some(unread)) filter = "unread";
+        // Prioritize questions on open, but never interrupt someone browsing another tab on a refresh.
+        const answers = items.some(tests.answers);
+        if (first || (filter === "answers" && !answers)) {
+          filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
+        }
         first = false;
         draw();
       };
@@ -1055,7 +1080,7 @@
         drawTabs();
         drawEmpty();
       };
-      for (const [key, en] of [["running", "Running"], ["failed", "Failed"],
+      for (const [key, en] of [["answers", "To answer"], ["running", "Running"], ["failed", "Failed"],
         ["unread", "Needs review"], ["all", "All"]]) {
         const tab = el("button", "btn", tr(en));
         tab.type = "button";
@@ -1338,17 +1363,62 @@
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
         ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
-      // the service a connection is to; none for a gateway, which routes each model where its name says, whatever
-      // the endpoint left beside it
-      const serviceOf = (p) => p.config.gateway ? null : data.presets.find((x) => x.name === p.name)
-        || data.presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config.api_base || "")
-          && x.config.provider === p.config.provider
-          && (x.config.auth === "chatgpt") === (p.config.auth === "chatgpt"));
-      const mark = (p) => {
-        const initial = ((p.name || "?").trim() || "?").slice(0, 1).toUpperCase(), service = serviceOf(p);
-        if (p.config.gateway) return brandTile([], initial);
-        return service ? serviceTile(service.id, initial) : brandTile([p.config.model || p.default_model], initial);
+      const iconSettings = (p, line, sub) => {
+        const icons = el("div", "connection-icons"), label = tr("Connection icon");
+        icons.setAttribute("role", "group");
+        icons.setAttribute("aria-label", label);
+        const defaults = autoMonogram(p.name), letters = el("input"), custom = el("input");
+        letters.type = "text";
+        letters.placeholder = defaults.text;
+        letters.autocomplete = "off";
+        letters.title = tr("One or two characters");
+        letters.setAttribute("aria-label", letters.title);
+        custom.type = "color";
+        custom.title = tr("Custom color");
+        custom.setAttribute("aria-label", custom.title);
+        const auto = button(tr("Auto"), () => update(null));
+        auto.setAttribute("aria-label", auto.textContent);
+        const titles = [tr("Blue"), tr("Violet"), tr("Pink"), tr("Orange"), tr("Green"), tr("Cyan")];
+        const colors = connectionColors.map((color, i) => {
+          const swatch = el("button", "icon-swatch");
+          swatch.type = "button";
+          swatch.style.backgroundColor = color;
+          swatch.title = titles[i];
+          swatch.setAttribute("aria-label", swatch.title);
+          swatch.onclick = () => pick(color);
+          return swatch;
+        });
+        const sync = (choice) => {
+          letters.value = choice?.text || "";
+          custom.value = choice?.color || defaults.color;
+          auto.setAttribute("aria-pressed", String(!choice));
+          colors.forEach((node, i) => node.setAttribute("aria-pressed", String(choice?.color === connectionColors[i])));
+        };
+        // Clicking a color also commits a focused text field. Keep those writes in order.
+        let pending = Promise.resolve();
+        const update = (choice) => {
+          sync(choice);
+          pending = pending.then(guard(async () => {
+            try {
+              await post("connection", { operation: "icon", id: p.id, icon: choice });
+              p.icon = choice;
+              line.querySelector(".svc-mark").replaceWith(connectionMark(p, data.presets));
+            } catch (error) { sync(p.icon); throw error; }
+          }));
+        };
+        const pick = (color) => {
+          const text = [...letters.value.trim()].slice(0, 2).join("") || defaults.text;
+          update({ text, color });
+        };
+        letters.onchange = custom.onchange = () => pick(custom.value);
+        letters.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) letters.blur(); };
+        const palette = el("div", "icon-palette");
+        palette.append(...colors, custom);
+        icons.append(auto, letters, palette);
+        sync(p.icon);
+        return sub(label, "", icons);
       };
+      const serviceOf = (p) => connectionService(p, data.presets);
       // a model as people say it (Claude Opus 5.5), with the gateway's word for where it comes from (acme);
       // the exact ID stays in the tooltip and in what is saved
       const modelOf = (p) => p.config.model || p.default_model || "";
@@ -1383,7 +1453,7 @@
           words.append(el("span", "eyebrow", tr("New conversations use")), title,
             el("span", `status ${tone}`, [current.name, modelSource(id), said].filter(Boolean).join(" · ")));
           // the model's brand in the large tile: what new conversations use is a model, not a route
-          const tile = brandTile([id], ((current.name || "?").trim() || "?").slice(0, 1).toUpperCase());
+          const tile = brandTile([id], current.name);
           tile.classList.add("large");
           hero.append(tile, words);
         } else {
@@ -1412,7 +1482,7 @@
         shown.title = modelOf(p);
         sub.append(shown, el("span", `state ${tone}`, said));
         what.append(sub);
-        line.append(mark(p), what);
+        line.append(connectionMark(p, data.presets), what);
         if (isDefault) {
           const badge = el("span", "svc-default");
           badge.append(icon("check"), el("span", "", tr("Default")));
@@ -1444,9 +1514,9 @@
         });
         if (!open) return [line];
         line.classList.add("open");
-        return [line, ...details(p, isDefault)];
+        return [line, ...details(p, isDefault, line)];
       };
-      const details = (p, isDefault) => {
+      const details = (p, isDefault, line) => {
         const rows = [];
         const sub = (title, detail, ...controls) => { const c = card(title, detail, ...controls);
           c.classList.add("conn-sub"); return c; };
@@ -1726,6 +1796,7 @@
           await save(p, { reasoning_effort: v || null });
           toast(tr("Saved"));
         }))));
+        rows.push(iconSettings(p, line, sub));
         const more = el("div", "card conn-sub conn-links");
         const advanced = button(tr("Advanced settings"), () => {
           modelsView.advanced = p.id; panels.models(body, sid, options);
@@ -1766,8 +1837,8 @@
             const words = el("span", "words");
             words.append(el("b", "", preset.id === "chatgpt" ? "ChatGPT" : preset.name.replace(/ \(local\)$/, "")),
               el("span", "", hint));
-            tile.append(preset.id === "custom" ? brandTile([], preset.name.slice(0, 1))
-              : serviceTile(preset.id, preset.name.slice(0, 1)), words);
+            tile.append(preset.id === "custom" ? brandTile([], preset.name)
+              : serviceTile(preset.id, preset.name), words);
             tile.addEventListener("click", () => { modelsView.adding = preset.id; draw(); });
             grid.append(tile);
           }
@@ -2012,11 +2083,6 @@
         return [p.config.model || p.default_model || tr("Service default"),
           said || (signs ? tr("Sign in below") : tr("Needs a key")), !said];
       };
-      // a connection's mark: its service's brand, or for a gateway or a custom endpoint the brand of its model
-      const brands = (p) => {
-        const preset = data.presets.find((x) => x.id === p.preset || x.name === p.name);
-        return [preset && serviceBrand(preset.id), p.config?.model || p.default_model];
-      };
       const redraw = async (profile) => {
         selected = profile; dirty = false;
         options.selected?.(profile.id);
@@ -2037,7 +2103,7 @@
           const isDefault = p.id && p.id === data.active, editing = p === profile || (p.id && p.id === profile.id);
           if (isDefault) row.classList.add("svc-current");
           if (editing) { row.classList.add("selected"); row.setAttribute("aria-current", "true"); }
-          const tile = brandTile(brands(p), ((p.name || "+").trim() || "+").slice(0, 1).toUpperCase());
+          const tile = connectionMark(p, data.presets);
           const what = el("div", "what");
           // a name the person gave is theirs: "Gateway" stays Gateway in Chinese too
           what.append(el("b", p.name ? "raw" : "", p.name || tr("New connection")));
@@ -2686,6 +2752,12 @@
       }
       if (desktop?.checkUpdates) help.push(card(tr("Updates"), "", button(tr("Check for updates"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
+      if (desktop?.platform === "win32" && desktop.quitFreehand) {
+        const quit = button(tr("Quit Freehand completely"), () => desktop.quitFreehand());
+        quit.title = "Ctrl+Q";
+        help.push(card(tr("Application"), tr("Closing the window hides Freehand in the tray. "
+          + "Quitting also stops the local service."), quit));
+      }
       const config = card(tr("Configuration"), data.config_ok ? "" : data.config_error,
         value(data.config_ok ? tr("Valid") : tr("Invalid")));
       if (!data.config_ok) config.append(button(tr("Back up and reset…"), async () => {

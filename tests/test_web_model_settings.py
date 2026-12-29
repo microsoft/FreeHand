@@ -544,3 +544,52 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"API key\"]').placeholder") \
         == "Leave empty to keep the saved key"
     assert not chrome_page.exceptions
+
+
+def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, chrome_page, monkeypatch):
+    import test_connections as connections
+
+    page = chrome_page
+    model = "copilot/gemini-flash"
+    monkeypatch.setattr(ui, "models_now", lambda *args: [model])
+    cid = connections.add(client, "LLM Proxy", {
+        "provider": "openai-chat", "model": model,
+        "gateway": {"api_base": "http://127.0.0.1:18765/v1", "api_key_env": "DEMO_GATEWAY_KEY"},
+    }, key="fixture-only", default=True)
+    start(page, client, wb.create(client))
+    assert page.eval("$('service').textContent") == "LLM Proxy"
+    row = f"document.querySelector('.model-conn[data-connection=\"{cid}\"]')"
+    mark = f"{row}.querySelector('.svc-mark').innerHTML"
+    page.eval("void openSettings('account')")
+    page.wait_for(f"Boolean({row})")
+    generated = page.eval(mark)
+    glyph = f"{row}.querySelector('.connection-glyph')"
+    assert page.eval(f"{glyph}.textContent") == "L"
+    assert page.eval(f"getComputedStyle({glyph}).color") == "rgb(255, 255, 255)"
+    assert page.eval(f"{glyph}.offsetWidth === {glyph}.offsetHeight && {glyph}.offsetWidth >= 24")
+    page.eval(f"{row}.click()")
+    page.wait_for("document.querySelector('.models-hero .model-logo') !== null")
+    hero = page.eval("document.querySelector('.models-hero .model-logo').outerHTML")
+    letters = "document.querySelector('.connection-icons input[type=text]')"
+    color = "document.querySelector('.connection-icons input[type=color]')"
+    page.eval(f"{letters}.value = 'LP'; {letters}.dispatchEvent(new Event('change'))")
+    page.eval("document.querySelector('.connection-icons [aria-label=Violet]').click()")
+    page.wait_for(f"{glyph}.textContent === 'LP' && {glyph}.style.backgroundColor === 'rgb(124, 58, 237)'")
+    page.eval(f"{color}.value = '#ffee88'; {color}.dispatchEvent(new Event('change'))")
+    page.wait_for(f"{glyph}.style.backgroundColor === 'rgb(255, 238, 136)'")
+    assert page.eval(f"getComputedStyle({glyph}).color") == "rgb(255, 255, 255)"
+    chosen = page.eval(mark)
+    assert chosen != generated
+    assert page.eval("document.querySelector('.models-hero .model-logo').outerHTML") == hero
+    page.eval("void openSettings('account', 'advanced')")
+    advanced = f"document.querySelector('.connection-row[data-connection=\"{cid}\"] .svc-mark')"
+    page.wait_for(f"Boolean({advanced})")
+    assert page.eval(f"{advanced}.innerHTML") == chosen
+    page.eval("void openSettings('account')")
+    page.wait_for(f"Boolean({row})")
+    assert page.eval(mark) == chosen
+    page.eval(f"if ({row}.ariaExpanded !== 'true') {row}.click()")
+    page.eval(f"{letters}.value = '代理'; {letters}.dispatchEvent(new Event('change'))")
+    page.wait_for(f"{glyph}.textContent === '代理'")
+    page.eval("document.querySelector('.connection-icons [aria-label=Auto]').click()")
+    page.wait_for(f"{mark} === {json.dumps(generated)}")
