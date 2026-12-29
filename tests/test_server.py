@@ -1790,6 +1790,11 @@ def test_queued_images_can_be_withdrawn_or_returned_on_stop(project, mode):
         assert end["not_sent"] == end["give_back"] == ["look"]
         assert end["returned_images"][0]["data"] == data
         assert not any(e["type"] == "returned" for e in seen)
+        assert end["return_id"]
+        assert project.request(at)[1]["returned"] == [
+            {"type": "returned", "texts": ["look"], "images": end["returned_images"],
+             "return_id": end["return_id"], "seq": end["seq"]}
+        ]
         assert not (project.hub.controller(sid).dir / "images").exists()
     finally:
         srv.close()

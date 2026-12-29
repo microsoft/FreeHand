@@ -2310,9 +2310,17 @@ function showEvent(ev) {
         const back = !view.replaying && ev.give_back && ev.give_back.length;
         add(el("div", "note", "Not sent: " + ev.not_sent.join(" / ") + (back ? " · back in the input" : "")));
         if (back) {
-          restoreUserMessage(ev.give_back.join("\n\n"));
-          view.images.push(...(ev.returned_images || []));
-          drawThumbs();
+          if (ev.return_id) {
+            restoreFollowups([{
+              return_id: ev.return_id,
+              texts: ev.give_back,
+              images: ev.returned_images || [],
+            }]);
+          } else {
+            restoreUserMessage(ev.give_back.join("\n\n"));
+            view.images.push(...(ev.returned_images || []));
+            drawThumbs();
+          }
         }
       }
       if (!view.replaying) {

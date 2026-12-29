@@ -390,6 +390,17 @@ class Controller:
             if kind == "returned":
                 event["return_id"] = uuid.uuid4().hex
                 self.pending_returns[event["return_id"]] = event
+            elif kind == "turn_end" and event.get("status") == "interrupted" and event.get("give_back"):
+                # Keep stopped follow-ups until a tab saves them, so switching chats mid-Stop cannot lose them.
+                return_id = uuid.uuid4().hex
+                event["return_id"] = return_id
+                self.pending_returns[return_id] = {
+                    "type": "returned",
+                    "texts": list(event["give_back"]),
+                    "images": list(event.get("returned_images") or []),
+                    "return_id": return_id,
+                    "seq": self.seq,
+                }
             self.buffer.append(event)
             listeners = list(self.listeners)
         for listener in listeners:
