@@ -776,6 +776,10 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     return interleaved or "openrouter.ai" in host, fill_empty
 
 
+def _domain_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     """Use the provider's field names without changing effort levels. `request_extra` overrides these fields."""
     if not effort:
@@ -787,7 +791,8 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     if host.endswith(".mistral.ai") and slug.startswith("deepseek-v4"):
         # Hosted DeepSeek takes Mistral's effort field, not the native DeepSeek thinking toggle.
         return {"reasoning_effort": "none" if off else eff}
-    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
+    if _domain_matches(host, "deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2",
+                                                                 "deepseek-v4")):
         if off:
             return {"thinking": {"type": "disabled"}}
         out: dict[str, Any] = {"thinking": {"type": "enabled"}}
@@ -831,14 +836,14 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
             return {"reasoning_effort": "none" if off else eff}
         return {}
-    if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
+    if _domain_matches(host, "groq.com") and slug.startswith(("gpt-oss", "qwen3")):
         if off:
             return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}
         return {"reasoning_effort": eff}
-    if ("generativelanguage.googleapis.com" in host or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4",
-                                                                         "o1", "o3", "o4", "gpt-5", "gpt-6",
-                                                                         "grok-3-mini", "grok-4", "qwen3", "qwen4"))):
-        if off and "generativelanguage.googleapis.com" in host:
+    google = _domain_matches(host, "generativelanguage.googleapis.com")
+    if google or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4", "o1", "o3", "o4", "gpt-5", "gpt-6",
+                                  "grok-3-mini", "grok-4", "qwen3", "qwen4")):
+        if off and google:
             return {}
         return {"reasoning_effort": eff}
     return {}

@@ -319,3 +319,15 @@ def test_chat_stream_rejects_ambiguous_parallel_continuation(index):
             {"choices": [{"delta": {"tool_calls": starts}}]},
             {"choices": [{"delta": {"tool_calls": [tail]}, "finish_reason": "tool_calls"}]},
         ]), agent)
+
+
+@pytest.mark.parametrize('domain, model, expected', [
+    ('deepseek.com', 'custom', {'thinking': {'type': 'enabled'}}),
+    ('groq.com', 'gpt-oss', {'reasoning_effort': 'high'}),
+    ('generativelanguage.googleapis.com', 'custom', {'reasoning_effort': 'high'}),
+])
+def test_effort_fields_require_a_complete_domain(domain, model, expected):
+    for host in (domain, 'api.' + domain):
+        assert providers._chat_effort('high', host, model) == expected
+    for host in ('other' + domain, domain + '.example'):
+        assert providers._chat_effort('high', host, model) == {}

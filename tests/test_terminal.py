@@ -527,7 +527,8 @@ def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_bac
     drv.send("\r")                                                # Continue with ChatGPT
     said(drv, "Sign-in failed")
     lines = drv.out.splitlines()
-    first = next(i for i, ln in enumerate(lines) if ln.startswith("https://auth.example"))
+    prefix = url.partition("?")[0] + "?"
+    first = next(i for i, ln in enumerate(lines) if ln.startswith(prefix))
     joined = "".join(lines[first:first + 5])
     assert url in joined                                           # the wrapped pieces join back into the link
     assert copied == [url] and "ssh -L 1455:127.0.0.1:1455" in " ".join(drv.out.split())
