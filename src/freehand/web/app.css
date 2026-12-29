@@ -485,7 +485,8 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
   min-width: 24px; min-height: 24px; border-radius: var(--radius-s); color: var(--muted); vertical-align: baseline; }
 .file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
-.say table { border-collapse: collapse; font-size: var(--text-m); overflow-wrap: normal; }
+/* A block around the native row groups lets Chromium resolve drags outside the grid by line, not table start/end. */
+.say table { display: block; border-collapse: collapse; font-size: var(--text-m); overflow-wrap: normal; }
 /* Split the gap so dragging just past a word's start doesn't select wrapped text in the previous cell. */
 .say th, .say td { border-bottom: 1px solid var(--hair); padding: 6px 8px; text-align: left; vertical-align: top; }
 .say th:first-child, .say td:first-child { padding-left: 0; }
@@ -870,7 +871,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
    button stay in the window */
 #drawer > header > .drawer-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #drawer > header > .drawer-tabs button { flex: none; }
-#drawer-body { flex: 1; overflow: auto; padding: 14px 18px 30px; min-height: 0; }
+#drawer-body { --drawer-gutter: 18px; flex: 1; overflow: auto; padding: 14px var(--drawer-gutter) 30px; min-height: 0; }
 .d-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
 .d-list button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 3px 8px;
                  border-radius: var(--radius-s); font: var(--text-s)/1.6 var(--mono); }
@@ -897,6 +898,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-s); color: var(--muted);
   margin-bottom: 14px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+/* These grids must fill the drawer. Extend each row into its padding without changing column widths. */
+:is(.items, .data-table) tr { position: relative; }
+:is(.items, .data-table) tr::before, :is(.items, .data-table) tr::after {
+  content: ""; position: absolute; inset-block: 0; width: var(--drawer-gutter); }
+:is(.items, .data-table) tr::before { right: 100%; }
+:is(.items, .data-table) tr::after { left: 100%; }
 .items { width: 100%; border-collapse: collapse; font-size: var(--text-s); }
 .items td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--hair); vertical-align: baseline; }
 .items .kind { white-space: nowrap; font-weight: 500; }
