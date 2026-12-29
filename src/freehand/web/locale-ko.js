@@ -351,6 +351,7 @@ export default {
   "Copy diagnostics": "진단 정보 복사",
   "Copy image": "이미지 복사",
   "Copy its path": "경로 복사",
+  "Copy link address": "링크 주소 복사",
   "Copy path": "경로 복사",
   "Copy reply": "답변 복사",
   "Copy saved": "사본 저장됨",

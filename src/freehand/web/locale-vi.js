@@ -382,6 +382,7 @@ export default {
   "Copy diagnostics": "Sao chép thông tin chẩn đoán",
   "Copy image": "Sao chép ảnh",
   "Copy its path": "Sao chép đường dẫn",
+  "Copy link address": "Sao chép địa chỉ liên kết",
   "Copy path": "Sao chép đường dẫn",
   "Copy reply": "Sao chép câu trả lời",
   "Copy saved": "Đã lưu bản sao",

@@ -381,6 +381,7 @@ export default {
   "Copy diagnostics": "Salin data diagnostik",
   "Copy image": "Salin gambar",
   "Copy its path": "Salin jalurnya",
+  "Copy link address": "Salin alamat tautan",
   "Copy path": "Salin jalur",
   "Copy reply": "Salin jawaban",
   "Copy saved": "Salinan disimpan",

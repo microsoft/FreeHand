@@ -317,3 +317,57 @@ def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrom
     click(page, '.picture-stage img')
     assert page.eval("dialog.open && !dialog.querySelector('.pop')")
     assert not page.exceptions
+
+
+def test_copy_web_link_keeps_the_address_and_does_not_open_it(preview):
+    page, _, _ = preview
+    url = 'https://github.com/example/docs?lang=zh&tab=api#install'
+    text = f'Visit [the guide]({url}) or http://localhost:8000.'
+    page.eval(f'log.replaceChildren(sayNode({json.dumps(text)}))')
+    page.eval("""
+        window.links = log.querySelectorAll('a.web-link');
+        window.copies = log.querySelectorAll('.web-copy');
+        navigator.clipboard.writeText = async text => { window.copied = text; };
+        log.addEventListener('click', e => {
+          if (e.target.closest('a')) { window.opened = true; e.preventDefault(); }
+        });
+    """)
+    assert page.eval('copies.length') == 2
+    assert page.eval("getComputedStyle(copies[0]).pointerEvents") == 'none'
+    assert page.eval("links[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
+    x, y = page.eval('((r) => [r.x+r.width/2,r.y+r.height/2])(links[0].getBoundingClientRect())')
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for("getComputedStyle(copies[0]).pointerEvents === 'auto'")
+    click(page, '#log .web-copy')
+    page.wait_for("copies[0].classList.contains('copied')")
+    assert page.eval('copied') == url and not page.eval('window.opened')
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 1, 'y': 1})
+    page.wait_for("copies[0].title === 'Copy link address' && getComputedStyle(copies[0]).opacity === '0'")
+    page.eval('links[1].focus()')
+    key(page, 'Tab')
+    assert page.eval('document.activeElement === copies[1]')
+    key(page, 'Enter')
+    page.wait_for("window.copied === 'http://localhost:8000'")
+    assert not page.eval('window.opened')
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("copies[0].getAttribute('aria-label')") == '复制链接地址'
+    page.call('Emulation.setTouchEmulationEnabled', {'enabled': True})
+    page.wait_for("getComputedStyle(copies[0]).position === 'static'")
+    click(page, '#log a.web-link')
+    assert page.eval('window.opened')
+
+
+def test_link_copy_stays_reachable_in_a_scrollable_table_header(preview):
+    page, _, cwd = preview
+    (cwd / 'notes.md').write_text('| [Guide](https://github.com) | Name |\n| --- | --- |\n| A | B |')
+    click(page, '#log .file-open[data-file="notes.md"]')
+    page.wait_for("Boolean(document.querySelector('#drawer th .web-copy'))")
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }; "
+              "document.querySelector('#drawer th .web-link').focus()")
+    key(page, 'Tab')
+    page.wait_for('''(() => {
+      const button = document.querySelector('#drawer th .web-copy'), r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    })()''')
+    click(page, '#drawer th .web-copy')
+    assert page.eval('window.copied') == 'https://github.com'

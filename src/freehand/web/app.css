@@ -484,9 +484,11 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--violet) 30%, transparent);
   text-underline-offset: 3px; }
 .file-open:hover { text-decoration-color: currentColor; }
-.file-more { display: inline-flex; align-items: center; justify-content: center; margin-left: 4px; padding: 0 5px;
+.file-more, .web-copy { display: inline-flex; align-items: center; justify-content: center;
+  margin-left: 4px; padding: 0 5px;
   min-width: 24px; min-height: 24px; border-radius: var(--radius-s); color: var(--muted); vertical-align: baseline; }
-.file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
+.web-copy { min-width: 22px; min-height: 19px; padding: 0 3px; vertical-align: middle; }
+:is(.file-more, .web-copy):is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
 /* A block around the native row groups lets Chromium resolve drags outside the grid by line, not table start/end. */
 .say table { display: block; border-collapse: collapse; font-size: var(--text-m); overflow-wrap: normal; }
@@ -1184,14 +1186,17 @@ a, .file-open { color: var(--link); }
 .web-icon { display: inline-block; width: 14px; height: 14px; vertical-align: -.125em; margin: 0 .25em 0 .1em;
   border-radius: 3px; }
 /* the globe and a code host's mark are drawn in the link's own colour */
-.file-link { position: relative; }
-.file-more { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
+.file-link, .web-ref { position: relative; }
+.file-more, .web-copy { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
   opacity: 0; pointer-events: none; transition: opacity .12s; background: var(--raised); box-shadow: var(--shadow); }
-.file-link:hover .file-more, .file-link:focus-within .file-more { opacity: 1; pointer-events: auto; }
+/* A table's scrolling viewport clips anything above its header. */
+th .web-copy { position: static; transform: none; }
+.file-link:is(:hover, :focus-within) .file-more, .web-ref:is(:hover, :has(:focus-visible)) .web-copy {
+  opacity: 1; pointer-events: auto; }
 .act, .code-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px;
   min-height: 28px; padding: 5px; border-radius: var(--radius-s); color: var(--muted); }
 .act:hover, .code-bar button:hover { background: var(--hover); color: var(--ink); }
-.act.copied, button.copied { color: var(--ok); opacity: 1; }
+.act.copied, .web-copy.copied, button.copied { color: var(--ok); opacity: 1; }
 .btn[aria-pressed="true"], .code-bar button[aria-pressed="true"] { background: var(--press); color: var(--ink); }
 .pop :is([role="menuitem"], [role="menuitemradio"]) { min-height: 32px; }
 .you .acts, .say .foot { gap: 3px; }
@@ -1339,9 +1344,9 @@ body.resizing { cursor: col-resize; user-select: none; }
   .palette-option small { max-width: 36%; }
 }
 @media (hover: none), (pointer: coarse) {
-  .file-more, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
-  .file-more { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
-  .act, .code-bar button, .file-more { min-height: 32px; min-width: 32px; }
+  .file-more, .web-copy, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
+  .file-more, .web-copy { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
+  .act, .code-bar button, .file-more, .web-copy { min-height: 32px; min-width: 32px; }
 }
 
 /* the opening animation (splash.js): the page's background, light or dark, until the logo flies to the sidebar */

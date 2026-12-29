@@ -381,6 +381,7 @@ export default {
   "Copy diagnostics": "Копировать диагностические данные",
   "Copy image": "Копировать изображение",
   "Copy its path": "Копировать путь",
+  "Copy link address": "Копировать адрес ссылки",
   "Copy path": "Копировать путь",
   "Copy reply": "Копировать ответ",
   "Copy saved": "Копия сохранена",

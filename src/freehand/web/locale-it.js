@@ -390,6 +390,7 @@ export default {
   "Copy diagnostics": "Copia dati diagnostici",
   "Copy image": "Copia immagine",
   "Copy its path": "Copia il percorso",
+  "Copy link address": "Copia indirizzo link",
   "Copy path": "Copia percorso",
   "Copy reply": "Copia risposta",
   "Copy saved": "Copia salvata",

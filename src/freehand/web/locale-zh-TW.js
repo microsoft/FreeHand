@@ -339,6 +339,7 @@ export default {
   "Copy diagnostics": "複製診斷資訊",
   "Copy image": "複製圖片",
   "Copy its path": "複製路徑",
+  "Copy link address": "複製連結網址",
   "Copy path": "複製路徑",
   "Copy reply": "複製回覆",
   "Copy saved": "副本已儲存",

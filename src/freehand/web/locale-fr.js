@@ -394,6 +394,7 @@ export default {
   "Copy diagnostics": "Copier les informations de diagnostic",
   "Copy image": "Copier l’image",
   "Copy its path": "Copier son chemin",
+  "Copy link address": "Copier l’adresse du lien",
   "Copy path": "Copier le chemin",
   "Copy reply": "Copier la réponse",
   "Copy saved": "Copie enregistrée",
