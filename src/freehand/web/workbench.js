@@ -1352,22 +1352,21 @@
         ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
       const iconSettings = (p, line, sub) => {
-        const icons = el("div", "connection-icons"), label = tr("Connection icon", "连接图标");
+        const icons = el("div", "connection-icons"), label = tr("Connection icon");
         icons.setAttribute("role", "group");
         icons.setAttribute("aria-label", label);
         const defaults = autoMonogram(p.name), letters = el("input"), custom = el("input");
         letters.type = "text";
         letters.placeholder = defaults.text;
         letters.autocomplete = "off";
-        letters.title = tr("One or two characters", "一到两个字符");
+        letters.title = tr("One or two characters");
         letters.setAttribute("aria-label", letters.title);
         custom.type = "color";
-        custom.title = tr("Custom color", "自定义颜色");
+        custom.title = tr("Custom color");
         custom.setAttribute("aria-label", custom.title);
-        const auto = button(tr("Auto", "自动"), () => update(null));
+        const auto = button(tr("Auto"), () => update(null));
         auto.setAttribute("aria-label", auto.textContent);
-        const titles = [tr("Blue", "蓝色"), tr("Violet", "紫色"), tr("Pink", "粉色"), tr("Orange", "橙色"),
-          tr("Green", "绿色"), tr("Cyan", "青色")];
+        const titles = [tr("Blue"), tr("Violet"), tr("Pink"), tr("Orange"), tr("Green"), tr("Cyan")];
         const colors = connectionColors.map((color, i) => {
           const swatch = el("button", "icon-swatch");
           swatch.type = "button";
