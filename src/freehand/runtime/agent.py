@@ -1576,7 +1576,7 @@ class Agent:
         # A follow-up may change the retained tail without changing the paid summary request at all.
         summary_key = _compaction.fingerprint([self.provider.name, self.cfg.get("model"), self.cfg.get("api_base"),
                                                prepared["previous"], prepared["history"], prepared["prefix"]])
-        if summary_key == self.meta.get("rejected_compaction"):
+        if summary_key in (self.meta.get("rejected_compaction"), self.meta.get("nonshrinking_compaction")):
             return False
         original, original_cfg = self.items, self.cfg
         last_context, context_est = self.meta["last_context_tokens"], self.context_est
@@ -1650,6 +1650,10 @@ class Agent:
             if deadline and deadline not in kept:
                 replacement.insert(1, deadline)
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
+            # A normal reply clears the API-rejection guard, but cannot make the same paid summary useful.
+            # Keep only a digest, not a second copy of the conversation, including across restart.
+            self.meta["nonshrinking_compaction"] = summary_key
+            self.save_meta()
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False
         # A concurrent transcript edit must win over the summary of the old version.
@@ -1660,6 +1664,7 @@ class Agent:
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
         write_json(archive, {"items": original})
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
+        self.meta.pop("nonshrinking_compaction", None)
         self._summary_key = summary_key
         self.items = replacement
         self.request_ends = []

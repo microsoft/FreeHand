@@ -686,3 +686,37 @@ def test_zero_budget_prevents_even_the_first_summary(tmp_path):
         assert not server.requests
     finally:
         server.close()
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_nonshrinking_summary_not_repaid_on_tail_growth_or_restart(tmp_path, split):
+    a, mod = agent(tmp_path)
+    if split:
+        a.items = [*a.items[:-1], user('current request'), call('bash', 1, command='pwd'),
+                   {'type': 'function_call_output', 'call_id': 'call_bash_1', 'output': 'a' * 14000},
+                   call('bash', 2, command='pwd'),
+                   {'type': 'function_call_output', 'call_id': 'call_bash_2', 'output': 'b' * 1200}]
+        a.save_transcript()
+    seen = []
+
+    def reply():
+        seen.append(a._compacting)
+        content = 'x' * 40000 if a._compacting else 'ok'
+        return {'status': 'completed', 'output': [say(content)], 'usage': {'input_tokens': 100}}
+
+    a.call_model = reply
+    assert a.run_turn(interactive=True) == ('replied', 'ok')
+    parts = 2 if split else 1
+    assert seen == [True] * parts + [False]
+    a.items.append(user('tail'))
+    a.save_transcript()
+    resumed = mod.Agent(a.h)
+    assert resumed.start()
+    a = resumed
+    resumed.call_model = reply
+    assert not resumed.compact_context(force=True)
+    assert seen == [True] * parts + [False]
+    resumed.items[0] = user('updated request' + 'x' * 12000)
+    resumed.save_transcript()
+    assert not resumed.compact_context(force=True)
+    assert seen == [True] * parts + [False] + [True] * parts
