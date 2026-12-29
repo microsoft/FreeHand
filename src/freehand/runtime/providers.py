@@ -752,6 +752,12 @@ _INTERLEAVED_RE = re.compile(
 _MISTRAL_MODELS = ("mistral", "codestral", "devstral", "ministral", "pixtral")
 
 
+def _on(host: str, *domains: str) -> bool:
+    """Whether *host* is one of *domains* or a subdomain of one: "api.z.ai" is on z.ai, "notz.ai" and
+    "z.ai.example.com" are not. A bare suffix or substring test would also match look-alike hosts."""
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
 def _chat_target(api_base: Any, model: Any) -> tuple[str, str, str]:
     host = (urllib.parse.urlparse(str(api_base or "")).hostname or "").lower()
     raw = str(model or "").lower()
@@ -763,17 +769,16 @@ def _chat_sends_reasoning(setting: Any, host: str, slug: str, items: list[dict[s
     """(send_reasoning, fill_empty_on_tool_calls). DeepSeek, Moonshot/Kimi, Z.ai/GLM, MiniMax and Qwen expect earlier
     `reasoning_content` back during tool-call turns (DeepSeek and Kimi reject a missing field with HTTP 400); OpenRouter
     verifies `reasoning_details`. Generic compatible servers often reject unknown fields on assistant messages."""
-    interleaved = (any(host.endswith(h) for h in _INTERLEAVED_HOSTS)
+    interleaved = (_on(host, *_INTERLEAVED_HOSTS)
                    or bool(_INTERLEAVED_RE.match(slug))
                    or any(isinstance(i, dict) and i.get("reasoning_details") for i in items))
-    fill_empty = (any(host.endswith(h) for h in ("deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com",
-                                                 "bigmodel.cn", "z.ai"))
+    fill_empty = (_on(host, "deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com", "bigmodel.cn", "z.ai")
                   or bool(re.match(r"^(?:deepseek-(?:reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)", slug)))
     if setting in (True, "on", "true", "always"):
         return True, fill_empty
     if setting in (False, "off", "false", "never"):
         return False, False
-    return interleaved or "openrouter.ai" in host, fill_empty
+    return interleaved or _on(host, "openrouter.ai"), fill_empty
 
 
 def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
@@ -782,19 +787,19 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         return {}
     eff = str(effort)
     off = eff in ("none", "off")
-    if "openrouter.ai" in host:
+    if _on(host, "openrouter.ai"):
         return {"reasoning": {"effort": "none" if off else eff}}
-    if host.endswith(".mistral.ai") and slug.startswith("deepseek-v4"):
+    if _on(host, "mistral.ai") and slug.startswith("deepseek-v4"):
         # Hosted DeepSeek takes Mistral's effort field, not the native DeepSeek thinking toggle.
         return {"reasoning_effort": "none" if off else eff}
-    if host.endswith("deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
+    if _on(host, "deepseek.com") or slug.startswith(("deepseek-reasoner", "deepseek-v3.2", "deepseek-v4")):
         if off:
             return {"thinking": {"type": "disabled"}}
         out: dict[str, Any] = {"thinking": {"type": "enabled"}}
         if slug.startswith(("deepseek-v4", "deepseek-flash")):
             out["reasoning_effort"] = eff
         return out
-    if host.endswith(("moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com")) or slug.startswith(("kimi-k2", "kimi-k3")):
+    if _on(host, "moonshot.ai", "moonshot.cn", "kimi.ai", "kimi.com") or slug.startswith(("kimi-k2", "kimi-k3")):
         if slug.startswith("kimi-k3"):
             return {} if off else {"reasoning_effort": eff}
         if slug.startswith("kimi-k2.7"):
@@ -802,7 +807,7 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("kimi-k2.5", "kimi-k2.6")):
             return {"thinking": {"type": "disabled" if off else "enabled"}}
         return {}
-    if host.endswith(("bigmodel.cn", "z.ai")) or slug.startswith(("glm-4.5", "glm-4.6", "glm-4.7", "glm-5")):
+    if _on(host, "bigmodel.cn", "z.ai") or slug.startswith(("glm-4.5", "glm-4.6", "glm-4.7", "glm-5")):
         if re.match(r"glm-(?:5\.[3-9]|[6-9])", slug):     # GLM-5.3 and later always think; disabled -> error
             return {"thinking": {"type": "enabled"}} if off else {"thinking": {"type": "enabled"},
                                                                   "reasoning_effort": eff}
@@ -812,33 +817,33 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
     if slug == "minimax-m4" and host in ("api.minimax.io", "api.minimax.cn", "api.minimaxi.com"):
         # M4 always reasons adaptively; off/none are not valid effort values.
         return {"reasoning_effort": eff} if eff in ("low", "medium", "high", "xhigh", "max") else {}
-    if host.endswith(("minimax.io", "minimax.cn", "minimaxi.com")) or slug.startswith(("minimax-m2", "minimax-m3")):
+    if _on(host, "minimax.io", "minimax.cn", "minimaxi.com") or slug.startswith(("minimax-m2", "minimax-m3")):
         if slug.startswith("minimax-m3.1"):                # always thinks, low to max; disabled/none -> 400
             return {} if off else {"reasoning_effort": eff}
         if slug.startswith("minimax-m3"):
             return {"thinking": {"type": "disabled" if off else "adaptive"}}
         return {}                                              # MiniMax-M2.x always thinks
-    if host.endswith(("aliyuncs.com", "qwencloud.com")):
+    if _on(host, "aliyuncs.com", "qwencloud.com"):
         if off:
             return {"enable_thinking": False}
         qwen_out: dict[str, Any] = {"enable_thinking": True}
         if slug.startswith(("qwen3.8", "qwen4")):
             qwen_out["reasoning_effort"] = eff
         return qwen_out
-    if host.endswith("mistral.ai") or slug.startswith(("mistral-large-4", "mistral-medium-26", "mistral-medium-3")):
+    if _on(host, "mistral.ai") or slug.startswith(("mistral-large-4", "mistral-medium-26", "mistral-medium-3")):
         if slug.startswith("mistral-large-4"):
             return {} if off else {"reasoning_effort": eff}
         if slug.startswith(("mistral-medium-26", "mistral-medium-3")):
             return {"reasoning_effort": "none" if off else eff}
         return {}
-    if host.endswith("groq.com") and slug.startswith(("gpt-oss", "qwen3")):
+    if _on(host, "groq.com") and slug.startswith(("gpt-oss", "qwen3")):
         if off:
             return {"reasoning_effort": "none"} if slug.startswith("qwen3") else {}
         return {"reasoning_effort": eff}
-    if ("generativelanguage.googleapis.com" in host or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4",
+    if (_on(host, "generativelanguage.googleapis.com") or slug.startswith(("gemini-2.5", "gemini-3", "gemini-4",
                                                                          "o1", "o3", "o4", "gpt-5", "gpt-6",
                                                                          "grok-3-mini", "grok-4", "qwen3", "qwen4"))):
-        if off and "generativelanguage.googleapis.com" in host:
+        if off and _on(host, "generativelanguage.googleapis.com"):
             return {}
         return {"reasoning_effort": eff}
     return {}
@@ -1155,7 +1160,7 @@ class Chat:
         cfg = agent.cfg
         host, raw, slug = _chat_target(cfg.get("api_base"), cfg.get("model"))
         send_reasoning, fill_empty = _chat_sends_reasoning(cfg.get("send_reasoning", "auto"), host, slug, agent.items)
-        mistral = host.endswith("mistral.ai") or slug.startswith(_MISTRAL_MODELS)
+        mistral = _on(host, "mistral.ai") or slug.startswith(_MISTRAL_MODELS)
         id_map: dict[str, str] = {}
         messages: list[dict[str, Any]] = [{"role": "system", "content": agent.prompt}]
         for it in self.normalize_parts(imagefiles.outgoing(agent, self.name)):
@@ -1181,7 +1186,7 @@ class Chat:
                 # A tool result the model wrote as content parts is refused by a gateway that wants a
                 # string there; the transcript keeps what the model wrote.
                 messages.append({**it, "content": _plain(it.get("content"))} if role == "tool" else it)
-        if "openrouter.ai" in host and ("anthropic/" in raw or slug.startswith("claude-")):
+        if _on(host, "openrouter.ai") and ("anthropic/" in raw or slug.startswith("claude-")):
             messages = _chat_mark_anthropic_cache(messages)
         stream = bool(cfg.get("stream", True))
         body: dict[str, Any] = {"model": deployment(cfg["model"], cfg.get("accounts")), "messages": messages,
@@ -1202,7 +1207,7 @@ class Chat:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
+        if _on((urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower(), "openrouter.ai"):
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)

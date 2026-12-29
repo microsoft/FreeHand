@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import re
 import secrets
 import threading
 from urllib.parse import quote, unquote, urlsplit
@@ -66,7 +67,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         # The opaque sandbox can read its own static assets, including ES modules, but carries no app authority.
         self.send_header("Access-Control-Allow-Origin", "*")
-        source = f"http://127.0.0.1:{self.server.server_port}/{grant}/" if grant else "'none'"
+        # Only a minted token (secrets.token_urlsafe) is echoed into the header.
+        ok = bool(grant) and re.fullmatch(r"[A-Za-z0-9_-]+", grant) is not None
+        source = f"http://127.0.0.1:{self.server.server_port}/{grant}/" if ok else "'none'"
         self.send_header("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; "
                          f"script-src 'unsafe-inline' {source}; style-src 'unsafe-inline' {source}; "
                          f"img-src data: blob: {source}; font-src data: {source}; media-src {source}; "

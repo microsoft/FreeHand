@@ -35,6 +35,13 @@ class Closed(Exception):
     """The connection ended (a close frame, or the socket went away)."""
 
 
+def _tls_context() -> ssl.SSLContext:
+    """Certificate- and hostname-checked TLS, never below 1.2 (older Pythons and OpenSSL builds still allow 1.0/1.1)."""
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def _proxy_for(scheme: str, host: str) -> str | None:
     """Return an HTTP(S) proxy URL for *host* when configured and not bypassed by NO_PROXY."""
     if not host or host in ("127.0.0.1", "localhost", "::1") or urllib.request.proxy_bypass(host):
@@ -60,7 +67,7 @@ def _connect(host: str, port: int, scheme: str, timeout: float,
     if on_socket is not None:
         on_socket(raw)
     if p.scheme == "https":
-        raw = ssl.create_default_context().wrap_socket(raw, server_hostname=phost)
+        raw = _tls_context().wrap_socket(raw, server_hostname=phost)
         if on_socket is not None:
             on_socket(raw)
     authority = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
@@ -99,7 +106,7 @@ class WebSocket:
         host, port = u.hostname or "", u.port or (443 if secure else 80)
         ht = min(timeout, handshake_timeout)
         raw = _connect(host, port, u.scheme, ht, on_socket=on_socket, check_cancel=check_cancel)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if secure else raw
+        self.sock = _tls_context().wrap_socket(raw, server_hostname=host) if secure else raw
         if secure and on_socket is not None:
             on_socket(self.sock)
         self.sock.settimeout(ht)
