@@ -7209,13 +7209,6 @@ async function openSettings(tab = null, adding = null) {
         words.append(el("b", "", `Freehand ${data.version}`),
                      el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
         hero.append(mark, words);
-        if (desktop?.platform === "win32" && desktop.quitFreehand) {
-          const quit = el("button", "btn", "Quit Freehand completely");
-          quit.type = "button";
-          quit.title = "Ctrl+Q";
-          quit.addEventListener("click", () => desktop.quitFreehand());
-          hero.append(quit);
-        }
         pane.append(hero, el("h3", "", "Where things are"));
         for (const [label, path] of [["Settings", data.paths.config], ["Conversations", data.paths.sessions]]) {
           const button = el("button", "btn", "Copy path");
@@ -7279,6 +7272,15 @@ async function openSettings(tab = null, adding = null) {
         const more = el("div", "settings-more");
         if (tab === "skills") pane.prepend(more); else pane.append(more);
         window.freehandWorkbench.render(extra, more);
+      }
+      if (tab === "about" && desktop?.platform === "win32" && desktop.quitFreehand) {
+        const actions = el("div", "settings-actions");
+        const quit = el("button", "btn", "Quit Freehand completely");
+        quit.type = "button";
+        quit.title = "Ctrl+Q";
+        quit.addEventListener("click", () => desktop.quitFreehand());
+        actions.append(quit);
+        pane.append(actions);
       }
     };
     for (const [id, label] of TABS) {

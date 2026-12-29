@@ -74,12 +74,14 @@ def test_desktop_automatic_update_setting(client, chrome_page, platform):
 def test_full_quit_in_about(client, chrome_page, platform):
     page = chrome_page
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": '''
-        window.freehandDesktop = {platform: %s, quitFreehand: () => { window.quitRequested = true; }};
+        window.freehandDesktop = {platform: %s, checkUpdates: async () => ({}),
+          quitFreehand: () => { window.quitRequested = true; }};
     ''' % json.dumps(platform)})
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('zh'); void openSettings('about')")
-    page.wait_for("!!document.querySelector('.about-hero')")
-    button = "document.querySelector('.about-hero button')"
+    page.wait_for("!!document.querySelector('.settings-more .card button')")
+    assert not page.eval("!!document.querySelector('.about-hero button')")
+    button = "document.querySelector('.settings-more + .settings-actions:last-child button')"
     if platform == "win32":
         page.wait_for(f"{button}?.textContent === '完全退出 Freehand'")
         page.set_viewport(420, 600)
