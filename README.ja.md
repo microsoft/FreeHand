@@ -132,13 +132,13 @@ freehand web              # the same sessions in a browser window
 xattr -cr /Applications/Freehand.app
 ```
 
-ソースからビルドすることもできます（Node 22.12 以降と、[インストール](#インストール)の手順で導入した
+ソースからビルドすることもできます（Bun、Node 22.12 以降と、[インストール](#インストール)の手順で導入した
 `freehand` が必要です）。
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
+bun install
+bun run app        # builds desktop/dist/mac-arm64/Freehand.app; `bun start` runs it without building
 ```
 
 ## 考え方

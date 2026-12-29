@@ -20,10 +20,8 @@ def test_runtime_and_desktop_versions_match_the_package():
     assert agent.VERSION == freehand.__version__
     desktop = Path(__file__).resolve().parents[1] / "desktop"
     package = json.loads((desktop / "package.json").read_text())
-    lock = json.loads((desktop / "package-lock.json").read_text())
     assert package["version"] == freehand.__version__
-    assert lock["version"] == freehand.__version__
-    assert lock["packages"][""]["version"] == freehand.__version__
+    assert '"name": "freehand-desktop"' in (desktop / "bun.lock").read_text(encoding="utf-8")
 
 
 DEBIAN_CA = "/etc/ssl/certs/ca-certificates.crt"

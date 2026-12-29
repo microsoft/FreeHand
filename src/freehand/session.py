@@ -1464,10 +1464,13 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
         rows = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in listed)
         parts.append("<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a "
                      f"file when your task matches its description.\n{rows}\n</skills>")
-    from freehand import mcp
+    from freehand import mcp, utcp
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    utcp_names = list(utcp.servers(load_settings()))
+    if utcp_names:
+        parts.append(utcp.note(utcp_names, own_command() + " utcp"))
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 

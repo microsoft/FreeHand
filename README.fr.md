@@ -140,13 +140,13 @@ l'attribut de quarantaine avant le premier lancement :
 xattr -cr /Applications/Freehand.app
 ```
 
-Vous pouvez aussi la compiler à partir des sources (Node 22.12 ou version ultérieure, et `freehand`
+Vous pouvez aussi la compiler à partir des sources (Bun, Node 22.12 ou version ultérieure, et `freehand`
 installé comme indiqué dans [Installation](#installation)) :
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
+bun install
+bun run app        # builds desktop/dist/mac-arm64/Freehand.app; `bun start` runs it without building
 ```
 
 ## L'idée

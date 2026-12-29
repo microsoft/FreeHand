@@ -33,7 +33,7 @@ Desktop release builds target **macOS (Apple Silicon and Intel)**, **Linux x64**
 **Windows x64** (Preview).
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
 The Windows installer, `Freehand-Setup-VERSION.exe`, is unsigned and part of preview releases only. To build one for
-local use, run `npm ci` and `npm run dist` in `desktop/` on Windows; its name starts with `Freehand-Beta-Setup-`.
+local use, run `bun install --frozen-lockfile` and `bun run dist` in `desktop/` on Windows; its name starts with `Freehand-Beta-Setup-`.
 Sessions on Windows need [Git for Windows](https://git-scm.com/download/win); see [docs/windows.md](../docs/windows.md).
 The CLI and web interface support macOS, Linux (including under WSL2) and Windows; WSL2 desktop GUI builds are not a
 release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
@@ -58,30 +58,30 @@ sessions and credentials in `~/.freehand`.
 
 ## Run from source
 
-Needs Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal).
+Needs Bun, Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal).
 
 ```bash
 cd desktop
-npm install
-npm start          # FREEHAND_BIN=/path/to/freehand npm start   uses a particular build
-npm run smoke      # loads the page in a hidden window, prints one JSON line about it, quits
+bun install --frozen-lockfile
+bun start          # FREEHAND_BIN=/path/to/freehand bun start   uses a particular build
+bun run smoke      # loads the page in a hidden window, prints one JSON line about it, quits
 ```
 
-`npm start` reads UI files from this checkout's `src/freehand/web/`, including when the background service is busy
+`bun start` reads UI files from this checkout's `src/freehand/web/`, including when the background service is busy
 and still running an older build. Reopen or reload the window after UI edits. Authentication and API requests still
 go to the shared service, so running turns and terminals keep working. Packaged apps use their bundled UI snapshot;
 Python/backend edits take effect when the service can restart after its running work finishes.
 
-`npm run smoke` uses an empty temporary Freehand home and stops its own background service. Set
+`bun run smoke` uses an empty temporary Freehand home and stops its own background service. Set
 `FREEHAND_DESKTOP_SHOT` to a file path to save a picture of the window before quitting.
 
 ## Build the app
 
 ```bash
-npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app for your system); no installer
+bun run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app for your system); no installer
 ```
 
-`npm run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
+`bun run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
 frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
 A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
 corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
@@ -98,7 +98,7 @@ not Electron or the desktop environment. To reproduce the build locally on Linux
 and `UV_PYTHON=3.12` before syncing the environment and building.
 
 ```bash
-npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
+bun run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
 
 The macOS disk image opens as a window with the slogan above `Freehand.app` and the `Applications` link. The slogan
@@ -137,18 +137,18 @@ away from the local page.
 
 Release packages include a frozen Python CLI under `Resources/freehand/`; end users do not need Python, uv,
 Node or a separately installed `freehand`. `FREEHAND_BIN` still overrides it for development. Building from source
-requires uv, Node and the target OS/architecture:
+requires uv, Bun, Node and the target OS/architecture:
 
 ```sh
 cd desktop
-npm ci
-npm run app                 # bundle CLI, then unpacked Electron app
-npm run dist                # bundle CLI, then installers
+bun install --frozen-lockfile
+bun run app                 # bundle CLI, then unpacked Electron app
+bun run dist                # bundle CLI, then installers
 ```
 
 `bundle:cli` (`scripts/bundle-cli.js`, the same on every platform) uses PyInstaller and collects only package
 code/resources, never a user's home or credentials.
-`npm run app` supplies development-only signing flags via `scripts/dev-app.js`. `npm run dist` does not use them:
+`bun run app` supplies development-only signing flags via `scripts/dev-app.js`. `bun run dist` does not use them:
 release installers keep hardened runtime and notarization enabled. Do not distribute a development build as a release.
 
 ### Release and update channels

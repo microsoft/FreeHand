@@ -25,7 +25,7 @@ const stat = { isDirectory: () => false };
 for (const name of config.build.files) {
   assert.equal(files(path.join(root, name), stat), true, `Missing packaged file: ${name}`);
 }
-for (const name of [".env", "README.md", "package-lock.json", "node_modules/electron/index.js"]) {
+for (const name of [".env", "README.md", "bun.lock", "node_modules/electron/index.js"]) {
   assert.equal(files(path.join(root, name), stat), false, `Unexpected packaged file: ${name}`);
 }
 const resources = new FileMatcher(root, "/unused-output", (value) => value,

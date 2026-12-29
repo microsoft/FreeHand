@@ -11,12 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
-def test_desktop_package_and_lockfile_versions_match_the_cli():
+def test_desktop_package_matches_the_cli_and_lockfile():
     package = json.loads((ROOT / "desktop" / "package.json").read_text())
-    lock = json.loads((ROOT / "desktop" / "package-lock.json").read_text())
     assert package["version"] == __version__
-    assert lock["version"] == __version__
-    assert lock["packages"][""]["version"] == __version__
+    assert '"name": "freehand-desktop"' in (ROOT / "desktop" / "bun.lock").read_text(encoding="utf-8")
 
 
 def job(source, name):
@@ -57,7 +55,8 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
     assert "--python 3.9" in job(source, "runtime-python39")
     assert 'sh install.sh' in job(source, "install-script")
     dependencies = job(source, "desktop-dependencies")
-    commands = ("npm ci", "python3 ../.github/scripts/npm_audit.py", "npm run test:build-deps", "npm run test:updates")
+    commands = ("bun install --frozen-lockfile", "bun audit --audit-level=moderate",
+                "bun run test:build-deps", "bun run test:updates")
     positions = [dependencies.index(command) for command in commands]
     assert positions == sorted(positions)
     assert "--omit" not in dependencies
@@ -65,18 +64,15 @@ def test_shared_checks_cover_supported_platforms_browser_runtime_install_and_dep
 
 
 def test_lockfile_excludes_the_reported_vulnerable_build_dependencies():
-    lock = json.loads((ROOT / "desktop" / "package-lock.json").read_text())
+    lock = (ROOT / "desktop" / "bun.lock").read_text(encoding="utf-8")
     seen = set()
-    for path, package in lock["packages"].items():
-        name = path.rsplit("/", 1)[-1]
-        if name not in ("minimatch", "cross-spawn"):
-            continue
+    for name, number in re.findall(r'\["(minimatch|cross-spawn)@(\d+\.\d+\.\d+)"', lock):
         seen.add(name)
-        version = tuple(int(part) for part in package["version"].split("."))
+        version = tuple(map(int, number.split(".")))
         if name == "cross-spawn":
-            assert version >= (7, 1, 0), (path, version)
+            assert version >= (7, 1, 0), (name, version)
         else:
-            assert version < (7, 0, 0) or version >= (11, 0, 1), (path, version)
+            assert version < (7, 0, 0) or version >= (11, 0, 1), (name, version)
     assert seen == {"minimatch", "cross-spawn"}
 
 
@@ -114,16 +110,16 @@ def test_signing_secrets_reach_only_the_macos_build_and_publish_drops_checkout_c
     source = (WORKFLOWS / "desktop-release.yml").read_text()
     package = job(source, "package")
     job_env = re.search(r"(?ms)^    env:\n(.*?)^    steps:", package).group(1)
-    assert "secrets." not in job_env                            # not to uv sync, npm ci or the tests
+    assert "secrets." not in job_env                            # not to uv sync, bun install --frozen-lockfile or the tests
     build = re.search(r"(?ms)^      - name: Build self-contained CLI and installers\n(.*?)(?=^      - )", package)
     assert build
     for name in ("MAC_CSC_LINK", "MAC_CSC_KEY_PASSWORD", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"):
         assert f"runner.os == 'macOS' && secrets.{name}" in build.group(1)
-    assert package.index("npm ci") < package.index("secrets.MAC_CSC_LINK")
+    assert package.index("bun install --frozen-lockfile") < package.index("secrets.MAC_CSC_LINK")
     publish = job(source, "publish")
     checkout = publish.split("- uses: actions/checkout", 1)[1].split("- ", 1)[0]
     assert "persist-credentials: false" in checkout
-    assert "npm ci --ignore-scripts" in publish
+    assert "bun install --frozen-lockfile --ignore-scripts" in publish
 
 
 def test_desktop_main_ipc_handlers_validate_trusted_sender():
@@ -163,7 +159,7 @@ def test_packaging_uses_validated_sources_and_smoke_tests_the_native_bundle_inst
     package = job(source, "package")
     assert "needs: checks" in package
     assert "pytest" not in package and "pyflakes" not in package
-    for command in ("npm_audit.py", "npm run test:build-deps", "npm run bundle:cli", "npx electron-builder"):
+    for command in ("bun audit", "bun run test:build-deps", "bun run bundle:cli", "bunx electron-builder"):
         assert command in package
     # One script for every platform (Windows has no sh), and the bundle is started with a home of its own.
     assert json.loads((ROOT / "desktop" / "package.json").read_text())["scripts"]["bundle:cli"] == (
@@ -177,7 +173,7 @@ def test_desktop_publishing_joins_all_platforms_and_never_lets_builders_upload()
     package = job(source, "package")
     assert "--publish never" in package and "--publish always" not in source
     assert "contents: write" not in package and "GH_TOKEN" not in package
-    assert "npm run test:updates" in package
+    assert "bun run test:updates" in package
     assert "forceCodeSigning=true" in package and "stapler validate" in package
     assert "freehandUpdateChannel" in package and "freehandMacSigned" in package
     assert "options: [preview, stable]" in source and "default: preview" in source
@@ -222,13 +218,13 @@ def test_linux_desktop_release_builds_and_collects_rpm_alongside_existing_format
     assert linux_deps
     assert "if: runner.os == 'Linux'" in linux_deps.group(1)
     assert "sudo apt-get install -y --no-install-recommends rpm xz-utils" in linux_deps.group(1)
-    assert packaging.index("Install Linux packaging tools") < packaging.index("npm run bundle:cli")
+    assert packaging.index("Install Linux packaging tools") < packaging.index("bun run bundle:cli")
     for suffix in ("AppImage", "deb", "rpm"):
         assert f"            desktop/dist/*.{suffix}\n" in packaging
     # Builders retain every configured format; only the joined job can publish.
     assert "--publish always" not in source
     assert "release-updates.js publish" in job(source, "publish")
-    assert "npx electron-builder --publish never $extra" in packaging
+    assert "bunx electron-builder --publish never $extra" in packaging
 
 
 def test_windows_install_and_browser_are_part_of_the_required_jobs():
@@ -245,7 +241,7 @@ def test_windows_install_and_browser_are_part_of_the_required_jobs():
 def test_the_windows_installer_is_published_only_after_it_was_installed_and_started():
     package = job((WORKFLOWS / "desktop-release.yml").read_text(), "package")
     check = package.index("./.github/scripts/windows_installer.ps1")
-    assert package.index("npx electron-builder") < check < package.index("name: Freehand-${{ matrix.os }}")
+    assert package.index("bunx electron-builder") < check < package.index("name: Freehand-${{ matrix.os }}")
     assert "Freehand-Setup-" in package and "            desktop/dist/*.exe\n" in package
     script = (ROOT / ".github/scripts/windows_installer.ps1").read_text(encoding="utf-8")
     steps = ("Invoke-Checked $setup", "Invoke-Checked $app", "Invoke-Checked $remove", "windows-installer.yml")
@@ -279,5 +275,5 @@ def test_linux_bundle_starts_on_debian_12_before_packaging():
     # The runner's system libpython may require a newer glibc than Debian 12 ships.
     assert package.index("UV_MANAGED_PYTHON=1") < package.index("uv sync --locked")
     assert 'debian:12@sha256:' in package
-    assert package.index("npm run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
-        "npx electron-builder")
+    assert package.index("bun run bundle:cli") < package.index("/bundle/freehand --version") < package.index(
+        "bunx electron-builder")

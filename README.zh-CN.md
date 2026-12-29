@@ -130,12 +130,12 @@ freehand web              # 在浏览器中打开同样的会话
 xattr -cr /Applications/Freehand.app
 ```
 
-也可以从源码构建（需要 Node 22.12 及以上，以及按[安装](#安装)装好的 `freehand`）：
+也可以从源码构建（需要 Bun、Node 22.12 及以上，以及按[安装](#安装)装好的 `freehand`）：
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # 构建 desktop/dist/mac-arm64/Freehand.app；用 `npm start` 可以不构建直接运行
+bun install
+bun run app        # 构建 desktop/dist/mac-arm64/Freehand.app；用 `bun start` 可以不构建直接运行
 ```
 
 ## 理念

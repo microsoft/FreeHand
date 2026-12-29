@@ -44,6 +44,8 @@ freehand = "freehand.__main__:main"
 dev = ["pytest>=8", "pyflakes>=3"]
 copilot = ["microsoft-copilot-sdk==2.0.6; python_version >= '3.11'"]
 vertex = ["google-auth[requests]>=2,<3"]
+utcp = ["utcp>=1.2,<2", "utcp-http>=1.1,<2", "utcp-cli>=1.1,<2",
+        "utcp-mcp>=1.2,<2; python_version >= '3.11'", "utcp-text>=1.1,<2"]
 
 [tool.setuptools.dynamic]
 version = { attr = "freehand.__version__" }

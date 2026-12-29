@@ -38,18 +38,18 @@ tasks and close integrated terminals first. Freehand saves drafts before quittin
 
 ### Build the desktop app
 
-To build the installer yourself, also install [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or
-later. In PowerShell, at the root of a Freehand checkout on Windows x64:
+To build the installer yourself, install [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh/) and
+[Node.js](https://nodejs.org/) 22.12 or later. In PowerShell, at the root of a Freehand checkout on Windows x64:
 
 ```powershell
 uv sync --locked
 cd desktop
-npm ci
-npm run dist
+bun install --frozen-lockfile
+bun run dist
 ```
 
 Run `Freehand-Beta-Setup-*.exe` from `desktop\dist`. Do not distribute it as an official installer. To try the app without
-installing it, run `npm start` instead of `npm run dist`. To update a local build, pull the latest changes and build again.
+installing it, run `bun start` instead of `bun run dist`. To update a local build, pull the latest changes and build again.
 
 ## CLI and web installation
 
@@ -73,8 +73,8 @@ To install from a checkout instead, run `.\install.ps1` in its root.
   still read past conversations without Bash.
 - **`freehand` not found in a new terminal:** After installing the CLI, run `uv tool update-shell` and reopen
   PowerShell. The desktop app uses its own bundled CLI.
-- **`npm` not found:** Check that Node.js and npm are installed, then reopen PowerShell. Run `node --version`
-  and `npm --version` to check that both commands are available.
+- **`bun` not found:** Check that Node.js and Bun are installed, then reopen PowerShell. Run `node --version`
+  and `bun --version` to check that both commands are available.
 - **Interactive UI in mintty:** Run `winpty freehand` or use Windows Terminal or PowerShell.
 
 ## What differs from macOS and Linux

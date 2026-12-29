@@ -139,13 +139,13 @@ de cuarentena una vez antes de abrirla:
 xattr -cr /Applications/Freehand.app
 ```
 
-También puedes compilarla desde el código fuente (Node 22.12 o posterior, y `freehand` instalado como se
+También puedes compilarla desde el código fuente (Bun, Node 22.12 o posterior, y `freehand` instalado como se
 indica en [Instalación](#instalación)):
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
+bun install
+bun run app        # builds desktop/dist/mac-arm64/Freehand.app; `bun start` runs it without building
 ```
 
 ## La idea

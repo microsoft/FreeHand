@@ -133,13 +133,13 @@ freehand web              # the same sessions in a browser window
 xattr -cr /Applications/Freehand.app
 ```
 
-또는 소스에서 직접 빌드할 수도 있습니다. Node 22.12 이상과 [설치](#설치)에서 설치한
+또는 소스에서 직접 빌드할 수도 있습니다. Bun, Node 22.12 이상과 [설치](#설치)에서 설치한
 `freehand`가 필요합니다.
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
+bun install
+bun run app        # builds desktop/dist/mac-arm64/Freehand.app; `bun start` runs it without building
 ```
 
 ## 핵심 아이디어

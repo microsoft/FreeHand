@@ -134,12 +134,12 @@ before opening:
 xattr -cr /Applications/Freehand.app
 ```
 
-Or build it from source (Node 22.12 or later, and `freehand` from [Install](#install)):
+Or build it from source (Bun, Node 22.12 or later, and `freehand` from [Install](#install)):
 
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
+bun install
+bun run app        # builds desktop/dist/mac-arm64/Freehand.app; `bun start` runs it without building
 ```
 
 ## The idea

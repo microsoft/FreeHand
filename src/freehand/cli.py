@@ -1010,6 +1010,58 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_utcp(args: argparse.Namespace) -> int:
+    """List and call configured UTCP manuals."""
+    from freehand import session, utcp
+    settings = session.read_settings()
+    known = utcp.servers(settings)
+    action = args.action or "list"
+    if action == "list":
+        for name, spec in known.items():
+            print(f"{name}  {utcp.describe(spec)}")
+        if not known:
+            print("No UTCP manuals. Add one under `utcp_servers` in config.json.")
+        return 0
+    spec = known.get(args.server)
+    if spec is None:
+        print(f"No UTCP manual is called {args.server!r}" + (f"; there are: {', '.join(known)}." if known else
+              "; none is set up (`utcp_servers` in config.json)."), file=sys.stderr)
+        return 2
+    try:
+        with utcp.Client(args.server, spec) as client:
+            if action == "call":
+                text = sys.stdin.read() if args.arguments == "-" else args.arguments
+                try:
+                    arguments = json.loads(text or "{}")
+                except ValueError as exc:
+                    print(f"The arguments are not valid JSON ({exc}).", file=sys.stderr)
+                    return 2
+                if not isinstance(arguments, dict):
+                    print("The arguments must be a JSON object.", file=sys.stderr)
+                    return 2
+                print(utcp.result_text(client.call(args.tool, arguments)))
+                return 0
+            tools = client.tools()
+            if args.json:
+                print(json.dumps(tools, ensure_ascii=False, indent=1))
+            elif args.tool:
+                tool = next((t for t in tools if t["name"] in (args.tool, f"{args.server}.{args.tool}")), None)
+                if tool is None:
+                    print(f"{args.server} has no tool {args.tool!r}.", file=sys.stderr)
+                    return 1
+                print(f"{tool['name']}\n{tool.get('description', '')}\n\nInput schema:\n"
+                      + json.dumps(tool.get("inputs") or {}, ensure_ascii=False, indent=1))
+            else:
+                for tool in tools:
+                    print(f"{tool['name']}  {str(tool.get('description') or '').strip()[:160]}")
+                if not tools:
+                    print(f"{args.server} offers no tools.")
+    except utcp.UtcpError as exc:
+        print(f"{args.server}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_acp(args: argparse.Namespace) -> int:
     from freehand import acp
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
@@ -1460,6 +1512,18 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("arguments", nargs="?", default="{}")
     for x in (t, c):
         x.add_argument("--timeout", type=float, default=120.0, help="seconds to wait for the server (default 120)")
+    p = sub.add_parser("utcp", help="UTCP manuals configured in config.json")
+    p.set_defaults(func=cmd_utcp)
+    u = p.add_subparsers(dest="action")
+    u.add_parser("list", help="the manuals in config.json")
+    t = u.add_parser("tools", help="a manual's tools; with a tool name, its description and input schema")
+    t.add_argument("server", metavar="MANUAL")
+    t.add_argument("tool", nargs="?")
+    t.add_argument("--json", action="store_true")
+    c = u.add_parser("call", help="call a tool: `call MANUAL TOOL '{\"key\": \"value\"}'`")
+    c.add_argument("server", metavar="MANUAL")
+    c.add_argument("tool")
+    c.add_argument("arguments", nargs="?", default="{}")
     sub.add_parser("acp", help="ACP v1 agent over stdio for editors and other clients").set_defaults(func=cmd_acp)
     p = sub.add_parser("web", help="the interface in a browser window, served to this machine only")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
