@@ -7958,7 +7958,7 @@ function findTextRanges(query, scope) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
-      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
+      } else if (node.matches?.(".web-icon, .web-copy, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
         continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);
