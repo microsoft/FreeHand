@@ -6,6 +6,7 @@ import json
 import browser_ui as ui
 import test_web_timeline as timeline
 from freehand import session as sessions
+from freehand.ui import short_path
 
 page = timeline.page
 
@@ -122,7 +123,7 @@ def test_the_model_in_use_is_listed_where_the_service_lists_none(page):
     page.eval("closeMenus()")
 
 
-def test_archiving_and_deleting_can_be_undone_from_the_toast(page, tmp_path):
+def test_archiving_and_deleting_can_be_undone_from_the_toast(page, tmp_path, isolated_home):
     sid = session(page, tmp_path)
     page.eval(f"void flagSession({json.dumps(sid)}, 'archived', true)")
     page.wait_for("view.state.archived && Boolean(document.querySelector('.toast button'))")
@@ -134,6 +135,9 @@ def test_archiving_and_deleting_can_be_undone_from_the_toast(page, tmp_path):
 
     page.eval(f"void deleteSession({json.dumps(sid)}, 'a title')")
     page.wait_for("dialog.open && Boolean(dialog.querySelector('.btn.danger'))")
+    message = page.eval("dialog.querySelector('p').textContent")
+    assert short_path(isolated_home / "trash") in message
+    assert "Settings → Trash" in message
     ui.click(page, "#dialog .btn.danger")
     page.wait_for("view.session === null && Boolean(document.querySelector('.toast button'))")
     ui.click(page, ".toast button")
