@@ -95,6 +95,16 @@ def test_late_stop_failure_cannot_unstop_the_new_session(stopped, client):
     assert stopped.eval("view.state.stopping && $('notice').hidden")
 
 
+def test_hiding_tab_saves_the_last_edit_before_the_draft_timer(client, chrome_page):
+    sid = wb.create(client)
+    start(chrome_page, client, sid)
+    saved = chrome_page.eval("setInput('last edit'); keepDraft(); "
+                             "Object.defineProperty(document, 'hidden', {value: true, configurable: true}); "
+                             "document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; "
+                             "JSON.parse(localStorage.getItem('freehand.drafts') || '{}')")
+    assert saved.get(sid) == "last edit"
+
+
 @pytest.mark.parametrize("leaving", [False, True])
 def test_chinese_draft_larger_than_keepalive_byte_limit_saves(client, chrome_page, leaving):
     sid = wb.create(client)

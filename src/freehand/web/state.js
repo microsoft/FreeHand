@@ -121,7 +121,12 @@
     }
   });
   addEventListener("pagehide", () => { window.saveDrafts?.(); flush(true); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    // The browser can freeze a hidden tab before the composer's save timer runs.
+    window.saveDrafts?.();
+    flush();
+  });
   addEventListener("online", () => flush());
   setInterval(() => { if (lastError) flush(); }, 5000);
   // On reload after a failed save, text and images can come from different stores. Only skip the parts
