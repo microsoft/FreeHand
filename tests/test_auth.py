@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import stat
+import threading
 import urllib.parse
 import urllib.request
 
@@ -76,6 +77,41 @@ def test_wrong_state_is_ignored_and_the_real_callback_still_completes(fake_auth)
         real(url)
     acct, _ = auth.login(store, port=0, open_browser=open_browser, notify=lambda s: None)
     assert acct["client_id"] == "oaiapp_test" and len(fake_auth.forms) == 1
+
+
+def test_two_pending_sign_ins_keep_their_own_callback_port(fake_auth):
+    """Windows lets two live listeners share one port (SO_REUSEADDR), and every connection then reaches the first
+    listener: the second sign-in's callback is answered with a state mismatch and waits until it times out. An
+    exclusive bind gives the second listener a port of its own."""
+    urls: dict = {}
+    listener_up = threading.Event()
+
+    def hold(url):                             # the listener is up; its browser lands later, on purpose
+        urls["url"] = url
+        listener_up.set()
+
+    results: dict = {}
+
+    def run(name, **kwargs):
+        try:
+            results[name] = auth.login(auth.Store(), notify=lambda s: None, **kwargs)[0]
+        except Exception as exc:               # a timed-out second sign-in is what this test guards against
+            results[name] = exc
+
+    first = threading.Thread(target=run, name="signin-one", args=("first",), kwargs={"port": 0, "open_browser": hold})
+    first.start()
+    assert listener_up.wait(10)
+    port = int(urllib.parse.urlsplit(urls["url"]).port)
+    second = threading.Thread(target=run, name="signin-two", args=("second",),
+                              kwargs={"port": port, "open_browser": browser(fake_auth), "timeout": 10})
+    second.start()
+    second.join(15)                            # done first, so its nonce is still the fake server's current one
+    browser(fake_auth)(urls["url"])            # now the first browser lands
+    first.join(15)
+
+    assert isinstance(results["second"], dict), results["second"]
+    assert results["first"]["client_id"] == "oaiapp_test" and results["second"]["client_id"] == "oaiapp_test"
+    assert len(fake_auth.forms) == 2
 
 
 def test_registration_without_issued_client_id_is_incomplete(fake_auth):
