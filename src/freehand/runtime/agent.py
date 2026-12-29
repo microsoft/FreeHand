@@ -746,10 +746,17 @@ def _call_post_bash(hook: Callable[..., Any], cmd: str, rc: int, dur: float,
                     killed: bool, output_path: str, text: str) -> Any:
     """Invoke a 6-arg output-capable hook, keeping legacy 3-arg callables working."""
     try:
-        params = list(inspect.signature(hook).parameters.values())
+        sig = inspect.signature(hook)
     except (TypeError, ValueError):
-        return hook(cmd, rc, dur, killed, output_path, text)
-    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or len(params) >= 6:
+        use_full = True
+    else:
+        try:
+            sig.bind(cmd, rc, dur, killed, output_path, text)
+        except TypeError:
+            use_full = False
+        else:
+            use_full = True
+    if use_full:
         return hook(cmd, rc, dur, killed, output_path, text)
     return hook(cmd, rc, dur)
 
@@ -1792,6 +1799,7 @@ class Agent:
             try:
                 replaced = _call_post_bash(self.post_bash_hook, cmd, rc, dur, killed, str(outfile), text)
                 if isinstance(replaced, str):
+                    replaced.encode("utf-8")
                     text = replaced
             except Exception:  # noqa: BLE001
                 pass

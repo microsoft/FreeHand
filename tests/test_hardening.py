@@ -196,6 +196,10 @@ def test_post_bash_hook_can_compact_output_while_preserving_log_and_status(tmp_p
     ("print('{not json')\n", 5),
     ("import json; print(json.dumps({'output': 123}))\n", 5),
     ("import json; print(json.dumps(['output']))\n", 5),
+    ("import sys; sys.stdout.write('{\"output\": \"bad-\\ud83d\"}')\n", 5),
+    ("import sys; sys.stdout.buffer.write(b'{\"output\": \"\\xff\"}')\n", 5),
+    ("import json; pad = 'a' * (512 * 1024 - 14); print(json.dumps({'output': pad}))\n", 5),
+    ("import json; pad = 'a' * (512 * 1024 - 20); print(json.dumps({'output': pad}) + ' extra')\n", 5),
 ])
 def test_post_bash_hook_falls_back_to_raw_output_on_error_or_invalid_reply(tmp_path, script_body, timeout_s):
     hook_script = tmp_path / "hook.py"
@@ -223,12 +227,15 @@ def test_post_bash_hook_falls_back_to_raw_output_on_error_or_invalid_reply(tmp_p
 
 def test_post_bash_hooks_chain_and_preserve_observational_hooks(tmp_path):
     audit_log = tmp_path / "audit.log"
+    seen_after_log = tmp_path / "seen_after.txt"
     observer = tmp_path / "obs.py"
     observer.write_text(
         f"import json, sys\nev = json.load(sys.stdin)\n"
         f"open({str(audit_log)!r}, 'a').write(ev['command'] + '\\n')\n"
         "print('observed')\n"
     )
+    deep_nest = tmp_path / "deep.py"
+    deep_nest.write_text("print('[' * 10000)\n")
     compactor = tmp_path / "compact.py"
     compactor.write_text(
         "import json, sys\nev = json.load(sys.stdin)\n"
@@ -236,11 +243,17 @@ def test_post_bash_hooks_chain_and_preserve_observational_hooks(tmp_path):
         "print(json.dumps({'output': 'compacted-ok'}))\n"
     )
     failing_after = tmp_path / "fail.py"
-    failing_after.write_text("import json, sys\nassert json.load(sys.stdin)['output'] == 'compacted-ok'\nsys.exit(1)\n")
+    failing_after.write_text(
+        "import json, sys\n"
+        "ev = json.load(sys.stdin)\n"
+        f"open({str(seen_after_log)!r}, 'w').write(ev['output'])\n"
+        "sys.exit(1)\n"
+    )
     py = shlex.quote(sys.executable)
     session.save_setting("hooks", {
         "post_bash": [
             f"{py} {shlex.quote(str(observer))}",
+            f"{py} {shlex.quote(str(deep_nest))}",
             f"{py} {shlex.quote(str(compactor))}",
             f"{py} {shlex.quote(str(failing_after))}",
         ],
@@ -259,24 +272,45 @@ def test_post_bash_hooks_chain_and_preserve_observational_hooks(tmp_path):
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert outs[0].startswith("compacted-ok\n[exit 0")
     assert audit_log.read_text() == "echo noisy-raw\n"
+    assert seen_after_log.read_text() == "compacted-ok"
 
 
 def test_legacy_three_arg_post_bash_hook_still_works(tmp_path):
+    import functools
     seen = []
+
+    def audit(cmd, rc, dur, *, file, kind, enabled=True):
+        seen.append((cmd, rc, file, kind, enabled))
+
     srv = FakeResponses([
         [call("bash", 1, command="echo legacy-ok")],
+        [call("bash", 2, command="echo surrogate-ok")],
         [say("done")],
     ])
     try:
         h = make_session(tmp_path, srv.url)
         agent = runtime.Agent(h)
-        agent.post_bash_hook = lambda cmd, rc, dur: seen.append((cmd, rc))
+        agent.post_bash_hook = functools.partial(audit, file="log", kind="bash")
         assert agent.run() == 0
     finally:
         srv.close()
-    assert seen == [("echo legacy-ok", 0)]
+    assert seen == [
+        ("echo legacy-ok", 0, "log", "bash", True),
+        ("echo surrogate-ok", 0, "log", "bash", True),
+    ]
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert outs[0].startswith("legacy-ok\n[exit 0")
+
+    srv2 = FakeResponses([[call("bash", 1, command="echo keep-me")], [say("done")]])
+    try:
+        h2 = make_session(tmp_path / "s2", srv2.url)
+        agent2 = runtime.Agent(h2)
+        agent2.post_bash_hook = lambda cmd, rc, dur, killed, path, text: "bad-\ud83d"
+        assert agent2.run() == 0
+    finally:
+        srv2.close()
+    outs2 = [i["output"] for i in transcript(h2) if i.get("type") == "function_call_output"]
+    assert outs2[0].startswith("keep-me\n[exit 0")
 
 
 # ---- 3. Proxy CONNECT & WebSocket fallback to HTTP ----------------------------------------------------------------- #

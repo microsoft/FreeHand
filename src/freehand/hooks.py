@@ -118,8 +118,21 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
     return ""
 
 
+def _read_stdout_strict(stream: Any, limit: int) -> str | None:
+    """Read at most *limit* bytes as strict UTF-8; return None on overflow, invalid UTF-8 or I/O error."""
+    try:
+        stream.seek(0)
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        return raw.decode("utf-8", "strict")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
-                    cwd: Path | None = None, *, max_stdout: int = 64 * 1024) -> tuple[int, str, str]:
+                    cwd: Path | None = None, *, max_stdout: int = 64 * 1024,
+                    strict_stdout: bool = False) -> tuple[int, str, str]:
     """Run *command* with *payload* JSON on stdin via temporary files so background children never stall EOF."""
     # Hooks and the personal footer must use the same shell as the session, not cmd.exe.
     env = None
@@ -143,7 +156,11 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             timeout=timeout_s, cwd=str(cwd) if cwd and cwd.is_dir() else None,
         )
-        return done.returncode, _read_stream(stdout, strip=False, limit=max_stdout), _read_stream(stderr, strip=True)
+        if strict_stdout:
+            out = _read_stdout_strict(stdout, max_stdout) or ""
+        else:
+            out = _read_stream(stdout, strip=False, limit=max_stdout)
+        return done.returncode, out, _read_stream(stderr, strip=True)
 
 
 def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False) -> str | None:
@@ -184,7 +201,8 @@ def run_post_bash(payload: dict[str, Any], cwd: Path | None = None) -> str | Non
             full_payload["output"] = current
         try:
             returncode, out, _ = _run_shell_json(
-                spec["command"], full_payload, spec["timeout_s"], cwd=cwd, max_stdout=POST_BASH_MAX_STDOUT,
+                spec["command"], full_payload, spec["timeout_s"], cwd=cwd,
+                max_stdout=POST_BASH_MAX_STDOUT, strict_stdout=True,
             )
         except (subprocess.TimeoutExpired, OSError):
             continue
@@ -192,10 +210,15 @@ def run_post_bash(payload: dict[str, Any], cwd: Path | None = None) -> str | Non
             continue
         try:
             reply = json.loads(out)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(reply, dict) and isinstance(reply.get("output"), str):
-            current = reply["output"]
+        candidate = reply.get("output") if isinstance(reply, dict) else None
+        if isinstance(candidate, str):
+            try:
+                candidate.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            current = candidate
             replaced = current
     return replaced
 
