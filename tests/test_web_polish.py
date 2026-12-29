@@ -701,7 +701,7 @@ def test_a_projects_buttons_sit_at_the_right_of_its_line_not_beside_its_name(pag
     assert head[1] - tools[1] < 8
 
 
-def test_a_session_with_a_draft_shows_a_pen_and_comes_first_among_the_ones_without_a_dot(page):
+def test_a_draft_changes_the_pen_without_moving_the_session(page):
     now = 1764400000
     page.eval(f"""(() => {{
       const row = (id, busy = false) => ({{id, title: id, busy, updated: {now}, asked: {now}}});
@@ -716,38 +716,47 @@ def test_a_session_with_a_draft_shows_a_pen_and_comes_first_among_the_ones_witho
     order = "[...document.querySelectorAll('#project-list .row .name')].map(n => n.textContent)"
     marks = ("Object.fromEntries([...document.querySelectorAll('#project-list .row')].map(r => "
              "[r.querySelector('.name').textContent, r.querySelector('.dot, .draft')?.getAttribute('class') || '']))")
-    # status wins over recency: working, unread completion, draft, then quiet sessions
-    assert page.eval(order) == ["x", "b", "c", "a", "d"]
+    assert page.eval(order) == ["x", "a", "b", "c", "d"]
     assert page.eval(marks) == {"x": "dot working", "c": "i draft", "a": "", "b": "dot unread", "d": ""}
     # the pen sits in the dot's place, left of the title
-    assert page.eval("(() => { const row = [...document.querySelectorAll('#project-list .row')][2]; "
+    assert page.eval("(() => { const row = [...document.querySelectorAll('#project-list .row')][3]; "
                      "return row.querySelector('.draft').getBoundingClientRect().right "
                      "<= row.querySelector('.name').getBoundingClientRect().left; })()")
-    # typing in an open session moves it up as the first character comes, and back as the last one goes
+    # Typing and clearing a draft only toggle the pen.
     page.eval("view.session = 'd'; input.value = 'Next'; keepDraft()")
-    assert page.eval(order) == ["x", "b", "c", "d", "a"]
+    assert page.eval(order) == ["x", "a", "b", "c", "d"]
+    assert page.eval(marks)["d"] == "i draft"
     page.eval("input.value = '   '; keepDraft()")             # only spaces: nothing to come back to
-    assert page.eval(order) == ["x", "b", "c", "a", "d"]
+    assert page.eval(order) == ["x", "a", "b", "c", "d"]
     assert page.eval(marks)["d"] == ""
 
 
-def test_working_sessions_stay_together_when_another_finishes_or_is_reviewed(page):
+def test_finished_and_reviewed_sessions_keep_their_places_in_both_lists(page):
     page.eval("""(() => {
       const row = (id, busy = false) => ({id, title: id, busy, updated: 100, asked: 100});
       seen.done = 0;
-      view.overview.projects = [{path: '/work/app', name: 'app', count: 4,
-        sessions: [row('quiet'), row('first', true), row('done'), row('second', true)]}];
+      const rows = [row('quiet'), row('first', true), row('done'), row('second', true)];
+      view.overview.pinned = rows.slice(0, 2);
+      for (const r of view.overview.pinned) r.pinned = true;
+      view.overview.projects = [{path: '/work/app', name: 'app', count: 4, sessions: rows}];
       view.folded = new Set();
       drawSessions();
     })()""")
-    order = "[...document.querySelectorAll('#project-list .row .name')].map(n => n.textContent)"
-    assert page.eval(order) == ["first", "second", "done", "quiet"]
+
+    def check(working, unread):
+        for group, names in [("project", ["quiet", "first", "done", "second"]), ("pinned", ["quiet", "first"])]:
+            order = f"[...document.querySelectorAll('#{group}-list .row .name')].map(n => n.textContent)"
+            assert page.eval(order) == names
+        assert page.eval("document.querySelectorAll('#project-list .dot.working').length") == working
+        assert page.eval("document.querySelectorAll('#project-list .dot.unread').length") == unread
+
+    check(2, 1)
     page.eval("view.overview.projects[0].sessions[1].busy = false; seen.first = 0; drawSessions()")
-    assert page.eval(order) == ["second", "first", "done", "quiet"]
+    check(1, 2)
     page.eval("markSeen('first', 100); drawSessions()")
-    assert page.eval(order) == ["second", "done", "quiet", "first"]
+    check(1, 1)
     page.eval("markSeen('done', 100); drawSessions()")
-    assert page.eval(order) == ["second", "quiet", "first", "done"]
+    check(1, 0)
 
 
 def test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight(page):
