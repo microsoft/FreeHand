@@ -686,3 +686,30 @@ def test_zero_budget_prevents_even_the_first_summary(tmp_path):
         assert not server.requests
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("last", ["ok", "full", "bad_summary", "rejected"])
+def test_context_stop_recovers_from_the_accepted_input(tmp_path, last):
+    full = ([anthropic_text("discard me")], "model_context_window_exceeded")
+    reject = ("error", 400, {"error": {"type": "invalid_request_error", "message": "messages.1: invalid type"}})
+    retry = {"ok": [anthropic_text("ok")], "full": full, "rejected": reject}
+    script = [full, full] if last == "bad_summary" else [full, [anthropic_text("summary")], retry[last]]
+    server = FakeAnthropic(script)
+    try:
+        a, mod = agent(tmp_path, server.url, providers.ANTHROPIC, compaction={"enabled": False}, max_turns=4)
+        edited = a.items + [{"role": "user", "content": [anthropic_text("later input")]}]
+        (a.h / "transcript.json").write_text(json.dumps({"items": edited}))
+        status, _ = a.run_turn(interactive=True)
+    finally:
+        server.close()
+    assert status == {"ok": "replied", "rejected": "error"}.get(last, "context_full")
+    assert [bool(r.get("tools")) for r in server.requests] == [True, False, True][:len(script)]
+    assert "discard me" not in str(server.requests[1:]) and "discard me" not in str(transcript(a.h))
+    # An HTTP rejection is a request, but not an accepted, metered model response.
+    assert a.meta["model_calls"] == (2 if last == "rejected" else len(script))
+    if last in ("rejected", "bad_summary"):
+        note = anthropic_text("[harness] loaded your edited transcript.json (3 -> 4 items).")
+        expected = edited + [{"role": "user", "content": [note]}]
+        assert transcript(a.h) == expected
+        resumed = mod.Agent(a.h)
+        assert resumed.start() and resumed.items == expected and not resumed.edited_pending
