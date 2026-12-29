@@ -334,7 +334,7 @@ def _server_folder(spec: dict[str, Any]) -> str:
     """Where a persistent server runs: its own "cwd", else the repository this call is in, else the folder itself.
     A server started as `... .` or with relative paths works on that folder, so two projects must not share it."""
     if spec.get("cwd"):
-        return str(spec["cwd"])
+        return str(Path(spec["cwd"]).resolve())
     from freehand import session
     here = Path.cwd()
     return str(session.git_root(here) or here.resolve())
@@ -409,6 +409,8 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
+    # The daemon starts in the caller's folder. Only the server changes directory, even for a relative cwd.
+    spec = {**spec, "cwd": _server_folder(spec)}
     sock_path = _socket_path(name, spec)
     # Held while serving, so that calls made at the same time do not each leave a server running.
     running = open(auth.home() / "mcp" / f"{sock_path.stem}.lock", "w")
@@ -522,7 +524,7 @@ class PersistentClient:
         # The desktop app's bundled CLI is a frozen binary that takes Freehand's arguments, not Python's -m.
         command = ([sys.executable, "mcp", "_daemon", self.name] if getattr(sys, "frozen", False)
                    else pylaunch.module_command("freehand", "mcp", "_daemon", self.name))
-        osutil.popen_detached(command, env=pylaunch.child_env(), cwd=_server_folder(self.spec),
+        osutil.popen_detached(command, env=pylaunch.child_env(),
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + min(15.0, self.timeout)
         while time.time() < deadline:

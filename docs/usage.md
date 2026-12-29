@@ -180,7 +180,8 @@ Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in 
 read from the environment at each call, so a token does not have to be in the file.
 
 A `--persistent` server is kept running between calls, one per repository (or per folder outside a repository), and is
-started there.
+started there. If the server configuration sets `cwd`, that directory takes precedence. Relative paths are
+resolved from the calling folder; calls sharing the same resolved directory share the server.
 
 A server that asks for OAuth (it answers `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header) needs no
 header and no setup. Add it by its URL; the first call that gets the `401` opens your browser to sign in, and from then

@@ -53,3 +53,34 @@ def test_each_project_gets_its_own_persistent_server(tmp_path, monkeypatch, caps
                 mcp._sock_call(sock, {"op": "stop"}, timeout=5)
             except mcp.McpError:
                 pass
+
+
+@pytest.mark.parametrize('folder', ['.', 'tools', 'shared'])
+def test_configured_server_folder_is_resolved_once_per_caller(tmp_path, monkeypatch, folder):
+    script = tmp_path / 'where.py'
+    script.write_text(SERVER)
+    shared = tmp_path / 'shared'
+    shared.mkdir()
+    cwd = str(shared) if folder == 'shared' else folder
+    spec = {'persistent': True, 'command': sys.executable, 'args': [str(script)], 'cwd': cwd}
+    session.save_setting('mcp_servers', {'where': spec})
+    sockets = set()
+    replies = []
+    try:
+        for project in (tmp_path / 'first', tmp_path / 'second'):
+            # Make even the wrong nested path valid so a regression reports the cwd instead of timing out.
+            (project / 'tools' / 'tools').mkdir(parents=True)
+            monkeypatch.chdir(project)
+            sockets.add(mcp._socket_path('where', spec))
+            with mcp.PersistentClient('where', spec) as client:
+                text = client.call('where', {})['content'][0]['text']
+            pid, actual = text.split(' ', 1)
+            assert actual == str((project / cwd).resolve())
+            replies.append(pid)
+        assert (replies[0] == replies[1]) == (folder == 'shared')
+    finally:
+        for sock in sockets:
+            try:
+                mcp._sock_call(sock, {'op': 'stop'}, timeout=5)
+            except mcp.McpError:
+                pass
