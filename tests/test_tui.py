@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.input import create_pipe_input
@@ -263,7 +264,8 @@ def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
 def linked(text, width=60):
     """A reply printed on the full screen's log, what clicks opened, and a way to click on some of its words."""
     log = tui.ScreenLog()
-    Console(file=log, force_terminal=True, width=width, color_system="truecolor").print(ui.Md(text))
+    console = Console(file=log, force_terminal=True, width=width, color_system="truecolor", legacy_windows=False)
+    console.print(ui.Md(text))
     log.view(40)
     opened = []
     log.on_link = opened.append
@@ -296,6 +298,24 @@ def test_a_click_on_a_links_words_or_its_address_opens_it():
     click("See")                                                  # beside a link
     click("and")
     assert len(opened) == 6
+
+
+def test_a_link_can_be_clicked_where_rich_takes_the_terminal_for_a_legacy_windows_console(tmp_path, monkeypatch):
+    # what rich makes of Windows without a console attached, as on a build machine, and of an old console: it then
+    # writes a link without its address, and the full screen would have no link to open
+    import rich.console
+    from test_terminal_theme import configure
+    monkeypatch.setattr(rich.console, "detect_legacy_windows", lambda: True)
+    assert Console(file=io.StringIO(), force_terminal=True).legacy_windows
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(isatty=lambda: True, write=lambda s: 0, flush=lambda: None))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    with create_pipe_input() as inp:
+        app = ui.Interactive(configure(tmp_path), tmp_path, pt_input=inp, pt_output=DummyOutput())
+        assert app.log is not None and app.c.file is app.log and not app.c.legacy_windows
+        app.c.print(ui.Md("See [the docs](https://x.dev/a)."))
+        app.log.view(40)
+        row = next(i for i in range(len(app.log.lines)) if "the docs" in app.log.plain(i))
+        assert app.log.link_at(row, app.log.plain(row).index("the docs") + 1) == "https://x.dev/a"
 
 
 def test_selecting_text_over_a_link_copies_it_and_opens_nothing():

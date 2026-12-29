@@ -1446,8 +1446,10 @@ class Interactive:
         if console is None and sys.stdout.isatty() and sys.stdin.isatty():
             self.log = tui.ScreenLog(on_change=lambda: self.refresh())
             probe = Console()
+            # not a legacy Windows console, whatever the terminal is: the log is text that prompt_toolkit draws, and
+            # rich leaves a link's address out of what it writes to one, so no link in it could be clicked
             console = Console(file=self.log, force_terminal=True, color_system=probe.color_system,  # type: ignore[arg-type]
-                              width=probe.width, highlight=False)
+                              width=probe.width, highlight=False, legacy_windows=False)
             self.logc = tui.LogConsole(console, self.log)   # keeps every print, to draw the log again
         self.c = console or Console(highlight=False)
         settings = session.load_settings()
