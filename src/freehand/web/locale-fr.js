@@ -1912,4 +1912,9 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "SVG source": "Code source SVG",
+  "Copy source": "Copier le code source",
+  "Only static SVG images can be previewed.": "Seules les images SVG statiques peuvent être prévisualisées.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Image trop grande pour être copiée en PNG. Téléchargez plutôt le fichier SVG.",
 };

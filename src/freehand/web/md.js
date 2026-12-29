@@ -823,8 +823,8 @@ function inline(source) {
   // A picture may be a link's label. Keep its path out of emphasis and wait for the enclosing link
   // before deciding whether a remote image needs a link of its own.
   const images = [];
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => {
-    images.push({ alt, src });
+  s = s.replace(/!\[([^\]\n]*)\]\((?:&lt;([^\n]*?)&gt;|([^\s)]+))\)/g, (_, alt, enclosed, plain) => {
+    images.push({ alt, src: enclosed ?? plain });
     return `\u0003${images.length - 1}\u0003`;
   });
   const formatText = (text, inLink = false) => text

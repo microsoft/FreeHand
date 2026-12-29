@@ -1680,4 +1680,8 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "SVG source": "SVG 소스",
+  "Copy source": "소스 복사",
+  "Only static SVG images can be previewed.": "정적 SVG 이미지만 미리 볼 수 있습니다.",
+  "Too large to copy as PNG. Download the SVG instead.": "이미지가 너무 커서 PNG로 복사할 수 없습니다. 대신 SVG를 다운로드하세요.",
 };

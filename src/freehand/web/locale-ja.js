@@ -1676,4 +1676,8 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "SVG source": "SVG ソース",
+  "Copy source": "ソースをコピー",
+  "Only static SVG images can be previewed.": "静的な SVG 画像のみプレビューできます。",
+  "Too large to copy as PNG. Download the SVG instead.": "画像が大きすぎて PNG としてコピーできません。代わりに SVG をダウンロードしてください。",
 };

@@ -1620,4 +1620,8 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "SVG source": "SVG 原始碼",
+  "Copy source": "複製原始碼",
+  "Only static SVG images can be previewed.": "只能預覽靜態 SVG 圖片。",
+  "Too large to copy as PNG. Download the SVG instead.": "圖片太大，無法複製為 PNG，請改為下載 SVG 原圖。",
 };

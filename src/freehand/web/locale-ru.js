@@ -1855,4 +1855,9 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "SVG source": "Исходный код SVG",
+  "Copy source": "Копировать исходный код",
+  "Only static SVG images can be previewed.": "Предпросмотр доступен только для статических изображений SVG.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Изображение слишком велико для копирования в формате PNG. Скачайте SVG.",
 };

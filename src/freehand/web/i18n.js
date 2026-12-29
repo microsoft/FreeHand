@@ -349,6 +349,10 @@
     "Could not reach the service. Check the address, network and TLS certificates.": "无法访问服务，请检查地址、网络和 TLS 证书。",
     "Could not read the local catalog. You can still enter limits manually.": "暂时无法读取本地目录，仍可手动填写限额。",
     "Could not refresh the sign-in. Check the network or sign in again.": "无法刷新登录，请检查网络或重新登录。",
+    "SVG source": "SVG 源码",
+    "Copy source": "复制源码",
+    "Only static SVG images can be previewed.": "仅支持预览静态 SVG 图片。",
+    "Too large to copy as PNG. Download the SVG instead.": "图片太大，无法复制为 PNG，请下载 SVG 原图。",
     "Could not save this image.": "无法保存此图片。",
     "Could not save update preference": "无法保存更新设置",
     "Covered by your plan in the last 7 days, at API prices": "最近 7 天由订阅承担（按 API 价格折算）",
@@ -1802,7 +1806,7 @@
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools") && !node.matches(".picture-source")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));

@@ -1892,4 +1892,9 @@ export default {
   "Remove worktree?": "Worktree entfernen?",
   "Remove skill?": "Skill entfernen?",
   "restored": "Wiederhergestellt",
+  "SVG source": "SVG-Quelltext",
+  "Copy source": "Quelltext kopieren",
+  "Only static SVG images can be previewed.": "Nur statische SVG-Bilder können als Vorschau angezeigt werden.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Zu groß zum Kopieren als PNG. Laden Sie stattdessen die SVG-Datei herunter.",
 };

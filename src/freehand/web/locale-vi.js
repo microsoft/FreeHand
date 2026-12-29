@@ -1842,4 +1842,9 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "SVG source": "Mã nguồn SVG",
+  "Copy source": "Sao chép mã nguồn",
+  "Only static SVG images can be previewed.": "Chỉ có thể xem trước ảnh SVG tĩnh.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Ảnh quá lớn để sao chép dưới dạng PNG. Hãy tải xuống tệp SVG.",
 };

@@ -1862,4 +1862,9 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "SVG source": "Sumber SVG",
+  "Copy source": "Salin sumber",
+  "Only static SVG images can be previewed.": "Hanya gambar SVG statis yang dapat dipratinjau.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Terlalu besar untuk disalin sebagai PNG. Unduh file SVG sebagai gantinya.",
 };

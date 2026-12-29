@@ -1847,4 +1847,9 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "SVG source": "SVG kaynağı",
+  "Copy source": "Kaynağı kopyala",
+  "Only static SVG images can be previewed.": "Yalnızca statik SVG görüntüleri önizlenebilir.",
+  "Too large to copy as PNG. Download the SVG instead.":
+    "Görüntü PNG olarak kopyalanamayacak kadar büyük. Bunun yerine SVG dosyasını indirin.",
 };
