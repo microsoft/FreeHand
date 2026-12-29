@@ -78,14 +78,23 @@ def contrast(a: str, b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def test_a_link_in_a_reply_has_the_browsers_link_colour_and_not_the_accent():
+    for p in style.PALETTES.values():
+        link = style.rich_theme(p).styles["markdown.link"]
+        assert link.color.triplet.hex == p["link"].lower() != p["accent"].lower() and link.underline
+    web = (Path(style.__file__).parent / "web" / "app.css").read_text(encoding="utf-8")
+    assert f"--link: {LIGHT['link'].lower()};" in web and f"--link: {DARK['link'].lower()};" in web
+
+
 # ---- the logo's colours ------------------------------------------------------------------------------------------ #
 def test_both_palettes_follow_the_logo_and_every_colour_can_be_read():
     assert meter.spectrum(DARK) == "#FFC42E #FF8A2A #FF4A4A #FF4D8D #D43DD0 #7A4DFF #3A78FF #22C3F3".split()
     assert DARK["accent"] == "#A48BFF" and LIGHT["accent"] == "#6B3FF2"         # what a person acts on is violet
     assert DARK["shell"] == "#FF4D8D" and LIGHT["shell"] == "#D92A5E"           # the shell's $ is pink
+    assert DARK["link"] == "#0096AF" and LIGHT["link"] == "#007387"             # a link is the browser's teal
     assert set(DARK) == set(LIGHT)
     for name, p in style.PALETTES.items():
-        for role in ("text", "dim", "accent", "ok", "err", "warn", "code", "shell", "str", "num"):
+        for role in ("text", "dim", "accent", "link", "ok", "err", "warn", "code", "shell", "str", "num"):
             assert contrast(p[role], GROUND[name]) >= 4.0, (name, role)
             assert contrast(p[role], p["band"]) >= 3.5, (name, role, "on the band")
         assert contrast(p["add"], p["add_bg"]) >= 4.0 and contrast(p["del"], p["del_bg"]) >= 4.0
