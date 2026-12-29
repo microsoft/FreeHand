@@ -62,6 +62,8 @@ OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 # the address to open it on a click, and only where web_link() made the link (Markdown from the model, as rich
 # prints it); one that a command's output or the model's own text carried is not a link.
 LINK = re.compile(r"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)")
+# rich numbers every link it draws, so a reply drawn again (another width, another theme) would differ from itself
+LINK_ID = re.compile(r"\x1b\]8;id=[^;\x07\x1b]*;")
 CSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]")
 WEB = re.compile(r"https?://[^\s\x00-\x1f\x7f]+")
 web_links: set[str] = set()
@@ -243,7 +245,7 @@ class ScreenLog:
     # a file for rich's Console
     def write(self, text: str) -> int:
         with self.lock:
-            parts = text.split("\n")
+            parts = LINK_ID.sub("\x1b]8;;", text).split("\n")
             self.lines[-1] += parts[0]
             self.lines.extend(parts[1:])
             if self.offset:                    # reading earlier output: keep it where it is
@@ -267,7 +269,7 @@ class ScreenLog:
         the newest lines, or its end, which keeps the view where it is while scrolled back."""
         with self.lock:
             before = len(self.lines)
-            self.lines = self.lines[:start] + text.split("\n")
+            self.lines = self.lines[:start] + LINK_ID.sub("\x1b]8;;", text).split("\n")
             if whole:
                 self.offset, self.sel = 0, None
             elif self.offset:
