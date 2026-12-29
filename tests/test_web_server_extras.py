@@ -322,3 +322,22 @@ def test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are
     finally:
         client.close()
         srv.close()
+
+
+def test_overview_keeps_activity_for_long_turns_beyond_the_first_page(tmp_path, monkeypatch):
+    hub = server.Hub(tmp_path)
+    monkeypatch.setattr(server, "MAX_LISTED", 1)
+    for folder in (tmp_path, None):
+        old = session.create(folder, interactive=True)
+        _listed(old, "still working", 1)
+        _listed(session.create(folder, interactive=True), "recent", 2)
+        running = hub.controller(old.name)
+        running.busy = True
+        data = hub.overview(folder)
+        assert [r["title"] for r in data["sessions"]] == ["recent"]
+        assert [(r["id"], r["busy"]) for r in data["activity"]] == [(old.name, True)]
+        running.busy = False
+        assert [(r["id"], r["busy"]) for r in hub.overview(folder)["activity"]] == [(old.name, False)]
+        assert not hub.overview(folder, every=[str(folder) if folder else None])["activity"]
+        hub.flag(old.name, "archived", True)
+        assert not hub.overview(folder)["activity"]

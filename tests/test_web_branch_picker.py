@@ -166,3 +166,17 @@ def test_only_current_branch_still_offers_actions_and_localized_search(client, c
     page.wait_for("dialog.open")
     assert "新建分支" in page.eval("dialog.textContent")
     assert not page.exceptions
+
+
+def test_branch_names_are_not_translated_as_controls(client, chrome_page):
+    cwd, page = client.hub.cwd, chrome_page
+    repo(cwd)
+    wb.git(cwd, 'checkout', '-b', 'Copy')
+    wb.git(cwd, 'branch', 'Settings')
+    start(page, client, wb.create(client))
+    page.eval('freehandPanels.refresh({pr:false})')
+    open_picker(page)
+    page.eval("freehandLanguage('fr')")
+    page.wait_for("document.documentElement.lang === 'fr'")
+    assert page.eval(f"document.querySelector('{CHIP}').textContent") == 'Copy'
+    assert 'Settings' in page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)")

@@ -253,7 +253,7 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
         setState({...view.state, busy: true, since: Date.now() / 1000 - 135});
     """)
     assert page.eval("document.querySelector('#conversation-list .current .meta').textContent") == "2m"
-    status = """[Boolean(document.querySelector('#conversation-list .row:first-child.current .dot.working')),
+    status = """[Boolean(document.querySelector('#conversation-list .row:nth-child(2).current .dot.working')),
                  Boolean(document.querySelector('#pinned-list .current .dot.working')),
                  document.querySelector('#inbox .running').textContent]"""
     assert page.eval(status) == [True, True, '2']
@@ -267,7 +267,7 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
     assert page.eval("document.querySelector('#inbox .running').textContent") == '2'
 
 
-def test_sidebar_times_running_turns_from_the_request_not_tool_updates(page):
+def test_sidebar_times_sessions_from_the_request_even_after_completion(page):
     before, after, idle, boundaries = page.eval("""
         (() => {
           const now = Date.now() / 1000;
@@ -288,9 +288,9 @@ def test_sidebar_times_running_turns_from_the_request_not_tool_updates(page):
           return [before, after, labels(), [59, 60, 119, 3600, 172799].map(s => when(now - s))];
         })()
     """)
-    assert before == [[False, "8m"], [True, "1h"]]
-    assert after == [[False, "8m"], [False, "1h"]]
-    assert idle == [[True, "now"], [False, "1h"]]
+    assert before == [[False, "8m"], [True, "2h"]]
+    assert after == [[False, "8m"], [False, "2h"]]
+    assert idle == [[True, "8m"], [False, "2h"]]
     assert boundaries == ["now", "1m", "1m", "1h", "1d"]
 
 
@@ -455,3 +455,25 @@ def test_history_timeout_keeps_the_previous_session_and_allows_retry(page):
     assert page.eval("view.session") == first
     page.eval(f"setTimeout = realTimer; fetch = realFetch; openSession('{slow}')")
     assert page.eval("view.session") == slow
+
+
+def test_activity_follows_a_turn_that_leaves_the_first_page(page):
+    badges = page.eval("""(() => {
+      const data = view.overview;
+      const old = {id: 'old', title: 'Long build', asked: 100, updated: 100, busy: true};
+      const draw = () => {
+        noticeFinished(data);
+        drawSessions();
+        return [...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => b.title);
+      };
+      data.no_project.sessions = [old];
+      const before = draw();
+      data.no_project.sessions = [{id: 'new', title: 'Recent', asked: 200, updated: 200}];
+      data.activity = [old];
+      const running = draw();
+      Object.assign(old, {busy: false, updated: 300});
+      const done = draw();
+      markSeen(old.id, old.updated);
+      return [before, running, done, draw(), $('conversation-list').querySelector('.name').textContent];
+    })()""")
+    assert badges == [["Running: 1"], ["Running: 1"], ["Needs review: 1"], [], "Recent"]

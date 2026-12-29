@@ -130,6 +130,18 @@ def test_wheel_interrupts_a_timeline_jump(page):
     assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
 
 
+def test_language_change_updates_open_timeline_and_keeps_the_original_excerpt(page):
+    draw(page, history(143))
+    page.wait_for("Boolean(document.querySelector('.timeline-mark.group'))")
+    hover(page, '.timeline-mark[data-start="0"]')
+    page.wait_for("!document.querySelector('.timeline-preview').hidden")
+    before = page.eval("document.querySelector('.timeline-title').textContent")
+    page.eval("freehandLanguage('fr')")
+    assert " tours · 1–" in page.eval("document.querySelector('.timeline-meta').textContent")
+    assert page.eval("document.querySelector('.timeline-title').textContent") == before
+    assert page.eval("document.querySelector('.timeline-row').getAttribute('aria-label')").startswith('Tour 1 :')
+
+
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
     page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")

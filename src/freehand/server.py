@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import zlib
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,7 +51,11 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 # every file of the page, by the address it is asked for at, read once: the page a server hands out is the one it
 # was started with, so an update on disk does not pair a new page with the old API until the server restarts
 STATIC = {"/" + ("" if p.name == "index.html" else p.name): (p.read_bytes(), TYPES[p.suffix])
-          for p in sorted(WEB.iterdir()) if p.suffix in TYPES}
+          for p in sorted(WEB.iterdir()) if p.suffix in TYPES and not p.name.startswith("locale-")}
+# Snapshot these too, but keep only the compressed bytes for languages most sessions will never ask for.
+LANGUAGE_PACKS = {"/" + p.name: zlib.compress(p.read_bytes(), 1) for p in WEB.glob("locale-*.js")}
+
+
 def themed(page: bytes) -> bytes:
     """The page with the chosen theme already on it: the opening animation and the first paint come before the
     script that asks for the settings, and would otherwise be in the system's colours."""
@@ -576,6 +581,12 @@ class Hub:
                   if s.get("interactive") and s.get("pinned") and not s.get("archived")
                   and (session.project_path(s) is None or session.project_path(s) in names)]
         total, projects = len(projects), projects[:max(limit, 1)]
+        # A long turn can fall off the first page. Keep its activity visible through completion without sending
+        # the entire history on every poll. Pinned sessions are already included across all pages.
+        listed = {r["id"] for group in [no_project, *projects] for r in group["sessions"]}
+        activity = [self.row(s) for s in found if s["id"] in self.controllers and s["id"] not in listed
+                    and not s.get("pinned") and not s.get("archived")
+                    and (session.project_path(s) is None or session.project_path(s) in names)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
@@ -593,7 +604,7 @@ class Hub:
                 # An open conversation can still use a different connection from the new-session default.
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
-                "projects": projects, "projects_total": total, "pinned": pinned,
+                "projects": projects, "projects_total": total, "pinned": pinned, "activity": activity,
                 "project_name": names.get(str(cwd)),
                 "sidebar_limits": sidebar_limits(settings.get("web_sidebar_limits")),
                 "trust": session.trust(cwd, project) if cwd else None, "project": project,
@@ -1005,13 +1016,16 @@ class Handler(BaseHTTPRequestHandler):
                                                     "Content-Security-Policy": "sandbox; default-src 'none'; "
                                                                                "style-src 'unsafe-inline'"})
             return
-        if url.path in STATIC:
+        if url.path in STATIC or url.path in LANGUAGE_PACKS:
             if url.path == "/" and "token" in query:
                 ok = hmac.compare_digest(query["token"].encode(), self.hub.token.encode())
                 if not ok:
                     self.reply(403, b"This link is not valid for the running server.\n", "text/plain; charset=utf-8")
                     return
-            data, kind = STATIC[url.path]
+            if url.path in LANGUAGE_PACKS:
+                data, kind = zlib.decompress(LANGUAGE_PACKS[url.path]), TYPES[".js"]
+            else:
+                data, kind = STATIC[url.path]
             if url.path == "/":
                 data = themed(data)
             self.reply(200, data, kind, {

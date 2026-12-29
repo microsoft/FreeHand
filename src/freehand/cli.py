@@ -805,7 +805,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         rows = [r for r in rows if r.get("cwd") == str(Path.cwd())]
     for r in rows[: args.limit]:
         m = r.get("meta") or {}
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["asked"]))
         where = f"  {r.get('cwd')}" if args.all else ""
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
               f"{(r.get('title') or '(untitled)')[:60]}{where}")
