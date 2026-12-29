@@ -134,26 +134,45 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
         srv.close()
 
 
-def test_terminal_answer_preserves_the_composer(tmp_path, isolated_home):
-    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+def test_terminal_question_opens_by_itself_once_typing_pauses_and_keeps_the_draft(tmp_path, isolated_home,
+                                                                                    monkeypatch):
+    monkeypatch.setattr(tui, "TYPING_PAUSE", 0.5)
+    release = threading.Event()
+
+    def asks(body):
+        release.wait(10)
+        return [ask(wait=True)]
+
+    srv = FakeResponses([asks, [say("Saved.")]])
     try:
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        prompt, typed = drv.app.prompt, "my draft"
         drv.send("Add export\r")
+        wait_until(lambda: len(srv.requests) == 1, timeout=5)
+        drv.send(typed)
+        wait_until(lambda: prompt.buffer.text == typed)
+        release.set()
+        for ch in " grows":                                # the question arrives while keys go to the draft
+            drv.send(ch)
+            typed += ch
+            time.sleep(0.1)
+            assert prompt.question is None                 # and does not take them
         wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
-        drv.send("my draft\x1bOQ")  # F2 opens the answer buffer
-        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        wait_until(lambda: prompt.question, timeout=5)     # a pause, and it is open with nothing pressed
+        assert prompt.buffer.text == typed and prompt.app.layout.has_focus(prompt.answer)
         drv.send("\rreport.csv\r")                         # Enter takes the first choice, highlighted from the start
         drv.wait_idle(5)
-        assert drv.app.prompt.buffer.text == "my draft"
-        assert result(srv)["answers"][0]["answer"] == "CSV"
+        assert prompt.buffer.text == typed
+        assert result(srv)["answers"] == [{"question": "Export format?", "answer": "CSV"},
+                                          {"question": "File name?", "answer": "report.csv"}]
         drv.send("\x03")
         drv.quit()
     finally:
         srv.close()
 
 
-def test_terminal_card_lists_the_choices_before_it_is_opened(tmp_path, isolated_home, monkeypatch):
+def test_terminal_card_lists_the_choices_once_it_is_left(tmp_path, isolated_home, monkeypatch):
     many = [{"title": "Which target?", "options": ["one", "two", "three", "four", "five", "six"]}]
     srv = FakeResponses([[call("request_user_input", 1, questions=many, wait=True)], [say("Saved.")]])
     try:
@@ -162,6 +181,7 @@ def test_terminal_card_lists_the_choices_before_it_is_opened(tmp_path, isolated_
         drv.send("Add export\r")
         wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
         prompt = drv.app.prompt
+        left(drv)
         drv.send("my draft")
         wait_until(lambda: prompt.buffer.text == "my draft")
         card = plain(prompt._question_text())
@@ -229,27 +249,25 @@ def test_terminal_questions_can_be_answered_with_the_mouse(tmp_path, isolated_ho
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.send("Add export\r")
-        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
         prompt = drv.app.prompt
+        left(drv)
         drv.send("my draft")
         wait_until(lambda: prompt.buffer.text == "my draft")
         click(drv, "JSON", MouseEventType.MOUSE_DOWN)      # as elsewhere, the release is what counts
-        assert prompt.question is None
-        click(drv, "JSON")                                 # a choice opens the card with the highlight on it
-        shown(drv, 0, "", row=1)
-        assert prompt.app.layout.has_focus(prompt.answer)
-        click(drv, "CSV")
-        shown(drv, 0, "", row=0)
-        click(drv, "enter next")
+        assert prompt.question is None and prompt.answers == ["", ""]
+        click(drv, "JSON")                                 # one click on a choice is the answer, from the draft too
+        shown(drv, 1, "")
+        assert prompt.answers == ["JSON", ""] and prompt.app.layout.has_focus(prompt.answer)
+        click(drv, " 1 ✓ ")                                # the numbers move between the questions
+        assert prompt.at == 0 and prompt.focus[0] == 1
+        click(drv, "CSV")                                  # and another click changes the answer
         shown(drv, 1, "")
         assert prompt.answers == ["CSV", ""]
         click(drv, "esc back")
         wait_until(lambda: prompt.question is None and prompt.app.layout.has_focus(prompt.buffer))
+        time.sleep(0.3)
+        assert prompt.question is None                     # a card that was left stays shut
         click(drv, "F2 to answer")                         # the hint is the way in
-        shown(drv, 1, "")
-        click(drv, " 1 ✓ ")                                # and the numbers move between the questions
-        shown(drv, 0, "CSV", row=0)
-        click(drv, " 2 ")
         shown(drv, 1, "")
         drv.send("report.csv")
         shown(drv, 1, "report.csv")
@@ -262,6 +280,19 @@ def test_terminal_questions_can_be_answered_with_the_mouse(tmp_path, isolated_ho
         drv.send("\x15Again\r")
         wait_until(lambda: len(srv.requests) == 3 or drv.app.questions.snapshot(), timeout=5)
         drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_one_click_sends_the_answer_to_a_single_question(tmp_path, isolated_home):
+    one = [{"title": "Overwrite the file?", "options": ["Yes", "No"]}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=one, wait=True)], [say("Saved.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        click(drv, "No")
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Overwrite the file?", "answer": "No"}]
         drv.quit()
     finally:
         srv.close()
@@ -287,8 +318,8 @@ def test_terminal_answer_key_can_be_changed(tmp_path, isolated_home, name, keys,
         session.save_setting("keys", {"answer": name})
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.send("Add export\r")
-        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
         prompt = drv.app.prompt
+        left(drv)
         assert f"{label} to answer" in plain(prompt._question_text())
         drv.send("\x1bOQ")                                 # F2 is no longer the key
         time.sleep(0.3)
@@ -317,7 +348,7 @@ def test_terminal_answer_key_is_f2_when_the_setting_names_a_key_the_input_needs(
         prompt = drv.app.prompt
         assert prompt.answer_key == ("f2",) and "F2 answers" in prompt.flash_text
         drv.send("Add export\r")
-        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        left(drv)
         drv.send("\x1bOQ\rreport.csv\r")
         drv.wait_idle(5)
         assert result(srv)["answers"][0]["answer"] == "CSV"
@@ -327,14 +358,20 @@ def test_terminal_answer_key_is_f2_when_the_setting_names_a_key_the_input_needs(
 
 
 def answering(tmp_path, srv):
-    """The terminal interface with the two questions open in its answer panel."""
+    """The terminal interface with the two questions open in its answer panel, as they are once they arrive."""
     session.save_setting("api_base", srv.url)
     drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
     drv.send("Add export\r")
-    wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
-    drv.send("\x1bOQ")                                     # F2
-    wait_until(lambda: drv.app.prompt.question, timeout=3)
+    wait_until(lambda: drv.app.prompt.question, timeout=5)
     return drv
+
+
+def left(drv):
+    """Esc on the request that came up: back in the draft, with the card above it and the answer key the way in."""
+    prompt = drv.app.prompt
+    wait_until(lambda: prompt.question, timeout=5)
+    drv.send("\x1b")
+    wait_until(lambda: prompt.question is None and prompt.app.layout.has_focus(prompt.buffer), timeout=3)
 
 
 def shown(drv, index, text, row=None):
@@ -401,6 +438,8 @@ def test_terminal_enter_goes_to_the_unanswered_question_and_leaving_keeps_what_w
         shown(drv, 1, "demo.json")
         drv.send("\x1b")                                   # Esc goes back to the message
         wait_until(lambda: drv.app.prompt.question is None, timeout=3)
+        time.sleep(0.3)
+        assert drv.app.prompt.question is None             # it was left: it does not come up again by itself
         drv.send("\x1bOQ")
         shown(drv, 1, "demo.json")                         # F2 comes back to the same question and its answer
         drv.send("\r")
@@ -486,9 +525,7 @@ def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_q
 
         started = drv.app.turns_started
         drv.send("Again\r")
-        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
-        drv.send("\x1bOQ")
-        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        wait_until(lambda: drv.app.prompt.question, timeout=5)     # another request comes up by itself
         drv.send("\x1bOR")                                 # F3 skips the request
         drv.wait_idle(5)
         skipped = drv.out[drv.out.index("Updated."):]
@@ -879,6 +916,7 @@ def test_terminal_expires_only_untouched_requests_and_keeps_the_editor(tmp_path,
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.send("Add export\r")
         wait_until(lambda: len(drv.app.questions.snapshot()) == 2)
+        left(drv)
         drv.send("composer\x1bOQ")
         prompt = drv.app.prompt
         wait_until(lambda: prompt.question)

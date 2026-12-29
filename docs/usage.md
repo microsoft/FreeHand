@@ -66,7 +66,7 @@ input and a footer with the model, context use and cost.
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it; an answer goes back to its question |
-| F2 | answer a pending question without losing your draft: the first choice is highlighted, so Enter takes it; ↑/↓ move the highlight or type your own, ←/→ or Tab change question, F3 skips, Esc returns. Choices and key hints can be clicked. [`keys.answer`](config.md#interface) changes the key |
+| F2 | go back to a question you left with Esc. A question opens by itself, your draft kept: Enter takes the highlighted first choice; ↑/↓ move the highlight or type your own, ←/→ or Tab change question, F3 skips, Esc returns to the draft. A click on a choice answers; key hints can be clicked. [`keys.answer`](config.md#interface) changes the key |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -493,8 +493,10 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
 To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
 or set [`"request_user_input": false`](config.md#questions-from-the-model).
-By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal, where the question and its choices are listed above your draft as soon as they arrive.
+By default the tool returns immediately so independent work can continue. Answer above the message input. In
+the terminal the question opens there as soon as it arrives, or once you pause if you are typing, with its first
+choice highlighted: Enter or one click on a choice answers, and your draft stays as it is. Esc goes back to the
+draft and F2 returns to the question.
 Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer

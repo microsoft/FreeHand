@@ -118,6 +118,7 @@ class Host(Protocol):
 
 
 ANSWER_KEY = ("f2",)
+TYPING_PAUSE = 1.0             # seconds without a key in the draft before a question may take the keyboard
 
 
 def parse_key(name: Any) -> tuple[str, ...] | None:
@@ -845,6 +846,8 @@ class InputArea:
         # The highlighted row of each question: one of its choices, or the line to type on, which comes after them.
         # It is where Enter would land and not an answer: only Enter, or typing, puts something in `answers`.
         self.focus: list[int] = []
+        self.left: str | None = None           # the request the person went back to the draft from
+        self.typed_at = 0.0                    # when the draft last changed to something
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
         self.finding: str | None = None        # Ctrl-F: "typing" the query, or "moving" between its matches
         self.found = (0, 0)                    # (which match, how many)
@@ -1028,6 +1031,7 @@ class InputArea:
         return self.buffer.text.startswith("!")
 
     def _text_changed(self) -> None:
+        self.typed_at = time.monotonic() if self.buffer.text else 0.0    # a sent or emptied draft is not typing
         self.menu_closed = False
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
@@ -1114,10 +1118,27 @@ class InputArea:
             self.question = next((q for q in self._pending_questions() if q["id"] == key), None)
             if not self.question:
                 self.app.layout.focus(self.buffer)
+        if not self.question and self.finding is None:
+            # A question is answered where it arrives, whatever is in the draft, which stays as it is. Only keys
+            # on their way to the draft are kept out of the answer: the card waits for a pause in the typing.
+            pending = self._pending_questions()
+            if pending and pending[0]["id"] != self.left and time.monotonic() - self.typed_at >= TYPING_PAUSE:
+                self._open_question(pending[0])
 
     def _close_question(self) -> None:
         self.question = None
         self.app.layout.focus(self.buffer)
+
+    def _leave_question(self) -> None:
+        """Back to the draft. The request stays on its card and no longer opens by itself."""
+        self.left = self.question["id"]
+        self._close_question()
+
+    def _pick(self, row: int) -> None:
+        """A click on a choice is the answer, as Enter on it is."""
+        if self.question:
+            self.focus[self.at] = row
+            self._confirm()
 
     def _row(self, request: dict[str, Any], index: int) -> int:
         """Where the highlight starts on a question: on its answer, or on the first choice while it has none."""
@@ -1227,12 +1248,12 @@ class InputArea:
         out += [("class:title", "\n   " + line) for line in lines]
         options = q.get("options", [])
         if not opened:
-            # The choices are there to read before the draft is left for them: a line each, and none highlighted,
-            # since no key goes to them yet. A click anywhere opens the card, on a choice with the highlight on it.
+            # The card of a request that was left, or that waits for a pause in the typing: a line for each choice
+            # and none highlighted, since no key goes to them. A click on a choice answers, anywhere else opens.
             listed = options[:self._passing_rows()]
             for i, text in enumerate(listed):
                 chosen = drafts[self.at] == text
-                pick = click(lambda i=i: enter(row=i))
+                pick = click(lambda i=i: (enter(row=i), self._pick(i)))
                 out += [("class:ok" if chosen else "", "\n   ✓ " if chosen else "\n     ", pick),
                         ("class:suggest", fit(text, width - 2), pick)]
             if listed and len(listed) < len(options):
@@ -1249,7 +1270,7 @@ class InputArea:
             style = ("class:suggest.selected" if sel else "class:suggest") + band
             mark = (("class:ok" + band, "   ✓ ") if chosen else ("class:suggest.mark" + band, "   ❯ ") if sel
                     else ("", "     "))
-            point = click(lambda i=i: self.focus.__setitem__(self.at, i))
+            point = click(lambda i=i: self._pick(i))
             out += [("", "\n"), (*mark, point), (style, pad(first, width - 2), point)]
             out += [(style, "\n" + pad("     " + line, width + 3), point) for line in more]
         left = [i for i, text in enumerate(typed) if not text and i != self.at]
@@ -1259,7 +1280,7 @@ class InputArea:
                  else ("type your answer", "type", "type"), None),
                 (("enter next",) * 3 if left else ("enter send",) * 3, self._confirm),
                 (("f3 skip all" if len(questions) > 1 else "f3 skip", "f3 skip", "f3 skip"), lambda: self._reply(None)),
-                (("esc back", "esc", "esc"), self._close_question)]
+                (("esc back", "esc", "esc"), self._leave_question)]
         keys = [entry for entry in keys if entry]
         hints = [" · ".join(labels[i] for labels, _ in keys) for i in (0, 1, 2)]
         size = next((i for i, hint in enumerate(hints) if get_cwidth(hint) <= width), None)
@@ -1289,7 +1310,7 @@ class InputArea:
         @kb.add("escape", filter=answering, eager=True)
         @kb.add(*self.answer_key, filter=answering)
         def _(event: Any) -> None:
-            self._close_question()
+            self._leave_question()
 
         @kb.add("up", filter=answering)
         @kb.add("down", filter=answering)
