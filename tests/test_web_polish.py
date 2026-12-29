@@ -463,7 +463,7 @@ def test_the_model_picker_says_names_as_people_do_and_which_service_offers_each(
     assert page.eval("document.querySelector('.pop.models .model-list button').title") == "claude-opus-5-5"
 
 
-def test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it(page):
+def test_while_the_model_works_its_line_stays_at_the_foot_and_the_turn_shows_in_the_order_it_came(page):
     def show(event):
         page.eval(f"show({json.dumps(event)})")
 
@@ -479,27 +479,30 @@ def test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes
     # it comes in softly, once
     assert page.eval("log.querySelector('.say').classList.contains('fresh')")
     show({"type": "tool_start", "name": "bash", "args": {"command": "ls"}})
-    assert page.eval(order) == ["you", "say:First", "line"]            # nothing moves when a command starts
+    assert page.eval(order) == ["you", "say:First", "work live cmds", "line"]   # nothing moves when a command starts
     show({"type": "tool_end", "name": "bash", "ok": True, "output": "a b", "status": "0.1s"})
     show({"type": "model_call", "turn": 2})
     say("Then I read the code.")
-    assert page.eval(order) == ["you", "say:First", "say:Then", "line"]
+    assert page.eval(order) == ["you", "say:First", "work cmds", "say:Then", "line"]
     show({"type": "tool_start", "name": "bash", "args": {"command": "cat a"}})
-    assert page.eval(order) == ["you", "say:First", "say:Then", "line"]
-    assert page.eval("log.querySelectorAll('.turn.live [data-kind=tool]').length") == 2
+    assert page.eval(order) == ["you", "say:First", "work cmds", "say:Then", "work live cmds", "line"]
+    assert page.eval("log.querySelectorAll('[data-kind=tool]').length") == 2
+    assert page.eval("log.querySelectorAll('.turn.live [data-kind=tool]').length") == 0
     # a message sent meanwhile goes in above the line too
     page.eval("add(el('div', 'note queued', 'Queued for the model'))")
     assert page.eval("log.lastElementChild.matches('.turn.live')")
     page.eval("log.querySelector('.note.queued').remove()")
-    # over: the line heads the turn and says how long it worked, what was said on the way folds into it, and the
-    # answer stays under it
+    # over: the line heads the turn and says how long it worked, what was said and run on the way folds into it in
+    # the order it came, and the answer stays under it
     show({"type": "tool_end", "name": "bash", "ok": True, "output": "code", "status": "0.1s"})
     show({"type": "model_call", "turn": 3})
     say("All good.")
-    assert page.eval(order) == ["you", "say:First", "say:Then", "say:All", "line"]
+    assert page.eval(order) == ["you", "say:First", "work cmds", "say:Then", "work cmds", "say:All", "line"]
     page.eval("view.state = {busy: false}; show({type: 'turn_end', status: 'done'})")
     assert page.eval(order) == ["you", "line", "say:All"]
     assert page.eval("log.querySelector('.turn > summary').textContent").startswith("Worked")
+    folded = "[...log.querySelector('.turn > .body').children].map(n => n.matches('.say') ? 'say' : 'work')"
+    assert page.eval(folded) == ["say", "work", "say", "work"]
 
 
 def test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened(page):
@@ -526,7 +529,7 @@ def test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_sess
         for event in events:
             for kind in (("tool_start", "tool_end") if event["type"] == "tool" else (event["type"],)):
                 page.eval(f"show({json.dumps({**event, 'type': kind})})")
-    live = ["you", "line:2", "you", "line:1", "you", "say", "line:1"]
+    live = ["you", "line:2", "you", "line:1", "you", "say", "loose", "line:0"]
     over = ["you", "line:2", "you", "line:1", "you", "line:1", "say"]
     # watched from the start
     page.eval("drawHistory([]); view.state = {busy: true}")

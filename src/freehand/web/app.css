@@ -581,6 +581,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .turn[open] { border-bottom: 1px solid var(--hair); padding-bottom: 10px; margin-bottom: 16px; }
 .turn > .body { max-height: min(320px, 50vh); overflow: auto; overscroll-behavior: contain;
                 scrollbar-width: thin; padding-right: 10px; }
+/* While it works the line is a status line only: its work shows in the conversation above it, so its pane opens
+   onto nothing. Once the turn folds (or a message sent mid-turn folds the stretch above it) the pane returns. */
+.turn.live > .body { display: none; }
+.turn.live[open] { border-bottom: 0; padding-bottom: 0; }
 /* Work opens directly onto readable steps, not another command-count disclosure. */
 .work.cmds > summary { display: none; }
 

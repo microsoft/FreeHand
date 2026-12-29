@@ -100,7 +100,9 @@ def test_multiple_command_groups_have_no_count_headers_live_or_in_history(page):
                 ui.click(page, ".turn > summary")
         summary = page.eval("document.querySelector('.turn > summary').textContent")
         assert "command" not in summary and "Ran " not in summary
-        assert page.eval("document.querySelectorAll('.turn .work.cmds').length") == 2
+        # live, the groups hang in the conversation beside what the model says; folded, they are inside the line
+        groups = "'.turn .work.cmds'" if finished else "'#log > .work.cmds'"
+        assert page.eval(f"document.querySelectorAll({groups}).length") == 2
         assert page.eval("[...document.querySelectorAll('.work.cmds > summary')]"
                          ".every(n => !n.checkVisibility())")
         assert page.eval("[...document.querySelectorAll('.work.cmds .cmd')]"

@@ -791,7 +791,8 @@ function add(node, where) {
   if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
   const stick = nearBottom();
   const parent = where || view.replayRoot || log;
-  // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
+  // while the model works its line stays last, at the foot of the turn: what comes in — what it says, the commands
+  // it runs — goes in above it, in the order it came
   const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
     : null) : null;
   if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
@@ -1139,10 +1140,10 @@ function noteAsked(tool, data) {
 // the model worked stays in sight too, so the turn folds in a stretch on each side of it.
 const WORK = ".work.cmds:not(.mine), .ctx.own, .ctx.live, .note.viewed, .note.logline";
 
-// *live*: the turn is still going. Its work (commands, context edits) folds into the Working line as it
-// comes; what the model says on the way stays in sight above that line, and what it writes after its last command
-// below it (it may be the answer). Once the turn is over, everything before the answer folds, in the order it came.
-// Notes and questions for the person stay out of the fold.
+// *live*: the turn is still going. Nothing folds while it runs: what the model says and the commands it runs stay
+// in the conversation above the line, in the order they came, so reading the work never means opening it. Once the
+// turn is over, or a message of the person's lands mid-turn, everything before the answer (or the message) folds,
+// in the order it came. Notes and questions for the person stay out of the fold.
 const seqOf = (n) => Number(n.dataset.seq || Number.MAX_SAFE_INTEGER);
 
 function workBody() {
@@ -1160,7 +1161,7 @@ function foldRun(nodes, took, live = false) {
   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
   const answer = lastOf(".say:not(.think)");
-  const inside = live ? all.filter((n) => n.matches(WORK))
+  const inside = live ? []                              // the work stays beside what the model says
     : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
       .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
@@ -1168,9 +1169,9 @@ function foldRun(nodes, took, live = false) {
     box = el("details", "turn");
     box.append(el("summary"), workBody());
   }
-  // While the model works, its line stays at the foot of the turn, and what the model says goes in above it as it
-  // comes (add). The line used to move below each thing said once a command followed it: a sentence came in under
-  // "Working" and a moment later jumped above it. Once the turn is over the line heads it, over its answer.
+  // While the model works, its line stays at the foot of the turn, and what it says and runs goes in above it as
+  // it comes (add) — nothing moves once placed, so nothing jumps. Once the turn is over the line heads the fold,
+  // over its answer.
   const first = nodes.find((n) => n !== box);
   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
   else if (first && first !== box) first.before(box);
@@ -1198,7 +1199,7 @@ function foldRun(nodes, took, live = false) {
   return box;
 }
 
-// While the model works: the stretch since the person's latest message folds as it grows.
+// While the model works: the line stays last at the foot of the conversation, and nothing folds as it grows.
 function foldLive() {
   if (view.replaying) return;
   const nodes = [];
