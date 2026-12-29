@@ -156,6 +156,32 @@ sees the name, description and path and reads the file when a task matches. Set 
 in the header to keep a skill manual-only. If a header starts with `---` but does not close within 64 KiB,
 Freehand also keeps the skill manual-only.
 
+### Optional subagents
+
+The [subagents skill](../skills/subagents/SKILL.md) lets the main agent delegate work through
+[`freehand -p`](#headless-runs). It is not installed by default. Import the file under **Settings → Skills → Import…**
+in the browser or desktop app, or run this from a Freehand checkout:
+
+```bash
+skills="${FREEHAND_HOME:-$HOME/.freehand}/skills"
+mkdir -p "$skills"
+mkdir "$skills/subagents" && cp skills/subagents/SKILL.md "$skills/subagents/"
+```
+
+The `freehand` CLI must be on the agent's shell `PATH`. Type `/subagents` with your task, for example:
+
+```text
+/subagents Have one reviewer check the diff for edge cases and another look for missing tests. Verify their findings.
+```
+
+The skill is manual-only: neither the main agent nor its children see it at startup. Each child starts a fresh
+session with the usual CLI defaults (possibly a different provider or model), its own transcript and separate usage.
+The main agent gets the final result to check. Children share the working directory and your permissions. The skill
+asks them not to edit by default; this is **not** enforced.
+
+`freehand -c -p` can pick up a child instead of the main session. To continue a specific conversation, look up its
+ID with `freehand sessions` and run `freehand --resume ID -p "follow-up question"`.
+
 ### Your own commands
 
 A Markdown file in `~/.freehand/commands/` (and, in a folder you trust, in `.freehand/commands/` of the repository)

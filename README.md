@@ -100,7 +100,8 @@ freehand web              # the same sessions in a browser window
 ```
 
 Every command, key, slash command and setting is in [docs/usage.md](docs/usage.md) and
-[docs/config.md](docs/config.md).
+[docs/config.md](docs/config.md). For a second opinion in a separate session, try the
+[optional subagents skill](docs/usage.md#optional-subagents).
 
 ### Desktop app (beta)
 
