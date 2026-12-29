@@ -61,6 +61,9 @@ stays under that line with how it ended and the end of its output; Ctrl-O shows 
 While the model works, a line above the input names the command that is running and for how long. Below sit the
 input and a footer with the model, context use and cost.
 
+A web link in a reply is shown as its words and its address. Click either to open it in your browser; over ssh or
+without a desktop the address is copied instead. With `/mouse` off, clicks belong to the terminal.
+
 | Key | What it does |
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |

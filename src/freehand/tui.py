@@ -58,6 +58,43 @@ SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
 MENU_ROWS = 8
 OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+# A terminal hyperlink (OSC 8) starts with its address and ends with none. The full screen never draws one: it reads
+# the address to open it on a click, and only where web_link() made the link (Markdown from the model, as rich
+# prints it); one that a command's output or the model's own text carried is not a link.
+LINK = re.compile(r"\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)(?:\x07|\x1b\\)")
+CSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]")
+WEB = re.compile(r"https?://[^\s\x00-\x1f\x7f]+")
+web_links: set[str] = set()
+
+
+def web_link(url: str) -> bool:
+    """Whether *url* is one a click may open (a web address), noting that the renderer links to it."""
+    if len(url) > 2000 or not WEB.fullmatch(url):
+        return False
+    web_links.add(url)
+    return True
+
+
+def open_url(url: str) -> bool:
+    """Hand a web address to the desktop's browser; False where there is none to hand it to (over ssh, without a
+    display). Not webbrowser.open: without a display it starts a text browser in this terminal, over the interface."""
+    import shutil
+    import subprocess
+    if not WEB.fullmatch(url) or os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        return False
+    try:
+        if sys.platform == "win32":
+            os.startfile(url)                                            # type: ignore[attr-defined]
+            return True
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        if not shutil.which(opener) or (sys.platform != "darwin" and not (os.environ.get("DISPLAY")
+                                                                          or os.environ.get("WAYLAND_DISPLAY"))):
+            return False
+        subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return False
 # Shift-, Ctrl- and Alt-Enter as terminals that tell them apart send them (CSI u, xterm's modifyOtherKeys): insert a
 # new line. prompt_toolkit reads the xterm ones as a plain Enter, which sent a half-written message.
 for _mod in "235":
@@ -193,6 +230,7 @@ class ScreenLog:
         self.on_change = on_change
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_copy: Callable[[str], None] = lambda text: None
+        self.on_link: Callable[[str], None] = lambda url: None
         self.lock = threading.RLock()
         self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
         self.word = False                      # a double click's word: one cell is a selection too
@@ -359,6 +397,21 @@ class ScreenLog:
             frags = [(st, MARKS.sub("", t)) for st, t in frags if MARKS.sub("", t)]
             self._parsed[line] = (frags, start, join)
         return self._parsed[line]
+
+    def link_at(self, n: int, cell: int) -> str | None:
+        """The address of the link drawn on *cell* of log line *n*, where the renderer made one."""
+        with self.lock:
+            if not 0 <= n < len(self.lines):
+                return None
+            text = self.lines[n].rsplit("\r", 1)[-1]
+        at, last, url = 0, 0, None
+        for m in LINK.finditer(text):
+            width = get_cwidth(MARKS.sub("", CSI.sub("", OSC.sub("", text[last:m.start()]))))
+            if url and at <= cell < at + width:
+                return url
+            at, last = at + width, m.end()
+            url = m.group(1) if m.group(1) in web_links else None
+        return None
 
     def _bounds(self, n: int) -> tuple[int, int]:
         """The cells of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
@@ -600,11 +653,15 @@ class LogControl(UIControl):
         elif kind == MouseEventType.MOUSE_UP and mouse_event.button not in (MouseButton.RIGHT, MouseButton.MIDDLE):
             cell = self._cell(at)
             with self.log.lock:
-                moved = (self.log.sel is not None and not self.log.word
-                         and self.log.sel[1] != (self.log.top + at.y, cell))
+                here = (self.log.top + at.y, cell)
+                moved = self.log.sel is not None and not self.log.word and self.log.sel[1] != here
+                clicked = self.log.sel == (here, here) and not self.log.word     # not a drag, not a word picked
             if moved:                        # the release cell is part of the drag; a click on an edge scrolls not
                 self.log.drag(at.y, cell)
             self.log.release()
+            url = self.log.link_at(*here) if clicked else None
+            if url:
+                self.log.on_link(url)
         else:
             return NotImplemented
         return None
@@ -851,6 +908,14 @@ class InputArea:
                 copy_to_clipboard(text, self.app.output)
                 self.flash(f"Copied {len(text)} characters", 2.0)
             log.on_copy = copied
+
+            def followed(url: str) -> None:
+                if open_url(url):
+                    self.flash(f"Opening {url}", 3.0)
+                else:                                  # over ssh, or no desktop: the address is still of use
+                    copy_to_clipboard(url, self.app.output)
+                    self.flash(f"No browser to open here: copied {url}", 4.0)
+            log.on_link = followed
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()

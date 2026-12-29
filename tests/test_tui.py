@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
 import subprocess
 import sys
 import threading
 
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout.screen import Point
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
@@ -190,6 +193,100 @@ def test_jumping_to_a_message_does_not_deadlock_with_output_being_printed():
             log.lock.release()
     jump.join(2)
     assert got and not jump.is_alive()
+
+
+def linked(text, width=60):
+    """A reply printed on the full screen's log, what clicks opened, and a way to click on some of its words."""
+    log = tui.ScreenLog()
+    Console(file=log, force_terminal=True, width=width, color_system="truecolor").print(ui.Md(text))
+    log.view(40)
+    opened = []
+    log.on_link = opened.append
+    control = tui.LogControl(log)
+
+    def click(words, row=None):
+        n = next(i for i in range(len(log.lines)) if words in log.plain(i)) if row is None else row
+        at = Point(x=log.plain(n).index(words) + 1, y=n - log.top)
+        for kind in (MouseEventType.MOUSE_DOWN, MouseEventType.MOUSE_UP):
+            control.mouse_handler(MouseEvent(at, kind, MouseButton.LEFT, frozenset()))
+    return log, opened, click
+
+
+def test_a_click_on_a_links_words_or_its_address_opens_it():
+    long = "https://example.com/" + "part/" * 20 + "index.html"
+    log, opened, click = linked(f"See [the docs](https://x.dev/a?b=1&c=2) and [a long one]({long}), "
+                                "or <https://y.dev>.")
+    shown = "\n".join(log.plain(n) for n in range(len(log.lines)))
+    assert "See the docs (https://x.dev/a?b=1&c=2) and a long one" in shown          # drawn as it was
+    assert "\x1b" not in shown and "8;" not in shown and "id=" not in shown           # and nothing of the mark is
+    click("the docs")
+    click("x.dev")
+    click("a long one")
+    wrapped = [n for n in range(len(log.lines)) if "part/" in log.plain(n)]
+    assert len(wrapped) > 1                                       # the address takes several lines: each is the link
+    click("part/", wrapped[0])
+    click("index.html")
+    click("y.dev")
+    assert opened == ["https://x.dev/a?b=1&c=2"] * 2 + [long] * 3 + ["https://y.dev"]
+    click("See")                                                  # beside a link
+    click("and")
+    assert len(opened) == 6
+
+
+def test_selecting_text_over_a_link_copies_it_and_opens_nothing():
+    log, opened, _ = linked("See [the docs](https://x.dev) now.")
+    copied = []
+    log.on_copy = copied.append
+    control = tui.LogControl(log)
+    start = log.plain(0).index("the")
+    for kind, x in ((MouseEventType.MOUSE_DOWN, start), (MouseEventType.MOUSE_MOVE, start + 4),
+                    (MouseEventType.MOUSE_UP, start + 7)):
+        control.mouse_handler(MouseEvent(Point(x=x, y=0), kind, MouseButton.LEFT, frozenset()))
+    assert copied == ["the docs"] and opened == []
+
+
+def test_only_a_web_link_the_renderer_made_can_be_opened():
+    log, opened, click = linked("[file](app/main.py), [mail](mailto:a@b.c), [script](javascript:alert(1)), "
+                                "[ftp](ftp://x.dev/f), ![pic](https://img.dev/p.png)", width=200)
+    for words in ("file", "app/main.py", "mail", "a@b.c", "script", "ftp", "x.dev", "pic"):
+        click(words)
+    assert opened == [] and "\x1b]8" not in "".join(log.lines)
+    # a terminal hyperlink that a command's output carried is no link: the renderer did not make it
+    log.write("\x1b]8;;https://evil.example/x\x1b\\click me\x1b]8;;\x1b\\ and "
+              "\x1b]8;id=1;file:///etc/passwd\x07this\x1b]8;;\x07\n")
+    log.view(40)
+    row = len(log.lines) - 2
+    assert log.plain(row) == "click me and this"
+    click("click me", row)
+    click("this", row)
+    assert opened == []
+    # and one in the model's own text is taken out before it is read
+    log, opened, click = linked("[one](https://x.dev) \x1b]8;;https://evil.example/x\x1b\\[two](https://y.dev)"
+                                "\x1b]8;;\x1b\\")
+    click("one")
+    click("two")
+    assert opened == ["https://x.dev", "https://y.dev"] and "evil" not in "".join(log.lines)
+
+
+def test_a_link_is_opened_by_the_desktop_where_there_is_one(monkeypatch):
+    ran = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    for name in ("SSH_CONNECTION", "SSH_TTY"):
+        monkeypatch.delenv(name, raising=False)
+    assert tui.open_url("https://x.dev/a") and ran == [["open", "https://x.dev/a"]]
+    for url in ("file:///etc/passwd", "-a Calculator", "https://x.dev/a b", "javascript:alert(1)", ""):
+        assert not tui.open_url(url)
+    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")                     # the browser is not on this side
+    assert not tui.open_url("https://x.dev/a")
+    monkeypatch.delenv("SSH_CONNECTION")
+    monkeypatch.setattr(sys, "platform", "linux")
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    assert not tui.open_url("https://x.dev/a")                                       # no text browser over the screen
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert tui.open_url("https://x.dev/a") and ran[-1] == ["xdg-open", "https://x.dev/a"] and len(ran) == 2
 
 
 def test_a_link_whose_words_are_its_address_is_shown_once():

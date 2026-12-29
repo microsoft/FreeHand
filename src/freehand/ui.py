@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from markdown_it.token import Token
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
@@ -32,6 +33,7 @@ from rich.markdown import (
     CodeBlock,
     Heading,
     HorizontalRule,
+    ImageItem,
     ListItem,
     Markdown,
     TableElement,
@@ -361,29 +363,55 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+class _Image(ImageItem):
+    @classmethod
+    def create(cls, markdown: Any, token: Any) -> Any:
+        return cls(str(token.attrs.get("src", "")), False)       # a picture is its title, as before: not a link
+
+
 class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
-                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
+                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule, "image": _Image}
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
-        # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
-        super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        # hyperlinks: rich marks what it prints of a link with the address (OSC 8). The full screen reads that mark to
+        # open the link on a click and draws none of it: drawn, it came out as "8;id=…;https://…".
+        super().__init__(clean(text), code_theme=code_theme, hyperlinks=True)
         for token in self.parsed:
-            self._say_once(token.children or [])
+            if token.children:
+                token.children = self._links(token.children)
 
-    inlines = Markdown.inlines | {"link"}
+    inlines = Markdown.inlines | {"link", "link_url"}
 
     @staticmethod
-    def _say_once(tokens: list[Any]) -> None:
-        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
-        for i, token in enumerate(tokens):
+    def _links(tokens: list[Any]) -> list[Any]:
+        """A link as its words and its address after them, as rich shows one that cannot be followed, and both of
+        them a link where the address is a web one. A link whose words are its address ([app/main.py](app/main.py),
+        <https://…>) is that address, once."""
+        def styled(name: str, *inside: Any) -> list[Any]:                    # drawn in the style markdown.<name>
+            return [Token("same_open", name, 1), *inside, Token("same_close", name, -1)]
+
+        def said(text: str) -> Any:
+            return Token("text", "", 0, content=text)
+
+        out: list[Any] = []
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
             if token.type != "link_open":
+                out.append(token)
+                i += 1
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            href = str(token.attrs.get("href", ""))
             words = "".join(t.content for t in tokens[i + 1:end])
-            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
-                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
-                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
+            same = bool(words) and unquote(href).removeprefix("mailto:") == words
+            label, address = styled("link", *tokens[i + 1:end]), styled("link_url", said(href))
+            if tui.web_link(href):                                           # rich's own link: the address rides along
+                label, address = [token, *label, tokens[end]], [token, *address, tokens[end]]
+            out += label if same else [*label, said(" ("), *address, said(")")]
+            i = end + 1
+        return out
 
 
 class Deferred:
