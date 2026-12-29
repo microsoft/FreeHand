@@ -157,6 +157,28 @@ def test_unsupported_document_stays_inline_and_file_browser_has_context_menu(pre
     assert not page.exceptions
 
 
+def test_linked_reply_images_activate_the_link_instead_of_the_picture_viewer(preview):
+    page, _, _ = preview
+    # The same image can be on screen before the rest of its enclosing link arrives.
+    page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
+    page.eval("window.figure = log.querySelector('img.md-img'); renderMarkdown(log.querySelector('.say'), "
+              "'[![Figure](figure.png)](https://docs.example) [![Notes](figure.png)](notes.md)')")
+    assert page.eval("log.querySelector('a.web-link img.md-img') === figure")
+    assert page.eval("Boolean(log.querySelector('.file-open img.md-img'))")
+    page.wait_for("[...log.querySelectorAll('img.md-img')].every(img => img.naturalWidth)")
+    assert page.eval("[...log.querySelectorAll('img.md-img')].every(img => img.tabIndex < 0 && !img.role)")
+    # Observe the default action after delegation, then cancel it so the test never opens a site.
+    page.eval("""document.addEventListener('click', event => {
+      window.followsLink = !event.defaultPrevented;
+      event.preventDefault();
+    }, {once: true})""")
+    click(page, '#log a.web-link img.md-img')
+    assert page.eval("window.followsLink && !dialog.open")
+    click(page, '#log .file-open img.md-img')
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert not page.eval("dialog.open") and not page.exceptions
+
+
 @pytest.mark.parametrize('with_document', [False, True])
 def test_reply_image_opens_popup_with_keyboard_without_changing_sidebar(preview, launches, with_document):
     page, sid, cwd = preview

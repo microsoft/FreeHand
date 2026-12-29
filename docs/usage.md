@@ -65,8 +65,8 @@ input and a footer with the model, context use and cost.
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
-| ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
-| F2 | answer a pending question without losing your draft; ↑/↓ select or type, Enter confirms, F3 skips, Esc returns |
+| ↑ on an empty input, while the model works | take back the last queued message before the model reads it; an answer goes back to its question |
+| F2 | answer a pending question without losing your draft; ↑/↓ choose or type, ←/→ or Tab change question, Enter next or send, F3 skips, Esc returns |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -146,11 +146,15 @@ description: Cut a release: bump the version, tag, build, publish.
 1. ...
 ```
 
-Freehand looks in `~/.freehand/skills/`, and in a folder you trust also in `.agents/skills/` and
-`.freehand/skills/` of the repository and of the current directory. The model is told each skill's name,
-description and path, and reads the file itself when a task matches; nothing of a skill is in the context until
-then. `freehand skills` (or `/skills`) lists what a session is told about. Without skills the first message is what
-it was. `/NAME` (a skill's name) asks the model to use that skill.
+The default profile looks in `~/.agents/skills/` (shared, read-only in Settings), then `~/.freehand/skills/`.
+If you set `FREEHAND_HOME` to a different directory, only `$FREEHAND_HOME/skills/` supplies personal skills.
+In a trusted folder Freehand also checks `.agents/skills/` and `.freehand/skills/` in the repository root and
+then the current directory. A later skill with the same name wins. Your home directory is not a project override.
+
+`freehand skills` (or `/skills`) lists available skills. `/NAME` asks the model to use one. Normally the model
+sees the name, description and path and reads the file when a task matches. Set `disable-model-invocation: true`
+in the header to keep a skill manual-only. If a header starts with `---` but does not close within 64 KiB,
+Freehand also keeps the skill manual-only.
 
 ### Your own commands
 
@@ -174,6 +178,26 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
+
+A server that asks for OAuth (it answers `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header) needs no
+header and no setup. Add it by its URL; the first call that gets the `401` opens your browser to sign in, and from then
+on Freehand keeps the sign-in going by itself:
+
+```bash
+freehand mcp add docs --url https://example.com/mcp
+freehand mcp tools docs           # first call: the browser opens (the link is printed too), then the tools are listed
+freehand mcp login docs           # the same sign-in on request, e.g. to switch accounts; `logout` forgets it
+```
+
+Freehand finds the server's authorization server (RFC 9728 and RFC 8414), registers a client there (RFC 7591), and
+signs in with the authorization code flow and PKCE through a loopback address. The tokens are kept in
+`~/.freehand/mcp-oauth.json` (readable by your account only) and the access token is sent as `Authorization: Bearer`.
+It is renewed from the refresh token before it expires, or once after a `401`, and calls that run at the same time
+share one renewal. If the server refuses the refresh token, the next call signs in again. The sign-in link is printed
+on standard error, so a command run by the model, or over SSH, shows it. `FREEHAND_MCP_AUTOLOGIN=0` turns the
+automatic sign-in off, leaving it to `freehand mcp login`. A server that does not allow registering a client takes
+`"oauth": {"client_id": "...", "client_secret": "${NAME}", "scope": "..."}` in its `mcp_servers` entry. An
+`Authorization` header of your own, as above, is used instead of a sign-in.
 
 A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
 commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
@@ -207,9 +231,11 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   have the right-click menu. Sidebar previews are read-only, with file tabs and Markdown source/rendered modes.
   Relative paths use that session's working directory, including **No project**; saved conversations work too.
   Paths with spaces can use angle brackets (`[review](<output/review draft.pdf>)`) or URL encoding (`%20`).
-  Files must be in the working directory, the session directory, or a system temporary directory. Missing files
-  show an error. Scripts, executables and unknown file types can be revealed or downloaded, not launched from a
-  reply. Downloads are limited to 100 MB. Native actions run on the machine hosting Freehand, even in a browser.
+  For files outside the working directory, its registered Git worktrees, the session directory and temporary
+  directories, a direct absolute path (such as `~/Downloads/report.zip`) offers only **Show in Finder** /
+  **Show in folder** and **Copy path**. Preview, download and opening in an app stay within those directories.
+  Scripts, executables and unknown file types cannot be launched from a reply. Downloads are limited to 100 MB.
+  Native actions run on the machine hosting Freehand, even in a browser.
 - **The conversation.** Your messages, the model's replies as Markdown, and between them the model's work: what
   it thought, as quieter text (`show_thinking` makes that one line each to open, or hides it), and each run of
   commands as one line ("Ran 6 commands · 1 failed") that opens to the commands and their output as it comes.
@@ -236,10 +262,12 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   model works sends the message to its next step, or, with a GPT-6 model at OpenAI, steers the response it is
   writing (below). Cmd/Ctrl-Enter queues a separate follow-up until the turn finishes; Shift-Enter adds a new line,
   and Esc stops the model. A queued message can be taken back ("take back") until the model reads it;
+  an answer to the model's questions goes back to its question, open again as you answered it;
   ones a stop left unsent come back into the input. ↑ and ↓ go through what you sent, as in the terminal. What you
   type stays in the input when you pick a model, switch sessions or reload, and anything that comes back to the
   input (a rewound message, a suggestion) goes before it, never in its place, and Cmd+Z takes it back. A failed
-  turn has "Try again", which sends the message once more. A word after `/` that is no command stays in the input
+  turn has "Try again", which continues from the last saved step without adding a message. To start the turn
+  over instead, use the rewind button under your message. A word after `/` that is no command stays in the input
   to correct; a path such as `/usr/local/bin …` is sent. `!command` says it is running, and Esc stops it. Esc keeps
   what the model had written of its reply, for it to go on from. Math in replies ($…$, $$…$$, \(…\), \[…\]) is
   set as math.
@@ -250,8 +278,9 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   from model configuration.
 - **Finding things.** ⌘K opens a switcher for sessions (including their contents), projects and existing interface
   actions; the shortcut button beside Settings opens it too. In the desktop app ⌘F finds
-  words in the conversation, opening folded work where they are (⌘G for the next). ⇧⌘O starts a new session in a
-  browser, which keeps ⌘N for itself.
+  your messages and final replies (⌘G for the next match). Choose **Include agent work** in the search scope
+  menu to also find intermediate updates, commands and output. If only the work matches, **Search agent work →**
+  switches scopes without retyping. ⇧⌘O starts a new session in a browser, which keeps ⌘N for itself.
 - **Settings.** General (how the model's thinking shows, the editor files open in, a notification when a reply is
   ready while you are elsewhere), Appearance (light or dark, type, density, language), Shortcuts, Models (sign in
   with ChatGPT or save an API key), Context, MCP servers (add, check, remove), Skills, Usage, Workspaces, Trash,
@@ -310,6 +339,12 @@ With `--json`, stdout carries one JSON object per line instead:
 | `retry` | `reason`, `status`, `wait_s`, `attempt` | a failed model call is tried again (its streamed text is sent again) |
 | `result` | `status`, `summary`, `session`, `model`, `usage` | last |
 
+An interrupted run ends with `status: interrupted` and exit code 130. For a startup failure after argument
+parsing, `result` has `status: error`, `summary` and `error_code` instead of model and usage fields. It includes
+`session` only if the stream started with a `session` event. Otherwise `result` is the only event. For example,
+`session_not_found` means no session matched, `session_not_unique` means several did, and `session_busy` means
+another process is using the session.
+
 `schema` is 1. It goes up when an event changes its meaning or loses a field; new events and new fields do not
 change it, so ignore what you do not know.
 
@@ -341,11 +376,25 @@ See the [security model](security.md).
 
 Before each of your messages the files are snapshotted into a private repository for the folder, shared by its
 sessions, in `~/.freehand/snapshots/` (in a git repository it reads the project's own objects instead of copying
-them, and never writes to your repository, index or branches); `/undo` restores them, one turn at a time. Files your `.gitignore` excludes are not
-snapshotted, nor are files over 1 MB (data, media, archives) or folders that can be made again (`node_modules`,
-`.venv`, `venv`, `__pycache__`, tool caches); a file left out once stays out for the session. The snapshot is taken
-while the model is first called, so it does not hold the model up; the model's first command waits for it. Undo
-is off when the working directory is your home directory.
+them, and never writes to your repository, index or branches); `/undo` restores them, one turn at a time.
+Freehand skips files your `.gitignore` excludes, common download partials (`.part`, `.crdownload`, `.download`),
+files larger than 10 MiB and rebuildable folders (`node_modules`, `.venv`, `venv`, `__pycache__`, tool caches).
+A file that grows past the limit stops being captured. Undo does not truncate it to an earlier, smaller version.
+Keep your own backups for these files.
+
+A turn can capture up to 100 MiB of changed regular file contents across its start and end, before compression.
+The initial scan can count the whole folder, except unchanged files borrowed from a project's Git history.
+If the limit is exceeded or disk space is low, Freehand skips the file checkpoint rather than offering a partial
+undo. This does not limit files the agent can work on.
+
+Each session keeps up to 100 file checkpoints. After 30 days without a new file checkpoint or recorded turn end,
+its file history expires. Older file diffs and restores may no longer be available; your conversations and working
+files are not deleted. Shared content stays while another session still needs it. Reclamation is not immediate:
+Freehand periodically checks idle stores and keeps recent objects for at least a day. `freehand gc --dry-run`
+previews stale temporary data and unused references; `freehand gc` also asks Git to compact eligible stores.
+
+Each snapshot starts alongside the first model call. The first command waits for it, not the model. Undo is off
+when the working directory is your home directory.
 
 ## Files
 
@@ -354,10 +403,49 @@ is off when the working directory is your home directory.
 | `~/.freehand/auth.json` | credentials (mode 0600): the ChatGPT sign-in and saved API keys |
 | `~/.freehand/config.json` | your settings: every key is in [config.md](config.md) |
 | `~/.freehand/AGENTS.md` | your own instructions for every session |
-| `~/.freehand/skills/` | your skills |
+| `~/.agents/skills/`, `~/.freehand/skills/` | your skills |
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
+
+## Updates
+
+At the start of an interactive terminal session, at most once a day, Freehand asks PyPI in the background for the
+latest release. **New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
+that release's matching GitHub tag in a separate directory, checks `freehand --version`, then switches the launcher
+for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
+place. An explicit `freehand update` still installs from GitHub `main`.
+
+**Direct `pip install freehand-ai` installs in writable virtual environments or the Python user site also update
+by default.** Freehand downloads the exact release wheel from public PyPI and waits up to a day for CLI sessions
+using that installation to exit. pip checks the installation plan offline. If new dependencies are needed or the
+installed pip cannot preview the plan, the update is left for `freehand update`. Automatic installs do not upgrade
+other packages. pip updates in place; `--rollback` is only for managed script installs. If interrupted, reinstall
+with `python -m pip install --force-reinstall freehand-ai` in the same environment.
+
+**Plain `uv tool install freehand-ai` and `pipx install freehand-ai` installations update by default.** After
+sessions exit, Freehand confirms the manager still targets this installation and asks it to upgrade that tool to
+the exact release. The manager may update dependencies in the tool environment. These are in-place updates without
+`--rollback`. If a tool is pinned, its receipt is unrecognized, or the manager cannot confirm the target directory,
+use the original manager to update manually.
+
+Set `"auto_update": false` in `~/.freehand/config.json` for notices only, especially if using a private package
+index or pinned environment. pip does not record the index or the original version constraint. Older releases need
+one manual upgrade to gain this behavior. Shared system packages, Git and local
+source installs stay manual. If an update is still available at the next start, the terminal shows:
+
+```
+Freehand 0.2.1 is available: freehand update
+```
+
+`"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation.
+Headless runs (`freehand -p`) and source checkouts never check. A repository cannot change these settings.
+
+For managed installs, `freehand update --rollback` restores the previous launcher offline without changing settings
+or conversations. Turn off automatic updates first to stay on that version. Old builds remain in `.freehand-versions`
+beside the launcher (normally `~/.local/bin/freehand`); they take disk space but may still be serving running sessions.
+`previous` in that directory also launches the previous build directly. These private environments are not managed
+by `uv tool upgrade` or `uv tool uninstall`.
 
 ## Long commands and the prompt cache
 
@@ -393,13 +481,29 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 ### Questions from the model
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
+To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
+or set [`"request_user_input": false`](config.md#questions-from-the-model).
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer. The reply goes to the model like a steering
+press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
+them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
 
-Pending questions survive switching conversations or reloading the browser while the same service is running.
-Stopping the turn dismisses them. Questions are not permission checks: commands still run without approval.
+If work later depends on an unanswered request, the model can wait for it by passing its `request_id` and
+`wait: true` instead of asking again. While a request is pending, a new call returns the outstanding IDs and
+question titles unless the model explicitly adds independent questions with `append: true`. The browser and
+desktop app show one question at a time. Use the arrows to move between groups. Sending or skipping applies
+only to the current group.
+
+When a turn finishes normally, its unanswered groups expire unless you have selected an option or typed an
+answer in that group. Even a partial draft keeps every question in the group. Other groups expire independently.
+Expiry sends no reply and never means you agreed or skipped. A blocking request still waits for you.
+
+The browser reports only which groups have drafts, not what you typed. At the end of a turn, Freehand gives
+connected windows up to one second to report. A sleeping or disconnected window may miss that check.
+Pending questions survive switching conversations or reloading the browser while the same service is running,
+but unsubmitted answers do not. Stopping the turn dismisses pending questions.
+Questions are not permission checks: commands still run without approval.
 Headless runs and ACP clients do not receive this tool.
 
 ### Local images in an edited transcript

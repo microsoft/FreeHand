@@ -28,14 +28,20 @@ def ui(client, chrome_page):
     assert not chrome_page.exceptions
 
 
-def click_outside_menu(page):
+def wait_for_menu_animation(page):
     # The opening menu can cover the chosen point between hit-testing the input and pressing the mouse.
     page.wait_for("!document.querySelector('.pop')?.getAnimations().some(a => a.playState === 'running')")
+
+
+def click_outside_menu(page):
+    wait_for_menu_animation(page)
     click(page, "#input")
 
 
 @pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#model"])
 def test_menu_pointer_and_escape_contract(ui, trigger):
+    if trigger == "#model":
+        ui.wait_for("!view.modelsLoading")
     for attempt in range(2):
         click(ui, trigger)
         ui.wait_for("Boolean(document.querySelector('.pop'))")
@@ -43,6 +49,7 @@ def test_menu_pointer_and_escape_contract(ui, trigger):
         assert ui.eval(f"document.querySelector({json.dumps(trigger)}).getAttribute('aria-expanded')") == "true"
         if attempt == 0:
             review_screenshots(ui, f"menu-{trigger.lstrip('#.')}")
+        wait_for_menu_animation(ui)
         click(ui, trigger)
         assert ui.eval("!document.querySelector('.pop')")
     click(ui, trigger)
@@ -64,6 +71,33 @@ def test_tab_leaves_menu_instead_of_leaving_a_stale_popup(ui, trigger):
         assert ui.eval("!document.querySelector('.pop')")
         assert ui.eval("document.activeElement !== document.body && document.activeElement.checkVisibility()")
         assert ui.eval(f"document.querySelector({json.dumps(trigger)}).getAttribute('aria-expanded')") == "false"
+
+
+def test_a_choice_in_a_menu_is_ticked_at_its_end_and_a_long_heading_does_not_stretch_the_menu(ui):
+    ui.eval("popMenu($('more'), ['x'.repeat(40) + ' ' + 'a-very-long-file-name-'.repeat(8) + '.csv', "
+            "['One', () => {}, '', '', false], ['Two', () => {}, '', '', true], ['Plain', () => {}]])")
+    ui.wait_for("document.activeElement.matches('.pop')")
+    rows = ui.eval("[...document.querySelectorAll('.pop button')].map(b => [b.textContent, b.getAttribute('role'), "
+                   "b.getAttribute('aria-checked'), Boolean(b.querySelector('.menu-tick svg'))])")
+    assert rows == [["One", "menuitemradio", "false", False], ["Two", "menuitemradio", "true", True],
+                    ["Plain", "menuitem", None, False]]
+    # the labels of a choice start and end in line whether ticked or not
+    assert ui.eval("new Set([...document.querySelectorAll('.pop .menu-tick')].map(t => "
+                   "Math.round(t.getBoundingClientRect().right))).size") == 1
+    assert ui.eval("document.querySelector('.pop').getBoundingClientRect().width") <= 345
+    key(ui, "ArrowDown")
+    key(ui, "ArrowDown")
+    assert ui.eval("document.activeElement.textContent") == "Two"
+    key(ui, "Escape")
+    # the menus that offer a choice all say it this way
+    ui.eval("openFind(); $('findscope').click()")
+    ui.wait_for("document.activeElement.matches('.find-scopes')")
+    assert ui.eval("[...document.querySelectorAll('.find-scopes button')].map(b => "
+                   "[b.textContent, Boolean(b.querySelector('.menu-tick svg'))])") == [
+                       ["Conversation", True], ["Include agent work", False]]
+    key(ui, "Escape")
+    ui.eval("closeFind()")
+    click(ui, "#input")
 
 
 def test_menu_keyboard_navigation_does_not_type_into_the_draft(ui):

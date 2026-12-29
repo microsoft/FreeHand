@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import os
+from pathlib import Path
 import warnings
 
 import pytest
@@ -125,5 +126,20 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.session.auto_titles", lambda: False)
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept
     monkeypatch.setattr("freehand.ui.WARM", False)
+    # nor the model catalog, which is a public address and not a fake server (the tests of it turn it on)
+    monkeypatch.setattr("freehand.session.CATALOG_AUTO", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
+    # a first command waits two seconds for the files' snapshot and then runs without one. How fast the machine is
+    # must not decide whether a test about undo or /diff has a checkpoint (the tests of the limit set it)
+    monkeypatch.setattr("freehand.snapshots.TOOL_WAIT_S", 30.0)
     return home
+
+
+@pytest.fixture()
+def default_profile(tmp_path_factory, monkeypatch, isolated_home):
+    """Exercise shared personal skills without ever touching the developer's home directory."""
+    profile = tmp_path_factory.mktemp("profile")
+    # Chrome on macOS can hang on its first navigation if it inherits a synthetic HOME.
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: profile))
+    monkeypatch.setenv("FREEHAND_HOME", str(profile / ".freehand"))
+    return profile / ".freehand"
