@@ -439,12 +439,40 @@ def _tool_outputs(items: list[dict[str, Any]], prov_name: str) -> list[str]:
     return [str(i.get("content") or "") for i in items if i.get("role") == "tool"]
 
 
-def _check_copilot_policy() -> int:
+def _check_copilot_policy(args: argparse.Namespace) -> int:
+    from freehand import connections, session
     from freehand.runtime import copilot
+    from freehand.workbench import validate_advanced
+    # Configuring a different provider can consult its credentials even before the live check.
+    settings = session.load_settings()
+    provider = args.provider or settings.get("provider")
+    if (provider != providers.COPILOT or args.service or args.api_base or args.api_key_env
+            or (not args.provider and settings.get("gateway"))):
+        print("Use --policy-only with --provider copilot and no custom endpoint or key.", file=sys.stderr)
+        return 2
+    overrides = {"provider": providers.COPILOT}
+    if args.model or args.session_model:
+        overrides["model"] = args.model or args.session_model
     try:
-        policy = copilot.invoke("policy")["policy"]
+        # Check the shape of hand-edited options before new_config applies the selected model's overrides.
+        if settings.get("provider") == providers.COPILOT:
+            validate_advanced({k: settings[k] for k in session.PROVIDER_SETTINGS if k in settings})
+        cfg = session.new_config(Path.cwd(), interactive=False, overrides=overrides)
+        connections.validate(connections.config_of(cfg))
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if cfg.get("api_key_env") not in (None, providers.Copilot.api_key_env):
+        print("Copilot uses the official SDK sign-in. Remove the custom API key variable.", file=sys.stderr)
+        return 2
+    try:
+        reply = copilot.invoke("policy")
     except copilot.CopilotError as exc:
         print(exc, file=sys.stderr)
+        return 1
+    policy = reply.get("policy") if isinstance(reply, dict) else None
+    if policy not in ("clear", "unsupported", "unresolved"):
+        print("The Copilot adapter returned an invalid policy result.", file=sys.stderr)
         return 1
     if policy == "clear":
         print("Signed in with GitHub Copilot. No incompatible account or device controls found.")
@@ -458,6 +486,8 @@ def _check_copilot_policy() -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     """Check Copilot policy alone, or list models and run a small live task with the selected provider."""
+    if args.policy_only:
+        return _check_copilot_policy(args)
     from freehand import session as sess
     ok = True
 
@@ -483,11 +513,6 @@ def cmd_check(args: argparse.Namespace) -> int:
     ) if v}
     cfg = sess.new_config(Path.cwd(), interactive=False, overrides=overrides)
     prov_name = str(cfg.get("provider") or providers.RESPONSES)
-    if args.policy_only:
-        if prov_name != providers.COPILOT or service or args.api_base or args.api_key_env:
-            print("Use --policy-only with --provider copilot and no custom endpoint or key.", file=sys.stderr)
-            return 2
-        return _check_copilot_policy()
     store = auth.Store()
     acct = store.active()
     use_chatgpt = (prov_name == providers.RESPONSES

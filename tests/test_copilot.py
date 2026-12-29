@@ -769,6 +769,8 @@ def test_policy_only_skips_live_check_even_without_bash(monkeypatch, capsys, iso
 
 @pytest.mark.parametrize("options", [
     ["--provider", "anthropic"],
+    ["--provider", "openai-responses", "--model", "gpt-6.3-astra"],
+    ["openai", "--model", "gpt-6.3-astra"],
     ["gemini", "--provider", "copilot"],
     ["--provider", "copilot", "--api-base", "https://example.org"],
     ["--provider", "copilot", "--api-key-env", "CUSTOM_KEY"],
@@ -778,6 +780,50 @@ def test_policy_only_rejects_other_routes_before_any_live_check(monkeypatch, cap
     monkeypatch.setattr(copilot, "invoke", lambda *a, **kw: pytest.fail("started the SDK"))
     assert cli.main(["check", *options, "--policy-only"]) == 2
     assert "--provider copilot" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("settings", [
+    {"provider": "openai-responses", "model": "gpt-6.3-astra"},
+    {"provider": "copilot", "gateway": {"api_base": "https://example.org"}},
+])
+def test_policy_only_rejects_non_copilot_defaults_before_model_setup(monkeypatch, settings):
+    session.write_settings(settings)
+    monkeypatch.setattr(session, "new_config", lambda *a, **kw: pytest.fail("configured another provider"))
+    assert cli.main(["check", "--policy-only"]) == 2
+
+
+@pytest.mark.parametrize("options", [[], ["--provider", "copilot"]])
+@pytest.mark.parametrize("settings", [
+    {"api_base": "https://example.org"},
+    {"api_key_env": "CUSTOM_KEY"},
+    {"auth": "api_key"},
+    {"auth": "none"},
+    {"request_extra": {"model": "other"}},
+    {"max_output_tokens": 100},
+    {"model_options": {"auto": {"max_output_tokens": 100}}},
+    {"model_options": ["invalid"]},
+    {"model_options": {"auto": ["invalid"]}},
+    {"api_base": "https://[bad.address"},
+])
+def test_policy_only_checks_effective_copilot_settings_before_sdk(monkeypatch, settings, options):
+    session.write_settings({"provider": "copilot", **settings})
+    monkeypatch.setattr(copilot, "invoke", lambda *a, **kw: pytest.fail("started the SDK"))
+    assert cli.main(["check", *options, "--policy-only"]) == 2
+
+
+def test_policy_only_explicit_copilot_ignores_another_providers_gateway(monkeypatch):
+    session.write_settings({"provider": "openai-responses", "auth": "api_key", "api_key_env": "CUSTOM_KEY",
+                            "gateway": {"api_base": "https://example.org"}})
+    monkeypatch.setattr(copilot, "invoke", lambda operation: {"policy": "clear"})
+    assert cli.main(["--provider", "copilot", "check", "--policy-only"]) == 0
+
+
+@pytest.mark.parametrize("reply", [None, {}, {"policy": "private"}])
+def test_policy_only_rejects_invalid_replies_without_claiming_sign_in(monkeypatch, capsys, reply):
+    monkeypatch.setattr(copilot, "invoke", lambda operation: reply)
+    assert cli.main(["check", "--provider", "copilot", "--policy-only"]) == 1
+    out = capsys.readouterr()
+    assert not out.out and "adapter" in out.err and "private" not in out.err and "Signed in" not in out.err
 
 
 def test_policy_only_reports_missing_sdk_for_default_copilot_connection(monkeypatch, capsys):

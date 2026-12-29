@@ -78,6 +78,8 @@ Freehand does not open a session, list models, send a prompt, run tools or print
 - On exit 1, the message tells you whether you need to sign in, the SDK request failed, Freehand could not
   confirm policy or the controls are incompatible. For uncertain or incompatible policy, use an approved
   Copilot client.
+- Exit 2 means the selected connection or options are incompatible with this check. Use the official Copilot
+  connection without a custom endpoint, authentication method or API key variable.
 
 Omitting `--policy-only` runs the live check and consumes Copilot usage.
 
