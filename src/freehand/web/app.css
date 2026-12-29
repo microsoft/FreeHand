@@ -756,15 +756,16 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
 #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
-#thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
-#thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
-                        border-radius: var(--radius-m); background: var(--side); cursor: zoom-in; }
+/* Keep the input reachable when images wrap, with room for the floating remove buttons and focus rings. */
+#thumbs:has(.image-thumb) { max-height: 40vh; overflow-y: auto; margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
+#thumbs .image-thumb { position: relative; flex: none; align-self: center; max-width: min(226px, 100%); margin: 0; }
+#thumbs .image-preview { display: grid; place-items: center; width: 100%; min-width: 36px; min-height: 36px;
+                        padding: 2px; border: 1px solid var(--hair); border-radius: var(--radius-m);
+                        background: var(--side); cursor: zoom-in; }
 #thumbs .image-preview:hover { border-color: var(--edge); }
-/* Keep the whole thumbnail visible without letting long filenames dictate the tile's size. */
-#thumbs .image-preview img { display: block; width: 100%; height: 100%; object-fit: contain;
-  border-radius: var(--radius-s); }
-#thumbs .image-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px;
-                       border-radius: var(--radius-s);
+#thumbs .image-preview img { display: block; max-width: 100%; max-height: 70px; object-fit: contain;
+                             border-radius: var(--radius-s); }
+#thumbs .image-remove { position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; border-radius: 50%;
                        background: var(--raised); border: 1px solid var(--hair); color: var(--muted); }
 #thumbs .image-remove:hover { color: var(--ink); border-color: var(--edge); }
 #thumbs .image-remove .i { width: 12px; height: 12px; }
