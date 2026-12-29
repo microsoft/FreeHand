@@ -3465,6 +3465,8 @@ function resetsIn(t) {
 }
 function paintService() {
   const name = serviceLimits.name, item = serviceLimits.item, node = $("service"), card = $("service-card");
+  // The quota belongs to the service, even when the connection has a custom display name.
+  const label = pickerName() || name;
   const windows = item && item.state === "ok" ? item.windows : [];
   const left = (w) => Math.round(100 - w.used_percent);
   const ring = (n) => {
@@ -3473,12 +3475,12 @@ function paintService() {
     return mark;
   };
   // the button is rebuilt only when what it shows changed: one rebuilt under the pointer loses the click in progress
-  const drawn = JSON.stringify([name, windows.map(left)]);
+  const drawn = JSON.stringify([name, label, windows.map(left)]);
   if (drawn !== serviceLimits.drawn) {
     serviceLimits.drawn = drawn;
     $("service-wrap").hidden = !name;
-    node.replaceChildren(el("span", "name", name || ""));
-    node.title = windows.length ? "" : "The service this conversation uses";
+    node.replaceChildren(el("span", "name raw", label || ""));
+    node.title = windows.length ? "" : label !== name ? `${label} · ${name}` : "The service this conversation uses";
     // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
     const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
     if (first) node.prepend(ring(left(first)));
@@ -4304,7 +4306,7 @@ function welcome(still = false) {
       if (tab === "more") {
         mark = el("span", "svc-mark");
         mark.append(icon("plus"));
-      } else mark = serviceTile(tab, name.slice(0, 1));
+      } else mark = serviceTile(tab, name);
       const words = el("span", "words");
       words.append(el("b", "", name), el("span", "", detail));
       tile.append(mark, words, icon("chev"));
@@ -6837,15 +6839,29 @@ function seg(options, current, change) {
   return box;
 }
 
-// a service's or a model's brand mark on a quiet tile, the first of *names* that has one, or its initial while
-// none does (the marks come from the server, once asked for, as before a model's name)
-function brandTile(names, initial) {
+const connectionColors = ["#2563eb", "#7c3aed", "#db2777", "#f97316", "#10b981", "#0891b2"];
+function autoMonogram(name) {
+  let seed = 0;
+  for (const c of name) seed = (seed * 31 + c.codePointAt(0)) >>> 0;
+  const text = [...name.trim().toUpperCase()][0] || "?";
+  return { text, color: connectionColors[seed % connectionColors.length] };
+}
+
+function connectionGlyph(name, choice) {
+  const { text, color } = choice || autoMonogram(name);
+  const glyph = el("span", "connection-glyph", text);
+  glyph.classList.toggle("pair", [...text].length > 1);
+  glyph.style.backgroundColor = color;
+  return glyph;
+}
+
+function brandTile(names, name, choice) {
   const tile = el("span", "svc-mark");
   tile.setAttribute("aria-hidden", "true");
   const fill = () => {
     let logo = null;
     for (const n of names) if (n && (logo = modelLogo(n, fill))) break;
-    tile.replaceChildren(logo || el("span", "initial", initial));
+    tile.replaceChildren(logo || connectionGlyph(name, choice));
     tile.classList.toggle("has-logo", Boolean(logo));
   };
   fill();
@@ -6858,8 +6874,8 @@ const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "m
   vertex: "vertexai", copilot: "githubcopilot" })[id]
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
-function serviceTile(id, initial) {
-  const tile = brandTile([serviceBrand(id)], initial);
+function serviceTile(id, name) {
+  const tile = brandTile([serviceBrand(id)], name);
   tile.classList.add(`svc-${id}`);
   return tile;
 }
