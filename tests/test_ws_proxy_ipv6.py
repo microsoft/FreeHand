@@ -30,7 +30,8 @@ def test_proxy_connect_uses_an_unambiguous_authority(monkeypatch, host, authorit
 
 
 @pytest.mark.parametrize('proxy', [False, True])
-@pytest.mark.parametrize('initial', [wsclient.ssl.TLSVersion.MINIMUM_SUPPORTED, wsclient.ssl.TLSVersion.TLSv1_3])
+@pytest.mark.parametrize('initial', [wsclient.ssl.TLSVersion.MINIMUM_SUPPORTED, wsclient.ssl.TLSVersion.TLSv1_2,
+                                     wsclient.ssl.TLSVersion.TLSv1_3])
 def test_proxy_and_service_enforce_a_tls_floor(monkeypatch, proxy, initial):
     class Wrapped(Exception):
         pass
@@ -39,6 +40,7 @@ def test_proxy_and_service_enforce_a_tls_floor(monkeypatch, proxy, initial):
         minimum_version = initial
 
         def wrap_socket(self, sock, server_hostname):
+            assert 'minimum_version' in vars(self)  # Each new context gets an explicit policy before the handshake.
             assert self.minimum_version == max(initial, wsclient.ssl.TLSVersion.TLSv1_2)
             assert server_hostname == ('proxy.example' if proxy else 'service.example')
             raise Wrapped

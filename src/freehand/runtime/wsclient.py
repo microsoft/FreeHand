@@ -47,9 +47,11 @@ def _proxy_for(scheme: str, host: str) -> str | None:
 
 def _tls_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
-    # Python 3.9 may have an older default; keep stricter system policy intact.
-    if context.minimum_version < ssl.TLSVersion.TLSv1_2:
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Set an explicit floor even on Python 3.9, preserving stricter defaults before any socket uses it.
+    default_minimum = context.minimum_version
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if default_minimum > ssl.TLSVersion.TLSv1_2:
+        context.minimum_version = default_minimum
     return context
 
 
