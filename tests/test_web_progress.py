@@ -1,4 +1,4 @@
-"""Real settings controls: on by default, no cost question, scoped persistence and errors, without model calls."""
+"""Real settings controls: on by default, no cost question, global persistence and errors, without model calls."""
 from __future__ import annotations
 
 import json
@@ -35,11 +35,11 @@ def test_on_by_default_and_switches_without_a_cost_question(page):
     ui.click(page, SWITCH)
     page.wait_for(f"document.querySelector('{SWITCH}').getAttribute('aria-checked') === 'true'")
     assert session.read_settings()["progress_updates"] is True and no_question(page)
-    assert "On by default" in page.eval("document.querySelector('.progress-setting').textContent")
+    assert "brief progress updates" in page.eval("document.querySelector('.progress-setting').textContent")
     ui.review_screenshots(page, "progress-settings")
 
 
-def test_scope_can_change_defaults_without_changing_the_open_conversation(page, tmp_path):
+def test_global_change_reaches_the_open_conversation_without_rewriting_its_config(page, tmp_path):
     session.set_trust(tmp_path, True)
     page.eval("api('/api/sessions', {}).then(made => openSession(made.id)).then(() => true)")
     page.wait_for("Boolean(view.session && view.state)")
@@ -47,27 +47,22 @@ def test_scope_can_change_defaults_without_changing_the_open_conversation(page, 
     config = session.sessions_dir() / sid / "config.json"
     assert page.eval("view.state.progress_updates") is True
     settings(page)
-    assert page.eval("document.querySelector('.progress-scope select').value") == "current"
-    page.eval("const scope = document.querySelector('.progress-scope select'); scope.value = 'defaults'; "
-              "scope.dispatchEvent(new Event('change', {bubbles:true}))")
-    assert checked(page) is True
+    assert not page.eval("Boolean(document.querySelector('.progress-scope'))")
+    assert 'all conversations' in page.eval("document.querySelector('.conversation-note').textContent")
     ui.click(page, SWITCH)
     page.wait_for(f"document.querySelector('{SWITCH}').getAttribute('aria-checked') === 'false'")
     assert session.read_settings()["progress_updates"] is False
-    assert page.eval("view.state.progress_updates") is True
-    assert json.loads(config.read_text())["progress_updates"] is True
-    page.eval("const scope2 = document.querySelector('.progress-scope select'); scope2.value = 'current'; "
-              "scope2.dispatchEvent(new Event('change', {bubbles:true}))")
-    assert checked(page) is True
-    ui.click(page, SWITCH)
     page.wait_for("view.state.progress_updates === false")
-    assert json.loads(config.read_text())["progress_updates"] is False and no_question(page)
+    assert json.loads(config.read_text())["progress_updates"] is True and no_question(page)
+    ui.click(page, SWITCH)
+    page.wait_for("view.state.progress_updates === true")
+    assert session.read_settings()["progress_updates"] is True and no_question(page)
     ui.review_screenshots(page, "progress-current-session")
     page.set_viewport(390, 844)
-    assert page.eval("document.querySelector('.progress-scope').scrollWidth "
-                     "<= document.querySelector('.progress-scope').clientWidth")
-    assert page.eval("document.querySelector('.progress-scope select').getBoundingClientRect().top "
-                     ">= document.querySelector('.progress-scope .what').getBoundingClientRect().bottom")
+    assert page.eval("document.querySelector('.conversation-note').scrollWidth "
+                     "<= document.querySelector('.conversation-note').clientWidth")
+    assert page.eval("document.querySelector('.progress-setting').getBoundingClientRect().top "
+                     ">= document.querySelector('.conversation-note').getBoundingClientRect().bottom")
     ui.review_screenshots(page, "progress-current-mobile")
 
 
@@ -89,7 +84,7 @@ def test_chinese_label_and_mobile_layout(page):
     page.eval("freehandLanguage('zh')")
     settings(page)
     page.wait_for("document.querySelector('.progress-setting').textContent.includes('进度汇报')")
-    assert "默认开启" in page.eval("document.querySelector('.progress-setting').textContent")
+    assert "简短汇报" in page.eval("document.querySelector('.progress-setting').textContent")
     assert page.eval("[...document.querySelectorAll('dialog[open]')].every(node => { "
                      "const r = node.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })")
     ui.click(page, SWITCH)

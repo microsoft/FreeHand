@@ -30,7 +30,7 @@ dependencies = [
     "prompt_toolkit>=3.0.43",
     "rich>=13.7",
     "anthropic>=1.13,<2",
-    "pillow>=12.3",
+    "pillow>=13.0.0; python_version >= '3.11'",
 ]
 
 [project.urls]
@@ -38,7 +38,7 @@ Homepage = "https://github.com/microsoft/FreeHand"
 Issues = "https://github.com/microsoft/FreeHand/issues"
 
 [project.scripts]
-freehand = "freehand.cli:main"
+freehand = "freehand.__main__:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pyflakes>=3"]

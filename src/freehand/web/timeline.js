@@ -1,5 +1,5 @@
 /* The rail is outside the transcript: folding work and streaming output must not move its hit targets. */
-function conversationTimeline(log, beforeJump) {
+function conversationTimeline(log, beforeJump, loadThrough) {
   const make = (tag, cls, text = "") => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -15,11 +15,16 @@ function conversationTimeline(log, beforeJump) {
   preview.setAttribute("aria-label", "Conversation preview");
   rail.hidden = preview.hidden = true;
   log.after(rail, preview);
-  let turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
+  let firstLoaded = 0, turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
   // Pixel pitch of a dot and of a bar (kept in step with app.css), and the most height the rail may take: a short
   // column reads as one control, where marks spread over the whole window read as scattered noise.
   const DOT = 10, BAR = 16, REACH = 168;
-  const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
+  const date = (turn, options) => turn.at
+    ? new Date(turn.at).toLocaleString(freehandI18n.dateLocale(), options) : "";
+  const message = (key, ...args) => window.freehandI18n.tr(key, ...args);
+  const description = (start, end) => start === end
+    ? message("Turn $1: $2", start + 1, turns[start].text)
+    : message("Turns $1–$2: $3", start + 1, end + 1, turns[start].text);
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
     || rail.contains(document.activeElement) || preview.contains(document.activeElement);
@@ -44,16 +49,40 @@ function conversationTimeline(log, beforeJump) {
     preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
       bounds.bottom - height - 8))}px`;
   }
-  function jump(index) {
+  let jumpFrame = 0;
+  function cancelJump() {
+    if (jumpFrame) cancelAnimationFrame(jumpFrame);
+    jumpFrame = 0;
+  }
+  log.addEventListener("wheel", cancelJump, { passive: true });
+  async function jump(index) {
     const turn = turns[index];
     if (!turn) return;
     hide();
+    if (!turn.node && !await loadThrough(index)) return;
+    const node = turn.node || log.querySelector(`.you[data-n="${index}"]`);
+    if (!node) return;
     beforeJump();
-    turn.node.tabIndex = -1;
-    turn.node.focus({ preventScroll: true });
-    log.scrollTo({ top: log.scrollTop + turn.node.getBoundingClientRect().top
-      - log.getBoundingClientRect().top - 16,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+    cancelJump();
+    const offset = () => node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+    const distance = offset();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      log.scrollTop += distance;
+      return;
+    }
+    // Lazy images can move the destination, and restoring the reading position cancels native smooth scroll.
+    // Ease the remaining distance to the message itself, not to a fixed scrollTop.
+    const start = performance.now();
+    function step(now) {
+      jumpFrame = 0;
+      if (!node.isConnected || document.activeElement !== node) return;
+      const progress = Math.min(1, Math.max(0, now - start) / 350);
+      log.scrollTop += offset() - distance * (1 - progress) ** 3;
+      if (progress < 1) jumpFrame = requestAnimationFrame(step);
+    }
+    jumpFrame = requestAnimationFrame(step);
   }
   function show(button, start, end) {
     clearTimeout(closeTimer);
@@ -64,13 +93,13 @@ function conversationTimeline(log, beforeJump) {
     preview.replaceChildren(make("div", "timeline-title", first.text));
     const meta = make("div", "timeline-meta");
     if (start === end) {
-      meta.append(make("span", "", `${start + 1} of ${turns.length}`), make("span", "", date(first)));
+      meta.append(make("span", "", message("$1 of $2", start + 1, turns.length)), make("span", "", date(first)));
     } else {
       const day = date(first, { month: "short", day: "numeric" });
       const lastDay = date(last, { month: "short", day: "numeric" });
       const range = first.at && last.at ? `${day}, ${time(first)} – `
         + `${day === lastDay ? "" : lastDay + ", "}${time(last)} · ` : "";
-      meta.textContent = `${range}${end - start + 1} turns · ${start + 1}–${end + 1} of ${turns.length}`;
+      meta.textContent = range + message("$1 turns · $2–$3 of $4", end - start + 1, start + 1, end + 1, turns.length);
     }
     preview.append(meta);
     if (start !== end) {
@@ -80,7 +109,7 @@ function conversationTimeline(log, beforeJump) {
         row.type = "button";
         row.append(make("span", "timeline-time", time(turns[i]) || `${i + 1}`),
           make("span", "timeline-excerpt", turns[i].text));
-        row.setAttribute("aria-label", `Turn ${i + 1}: ${turns[i].text}`);
+        row.setAttribute("aria-label", description(i, i));
         row.addEventListener("click", () => jump(i));
         list.append(row);
       }
@@ -94,8 +123,7 @@ function conversationTimeline(log, beforeJump) {
     button.type = "button";
     button.dataset.start = start;
     button.dataset.end = end;
-    button.setAttribute("aria-label", start === end ? `Turn ${start + 1}: ${turns[start].text}`
-      : `Turns ${start + 1}–${end + 1}: ${turns[start].text}`);
+    button.setAttribute("aria-label", description(start, end));
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
     button.addEventListener("mouseenter", () => show(button, start, end));
@@ -127,11 +155,15 @@ function conversationTimeline(log, beforeJump) {
     if (dirty) {
       dirty = false;
       const nodes = [...log.querySelectorAll(":scope > .you:not(.queued)")];
-      changed = nodes.length !== turns.length || nodes.some((node, i) => node !== turns[i]?.node);
+      const earlier = log.querySelector(".earlier")?.previews || [];
+      firstLoaded = earlier.length;
+      changed = earlier.length + nodes.length !== turns.length
+        || nodes.some((node, i) => node !== turns[i + earlier.length]?.node);
       if (changed) {
-        turns = nodes.map((node) => ({ node,
+        turns = earlier.map((t) => ({ text: t.text || "Attached image", at: t.at * 1000 }));
+        turns.push(...nodes.map((node) => ({ node,
           text: node.querySelector(".text")?.textContent.trim().replace(/\s+/g, " ").slice(0, 240) || "Attached image",
-          at: Number(node.dataset.at) || 0 }));
+          at: Number(node.dataset.at) || 0 })));
       }
     }
     // One turn is all in sight already: a lone mark beside it would be a stray dot, not navigation.
@@ -141,13 +173,14 @@ function conversationTimeline(log, beforeJump) {
     rail.style.top = `${log.offsetTop + 8}px`;
     rail.style.height = `${Math.max(0, bounds.height - 16)}px`;
     // Binary search avoids measuring every message on each scroll or streamed chunk.
-    let low = 0, high = turns.length;
+    let low = firstLoaded, high = turns.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
       if (turns[mid].node.getBoundingClientRect().top <= bounds.top + 64) low = mid + 1;
       else high = mid;
     }
-    active = log.scrollHeight - log.clientHeight - log.scrollTop < 2 ? turns.length - 1 : Math.max(0, low - 1);
+    active = log.scrollHeight - log.clientHeight - log.scrollTop < 2
+      ? turns.length - 1 : Math.max(firstLoaded, low - 1);
     const plan = layout(turns.length, Math.min(REACH, bounds.height - 24));
     const nextShape = `${turns.length}:${plan.size}:${plan.bars}`;
     // A resize may refold the marks, but not under a pointer or focus that is using them.
@@ -188,6 +221,7 @@ function conversationTimeline(log, beforeJump) {
   }
   // Escape dismisses a preview rather than reaching the application's stop-working shortcut.
   document.addEventListener("keydown", (event) => {
+    cancelJump();
     if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || preview.hidden) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -195,10 +229,20 @@ function conversationTimeline(log, beforeJump) {
     hide();
   }, true);
   document.addEventListener("pointerdown", (event) => {
+    cancelJump();
     if (!rail.contains(event.target) && !preview.contains(event.target)) hide();
   });
   marks.addEventListener("scroll", placePreview, { passive: true });
   log.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("freehand-language", () => {
+    rail.setAttribute("aria-label", freehandI18n.translate("Conversation turns"));
+    preview.setAttribute("aria-label", freehandI18n.translate("Conversation preview"));
+    for (const button of marks.children) {
+      const start = Number(button.dataset.start), end = Number(button.dataset.end);
+      button.setAttribute("aria-label", description(start, end));
+      if (button === anchor) show(button, start, end);
+    }
+  });
   window.addEventListener("resize", schedule);
   new ResizeObserver(schedule).observe(log);
   new MutationObserver((changes) => {
