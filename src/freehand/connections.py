@@ -119,7 +119,7 @@ def service_preset(name: str, spec: dict) -> dict:
     """A built-in service as the page offers it. An address that leaves places open ("{region}") comes with them,
     their patterns and the template, filled in with what is known so far; the page asks for the rest and fills the
     template itself (validate() refuses an address left open)."""
-    config = {k: v for k, v in spec.items() if k not in ("label", "region", "deployment")}
+    config = {k: v for k, v in spec.items() if k not in ("label", "region", "deployment", "plan")}
     try:
         config.update(session.service_settings(name))
     except ValueError:                                  # an Azure resource: only the person knows its name
