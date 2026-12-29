@@ -1058,6 +1058,7 @@ export default {
   "Quick switcher": "Accès rapide",
   "Quick switcher results": "Résultats du sélecteur rapide",
   "Quiet": "Discret",
+  "Quit Freehand completely": "Quitter complètement Freehand",
   "Ran $1 command": "$1 commande exécutée",
   "Ran $1 commands": "Commandes exécutées : $1",
   "Read only · $1": "Lecture seule · $1",

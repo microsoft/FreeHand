@@ -934,6 +934,7 @@ export default {
   "Quick switcher": "빠른 전환",
   "Quick switcher results": "빠른 전환 검색 결과",
   "Quiet": "조용히",
+  "Quit Freehand completely": "Freehand 완전히 종료",
   "Ran $1 command": "명령 $1개 실행함",
   "Ran $1 commands": "명령어 $1개 실행함",
   "Read only · $1": "읽기 전용 · $1",

@@ -935,6 +935,7 @@ export default {
   "Quick switcher": "クイック切り替え",
   "Quick switcher results": "クイックスイッチャーの検索結果",
   "Quiet": "控えめ",
+  "Quit Freehand completely": "Freehand を完全に終了",
   "Ran $1 command": "コマンドを $1 件実行しました",
   "Ran $1 commands": "$1 件のコマンドを実行しました",
   "Read only · $1": "読み取り専用 · $1",

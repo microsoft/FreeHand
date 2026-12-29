@@ -1030,6 +1030,7 @@ export default {
   "Quick switcher": "Швидкий перехід",
   "Quick switcher results": "Результати в меню швидкого перемикання",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Повністю вийти з Freehand",
   "Ran $1 command": "Виконано команд: $1",
   "Ran $1 commands": "Виконано команд: $1",
   "Read only · $1": "Лише для читання · $1",

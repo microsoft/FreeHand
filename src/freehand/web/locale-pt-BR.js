@@ -1031,6 +1031,7 @@ export default {
   "Quick switcher": "Troca rápida",
   "Quick switcher results": "Resultados do seletor rápido",
   "Quiet": "Silencioso",
+  "Quit Freehand completely": "Sair completamente do Freehand",
   "Ran $1 command": "$1 comando executado",
   "Ran $1 commands": "Comandos executados: $1",
   "Read only · $1": "Somente leitura · $1",

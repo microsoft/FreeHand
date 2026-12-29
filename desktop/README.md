@@ -6,8 +6,10 @@ development checkout prefers its own `.venv` CLI, then an installed `freehand`. 
 is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
 a session started in one can be continued in the other.
 
-The server outlives the app: quitting the app, or closing its window, leaves running turns running, and opening it
-again shows them where they are. It is found through `~/.freehand/web.json` (address and token, readable by your
+On Windows, closing the window hides it in the system tray and keeps the service running. **Quit Freehand completely**
+from the tray or Settings → About (also Ctrl+Q) saves drafts and stops the service and app when no tasks or integrated
+terminals are running. On other platforms, quitting the app leaves running turns running, and opening it again shows
+them where they are. The server is found through `~/.freehand/web.json` (address and token, readable by your
 account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
 next start when Freehand was updated, unless something is running in it.
 
@@ -194,7 +196,7 @@ code signing. Windows security policy and Linux authorization can still block in
 - Signed Mac applications keep the separate, confirmed ZIP update path. Both releases must be marked signed.
   Native signature validation completes before the local service is stopped. Do not change signing identity.
 - Background installation never initiates a quit. A running task or integrated terminal, an incomplete download,
-  failed draft save or refused shutdown defers installation. Closing the window still quits normally. The next
+  failed draft save or refused shutdown defers installation. Hiding to the Windows tray is not a quit. The next
   startup checks for a current release before reusing any verified cached file.
 - Manual checks retain the existing confirmation dialogs and official download links. Unsupported packages
   never select another architecture. For a failed installation, use the matching official installer.

@@ -1021,6 +1021,7 @@ export default {
   "Quick switcher": "Hızlı geçiş",
   "Quick switcher results": "Hızlı geçiş sonuçları",
   "Quiet": "Sessiz",
+  "Quit Freehand completely": "Freehand’i tamamen kapat",
   "Ran $1 command": "$1 komut çalıştırıldı",
   "Ran $1 commands": "$1 komut çalıştırıldı",
   "Read only · $1": "Salt okunur · $1",

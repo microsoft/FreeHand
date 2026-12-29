@@ -2,10 +2,10 @@
 //
 // The shell has no agent logic. It asks the bundled (or development) CLI for the browser interface's server running
 // in the background (`freehand web --background`, which starts one when there is none), and shows its page. The
-// server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
-// shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
-// ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+// server normally outlives the window. Windows also offers a full quit that stops an idle server. The server
+// ends by itself once idle. Sessions, settings and credentials are the terminal's, in ~/.freehand.
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen }
+  = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -21,7 +21,7 @@ const { createNotices } = require("./notice");
 const SCRIPTS = "https://raw.githubusercontent.com/microsoft/FreeHand/main";
 const INSTALL = process.platform === "win32" ? ".\\install.ps1 (in the Windows Beta source folder)"
   : `curl -LsSf ${SCRIPTS}/install.sh | sh`;
-let win = null;
+let win = null, tray = null, quittingFully = false;
 let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
@@ -121,7 +121,7 @@ function startServer(bin) {
 function keepServer(bin) {
   let misses = 0, checking = false;
   setInterval(async () => {
-    if (!address || !win || restarting || checking || applyingUpdate) return;
+    if (!address || !win || restarting || checking || applyingUpdate || quittingFully) return;
     checking = true;
     try {
       let replace = false;
@@ -183,6 +183,8 @@ function windowChrome(platform, dark) {
 
 function buildMenu() {
   const mac = process.platform === "darwin";
+  const quit = process.platform === "win32"
+    ? { label: quitLabel(), accelerator: "Ctrl+Q", click: quitFreehand } : { role: "quit" };
   // Electron's zoomIn answers to Ctrl+Plus, which a keyboard types as Ctrl+Shift+=: zooming out worked and zooming in
   // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
   const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
@@ -199,7 +201,7 @@ function buildMenu() {
       { label: "Open Folder…", accelerator: "CmdOrCtrl+O",
         click: async () => { const folder = await pickFolder(); if (folder) tell("folder", folder); } },
       { label: "Go Anywhere…", accelerator: accelerator("switcher", "Mod+K"), click: () => tell("find") },
-      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, { role: "quit" }]),
+      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, quit]),
     ] },
     { label: "Edit", submenu: [
       { role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" },
@@ -254,6 +256,70 @@ async function smokeFrame(contents) {
   throw new Error(waiting ? `Still waiting for ${waiting}` : 'The desktop window stayed blank');
 }
 
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+const chinese = () => app.getLocale().startsWith("zh");
+const quitLabel = () => chinese() ? "完全退出 Freehand" : "Quit Freehand completely";
+
+function createWindowsTray() {
+  try {
+    tray = new Tray(ICON);
+    tray.setToolTip("Freehand");
+    tray.on("click", showWindow);
+    tray.on("balloon-click", showWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: chinese() ? "打开 Freehand" : "Open Freehand", click: showWindow },
+      { type: "separator" },
+      { label: quitLabel(), click: quitFreehand },
+    ]));
+  } catch {
+    // Never hide the window if Windows could not create a way back in.
+    tray?.destroy();
+    tray = null;
+  }
+}
+
+async function saveWindowDrafts() {
+  if (!win || win.isDestroyed()) throw new Error("No window to save");
+  const saved = await win.webContents.executeJavaScript(
+    "keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+  if (saved !== true) throw new Error("Drafts were not saved");
+}
+
+async function quitFreehand() {
+  if (!win || quittingFully || applyingUpdate) return;
+  const zh = chinese();
+  if (restarting) { showWindow(); return; }
+  quittingFully = true;
+  win.setEnabled(false);
+  let message = zh ? "无法连接本机服务，请稍后重试。" : "Could not reach the local service. Try again shortly.";
+  try {
+    const health = await callService("/api/ping");
+    message = zh ? "请先结束正在运行的任务并关闭内置终端，再完全退出 Freehand。"
+      : "Finish running tasks and close integrated terminals before quitting Freehand.";
+    if (health.busy !== false) throw new Error("Service busy");
+    message = zh ? "未能保存草稿，请检查草稿后重试。" : "Could not save drafts. Check your drafts and try again.";
+    await saveWindowDrafts();
+    message = zh ? "本机服务未能停止。请检查是否有任务或终端正在运行。"
+      : "Could not stop the local service. Check for running tasks or terminals.";
+    await callService("/api/shutdown", { only_if_idle: true });
+  } catch {
+    win.setEnabled(true);
+    showWindow();
+    await dialog.showMessageBox(win, { type: "warning", title: "Freehand", message });
+    quittingFully = false;
+    return;
+  }
+  // A queued installer must not try to save drafts or stop the same service twice.
+  try { await backgroundUpdates?.apply({ serviceStopped: true }); }
+  finally { app.quit(); }
+}
+
 function createWindow(url) {
   allowedOrigin = new URL(url).origin;
   const bounds = readState().bounds || {};
@@ -267,6 +333,7 @@ function createWindow(url) {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
                       sandbox: true, backgroundThrottling: !SMOKE },
   });
+  if (process.platform === "win32" && !SMOKE) createWindowsTray();
   if (!app.isPackaged) {
     require("./development").install(win.webContents.session,
       path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
@@ -357,9 +424,22 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
+  let explainedTray = false;
   // A normal window close can precede before-quit. Keep the renderer alive until its drafts are flushed.
   win.on("close", (event) => {
-    if (applyingUpdate) { event.preventDefault(); return; }
+    if (quittingFully && app.isQuitting) return;
+    if (applyingUpdate || quittingFully) { event.preventDefault(); return; }
+    if (tray && !app.isQuitting) {
+      event.preventDefault();
+      win.hide();
+      if (!explainedTray) {
+        explainedTray = true;
+        tray.displayBalloon({ title: "Freehand", silent: true, content: chinese()
+          ? "Freehand 仍在后台运行。右键点击托盘图标可完全退出。"
+          : "Freehand is still running. Right-click its tray icon to quit completely." });
+      }
+      return;
+    }
     if (!backgroundUpdates?.ready()) return;
     event.preventDefault();
     applyingUpdate = true;
@@ -369,24 +449,25 @@ function createWindow(url) {
       app.quit();
     });
   });
-  win.on("closed", () => { win = null; notices.close(); });
+  win.on("closed", () => {
+    tray?.destroy();
+    tray = null;
+    win = null;
+    notices.close();
+  });
 }
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
 ipcMain.handle("last-folder", (event) => { assertTrusted(event); return selectedFolder(); });
 ipcMain.on("folder", (event, folder) => { if (trusted(event)) rememberFolder(folder); });
-ipcMain.on("focus", (event) => {                     // a notification of the page was clicked
-  if (!trusted(event) || !win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+ipcMain.on("focus", (event) => { if (trusted(event)) showWindow(); });
+if (process.platform === "win32") ipcMain.handle("quit-freehand", (event) => {
+  assertTrusted(event);
+  return quitFreehand();
 });
 // A turn ended out of sight, with notifications on: Freehand's own card (notice.js), which needs no signature.
 const notices = createNotices({ BrowserWindow, screen, platform: process.platform, onOpen(id) {
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  showWindow();
   if (id) tell("session", id);
 } });
 ipcMain.on("notify", (event, title, body, id, look) => {
@@ -426,8 +507,8 @@ if (SMOKE) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on("before-quit", () => { app.isQuitting = true; });   // the server and its running turns carry on
+  app.on("second-instance", showWindow);
+  app.on("before-quit", () => { app.isQuitting = true; });
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
@@ -461,6 +542,7 @@ async function replayRecovery() {
   }
 }
 async function restartService(stop = true, bin = serviceBin) {
+  if (quittingFully) return;
   if (restarting) return restarting;
   restarting = (async () => {
     const hash = win ? new URL(win.webContents.getURL()).hash : readState().session || "";
@@ -560,12 +642,7 @@ function updateOptions() {
   return { currentVersion: app.getVersion(), channel: metadata.freehandUpdateChannel,
     macSigned: metadata.freehandMacSigned === true,
     platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
-    callService, saveDrafts: async () => {
-      if (!win || win.isDestroyed()) throw new Error("No window to save");
-      const saved = await win.webContents.executeJavaScript(
-        "keepDraft(); saveDrafts(); window.freehandStorage.flush()");
-      if (saved !== true) throw new Error("Drafts were not saved");
-    } };
+    callService, saveDrafts: saveWindowDrafts };
 }
 
 function automaticUpdates() {

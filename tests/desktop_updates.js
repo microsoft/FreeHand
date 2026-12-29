@@ -336,6 +336,13 @@ for (const [platform, type, file] of [['win32', '', 'Freehand-Setup.exe'],
   });
 }
 
+test('Windows full quit installs a verified update without contacting the stopped service', async (t) => {
+  const b = await background(t, 'win32', '');
+  await b.check();
+  await b.apply({ serviceStopped: true });
+  assert.deepEqual(b.calls, ['download', 'Freehand-Setup.exe', 'detached']);
+});
+
 test('Windows rechecks its fixed local installer after service shutdown', async (t) => {
   let stopped = false;
   const b = await background(t, 'win32', '', {

@@ -80,6 +80,17 @@ def client(tmp_path):
     c.close()
 
 
+def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
+    stopped = []
+    client.hub.on_shutdown = lambda: stopped.append(True)
+    monkeypatch.setattr(client.hub.workbench, "terminals_running", lambda: True)
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert not stopped
+    # A confirmed restart still intentionally closes integrated terminals.
+    assert client.request("/api/shutdown", {})[0] == 200
+    assert stopped == [True]
+
+
 @pytest.fixture()
 def project(tmp_path):
     """A folder of its own to work in, so what a turn changes is only what the test made it change."""

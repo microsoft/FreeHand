@@ -1657,6 +1657,12 @@ dialog.settings .keys-button.recording { box-shadow: var(--ring); background: va
 dialog.settings .card.config-path { flex-wrap: wrap; gap: 10px; }
 dialog.settings .card.config-path .what { flex-basis: 220px; }
 .about-hero { display: flex; align-items: center; gap: 16px; padding: 4px 0 6px; }
+.about-hero > .btn { flex: none; margin-left: auto; }
+@media (max-width: 800px) {
+  .desktop.win .about-hero { flex-wrap: wrap; }
+  .desktop.win .about-hero > div { flex: 1 1 160px; }
+  .about-hero > .btn { margin-left: 0; }
+}
 .about-hero img { width: 52px; height: 52px; border-radius: var(--radius-l); }
 .about-hero b { display: block; font-size: var(--text-xl); font-weight: 600; }
 .about-hero span { display: block; font-size: var(--text-m); color: var(--muted); }

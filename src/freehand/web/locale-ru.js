@@ -1029,6 +1029,7 @@ export default {
   "Quick switcher": "Быстрый переход",
   "Quick switcher results": "Результаты поиска для быстрого переключения",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Полностью выйти из Freehand",
   "Ran $1 command": "Выполнено команд: $1",
   "Ran $1 commands": "Выполнено команд: $1",
   "Read only · $1": "Только чтение · $1",

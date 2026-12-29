@@ -1021,6 +1021,7 @@ export default {
   "Quick switcher": "Chuyển nhanh",
   "Quick switcher results": "Kết quả trong công cụ chuyển nhanh",
   "Quiet": "Yên lặng",
+  "Quit Freehand completely": "Thoát hẳn Freehand",
   "Ran $1 command": "Đã chạy $1 lệnh",
   "Ran $1 commands": "Đã chạy $1 lệnh",
   "Read only · $1": "Chỉ đọc · $1",

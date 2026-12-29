@@ -902,6 +902,7 @@ export default {
   "Quick switcher": "快速切換",
   "Quick switcher results": "快速切換結果",
   "Quiet": "靜默",
+  "Quit Freehand completely": "完全結束 Freehand",
   "Ran $1 command": "執行了 $1 條命令",
   "Ran $1 commands": "執行了 $1 條命令",
   "Read only · $1": "只讀 · $1",

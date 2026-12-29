@@ -1024,6 +1024,7 @@ export default {
   "Quick switcher": "Beralih cepat",
   "Quick switcher results": "Hasil pengalih cepat",
   "Quiet": "Senyap",
+  "Quit Freehand completely": "Keluar sepenuhnya dari Freehand",
   "Ran $1 command": "Menjalankan $1 perintah",
   "Ran $1 commands": "Menjalankan $1 perintah",
   "Read only · $1": "Hanya baca · $1",

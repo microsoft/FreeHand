@@ -892,6 +892,7 @@
     "Quick switcher": "快速切换",
     "Quick switcher results": "快速切换结果",
     "Quiet": "静默",
+    "Quit Freehand completely": "完全退出 Freehand",
     "Ran $1 command": "运行了 $1 条命令",
     "Ran $1 commands": "运行了 $1 条命令",
     "Read only · $1": "只读 · $1",
