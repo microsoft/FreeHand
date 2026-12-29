@@ -66,7 +66,7 @@ input and a footer with the model, context use and cost.
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it; an answer goes back to its question |
-| F2 | answer a pending question without losing your draft; ↑/↓ choose or type, ←/→ or Tab change question, Enter next or send, F3 skips, Esc returns |
+| F2 | answer a pending question without losing your draft: the first choice is highlighted, so Enter takes it; ↑/↓ move the highlight or type your own, ←/→ or Tab change question, F3 skips, Esc returns. Choices and key hints can be clicked. [`keys.answer`](config.md#interface) changes the key |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -494,7 +494,8 @@ In the terminal, browser and desktop app the model can call `request_user_input`
 To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
 or set [`"request_user_input": false`](config.md#questions-from-the-model).
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
+press F2 in the terminal, where the question and its choices are listed above your draft as soon as they arrive.
+Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.

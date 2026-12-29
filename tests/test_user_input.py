@@ -7,7 +7,10 @@ import time
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import control, questions, session
+from prompt_toolkit.data_structures import Point
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+
+from freehand import control, questions, session, tui
 from repl_driver import Driver, wait_until
 
 
@@ -140,11 +143,184 @@ def test_terminal_answer_preserves_the_composer(tmp_path, isolated_home):
         wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
         drv.send("my draft\x1bOQ")  # F2 opens the answer buffer
         wait_until(lambda: drv.app.prompt.question, timeout=3)
-        drv.send("\x1b[B\rreport.csv\r")
+        drv.send("\rreport.csv\r")                         # Enter takes the first choice, highlighted from the start
         drv.wait_idle(5)
         assert drv.app.prompt.buffer.text == "my draft"
         assert result(srv)["answers"][0]["answer"] == "CSV"
         drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_card_lists_the_choices_before_it_is_opened(tmp_path, isolated_home, monkeypatch):
+    many = [{"title": "Which target?", "options": ["one", "two", "three", "four", "five", "six"]}]
+    srv = FakeResponses([[call("request_user_input", 1, questions=many, wait=True)], [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("Add export\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        prompt = drv.app.prompt
+        drv.send("my draft")
+        wait_until(lambda: prompt.buffer.text == "my draft")
+        card = plain(prompt._question_text())
+        assert "F2 to answer" in card and [line.strip() for line in card.splitlines()[2:]] == many[0]["options"]
+        assert "❯" not in card and "enter" not in card      # nothing is highlighted while the keys go to the draft
+        assert prompt.question is None and prompt.app.layout.has_focus(prompt.buffer)
+
+        monkeypatch.setattr(tui, "_rows", lambda app: 20)   # a short window lists the first few, and says so
+        card = plain(prompt._question_text())
+        assert "three" in card and "four" not in card and "+3 more · F2 shows them" in card
+        monkeypatch.setattr(tui, "_rows", lambda app: 12)   # and one too short for that keeps to the question
+        card = plain(prompt._question_text())
+        assert card.splitlines() == [" ◆ Question for you · F2 to answer", "   Which target?"]
+
+        drv.send("\x1bOQ")
+        wait_until(lambda: prompt.question, timeout=3)
+        opened = plain(prompt._question_text())
+        assert "❯ one" in opened and all(text in opened for text in many[0]["options"]) and "more" not in opened
+        drv.send("\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Which target?", "answer": "one"}]
+        assert prompt.buffer.text == "my draft"
+        drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_highlight_is_not_an_answer_until_enter(tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        prompt, request = drv.app.prompt, drv.app.questions.snapshot()[0]
+        drv.send("\x1b[B")
+        shown(drv, 0, "", row=1)
+        assert not drv.app.questions.snapshot()[0].get("draft")     # moving the highlight leaves the request untouched
+        drv.send("\r")
+        shown(drv, 1, "")
+        assert prompt.answers == ["JSON", ""] and drv.app.questions.snapshot()[0]["id"] == request["id"]
+        drv.send("\x1b[D")
+        shown(drv, 0, "JSON", row=1)                       # the answer is ticked, and under the highlight
+        assert "✓ JSON" in plain(prompt._question_text())
+        drv.send("\x1b[A")
+        shown(drv, 0, "JSON", row=0)                       # the highlight moves on; the answer stays until Enter
+        card = plain(prompt._question_text())
+        assert "❯ CSV" in card and "✓ JSON" in card
+        drv.send("custom")                                 # typing is an answer of its own, on its own line
+        shown(drv, 0, "custom", row=2)
+        drv.send("\x7f" * len("custom"))
+        shown(drv, 0, "", row=2)
+        drv.send("\x1b[B\r")                               # Down from the typing line: the first choice again
+        shown(drv, 1, "")
+        drv.send("report.csv\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Export format?", "answer": "CSV"},
+                                          {"question": "File name?", "answer": "report.csv"}]
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_questions_can_be_answered_with_the_mouse(tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("Add export\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        prompt = drv.app.prompt
+        drv.send("my draft")
+        wait_until(lambda: prompt.buffer.text == "my draft")
+        click(drv, "JSON", MouseEventType.MOUSE_DOWN)      # as elsewhere, the release is what counts
+        assert prompt.question is None
+        click(drv, "JSON")                                 # a choice opens the card with the highlight on it
+        shown(drv, 0, "", row=1)
+        assert prompt.app.layout.has_focus(prompt.answer)
+        click(drv, "CSV")
+        shown(drv, 0, "", row=0)
+        click(drv, "enter next")
+        shown(drv, 1, "")
+        assert prompt.answers == ["CSV", ""]
+        click(drv, "esc back")
+        wait_until(lambda: prompt.question is None and prompt.app.layout.has_focus(prompt.buffer))
+        click(drv, "F2 to answer")                         # the hint is the way in
+        shown(drv, 1, "")
+        click(drv, " 1 ✓ ")                                # and the numbers move between the questions
+        shown(drv, 0, "CSV", row=0)
+        click(drv, " 2 ")
+        shown(drv, 1, "")
+        drv.send("report.csv")
+        shown(drv, 1, "report.csv")
+        click(drv, "enter send")
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Export format?", "answer": "CSV"},
+                                          {"question": "File name?", "answer": "report.csv"}]
+        assert prompt.buffer.text == "my draft"
+
+        drv.send("\x15Again\r")
+        wait_until(lambda: len(srv.requests) == 3 or drv.app.questions.snapshot(), timeout=5)
+        drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_skip_can_be_clicked(tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Left as it is.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        click(drv, "f3 skip")
+        drv.wait_idle(5)
+        assert result(srv)["status"] == "skipped"
+        drv.quit()
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("name, keys, label", [("F4", "\x1bOS", "F4"), ("ctrl+y", "\x19", "Ctrl-Y")])
+def test_terminal_answer_key_can_be_changed(tmp_path, isolated_home, name, keys, label):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("keys", {"answer": name})
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.send("Add export\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        prompt = drv.app.prompt
+        assert f"{label} to answer" in plain(prompt._question_text())
+        drv.send("\x1bOQ")                                 # F2 is no longer the key
+        time.sleep(0.3)
+        assert prompt.question is None
+        drv.send(keys)
+        wait_until(lambda: prompt.question, timeout=3)
+        drv.send(keys)                                     # and it leaves the panel as F2 did
+        wait_until(lambda: prompt.question is None, timeout=3)
+        drv.send(keys + "\rreport.csv\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"][0]["answer"] == "CSV"
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_answer_key_is_f2_when_the_setting_names_a_key_the_input_needs(tmp_path, isolated_home):
+    assert tui.parse_key("F4") == ("f4",) and tui.parse_key(" Ctrl+Y ") == tui.parse_key("c-y") == ("c-y",)
+    for name in ("enter", "f3", "f0", "f25", "ctrl-m", "ctrl-c", "ctrl-d", "a", "ctrl-shift-a", "", None, 4):
+        assert tui.parse_key(name) is None, name
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("keys", {"answer": "enter"})
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        prompt = drv.app.prompt
+        assert prompt.answer_key == ("f2",) and "F2 answers" in prompt.flash_text
+        drv.send("Add export\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        drv.send("\x1bOQ\rreport.csv\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"][0]["answer"] == "CSV"
         drv.quit()
     finally:
         srv.close()
@@ -161,19 +337,38 @@ def answering(tmp_path, srv):
     return drv
 
 
-def shown(drv, index, text):
+def shown(drv, index, text, row=None):
+    """Question *index* is in view and answered with *text*, which is on the typing line unless it is a choice.
+    *row* is the highlighted row: a choice, or the typing line after them."""
     prompt = drv.app.prompt
-    wait_until(lambda: prompt.question and prompt.at == index and prompt.answer.text == text, timeout=3,
-               what=f"question {index + 1} holding {text!r}")
+    typed = "" if text in QUESTIONS[index].get("options", []) else text
+    wait_until(lambda: prompt.question and prompt.at == index and prompt.answers[index] == text
+               and prompt.answer.text == typed and row in (None, prompt.focus[index]), timeout=3,
+               what=f"question {index + 1} holding {text!r}, highlighted row {row}")
+
+
+def plain(frags):
+    return "".join(frag[1] for frag in frags)
+
+
+def click(drv, label, kind=MouseEventType.MOUSE_UP):
+    """Release the left button on the part of the question card that reads *label*, on the interface's own thread."""
+    prompt = drv.app.prompt
+    handler = next(frag[2] for frag in prompt._question_text() if len(frag) == 3 and label in frag[1])
+    done = threading.Event()
+    event = MouseEvent(Point(0, 0), kind, MouseButton.LEFT, frozenset())
+    prompt.app.loop.call_soon_threadsafe(lambda: (handler(event), prompt.app.invalidate(), done.set()))
+    assert done.wait(3)
 
 
 def test_terminal_arrows_and_tab_move_between_questions_and_keep_each_answer(tmp_path, isolated_home):
     srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
     try:
         drv = answering(tmp_path, srv)
-        drv.send("\x1b[B")                                 # Down picks the first choice
-        shown(drv, 0, "CSV")
-        drv.send("\x1b[C")                                 # Right: a choice is not text to move in
+        shown(drv, 0, "", row=0)                           # the first choice is highlighted, and not yet an answer
+        drv.send("\x1b[B")                                 # Down moves the highlight
+        shown(drv, 0, "", row=1)
+        drv.send("\x1b[C")                                 # Right: a highlight is not text to move in
         shown(drv, 1, "")
         drv.send("report.csv")
         shown(drv, 1, "report.csv")
@@ -181,15 +376,13 @@ def test_terminal_arrows_and_tab_move_between_questions_and_keep_each_answer(tmp
         wait_until(lambda: drv.app.prompt.answer.cursor_position == len("report.cs"), timeout=3)
         assert drv.app.prompt.at == 1
         drv.send("\x1b[Z")                                 # Shift+Tab always goes back
-        shown(drv, 0, "CSV")
-        drv.send("\x1b[B")
-        shown(drv, 0, "JSON")
+        shown(drv, 0, "", row=1)                           # to the highlight where it was left
         drv.send("\t")
         shown(drv, 1, "report.csv")
         drv.send("\x1b[H\x1b[D")                           # at the start of the text, Left has nowhere else to go
-        shown(drv, 0, "JSON")
+        shown(drv, 0, "", row=1)
         assert len(srv.requests) == 1
-        drv.send("\r")                                     # nothing is left unanswered: Enter sends
+        drv.send("\r")                                     # Enter answers with it; nothing is left unanswered: sent
         drv.wait_idle(5)
         assert result(srv)["answers"] == [{"question": "Export format?", "answer": "JSON"},
                                           {"question": "File name?", "answer": "report.csv"}]
@@ -211,7 +404,9 @@ def test_terminal_enter_goes_to_the_unanswered_question_and_leaving_keeps_what_w
         drv.send("\x1bOQ")
         shown(drv, 1, "demo.json")                         # F2 comes back to the same question and its answer
         drv.send("\r")
-        shown(drv, 0, "")                                  # the first one has no answer yet
+        shown(drv, 0, "", row=0)                           # the first one has no answer yet
+        drv.send("\x1b[A")                                 # Up from the first choice: the line to type on
+        shown(drv, 0, "", row=2)
         drv.send("\r")                                     # and an empty answer is not one
         time.sleep(0.3)
         assert drv.app.prompt.question and drv.app.prompt.at == 0 and len(srv.requests) == 1
@@ -231,7 +426,7 @@ def test_terminal_thread_shows_each_answer_under_its_question_and_worked_for_lea
         began = time.time()
         drv = answering(tmp_path, srv)
         time.sleep(2)                                      # the person thinks; the model does nothing meanwhile
-        drv.send("\x1b[B\rdemo.json\r")
+        drv.send("\rdemo.json\r")
         drv.wait_idle(5)
         total, out = time.time() - began, drv.out
         assert "Asked 2 questions" in out and "Export format? →" not in out
@@ -259,7 +454,9 @@ def drafted_terminal(tmp_path, *steps):
     srv = FakeResponses([[ask()], finish, *steps])
     try:
         drv = answering(tmp_path, srv)
-        drv.send("\x1b[B\x1bOQ")
+        drv.send("\r")
+        shown(drv, 1, "")
+        drv.send("\x1bOQ")
         wait_until(lambda: drv.app.prompt.question is None)
         release.set()
         drv.wait_idle(5)
@@ -277,8 +474,8 @@ def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_q
         assert re.search(r"Asked 2 questions\s*\n.*Export format\?\s*\n.*File name\?", drv.out)
         started = drv.app.turns_started
         drv.send("\x1bOQ")
-        shown(drv, 0, "CSV")
-        drv.send("\rlate.csv\r")
+        shown(drv, 1, "")                                  # back on the question that is left
+        drv.send("late.csv\r")
         wait_until(lambda: drv.app.turns_started > started, timeout=5)
         drv.wait_idle(5)
         reply = drv.out[drv.out.index("A draft is ready."):]
@@ -307,12 +504,12 @@ def test_terminal_up_takes_an_answer_back_to_its_question_not_into_the_input(tmp
         request, = drv.app.questions.snapshot()
         drv.app.busy = True                                # the model works: an answer waits for its next step
         drv.send("\x1bOQ")
-        shown(drv, 0, "CSV")
-        drv.send("\rlate.csv\r")
+        shown(drv, 1, "")                                  # back on the question that is left
+        drv.send("late.csv\r")
         wait_until(lambda: drv.app.queued, timeout=3)
         assert drv.app.queued[0].startswith(f"Reply to {request['id']}:") and not drv.app.questions.snapshot()
         drv.send("\x1b[A")                                 # ↑ on the empty input takes it back
-        shown(drv, 0, "CSV")                               # the questions again, as they were answered
+        shown(drv, 0, "CSV", row=0)                        # the questions again, as they were answered
         assert drv.app.prompt.answers == ["CSV", "late.csv"]
         assert drv.app.prompt.buffer.text == "" and not drv.app.queued
         drv.send("\x1b[B\r")                               # the other choice, then on: nothing is left to answer
@@ -686,7 +883,7 @@ def test_terminal_expires_only_untouched_requests_and_keeps_the_editor(tmp_path,
         prompt = drv.app.prompt
         wait_until(lambda: prompt.question)
         if draft == "choice":
-            drv.send("\x1b[B\r")
+            drv.send("\r")
             shown(drv, 1, "")
         elif draft == "cleared":
             drv.send("x\t")

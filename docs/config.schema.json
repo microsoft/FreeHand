@@ -45,6 +45,18 @@
       "description": "Terminal input key bindings.", "enum": ["emacs", "vim"], "default": "emacs"
     },
     "mouse": { "description": "Enable mouse support in the terminal.", "type": "boolean", "default": true },
+    "keys": {
+      "description": "Terminal shortcuts that can be changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "description": "Opens a pending question: a function key other than F3, or Ctrl with a letter.",
+          "type": "string", "default": "f2",
+          "pattern": "^([Ff]([124-9]|1[0-9]|2[0-4])|([Cc]trl|[Cc]ontrol|[Cc])[-+][ABE-GKLN-Zabe-gkln-z])$"
+        }
+      }
+    },
     "show_thinking": {
       "description": "Reasoning display in the terminal.", "enum": ["titles", "full", "off"], "default": "titles"
     },
