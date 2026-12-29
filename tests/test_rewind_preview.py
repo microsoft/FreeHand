@@ -164,3 +164,105 @@ def test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind(project):
     assert data['files'] == [] and 'No saved file checkpoint' in data['off']
     assert project.request(at + '/rewind', {'n': 0, 'what': 'code'})[0] == 409
     assert (c.cwd / 'changed.txt').read_text() == 'later edit\n'
+
+
+def test_conversation_only_never_waits_scans_or_adds_a_model_note(project, monkeypatch):
+    c = conversation(project)
+    first = message(c, 'First')
+    c.snaps.finish(first, first)
+    commit = message(c, 'Withdraw this')
+    path = c.cwd / 'kept.txt'
+    path.write_text('mine')
+    finish(c, commit)
+    notes = list(c.agent.notes)
+    calls = []
+    monkeypatch.setattr(c, '_wait_snapshot', lambda: calls.append('wait'))
+    stage = c.snaps._stage
+
+    def record(**kwargs):
+        calls.append('scan')
+        return stage(**kwargs)
+
+    monkeypatch.setattr(c.snaps, '_stage', record)
+    assert c.rewind(1, 'conversation')['text'] == 'Withdraw this'
+    assert calls == []
+    assert c.agent.notes == notes and path.read_text() == 'mine'
+    assert [r['text'] for r in c.messages()] == ['First']
+
+
+def test_empty_preview_does_not_capture_the_workspace(project, monkeypatch):
+    c = conversation(project)
+    text = message(c, 'Text only')
+    c.snaps.finish(text, text)
+    read_only = message(c, 'Read only')
+    finish(c, read_only)
+    (c.cwd / 'external.txt').write_text('other work')
+    monkeypatch.setattr(c.snaps, '_stage', lambda **kw: pytest.fail('unnecessary snapshot'))
+    assert c.rewind_preview(1) == {'files': []}
+    assert c.rewind_preview(0) == {'files': []}
+
+
+def test_rewind_only_captures_owned_paths_and_rechecks_conflicts(project, monkeypatch):
+    c = conversation(project)
+    commit = message(c, 'Edit a file')
+    path = c.cwd / 'task[1].txt'
+    path.write_text('agent')
+    finish(c, commit)
+    other = c.cwd / 'task1.txt'
+    other.write_text('unrelated')
+    copied = []
+    copy = c.snaps._copy_bounded
+
+    def record(source, *args):
+        copied.append(source.name)
+        return copy(source, *args)
+
+    monkeypatch.setattr(c.snaps, '_copy_bounded', record)
+    assert [f['path'] for f in c.rewind_preview(0)['files']] == [path.name]
+    assert other.name not in copied
+    path.write_text('later edit')
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'both'})
+    assert status == 409 and 'changed after the agent edited it' in data['error']
+    assert path.read_text() == 'later edit' and other.name not in copied
+    assert {p for _, p in c.snaps.changes_since(commit)} == {path.name, other.name}
+
+
+def test_late_checkpoint_does_not_reinstate_a_withdrawn_message(project, monkeypatch):
+    from fakes import FakeResponses, say
+
+    server = FakeResponses([[say('First answer')], [say('Second answer')], [say('New answer')]])
+    session.save_setting('api_base', server.url)
+    c = conversation(project)
+    release = threading.Event()
+    checkpoint = c.snaps.checkpoint
+    monkeypatch.setattr(c.snaps, 'checkpoint', lambda label: release.wait(15) and checkpoint(label))
+    try:
+        for text in ['First question', 'Withdrawn question']:
+            c.send(text)
+            c.worker.join(5)
+            assert not c.busy and not c._last_snap.is_set()
+        status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 1, 'what': 'conversation'})
+        assert status == 200 and data['text'] == 'Withdrawn question' and not c._last_snap.is_set()
+        release.set()
+        assert c._last_snap.wait(10)
+        assert [r['text'] for r in c.messages()] == ['First question']
+        assert c.messages()[0]['commit'] == c.snaps.entries()[0]['commit']
+        c.send('New question')
+        c.worker.join(5)
+        sent = str(server.requests[-1]['input'])
+        assert 'First question' in sent and 'New question' in sent
+        assert 'Withdrawn question' not in sent and 'rewound the conversation' not in sent
+    finally:
+        release.set()
+        c.worker.join(5)
+        c._wait_snapshot()
+        server.close()
+
+
+def test_an_empty_file_only_rewind_keeps_the_checkpoint(project):
+    c = conversation(project)
+    commit = message(c, 'No changes')
+    c.snaps.finish(commit, commit)
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'code'})
+    assert status == 409 and 'not changed' in data['error']
+    assert c.snaps.has_checkpoint(commit)

@@ -43,7 +43,8 @@ def test_question_tool_explains_how_to_match_options_to_one_question(tmp_path, p
             assert tool.get("strict") is False
         else:
             assert "strict" not in tool
-        assert "one option or a free-text answer" in tool["description"]
+        assert "one option or free text" in tool["description"]
+        assert "routine confirmation" in tool["description"]
         schema = tool.get("parameters", tool.get("input_schema"))
         group = schema["properties"]["questions"]
         assert "Do not combine separate facts or decisions" in group.get("description", "")

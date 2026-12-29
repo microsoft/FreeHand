@@ -6,8 +6,10 @@ development checkout prefers its own `.venv` CLI, then an installed `freehand`. 
 is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
 a session started in one can be continued in the other.
 
-The server outlives the app: quitting the app, or closing its window, leaves running turns running, and opening it
-again shows them where they are. It is found through `~/.freehand/web.json` (address and token, readable by your
+On Windows, closing the window hides it in the system tray and keeps the service running. **Quit Freehand completely**
+from the tray or Settings → About (also Ctrl+Q) saves drafts and stops the service and app when no tasks or integrated
+terminals are running. On other platforms, quitting the app leaves running turns running, and opening it again shows
+them where they are. The server is found through `~/.freehand/web.json` (address and token, readable by your
 account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
 next start when Freehand was updated, unless something is running in it.
 
@@ -81,9 +83,10 @@ npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app fo
 
 `npm run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
 frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
-A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
-corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
-team signature. A click on the card opens its session. These cards are on by default. Turn them off under
+A reply that finishes while the app is in the background uses a system notification on supported Linux desktops.
+On macOS and Windows, Freehand shows its own card in the top right corner (`notice.js`, `notice.html`): macOS
+delivers no system notification to a build without an Apple team signature. A click opens its session.
+Notifications are on by default. Turn them off under
 **Settings → General → Notifications → When a reply is ready** without disabling the Dock or taskbar count.
 
 ## Build installers
@@ -178,23 +181,26 @@ The official repository is fixed in `updates.js` and `scripts/release-updates.js
 
 ### Checking and installing updates
 
-Use **Settings → Help → Check for updates** in an installed release. Installed builds also check once shortly after
-startup; development windows do not check.
+Installed builds check shortly after startup. **Settings → About → Automatic updates** is on by default.
+Turn it off to keep notifications without background downloads or automatic installation. **Check for updates**
+also works on demand.
+Development and smoke builds do not check at startup.
+Background downloads require the matching asset from the official release and verify its byte count and SHA-256
+against the GitHub release API before use. This detects damaged downloads, not a compromised publisher; it is not
+code signing. Windows security policy and Linux authorization can still block installation.
 
-- Signed Mac applications use the ZIP for Apple Silicon or Intel (including Apple Silicon running under Rosetta).
-  The current app and the target must be marked signed. Native macOS validation is completed **before** the local
-  service is stopped; it is not disabled or bypassed. Updates must retain the same signing identity.
-- Ad-hoc signed Mac previews offer the matching official DMG download instead of promising an in-place update.
-  Missing/unsupported packages link to the release page, never a package for another architecture.
-- Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
-- RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
-- Windows builds offer the matching installer download. Close Freehand before running it.
-- Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
-  another check during the current app session, without another download. Across app restarts, electron-updater's
-  cache is reused and verified after checking the feed again; the app never silently installs a cached update.
-- Running tasks or integrated terminals block installation. Draft saving and service shutdown must succeed first;
-  errors leave the app open. An installer rejection after shutdown attempts to reconnect the local service, with
-  **Service Health & Recovery** available if that fails. Discovery failures are not reported as “up to date”.
+- Windows x64 runs the per-user NSIS preview installer on idle quit. Linux x64 keeps the installed format:
+  AppImage is replaced at its current path, deb uses apt-get and Fedora RPM uses dnf. The latter two require
+  pkexec and administrator approval. Other Linux builds use manual downloads.
+- Ad-hoc signed Mac previews download the matching DMG. Choose **Show in Finder**, quit Freehand and install
+  manually. After **Later**, **Check for updates** can reveal the verified disk image again.
+- Signed Mac applications keep the separate, confirmed ZIP update path. Both releases must be marked signed.
+  Native signature validation completes before the local service is stopped. Do not change signing identity.
+- Background installation never initiates a quit. A running task or integrated terminal, an incomplete download,
+  failed draft save or refused shutdown defers installation. Hiding to the Windows tray is not a quit. The next
+  startup checks for a current release before reusing any verified cached file.
+- Manual checks retain the existing confirmation dialogs and official download links. Unsupported packages
+  never select another architecture. For a failed installation, use the matching official installer.
 
 **Bootstrapping old previews:** 0.1.0/0.1.1 already shipped with the old updater. Install the first release containing
 this update-chain fix manually; changing the workflow cannot repair code in those installed copies. Developer ID

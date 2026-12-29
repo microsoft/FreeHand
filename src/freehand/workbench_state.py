@@ -65,9 +65,10 @@ def patch(changes: dict[str, Any], client: str = "", seq: int = 0) -> dict[str, 
                 for name, item in value.items():
                     if not newer(key + "\x1f" + name):
                         continue
-                    if item is None:
+                    # The browser evicts the oldest text drafts in key order, including after a reload.
+                    if item is None or key == "freehand.drafts":
                         merged.pop(name, None)
-                    else:
+                    if item is not None:
                         merged[name] = item
                 value = json.dumps(merged, ensure_ascii=False)
             elif not newer(key):

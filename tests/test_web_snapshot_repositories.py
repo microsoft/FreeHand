@@ -70,6 +70,8 @@ def test_rewind_preview_explains_why_only_the_conversation_can_go_back(project, 
     set_language(page, language)
     page.eval("document.querySelector('.you .back').focus()")
     click(page, ".you .back")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('[name=revert-files]'))")
+    click(page, '[name=revert-files]')
     words = "checkpoints were kept" if language == "en" else "检查点已保留"
     page.wait_for(f"dialog.querySelector('.rewind-status')?.textContent.includes({json.dumps(words)})")
     assert page.eval("dialog.querySelector('[name=revert-files]').disabled && "

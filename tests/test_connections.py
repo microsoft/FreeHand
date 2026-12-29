@@ -291,3 +291,21 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_connection_icon_is_optional_and_survives_profile_edits(client):
+    cid = add(client)
+    before = session.read_settings()
+    icon = {"text": "LP", "color": "#7744ee"}
+    for invalid in ("other", [], {}, {**icon, "color": "url(example)"}, {**icon, "text": "ABC"},
+                    {**icon, "text": "\n"}, {**icon, "text": 1}, {**icon, "other": 1}):
+        assert post(client, operation="icon", id=cid, icon=invalid)[0] == 400
+    assert session.read_settings() == before
+    status, result = post(client, operation="icon", id=cid, icon=icon)
+    assert status == 200 and not result["check_required"]
+    before["connections"][cid]["icon"] = icon
+    assert session.read_settings() == before
+    add(client, "Renamed", id=cid)
+    assert next(p for p in state(client)["items"] if p["id"] == cid)["icon"] == icon
+    assert post(client, operation="icon", id=cid, icon=None)[0] == 200
+    assert "icon" not in session.read_settings()["connections"][cid]

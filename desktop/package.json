@@ -1,7 +1,7 @@
 {
   "name": "freehand-desktop",
   "productName": "Freehand",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A local-first AI workbench with a bundled Freehand CLI.",
   "homepage": "https://github.com/microsoft/FreeHand",
   "license": "MIT",
@@ -34,6 +34,7 @@
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",
+      "background-updates.js",
       "updates.js"
     ],
     "mac": {

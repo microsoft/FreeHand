@@ -104,8 +104,9 @@ def test_timeout_cleans_up_lock_and_recovers_on_next_checkpoint(tmp_path, monkey
 
 
 def test_repeated_timeouts_disable_snapshots_permanently(tmp_path, monkeypatch):
-    _, snaps = _setup(tmp_path)
+    work, snaps = _setup(tmp_path)
     assert snaps.checkpoint("initial")
+    (work / "a.txt").write_text("dirty\n")  # An unchanged tree now skips git add altogether.
 
     calls = {"count": 0}
     real_run = subprocess.run

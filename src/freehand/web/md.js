@@ -802,6 +802,11 @@ function bareWebLinks(source, link) {
   });
 }
 
+function fileLabel(key, escapedValue) {
+  const label = globalThis.freehandI18n?.translate(key) ?? key;
+  return esc(label).replace("$1", () => escapedValue);
+}
+
 function inline(source) {
   // code first, then math: a $ in `code` is code; both are put back once the rest is marked up
   const codes = [], maths = [];
@@ -815,12 +820,26 @@ function inline(source) {
     return `\u0002${maths.length - 1}\u0002`;
   });
   s = esc(s);
+  // A picture may be a link's label. Keep its path out of emphasis and wait for the enclosing link
+  // before deciding whether a remote image needs a link of its own.
+  const images = [];
+  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => {
+    images.push({ alt, src });
+    return `\u0003${images.length - 1}\u0003`;
+  });
+  const formatText = (text, inLink = false) => text
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
+    .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+    .replace(/\u0003(\d+)\u0003/g, (_, i) => {
+      const { alt, src } = images[i];
+      if (/^https?:\/\//i.test(src)) return inLink ? alt || src : webLink(src, alt || src);
+      return `<img class="md-img" alt="${alt}" data-path="${src}">`;
+    });
   const links = [];
   const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
-  // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
-    ? webLink(src, alt || src)
-    : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
   const link = (href, text) => hold(webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
@@ -829,23 +848,19 @@ function inline(source) {
   s = s.replace(destination, (whole, text, raw) => {
     const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
-    if (/^https?:\/\//i.test(href)) return link(href, text);
+    if (/^https?:\/\//i.test(href)) return link(href, formatText(text, true));
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
         && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
     return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
-      + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
+      + ` title="${fileLabel("Preview $1", href)}">${fileIcon(href)}${formatText(text, true)}</button>`
       + `<button type="button" class="file-more" data-file="${href}"`
-      + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
+      + ` aria-label="${fileLabel("File actions: $1", href)}" title="${fileLabel("File actions")}"`
+      + ` aria-haspopup="menu">⋯</button></span>`);
   }).replace(/&lt;(https?:\/\/(?:(?!&(?:lt|gt);)[^\s\u0000-\u0003])+)&gt;/gi, (_, href) => link(href, href));
-  s = bareWebLinks(s, link)
-       .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-       .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
-       .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
-       .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
-       .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
-       .replace(/\n/g, "<br>")
-       .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
-       .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
+  s = formatText(bareWebLinks(s, link))
+    .replace(/\n/g, "<br>")
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
+    .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
 
@@ -1017,7 +1032,8 @@ function diffHtml(patch, split = false) {
     if (line.startsWith("Binary files")) return '<div class="d-note">Binary file</div>';
     const text = cls === "d-hunk" ? line : line.slice(1);
     const body = cls === "d-hunk" ? esc(text) : lang ? highlight(text, lang) : esc(text);
-    const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}" title="Comment on line ${num}"`
+    const number = cls === "d-hunk" ? "" : `<span class="d-num" data-line="${num}"`
+      + ` title="${fileLabel("Comment on line $1", num)}"`
       + ` role="button" tabindex="-1">${num}</span>`;
     return `<div class="${cls}">${number}<span class="d-sign">${cls === "d-add" ? "+" : cls === "d-del" ? "−" : ""}`
       + `</span><span class="d-text">${body || " "}</span></div>`;

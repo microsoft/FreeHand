@@ -73,8 +73,8 @@ npm run test:updates
   to the draft GitHub release. This does not create a dnf repository. Other Linux distributions are not tested
   by this matrix; Linux ARM64 desktop packages and WSL2 desktop GUI builds are not covered.
   The Windows installer is unsigned, so it is part of preview releases only. The release runner installs it, starts the
-  app, reinstalls it and removes it before the publishing job accepts it. It has no automatic update metadata: the app
-  offers the download for a manual update. Installers built locally are named `Freehand-Beta-Setup-*.exe`.
+  app, reinstalls it and removes it before the publishing job accepts it. Background downloads rely on the GitHub
+  release asset digest, not a Windows latest.yml. Local builds are named `Freehand-Beta-Setup-*.exe`.
 
 A configured workflow is not evidence that a signed installer has shipped. See
 [desktop/README.md](../desktop/README.md) for signing, notarization and update-feed requirements.
@@ -126,10 +126,10 @@ Before advertising automatic updates, test two consecutive signed builds with th
    the app.
 4. Install and confirm the new app **and bundled CLI** versions, service restart, and retained sessions/settings/drafts.
    Repeat on Linux x64 for AppImage and deb, including package-manager permission failure and service recovery.
-   RPM clients should offer the matching RPM download for a manual dnf upgrade, not an AppImage or deb. Windows clients
-   should offer `Freehand-Setup-VERSION.exe`.
-5. For an unsigned preview, confirm the button opens the correct architecture's official installer instead of native
-   installation. Clearly label the manual-install requirement in the release notes.
+   Check Fedora RPM with dnf and Windows x64 with `Freehand-Setup-VERSION.exe`. Verify background downloads,
+   idle-quit installation, authorization refusal, digest mismatches and the automatic update switch on each target.
+5. For ad-hoc signed Mac previews, confirm that Finder reveals the verified DMG for manual installation and that
+   **Later** followed by **Check for updates** reuses the file. Label the manual step in the release notes.
 
 The published 0.1.0/0.1.1 clients require a one-time manual installation of a release containing the new updater.
 Repository code and offline tests cannot retroactively repair those binaries or prove a signed end-to-end upgrade.

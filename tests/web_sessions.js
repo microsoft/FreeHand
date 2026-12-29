@@ -62,7 +62,7 @@ function browser(render = false) {
   vm.runInContext(app.slice(app.indexOf("const place ="), app.indexOf("const locationBody =")), context);
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
   vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
-  vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
+  vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("function sessionRow(")), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
     const end = app.indexOf("// ---- state: the header");
@@ -105,28 +105,40 @@ const cases = {
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });
     vm.runInContext(app.slice(sessionStatus, app.indexOf("function sessionRow(")), context);
+    vm.runInContext(app.slice(app.indexOf("function recent("), app.indexOf("function viewAll(")), context);
     vm.runInContext(`
       const rows = ["quiet", "draft", "working1", "fresh", "spaces", "working2", "image", "file", "new"]
         .map((id) => ({ id, updated: 100, busy: id.startsWith("working") }));
       seen.fresh = 0;
-      const ids = () => orderSessions(rows).map((s) => s.id).join(",");
+      const sessionRow = (s) => s.id;
+      const ids = () => {
+        const shown = [];
+        appendSessions({append: (id) => shown.push(id)}, {path: null, sessions: rows, count: rows.length});
+        return shown.join(",");
+      };
+      view.overview = {sidebar_limits: {conversations: 9}};
     `, context);
-    const ids = () => vm.runInContext("ids()", context);
-    assert.equal(ids(), "working1,working2,fresh,draft,image,file,quiet,spaces,new");
-    // Sorting is a view operation, not a mutation of the overview returned by the server.
-    assert.equal(vm.runInContext("rows[0].id", context), "quiet");
-    vm.runInContext('rows[2].busy = false; seen.working1 = 0', context);
-    assert.equal(ids(), "working2,working1,fresh,draft,image,file,quiet,spaces,new");
-    vm.runInContext('markSeen("working1", 100)', context);
-    assert.equal(ids(), "working2,fresh,draft,image,file,quiet,working1,spaces,new");
-    vm.runInContext('view.session = "fresh"', context);
-    assert.equal(ids(), "working2,draft,fresh,image,file,quiet,working1,spaces,new");
-    vm.runInContext('document.hidden = true', context);
-    assert.equal(ids(), "working2,fresh,draft,image,file,quiet,working1,spaces,new");
-    vm.runInContext('rows[0].pinned = true; rows[7].pinned = true', context);
-    assert.equal(ids(), "working2,fresh,file,draft,image,quiet,working1,spaces,new");
-    vm.runInContext('rows[2].busy = true', context);
-    assert.equal(ids(), "working1,working2,fresh,file,draft,image,quiet,spaces,new");
+    const run = (code) => vm.runInContext(code, context);
+    const stable = () => assert.equal(run("ids()"), "quiet,draft,working1,fresh,spaces,working2,image,file,new");
+    stable();
+    assert.equal(run("rows.filter(s => hasDraft(s.id)).map(s => s.id).join(',')"), "draft,fresh,working2,image,file");
+    run("rows[2].busy = false; seen.working1 = 0");
+    stable();
+    assert.equal(run("unreadRow(rows[2])"), true);
+    run('markSeen("working1", 100)');
+    stable();
+    assert.equal(run("unreadRow(rows[2])"), false);
+    run('view.session = "fresh"');
+    stable();
+    assert.equal(run("unreadRow(rows[3])"), false);
+    run("document.hidden = true");
+    stable();
+    assert.equal(run("unreadRow(rows[3])"), true);
+    run("rows[0].pinned = true; rows[7].pinned = true");
+    stable();
+    run("rows[2].busy = true");
+    stable();
+    assert.equal(run("rows[0].id"), "quiet");
   },
   async startup_navigation() {
     const b = browser();

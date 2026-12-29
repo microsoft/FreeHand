@@ -64,6 +64,72 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     assert client.request(prefix + "image.png")[1]["kind"] == "image"
 
 
+def _drag_text(page, start, end):
+    page.eval("getSelection().removeAllRanges()")
+    for kind, (x, y) in (("mousePressed", start), ("mouseMoved", end), ("mouseReleased", end)):
+        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left",
+                                               "buttons": int(kind != "mouseReleased"), "clickCount": 1})
+    return page.eval("getSelection().toString()")
+
+
+def _row_edges(page, selector):
+    return page.eval("""(async () => {
+        await document.fonts.ready;
+        const table = document.querySelector(%s);
+        return [...table.rows].map(row => {
+            const r = row.getBoundingClientRect(), y = r.top + r.height / 2;
+            return [[r.left - 12, y], [r.right + 12, y]];
+        });
+    })()""" % json.dumps(selector))
+
+
+def test_table_selection_from_either_margin_tracks_the_row(page):
+    table = "| 场景 | 操作 |\n| --- | --- |\n| 第一行 | A |\n| 外部 PR | 检查 |\n| 第三行 | C |"
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(table)}))")
+    _, (above, _), (left, right), (_, below) = _row_edges(page, ".say table")
+    first_end = page.eval("""(() => {
+        const range = document.createRange();
+        range.selectNodeContents(log.querySelector('tbody tr:nth-child(2) td'));
+        return range.getBoundingClientRect().right;
+    })()""")
+    assert _drag_text(page, left, (first_end, left[1])) == "外部 PR"
+    assert _drag_text(page, left, right) == "外部 PR\t检查"
+    assert _drag_text(page, right, left) == "外部 PR\t检查"
+    assert _drag_text(page, left, below) == "外部 PR\t检查\n第三行\tC"
+    assert _drag_text(page, right, above) == "第一行\tA\n外部 PR\t检查"
+
+
+@pytest.mark.parametrize("name,source,expected", [
+    ("rows.csv", "Name,Value\none,A\ntwo,B\nthree,C\n", "3\ttwo\tB"),
+    ("rows.md", "|Name|Value|\n|---|---|\n|one|A|\n|two|B|\n|three|C|", "two\tB"),
+])
+def test_table_selection_in_file_preview(client, chrome_page, name, source, expected):
+    page = chrome_page
+    sid = client.request("/api/sessions", {})[1]["id"]
+    (client.hub.cwd / name).write_text(source)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f"openSession({json.dumps(sid)})")
+    page.eval(f"previewFile(view.session, {json.dumps(name)})")
+    page.wait_for("Boolean(document.querySelector('.file-preview td'))")
+    # The drawer slides in from the right, moving the row under the pointer.
+    page.eval("Promise.all($('drawer').getAnimations().map(a => a.finished)).then(() => true)")
+    left, right = _row_edges(page, ".file-preview table")[2]
+    assert _drag_text(page, right, left) == expected
+    assert page.eval("((p) => p.scrollWidth <= p.clientWidth)(document.querySelector('.file-preview'))")
+
+
+def test_table_selection_in_context_drawer(page):
+    page.eval("""view.session = 'demo';
+        const fetchData = api;
+        api = (path, body) => path.endsWith('/context') ? Promise.resolve({
+            items: ['one', 'two', 'three'].map(preview => ({kind: 'user', tokens: 3, preview}))
+        }) : fetchData(path, body);
+        showContext()""")
+    page.wait_for("Boolean(document.querySelector('.items td'))")
+    left, right = _row_edges(page, ".items")[1]
+    assert _drag_text(page, left, right) == "You\t3\ttwo"
+
+
 def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns(page):
     table = "| Sender | Summary |\n| --- | --- |\n| Microsoft Teams | Example " + "message " * 40 + "|"
     page.eval(f"log.replaceChildren(sayNode({json.dumps(table)}))")
@@ -90,6 +156,20 @@ def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_co
     pointer("mouseMoved", sender + 1)
     pointer("mouseReleased", sender + 1)
     assert page.eval("getSelection().toString()").split() == ["Microsoft", "Teams", "Example"]
+
+
+def test_markdown_task_checks_and_wrapped_text(page):
+    source = "- [x] Done\n- [ ] " + "Pending " * 30
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    marks, starts = page.eval("""(() => {
+      const boxes = [...log.querySelectorAll('li.task > .box')];
+      const range = document.createRange();
+      range.selectNodeContents(boxes[1].nextSibling);
+      return [boxes.map(box => getComputedStyle(box).maskImage !== 'none'),
+              [...range.getClientRects()].map(rect => rect.left)];
+    })()""")
+    assert marks == [True, False]
+    assert len(starts) > 1 and len(set(starts)) == 1
 
 
 def test_markdown_fence_preview_source_and_copy_while_streaming(page):

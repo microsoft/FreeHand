@@ -77,6 +77,11 @@ own `config.json`.
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
 
+When you use `gpt-6.3-astra` directly through OpenAI's Responses API (ChatGPT sign-in or API key), Freehand sends
+fixed instructions as the first developer message so later requests can reuse the cached prefix. This is automatic
+and does not change the saved transcript or status messages. Other models, gateways, Persistent mode and compaction
+requests keep the original instruction order.
+
 ### Models settings (web and desktop)
 
 **Settings → Models** manages named connections, each with its own protocol, endpoint, authentication,
@@ -260,11 +265,10 @@ internal deliberation. The extra instructions, messages and reminders use a few 
 **Settings → General → Progress updates**. Headless runs (`freehand -p`) and runs of the bare runtime leave it off
 unless their config sets it.
 
-With a conversation open, choose **This conversation and new ones** or **New conversations**. A change to a working
-conversation takes effect after its current turn; other existing conversations keep their configuration. The same
-setting can be written as `"progress_updates": true` in `~/.freehand/config.json` for new sessions, or in a session's
-`config.json` before resuming it. Set it to `false` to disable it. Sessions created before it became the default
-keep it off until it is turned on.
+Progress updates, proactive questions and next-question suggestions are global preferences. Changes apply to
+new, open and resumed conversations. A turn already in progress finishes with its original settings. Interactive
+sessions read these preferences from `~/.freehand/config.json` rather than their saved session copies. Changing a
+preference does not rewrite session files. To turn off progress updates, set `"progress_updates": false`.
 
 When enabled, the runtime also adds a reminder to an existing continuation request after five consecutive responses
 without assistant text, or after at least one such response and 60 seconds without an update. A reminder re-arms both
@@ -285,12 +289,18 @@ No extra inference request is needed, and no reasoning summary is required.
 
 When disabled, neither the extra prompt nor new reminders are added; earlier conversation history is left intact.
 
+### Questions from the model
+
+To turn off [structured questions](usage.md#questions-from-the-model), disable
+**Settings → General → Proactive questions** in the browser or desktop app, or set `"request_user_input": false`
+in `~/.freehand/config.json`. This applies to all interactive sessions, including the terminal. The default is `true`.
+When disabled, the model can still ask a question in a normal reply, which ends the turn.
+
 ### Optional next-question suggestions (web and desktop)
 
-**Settings → General → Next question** is off by default and has its own cost confirmation and scope selector.
-Choose **This conversation and new ones** or **New conversations**; other existing conversations are unchanged.
-The setting is `"next_question": true` in the user or session `config.json`. It has no effect on headless or terminal
-agent runs.
+**Settings → General → Next question** is off by default. Enabling it asks you to confirm the potential cost
+for all conversations. The setting is `"next_question": true` in `~/.freehand/config.json`. It has no effect on
+headless or terminal agent runs.
 
 After a successful reply, an open conversation with an empty composer may request one short suggestion from its
 own model, using only bounded, recent user/assistant text. This is a separate inference request, not free UI
@@ -442,7 +452,8 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | varies by interface | see below |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
-| `update_check` | `true`, `false` | `true` | terminal only: says at the start of a session when a newer release exists; `false` never checks (see [Updates](usage.md#updates)) |
+| `update_check` | `true`, `false` | `true` | terminal checks, notices and [updates](usage.md#updates) |
+| `auto_update` | `true`, `false` | `true` | eligible pip, uv tool, pipx, `install.sh`; `false` for notices only |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
 With `notify` unset, the desktop app shows reply cards, the browser does not request notifications, and the
@@ -498,7 +509,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | Variable | Meaning |
 |---|---|
 | `FREEHAND_HOME` | where all of the above lives, instead of `~/.freehand` |
-| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no update check and no notice, whatever `update_check` says |
+| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no check, notice or automatic install |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |

@@ -46,6 +46,25 @@ def choose(page, model):
     page.wait_for(f"modelNow() === {json.dumps(model)} && Boolean(document.querySelector('.pop.models'))")
 
 
+def test_settings_shows_the_conversations_connection_not_its_endpoint(client, chrome_page, monkeypatch):
+    page = chrome_page
+    _, b = services(client, monkeypatch)
+    monkeypatch.setattr(client.hub, "credentials", lambda: [{"id": "a", "name": "Plan A", "present": True}])
+    monkeypatch.setattr("freehand.workbench.limits.read", lambda *args: {
+        "service": "a.example", "state": "ok", "windows": [{"minutes": 300, "used_percent": 25}],
+    })
+    start(page, client, wb.create(client))
+    page.wait_for("!!$('service').querySelector('.quota-ring')")
+    activate(client, page, b)
+    assert page.eval("$('service').textContent") == "A"
+    assert "75% left" in page.eval("$('service-card').textContent")
+    page.eval("newConversation()")
+    page.wait_for("!view.session && Boolean(view.overview)")
+    assert page.eval("$('service').textContent") == "B"
+    assert "b.example" in page.eval("$('service').title")
+    assert page.eval("$('service-card').hidden")
+
+
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
 @pytest.mark.parametrize("provider", ["anthropic", "openai-chat"])
 def test_favorites_follow_the_conversations_connection(client, chrome_page, monkeypatch, existing, provider):

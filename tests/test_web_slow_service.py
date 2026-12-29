@@ -6,7 +6,7 @@ import json
 import pytest
 
 import test_web_timeline as timeline
-from freehand import session
+from freehand import session, workbench_state
 
 page = timeline.page
 
@@ -84,6 +84,74 @@ def test_a_refresh_waiting_for_one_project_follows_the_next_choice_too(page, tmp
     assert page.eval("view.cwd") == target
 
 
+@pytest.mark.parametrize("stage", ["creating", "sending", "accepted"])
+def test_first_attachment_survives_reload_until_the_message_is_accepted(page, tmp_path, stage):
+    session.set_trust(tmp_path, True)
+    hold = "path === '/api/sessions' && body" if stage == "creating" else "false"
+    page.eval(HOLD % hold)
+    page.eval("window.delayed = api; api = (path, body) => path.endsWith('/message') "
+              "? new Promise(go => window.accept = () => go({result:'sent'})) : delayed(path, body)")
+    page.eval("input.value = 'unsent'; grow(); document.createElement('canvas').toBlob(blob => "
+              "attach([new File(['notes'], 'doc.txt', {type:'text/plain'}), "
+              "new File([blob], 'shot.png', {type:'image/png'})]))")
+    page.wait_for("view.files.length === 1 && view.images.length === 1 && !pendingAttachments().length")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.eval("void send()")
+    page.wait_for("held.length === 1" if stage == "creating" else "Boolean(window.accept)")
+    assert page.eval("[input.value, view.files.length]") == ["", 0]
+    if stage != "creating":
+        page.eval("input.value = 'follow-up'; grow()")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    if stage == "accepted":
+        page.eval("accept()")
+        page.wait_for("!view.sending")
+        assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Page.reload")
+    ready = "document.querySelector('#log .welcome')" if stage == "creating" else "view.stream?.readyState === 1"
+    page.wait_for(f"!window.delayed && typeof view !== 'undefined' && view.overview && Boolean({ready})")
+    expected = {"creating": "unsent", "sending": "unsent\n\nfollow-up", "accepted": "follow-up"}
+    assert page.eval("input.value") == expected[stage]
+    files = page.eval("view.files.map(f => [f.name, f.text])")
+    assert files == ([] if stage == "accepted" else [["doc.txt", "notes"]])
+    assert page.eval("view.images.map(i => i.name)") == ([] if stage == "accepted" else ["shot.png"])
+
+
+@pytest.mark.parametrize("first, replace", [("first", False), ("first", True), ("", False)])
+def test_first_send_cleanup_keeps_another_tabs_newer_draft(page, tmp_path, first, replace):
+    session.set_trust(tmp_path, True)
+    page.eval(HOLD % "false")
+    page.eval("window.delayed = api; api = (path, body) => path.endsWith('/message') "
+              "? new Promise(go => window.accept = () => go({result:'sent'})) : delayed(path, body)")
+    page.eval(f"input.value = '{first}'; grow(); attach([new File(['first'], 'first.txt', {{type:'text/plain'}})])")
+    page.wait_for("view.files.length === 1 && !pendingAttachments().length")
+    page.eval("void send()")
+    page.wait_for("Boolean(window.accept)")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    sid = page.eval("view.session")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{sid}'); void 0", "userGesture": True})
+    page.wait_for("Boolean(other.document.querySelector('#thumbs .file button'))")
+    page.eval("other.setInput('independent follow-up'); other.grow()")
+    if replace:
+        page.eval("other.document.querySelector('#thumbs .file button').click(); "
+                  "other.attach([new File(['new'], 'new.txt', {type:'text/plain'})])")
+        page.wait_for("other.document.querySelector('#thumbs .file')?.textContent.includes('new.txt')")
+    assert page.eval("other.saveDrafts(); other.freehandStorage.flush()")
+    page.wait_for(f"JSON.parse(localStorage.getItem('freehand.drafts'))['{sid}'] === 'independent follow-up'")
+    if replace:
+        page.wait_for(f"JSON.parse(localStorage.getItem('freehand.draftFiles'))['{sid}'][0].name === 'new.txt'")
+        assert page.eval("saveDrafts(); freehandStorage.flush()")  # another save while /message is pending
+        assert json.loads(workbench_state.read()["freehand.drafts"])[sid] == "independent follow-up"
+    assert page.eval("input.value") == ""
+    page.eval("accept()")
+    page.wait_for("!view.sending")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    saved = workbench_state.read()
+    assert json.loads(saved["freehand.drafts"]).get(sid) == "independent follow-up"
+    files = json.loads(saved["freehand.draftFiles"]).get(sid, [])
+    assert [f["name"] for f in files] == (["new.txt"] if replace else [])
+    page.eval("other.close()")
+
+
 def test_a_word_being_composed_is_not_entered_twice_when_the_project_answers(page, other):
     page.eval(HOLD % PROJECT)
     page.eval(f"void openFolder({json.dumps(other)})")
@@ -99,6 +167,22 @@ def test_a_word_being_composed_is_not_entered_twice_when_the_project_answers(pag
     page.call("Input.insertText", {"text": "你好"})
     assert page.eval("input.value") == "你好"
     page.wait_for(f"drafts[{json.dumps('new:' + other)}] === '你好'")
+
+
+@pytest.mark.parametrize("prefix", ["!", "!!"])
+def test_starting_with_a_shell_command_keeps_text_typed_while_waiting(page, tmp_path, prefix):
+    session.set_trust(tmp_path, True)
+    page.eval(HOLD % "path === '/api/sessions' && body")
+    page.eval("window.delayed = api; window.commands = []; api = async (path, body) => "
+              "path.endsWith('/shell') ? commands.push(body) : delayed(path, body)")
+    page.eval(f"setInput('{prefix}echo marker'); grow(); window.sent = send(); void 0")
+    page.wait_for("held.length === 1")
+    page.eval("setInput('replacement'); grow(); saveDrafts()")
+    page.eval("release(); sent.then(() => true)")
+    assert page.eval("commands") == [{"command": "echo marker", "share": prefix == "!"}]
+    assert page.eval("input.value") == "replacement"
+    page.eval("saveDrafts()")
+    assert page.eval("JSON.parse(localStorage.getItem('freehand.drafts'))[view.session]") == "replacement"
 
 
 def test_a_first_message_shows_it_is_on_its_way_and_says_when_it_was_not_sent(page, tmp_path, other):
@@ -253,7 +337,7 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
         setState({...view.state, busy: true, since: Date.now() / 1000 - 135});
     """)
     assert page.eval("document.querySelector('#conversation-list .current .meta').textContent") == "2m"
-    status = """[Boolean(document.querySelector('#conversation-list .row:first-child.current .dot.working')),
+    status = """[Boolean(document.querySelector('#conversation-list .row:nth-child(2).current .dot.working')),
                  Boolean(document.querySelector('#pinned-list .current .dot.working')),
                  document.querySelector('#inbox .running').textContent]"""
     assert page.eval(status) == [True, True, '2']
@@ -267,7 +351,7 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
     assert page.eval("document.querySelector('#inbox .running').textContent") == '2'
 
 
-def test_sidebar_times_running_turns_from_the_request_not_tool_updates(page):
+def test_sidebar_times_sessions_from_the_request_even_after_completion(page):
     before, after, idle, boundaries = page.eval("""
         (() => {
           const now = Date.now() / 1000;
@@ -288,9 +372,9 @@ def test_sidebar_times_running_turns_from_the_request_not_tool_updates(page):
           return [before, after, labels(), [59, 60, 119, 3600, 172799].map(s => when(now - s))];
         })()
     """)
-    assert before == [[False, "8m"], [True, "1h"]]
-    assert after == [[False, "8m"], [False, "1h"]]
-    assert idle == [[True, "now"], [False, "1h"]]
+    assert before == [[False, "8m"], [True, "2h"]]
+    assert after == [[False, "8m"], [False, "2h"]]
+    assert idle == [[True, "8m"], [False, "2h"]]
     assert boundaries == ["now", "1m", "1m", "1h", "1d"]
 
 
@@ -382,6 +466,53 @@ def test_live_replies_do_not_wait_for_a_project_overview(page):
     assert page.eval("asked.filter(p => p.startsWith('/api/commands?')).length") == 1
 
 
+@pytest.mark.parametrize("project", [True, False], ids=["project", "no-project"])
+def test_new_conversation_uses_the_open_session_project_while_the_sidebar_loads(page, tmp_path, project):
+    folder = page.eval("view.cwd")
+    sid = session.create(tmp_path if project else None, interactive=True).name
+    if not project:
+        page.eval("openFolder(null)")
+    key = page.eval("draftKey()")
+    page.eval("setInput('Keep this draft'); grow(); attach([new File(['notes'], 'sample.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval(f"openFolder({json.dumps(None if project else folder)})")
+    page.eval("setInput('Other draft'); grow()")
+
+    page.eval(HOLD % "path.startsWith('/api/state')")
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("held.length") == 1
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Keep this draft"]
+    assert page.eval("view.files.map(f => f.name)") == ["sample.txt"]
+    assert page.eval("held.length") == 1  # The new conversation reuses the outstanding lookup.
+    page.eval("setInput('Edited while loading'); grow(); release()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+    assert page.eval("view.cwd") == (folder if project else None)
+    assert page.eval("[draftKey(), input.value, view.files[0].text]") == [key, "Edited while loading", "notes"]
+
+
+@pytest.mark.parametrize("via_session", [True, False], ids=["session", "folder"])
+def test_a_late_project_cannot_take_over_a_newer_draft(page, tmp_path, other, via_session):
+    home = session.create(tmp_path, interactive=True).name
+    key = page.eval("setInput('Home draft'); grow(); draftKey()")
+    page.eval(HOLD % PROJECT)
+    if via_session:
+        away = session.create(other, interactive=True).name
+        page.eval(f"openSession('{away}')")
+        page.eval("$('new').click()")
+    else:
+        page.eval(f"void openFolder({json.dumps(other)})")
+    page.eval("setInput('Away draft'); grow()")
+    assert page.eval("held.length") == 1
+    page.eval(f"openSession('{home}')")
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size && !view.opening")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    assert page.eval(f"drafts[{json.dumps('new:' + other)}]") == "Away draft"
+
+
 def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):
     first, last = timeline.long_session(1), timeline.long_session(1)
     page.eval(HOLD % f"path.startsWith('/api/commands?') && path.includes('{first}')")
@@ -408,3 +539,26 @@ def test_history_timeout_keeps_the_previous_session_and_allows_retry(page):
     assert page.eval("view.session") == first
     page.eval(f"setTimeout = realTimer; fetch = realFetch; openSession('{slow}')")
     assert page.eval("view.session") == slow
+
+
+def test_activity_follows_a_turn_that_leaves_the_first_page(page):
+    badges = page.eval("""(() => {
+      const data = view.overview;
+      const old = {id: 'old', title: 'Long build', asked: 100, updated: 100, busy: true};
+      const draw = () => {
+        noticeFinished(data);
+        drawSessions();
+        return [...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => b.title);
+      };
+      data.no_project.sessions = [old];
+      const before = draw();
+      data.no_project.sessions = [{id: 'new', title: 'Recent', asked: 200, updated: 200}];
+      data.activity = [old];
+      old.question_count = 2;
+      const running = draw();
+      Object.assign(old, {busy: false, updated: 300, question_count: 0});
+      const done = draw();
+      markSeen(old.id, old.updated);
+      return [before, running, done, draw(), $('conversation-list').querySelector('.name').textContent];
+    })()""")
+    assert badges == [["Running: 1"], ["To answer: 1", "Running: 1"], ["Needs review: 1"], [], "Recent"]

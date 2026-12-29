@@ -805,7 +805,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         rows = [r for r in rows if r.get("cwd") == str(Path.cwd())]
     for r in rows[: args.limit]:
         m = r.get("meta") or {}
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["asked"]))
         where = f"  {r.get('cwd')}" if args.all else ""
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
               f"{(r.get('title') or '(untitled)')[:60]}{where}")
@@ -1224,7 +1224,8 @@ def cmd_gc(args: argparse.Namespace) -> int:
                 continue
             if mtime < cutoff and any(out_dir.iterdir()):
                 remove(out_dir, f"sessions/{entry.name}/log/outputs")
-    # 4. Stale snapshot repos (workdir gone) + git gc --auto on active ones
+    # 4. Reconcile snapshot pins after the trash has been processed.
+    from freehand import snapshot_gc
     snaps = home / "snapshots"
     if snaps.is_dir() and not osutil.is_link(snaps):
         for repo in sorted(snaps.iterdir()):
@@ -1237,9 +1238,8 @@ def cmd_gc(args: argparse.Namespace) -> int:
                 if not target.exists() and repo.stat().st_mtime < cutoff:
                     remove(repo, f"snapshots/{repo.name} (missing workdir)")
                     continue
-            if not dry and shutil.which("git") and (repo / "HEAD").exists():
-                subprocess.run(["git", f"--git-dir={repo}", "gc", "--auto", "--quiet"],
-                               capture_output=True, timeout=60)
+            if shutil.which("git") and (repo / "HEAD").exists():
+                actions.extend(snapshot_gc.maintain(repo, dry=dry, remove=remove))
     # 5. Rotated web.log.*
     for old_log in sorted(home.glob("web.log.*")):
         remove(old_log, old_log.name)
@@ -1279,8 +1279,21 @@ def cmd_update(args: argparse.Namespace) -> int:
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         print("This CLI ships with Freehand Desktop. Check for updates in Desktop, or rebuild a local build.")
         return 0
+    from freehand import managed, pip_updates
+    rollback = getattr(args, "rollback", False)
+    if managed.layout() is not None:
+        if managed.upgrade(rollback=rollback):
+            print("Freehand updated. Start a new session to use it.")
+            return 0
+        print("Update skipped or failed; the existing launcher was not replaced.", file=sys.stderr)
+        return 1
+    if rollback:
+        print("Rollback requires a managed install.sh installation.", file=sys.stderr)
+        return 1
     import freehand
     cmd = update_command(Path(sys.prefix), Path(freehand.__file__))
+    if pip_updates.location():
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", DIST]
     if cmd is None:
         print(f"Freehand {__version__} runs from a source checkout at {Path(freehand.__file__).resolve().parents[2]}; "
               "update it with git pull.")
@@ -1469,8 +1482,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
     p.set_defaults(func=cmd_gc)
-    sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
-        func=cmd_update)
+    p = sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)")
+    p.add_argument("--rollback", action="store_true", help="restore the previous managed installation")
+    p.set_defaults(func=cmd_update)
     p = sub.add_parser("check", help="live check of a provider or sign-in with a tiny agent run")
     p.add_argument("service", nargs="?", choices=[*KEY_SERVICES], help="service preset (e.g. gemini, deepseek)")
     p.add_argument("--provider", default=argparse.SUPPRESS, choices=list(providers.PROVIDERS))

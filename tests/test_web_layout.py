@@ -60,8 +60,8 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
 
     page = chrome_page
     sid, other = wb.create(client, True), wb.create(client, True)
-    for key, title in ((sid, "Review notes"), (other, "Prepare slides")):
-        record(client.hub.controller(key).dir, title, 1)
+    record(client.hub.controller(sid).dir, "Review notes", 1)
+    record(client.hub.controller(other).dir, "Prepare slides", 2)
     start(page, client, sid)
     row = f"document.querySelector('[data-menu=\"session:{sid}\"]').closest('.row')"
     page.eval("$('more').click()")
@@ -83,9 +83,12 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     assert page.eval(f"!{row}.classList.contains('unread') && $('inbox').classList.contains('quiet-nav')")
     page.eval(f"document.querySelector('[data-menu=\"session:{other}\"]').closest('.row').click()")
     page.wait_for(f"view.session === {other!r}")
+    order = "[...document.querySelectorAll('#conversation-list .row .name')].map(n => n.textContent)"
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.querySelector('button').click()")
     menu_item(page, "Mark as unread")
-    assert page.eval(f"{row}.matches('.unread') && {row} === document.querySelector('#conversation-list .row')")
+    assert page.eval(f"{row}.matches('.unread')")
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.click()")
     page.wait_for(f"view.session === {sid!r} && !{row}.matches('.unread')")
     assert page.eval("$('inbox').classList.contains('quiet-nav')")
@@ -538,6 +541,8 @@ def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_
     chrome_page.wait_for("Boolean(document.querySelector('.git-files .file-base'))")
     chrome_page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")     # its narrowest
     chrome_page.wait_for("Math.round($('drawer').getBoundingClientRect().width) === 340")
+    # The entrance transform moves the controls past the viewport without changing the drawer's width.
+    chrome_page.wait_for("!$('drawer').getAnimations().some(a => a.animationName === 'drawer-in')")
     cut = "((n) => n.scrollWidth > n.clientWidth)"
     look = chrome_page.eval(f"""(() => {{
       const row = document.querySelector('.git-files .file-name'), q = (css) => row.querySelector(css);

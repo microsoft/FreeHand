@@ -398,6 +398,55 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     assert not chrome_page.exceptions
 
 
+def test_activity_finds_questions_even_in_folded_and_pinned_conversations(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    run, idle, other = (create(client, True) for _ in range(3))
+    for sid, title in ((run, "Export"), (idle, "Edit"), (other, "Build")):
+        record(client.hub.controller(sid).dir, title)
+    client.hub.flag(run, "pinned", True)
+    busy, draft = (client.hub.controller(sid) for sid in (run, idle))
+    busy.busy = True
+    try:
+        questions = [{"title": "Format?"}, {"title": "File name?"}]
+        busy.questions({"questions": questions}, lambda: None)
+        draft.questions({"questions": questions[:1]}, lambda: None)
+        start(page, client, other)
+        page.wait_for("document.querySelectorAll('#sessions .asks').length === 3")
+        page.eval("$('pinned-heading').click(); $('conversations-heading').click()")
+        assert page.eval("$('pinned').classList.contains('folded') && $('conversations').classList.contains('folded')")
+        badge = "document.querySelector('#inbox .badge.asks')"
+        assert page.eval(f"{badge}?.getAttribute('aria-label')") == "To answer: 2"
+        assert page.eval("document.querySelector('#inbox .running').textContent") == "1"
+        page.eval("$('inbox').click()")
+        page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'answers'")
+        assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == "2"
+        assert page.eval("[...document.querySelectorAll('.act-card .act-side')].map(b => b.innerText).sort()") == [
+            "1 question", "2 questions"]
+        assert page.eval(f"{badge}.querySelector('path').getAttribute('d') === ICONS.questionCircle")
+        assert page.eval("[...document.querySelectorAll('.act-card')].every(c => "
+                         "c.querySelector('.act-dot path')?.getAttribute('d') === ICONS.questionCircle)")
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        page.wait_for("!!document.querySelector('.act-stop')")
+        page.eval("document.querySelector('.act-tabs [data-filter=answers]').click()")
+        page.wait_for("document.querySelectorAll('.act-card').length === 2")
+        page.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1,
+                                                         "mobile": False})
+        assert page.eval("""(() => {
+            const tabs = document.querySelector('.act-tabs');
+            return tabs.scrollWidth === tabs.clientWidth;
+        })()""")
+        page.eval(f"document.querySelector('.act-card[data-id=\"{run}\"]').click()")
+        page.wait_for(f"view.session === {run!r} && !$('questions').hidden")
+        busy.questions.clear()
+        draft.questions.clear()
+        page.wait_for(f"{badge}.hidden")
+        assert not page.exceptions
+    finally:
+        busy.busy = False
+
+
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
     import time
     from test_no_project import record
@@ -416,7 +465,8 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
     badges = "[...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => [b.textContent, b.title])"
     try:
         assert page.eval(badges) == [["1", "Running: 1"], ["2", "Needs review: 2"]]
-        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge')].map(b => b.offsetTop)).size") == 1
+        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge:not([hidden])')]"
+                         ".map(b => b.offsetTop)).size") == 1
         page.eval("freehandWorkbench.open('tasks')")
         page.wait_for("Boolean(document.querySelector('.act-card'))")
         # running: what it is doing now, and for how long
@@ -436,7 +486,7 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
         assert not page.eval("document.querySelector('.act-now').classList.contains('cmd')")
         counts = "Object.fromEntries([...document.querySelectorAll('.act-tabs button')].map(b => " \
                  "[b.dataset.filter, b.querySelector('.count').textContent]))"
-        assert page.eval(counts) == {"running": "1", "failed": "1", "unread": "2", "all": ""}
+        assert page.eval(counts) == {"answers": "", "running": "1", "failed": "1", "unread": "2", "all": ""}
         # failed: reviewed, the card folds away; Undo brings it back
         page.eval("document.querySelector('.act-tabs [data-filter=failed]').click()")
         page.wait_for(f"document.querySelector('.act-card')?.dataset.id === {bad!r}")
