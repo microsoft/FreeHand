@@ -49,7 +49,7 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 ## News
 
 - **[2026.12]** 🪟 **Native Windows support is now in preview.** Run the CLI, web interface and x64 desktop app
-  without WSL. [Build from source](docs/windows.md).
+  without WSL. [Get started](docs/windows.md).
 - **[2026.12]** ⭐ Thank you to everyone who starred Freehand! See them all on the [stargazers page](https://microsoft.github.io/FreeHand/stargazers/).
 - **[2026.12]** 📄 Released the [Freehand paper](https://arxiv.org/abs/2612.02442) and open-sourced `freehand-ai` on [PyPI](https://pypi.org/project/freehand-ai/).
 
@@ -71,17 +71,20 @@ pip install freehand-ai
 # or: uv tool install freehand-ai
 ```
 
-**Native Windows (Preview):** The published PyPI 0.1.6 does not include Windows support.
+**Native Windows (Preview):** Requires Freehand 0.2.0 or later.
 
-- **Desktop:** [Build the Windows x64 app](#windows-x64). No separate CLI installation is needed.
+- **Desktop:** [Install the Windows x64 app](#windows-x64). No separate CLI installation is needed.
 - **CLI and web:** Install [Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/).
-  From the root of this checkout, run `.\install.ps1` in PowerShell, then `freehand doctor` to check Git Bash.
+  In PowerShell, run `uv tool install --python 3.12 freehand-ai`, then `freehand doctor` to check Git Bash.
+  To install from a checkout instead, run `.\install.ps1` in its root.
 
 See the [Windows guide](docs/windows.md) for updates and limitations.
 
 On macOS and Linux, the script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own
-Python 3.12. With uv, use `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` upgrades a uv installation there. To work on Freehand itself, see [Development](#development).
+Python 3.12. **Interactive CLI sessions update automatically** for new default script installations, direct pip
+installs in a virtual environment or user site, and plain `uv tool install freehand-ai` or `pipx install freehand-ai`
+installs. Set `"auto_update": false` in `~/.freehand/config.json` for notices only.
+See [updates and rollback](docs/usage.md#updates). To work on Freehand itself, see [Development](#development).
 
 ## Quick start
 
@@ -115,20 +118,10 @@ Sign in from the app, or with `freehand login`. More in [desktop/README.md](desk
 
 #### Windows x64
 
-The Windows preview is available from source. Install [Git for Windows](https://git-scm.com/download/win),
-[uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/) 22.12 or later. Open PowerShell at the root of
-this repository and run:
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-Double-click `Freehand-Beta-Setup-*.exe` in `desktop\dist` and open **Freehand** from the Start menu. The local
-installer is unsigned and includes the CLI. To try the app without installing it, run `npm start` instead of
-`npm run dist`.
+Install [Git for Windows](https://git-scm.com/download/win), then download and run `Freehand-Setup-*.exe` from
+[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Open **Freehand** from the Start menu. The app includes the
+CLI. The preview installer is unsigned: if SmartScreen stops it, check the file against `SHA256SUMS-desktop.txt`, then
+choose **More info** and **Run anyway**. You can also [build it from source](docs/windows.md#build-the-desktop-app).
 
 #### macOS and Linux
 

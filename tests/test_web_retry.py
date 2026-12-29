@@ -53,8 +53,37 @@ def test_diagnostics_are_visible_escaped_and_countdown_does_not_duplicate(page):
     assert page.eval("log.querySelector('.retry-status button').textContent") == "Stop"
     page.eval("view.retry.until = Date.now()-1; drawRetry()")
     assert page.eval("log.querySelector('.retry-countdown').textContent") == "Retrying now"
+    # the retried request has answered with nothing said yet: the box holds its place until something is
     show(page, {"type": "retry_end"})
+    assert page.eval("Boolean(log.querySelector('.retry-status'))")
+    show(page, {"type": "text", "delta": "Recovered answer"})
     assert not page.eval("Boolean(log.querySelector('.retry-status'))")
+
+
+def test_a_retry_that_fails_again_at_once_keeps_one_box_in_place(page):
+    begin(page)
+    retry = {"type": "retry", "reason": "stream cut", "detail": "overloaded", "layer": "stream", "max_retries": 5}
+    show(page, {**retry, "attempt": 1, "wait_s": 0.2})
+    page.eval("window.firstBox = log.querySelector('.retry-status'); window.boxes = 0; "
+              "new MutationObserver((changes) => { for (const c of changes) for (const n of c.addedNodes) "
+              "if (n.classList?.contains('retry-status')) window.boxes += 1; }).observe(log, {childList: true})")
+    # a wait of a fraction of a second is not "in 1s"
+    assert page.eval("log.querySelector('.retry-countdown').textContent") == "Retrying now"
+    for attempt in (2, 3):
+        # the stream opens, which ends the retry for the service, and is cut again before it says anything
+        show(page, {"type": "retry_end"})
+        assert page.eval("log.querySelector('.retry-status') === window.firstBox")
+        show(page, {**retry, "attempt": attempt, "wait_s": 10})
+        assert page.eval("log.querySelector('.retry-status') === window.firstBox")
+        assert f"{attempt}/5" in page.eval("window.firstBox.textContent")
+        assert "overloaded" in page.eval("window.firstBox.querySelector('.diagnostic').textContent")
+    assert page.eval("window.boxes") == 0
+    # said once: the turn's own line does not repeat it
+    assert page.eval("log.textContent.split('Reconnecting').length - 1") == 1
+    # a retry that holds takes its box away, without waiting for the model to say something
+    show(page, {"type": "retry_end"})
+    assert page.eval("Boolean(log.querySelector('.retry-status'))")
+    page.wait_for("!log.querySelector('.retry-status') && !view.retry", timeout=6)
 
 
 def test_network_status_restores_from_hello_and_is_translated(page):

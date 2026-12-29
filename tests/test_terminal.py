@@ -211,6 +211,18 @@ def test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal():
         assert "48;2" not in out                                                      # on the terminal's own ground
 
 
+def test_an_answer_sent_while_the_model_works_waits_as_what_was_said(tmp_path):
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
+                         console=Console(file=io.StringIO(), width=80))
+    app.turn_t0 = time.time() - 5
+    app.renderer.asked["0123456789ab"] = ["Export format?", "File name?"]
+    app.queued = ["Reply to 0123456789ab:\nExport format?\nCSV\nFile name?\nreport.csv"]
+    waiting = plain(app.activity()).split("\n")[-1]
+    assert waiting == " │  ↳ CSV · report.csv · at the next step · ↑ takes it back"   # not the form the model reads
+    app.queued = ["Reply to 0123456789ab:\nSkipped."]
+    assert plain(app.activity()).split("\n")[-1].startswith(" │  ↳ Skipped · at the next step")
+
+
 def test_the_activity_line_names_the_running_command_and_times_it(tmp_path, monkeypatch):
     app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput(),
                          console=Console(file=io.StringIO(), width=60))
@@ -515,7 +527,8 @@ def test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_bac
     drv.send("\r")                                                # Continue with ChatGPT
     said(drv, "Sign-in failed")
     lines = drv.out.splitlines()
-    first = next(i for i, ln in enumerate(lines) if ln.startswith("https://auth.example"))
+    prefix = url.partition("?")[0] + "?"
+    first = next(i for i, ln in enumerate(lines) if ln.startswith(prefix))
     joined = "".join(lines[first:first + 5])
     assert url in joined                                           # the wrapped pieces join back into the link
     assert copied == [url] and "ssh -L 1455:127.0.0.1:1455" in " ".join(drv.out.split())

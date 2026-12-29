@@ -82,6 +82,7 @@ jobs:
       - run: uv sync --locked --extra dev --python ${{ matrix.python }}
       - run: >-
           uv run --no-sync python .github/scripts/ci.py parallel --shards 3 --
+          uv run --no-sync python .github/scripts/ci.py retry --
           uv run --no-sync pytest -q --suite=core
           --durations=20 --junitxml=test-results/core-shard-{shard}.xml -o faulthandler_timeout=120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -93,7 +94,7 @@ jobs:
           retention-days: 7
 
   browser:
-    name: Browser (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    name: Browser (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.total }})
     needs: [scope, quality]
     if: needs.scope.outputs.full == 'true'
     runs-on: ${{ matrix.os }}
@@ -101,11 +102,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        shard: [1, 2, 3]
         include:
-          - os: windows-latest
-            shard: 1
+          - {os: ubuntu-latest, shard: 1, total: 3}
+          - {os: ubuntu-latest, shard: 2, total: 3}
+          - {os: ubuntu-latest, shard: 3, total: 3}
+          - {os: macos-latest, shard: 1, total: 4}
+          - {os: macos-latest, shard: 2, total: 4}
+          - {os: macos-latest, shard: 3, total: 4}
+          - {os: macos-latest, shard: 4, total: 4}
+          - {os: windows-latest, shard: 1, total: 1}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -133,6 +138,7 @@ jobs:
         env:
           FREEHAND_UI_ARTIFACTS: test-results/failures
         run: >-
+          uv run --no-sync python .github/scripts/ci.py retry --
           uv run --no-sync pytest -q --suite=browser --require-browser
           tests/test_web_workbench.py tests/test_web_images.py
           -k "test_drive_paths or test_terminal_does_not_send or test_workbench_panels_file_csv_git
@@ -144,7 +150,9 @@ jobs:
           FREEHAND_UI_ARTIFACTS: test-results/failures
           FREEHAND_UI_SCREENSHOTS: test-results/screenshots
         run: >-
-          uv run --no-sync pytest -q --suite=browser --require-browser --shard=${{ matrix.shard }}/3
+          uv run --no-sync python .github/scripts/ci.py retry --
+          uv run --no-sync pytest -q --suite=browser --require-browser
+          --shard=${{ matrix.shard }}/${{ matrix.total }}
           --durations=20 --junitxml=test-results/browser.xml -o faulthandler_timeout=120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

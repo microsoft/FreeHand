@@ -20,6 +20,38 @@ def start(page, client, sid):
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
 
 
+def test_sidebar_updates_skip_translated_history(client, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("""freehandLanguage('zh');
+        const turn = el('details', 'turn'), summary = el('summary', '', 'Worked');
+        turn.append(summary);
+        log.replaceChildren(turn, el('div', 'foot', 'Copy'));
+        const badge = el('span', '', 'Search');
+        $('side').append(badge);
+        new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))""")
+    page.wait_for("summary.textContent === '已完成' && log.lastChild.textContent === '复制' && badge.textContent === '搜索'")
+
+    # Count walks instead of timing a long chat. The translated badge confirms the observer actually ran.
+    page.eval("""window.historyWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (log.contains(root)) window.historyWalks++;
+            return walk(root, ...args);
+        };
+        badge.firstChild.data = 'Settings';""")
+    page.wait_for("badge.textContent === '设置'")
+    assert page.eval("window.historyWalks") == 0
+
+    page.eval("badge.title = 'Copy'")
+    page.wait_for("badge.title === '复制'")
+    page.eval("badge.title = 'Close'")
+    page.wait_for("badge.title === '关闭'")
+    assert page.eval("window.historyWalks") == 0
+    page.eval("freehandLanguage('en')")
+    assert page.eval("[summary.textContent, log.lastChild.textContent, badge.title]") == ["Worked", "Copy", "Close"]
+
+
 def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
     page = chrome_page
     sid = create(client)
@@ -97,6 +129,34 @@ def test_port_change_restores_text_attachments_preferences_and_session(client, c
         assert not chrome_page.exceptions
     finally:
         second.close()
+
+
+def test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scrollbar(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(390, 844)
+    chrome_page.eval("freehandWorkbench.open('terminal')")
+    chrome_page.wait_for("Boolean(document.querySelector('.term-tab')) && !document.querySelector('.termdock').hidden")
+    for count in range(2, 7):
+        chrome_page.eval("document.querySelector('.termdock [title=\"New terminal\"]').click()")
+        chrome_page.wait_for(f"document.querySelectorAll('.term-tab').length === {count}")
+    chrome_page.wait_for("document.querySelector('.term-tab:last-child').classList.contains('on')")
+    tabs = chrome_page.eval("""(() => { const tabs = document.querySelector('.term-tabs');
+      const bar = tabs.getBoundingClientRect(), on = tabs.querySelector('.on').getBoundingClientRect();
+      return {scrolls: tabs.scrollWidth > tabs.clientWidth, scrollbar: tabs.offsetHeight - tabs.clientHeight,
+              seen: on.left >= bar.left - 1 && on.right <= bar.right + 1,
+              whole: [...tabs.children].every(tab => tab.getBoundingClientRect().width >= 60)}; })()""")
+    assert tabs == {"scrolls": True, "scrollbar": 0, "seen": True, "whole": True}
+    # choosing the first brings it back into sight
+    chrome_page.eval("document.querySelector('.term-tab > button').click()")
+    chrome_page.wait_for("document.querySelector('.term-tab').classList.contains('on') && "
+                         "document.querySelector('.term-tabs').scrollLeft === 0")
+    # a folder too long for the line under the screen is whole in its hint, and a short one has none
+    hint = ("(() => { const s = document.querySelector('.term-status'); s.textContent = TEXT; "
+            "s.dispatchEvent(new MouseEvent('mouseenter')); return s.title; })()")
+    assert chrome_page.eval(hint.replace("TEXT", "'/a/very/long/folder'.repeat(12)")) == "/a/very/long/folder" * 12
+    assert chrome_page.eval(hint.replace("TEXT", "'~/shop'")) == ""
+    assert not chrome_page.exceptions
 
 
 def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(client, chrome_page):
@@ -320,6 +380,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it
@@ -334,6 +396,55 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("document.querySelectorAll('#drawer .crumb').length === 1")
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
+
+
+def test_activity_finds_questions_even_in_folded_and_pinned_conversations(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    run, idle, other = (create(client, True) for _ in range(3))
+    for sid, title in ((run, "Export"), (idle, "Edit"), (other, "Build")):
+        record(client.hub.controller(sid).dir, title)
+    client.hub.flag(run, "pinned", True)
+    busy, draft = (client.hub.controller(sid) for sid in (run, idle))
+    busy.busy = True
+    try:
+        questions = [{"title": "Format?"}, {"title": "File name?"}]
+        busy.questions({"questions": questions}, lambda: None)
+        draft.questions({"questions": questions[:1]}, lambda: None)
+        start(page, client, other)
+        page.wait_for("document.querySelectorAll('#sessions .asks').length === 3")
+        page.eval("$('pinned-heading').click(); $('conversations-heading').click()")
+        assert page.eval("$('pinned').classList.contains('folded') && $('conversations').classList.contains('folded')")
+        badge = "document.querySelector('#inbox .badge.asks')"
+        assert page.eval(f"{badge}?.getAttribute('aria-label')") == "To answer: 2"
+        assert page.eval("document.querySelector('#inbox .running').textContent") == "1"
+        page.eval("$('inbox').click()")
+        page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'answers'")
+        assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == "2"
+        assert page.eval("[...document.querySelectorAll('.act-card .act-side')].map(b => b.innerText).sort()") == [
+            "1 question", "2 questions"]
+        assert page.eval(f"{badge}.querySelector('path').getAttribute('d') === ICONS.questionCircle")
+        assert page.eval("[...document.querySelectorAll('.act-card')].every(c => "
+                         "c.querySelector('.act-dot path')?.getAttribute('d') === ICONS.questionCircle)")
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        page.wait_for("!!document.querySelector('.act-stop')")
+        page.eval("document.querySelector('.act-tabs [data-filter=answers]').click()")
+        page.wait_for("document.querySelectorAll('.act-card').length === 2")
+        page.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1,
+                                                         "mobile": False})
+        assert page.eval("""(() => {
+            const tabs = document.querySelector('.act-tabs');
+            return tabs.scrollWidth === tabs.clientWidth;
+        })()""")
+        page.eval(f"document.querySelector('.act-card[data-id=\"{run}\"]').click()")
+        page.wait_for(f"view.session === {run!r} && !$('questions').hidden")
+        busy.questions.clear()
+        draft.questions.clear()
+        page.wait_for(f"{badge}.hidden")
+        assert not page.exceptions
+    finally:
+        busy.busy = False
 
 
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
@@ -354,7 +465,8 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
     badges = "[...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => [b.textContent, b.title])"
     try:
         assert page.eval(badges) == [["1", "Running: 1"], ["2", "Needs review: 2"]]
-        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge')].map(b => b.offsetTop)).size") == 1
+        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge:not([hidden])')]"
+                         ".map(b => b.offsetTop)).size") == 1
         page.eval("freehandWorkbench.open('tasks')")
         page.wait_for("Boolean(document.querySelector('.act-card'))")
         # running: what it is doing now, and for how long
@@ -374,7 +486,7 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
         assert not page.eval("document.querySelector('.act-now').classList.contains('cmd')")
         counts = "Object.fromEntries([...document.querySelectorAll('.act-tabs button')].map(b => " \
                  "[b.dataset.filter, b.querySelector('.count').textContent]))"
-        assert page.eval(counts) == {"running": "1", "failed": "1", "unread": "2", "all": ""}
+        assert page.eval(counts) == {"answers": "", "running": "1", "failed": "1", "unread": "2", "all": ""}
         # failed: reviewed, the card folds away; Undo brings it back
         page.eval("document.querySelector('.act-tabs [data-filter=failed]').click()")
         page.wait_for(f"document.querySelector('.act-card')?.dataset.id === {bad!r}")
@@ -463,4 +575,25 @@ def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_noth
     said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
     assert said.startswith("Not a Git repository") and "fatal" not in said
     assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    assert not chrome_page.exceptions
+
+
+def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(
+        client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new.md").write_text("one\n")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .git-st'))")
+    assert chrome_page.eval("(s => [s.textContent, s.title])(document.querySelector('.git-files .git-st'))") == [
+        "U", "Untracked"]
+    commit = "[...document.querySelectorAll('.git-commit .btn')].find(b => b.textContent === 'Commit staged')"
+    assert not chrome_page.eval(f"{commit}.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-message input').placeholder") == "Commit message"
+    git(cwd, "add", ".")
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
     assert not chrome_page.exceptions

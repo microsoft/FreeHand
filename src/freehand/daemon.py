@@ -111,9 +111,17 @@ def ensure(cwd: Path) -> dict[str, Any]:
                    else pylaunch.module_command("freehand", "web", "--daemon"))
         osutil.popen_detached(command, cwd=str(cwd), stdin=subprocess.DEVNULL, env=pylaunch.child_env(),
                               stdout=log, stderr=log)
-    end = time.time() + START_TIMEOUT_S
-    while time.time() < end:
-        state = read_state()
+    end = time.monotonic() + START_TIMEOUT_S
+    while time.monotonic() < end:
+        try:
+            state = read_state()
+        except PermissionError:
+            # On Windows a retiring server can still hold the state file. Only wait after launch:
+            # an inaccessible file before launch must never be taken as permission to start another server.
+            if not osutil.WINDOWS or time.monotonic() + 0.1 >= end:
+                raise
+            time.sleep(0.1)
+            continue
         if state and state.get("build") == build and ping(state) is not None:
             return {"url": state["url"], "version": __version__, "reused": False, "stale": False}
         time.sleep(0.1)

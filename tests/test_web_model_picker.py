@@ -46,6 +46,25 @@ def choose(page, model):
     page.wait_for(f"modelNow() === {json.dumps(model)} && Boolean(document.querySelector('.pop.models'))")
 
 
+def test_settings_shows_the_conversations_connection_not_its_endpoint(client, chrome_page, monkeypatch):
+    page = chrome_page
+    _, b = services(client, monkeypatch)
+    monkeypatch.setattr(client.hub, "credentials", lambda: [{"id": "a", "name": "Plan A", "present": True}])
+    monkeypatch.setattr("freehand.workbench.limits.read", lambda *args: {
+        "service": "a.example", "state": "ok", "windows": [{"minutes": 300, "used_percent": 25}],
+    })
+    start(page, client, wb.create(client))
+    page.wait_for("!!$('service').querySelector('.quota-ring')")
+    activate(client, page, b)
+    assert page.eval("$('service').textContent") == "A"
+    assert "75% left" in page.eval("$('service-card').textContent")
+    page.eval("newConversation()")
+    page.wait_for("!view.session && Boolean(view.overview)")
+    assert page.eval("$('service').textContent") == "B"
+    assert "b.example" in page.eval("$('service').title")
+    assert page.eval("$('service-card').hidden")
+
+
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
 @pytest.mark.parametrize("provider", ["anthropic", "openai-chat"])
 def test_favorites_follow_the_conversations_connection(client, chrome_page, monkeypatch, existing, provider):
@@ -213,9 +232,11 @@ def test_unavailable_discovery_keeps_manual_input_without_advertising_global_his
               f"keep('freehand.favoriteModels', [{json.dumps(CLAUDE)}])")
     expected = {"error": [], "empty": [DEEPSEEK[0]], "listed": DEEPSEEK}
     assert picker(page) == expected[discovery]
+    page.wait_for("Boolean(document.querySelector('.picker-switch:not([hidden])'))")
     page.eval(f"document.querySelector('.models input').value = {json.dumps(CLAUDE)}; "
               "document.querySelector('.models input').dispatchEvent(new Event('input'))")
-    assert page.eval("document.querySelector('.model-list button').textContent") == f"Use “{CLAUDE}”"
+    # A search covers the other connections too, so the typed name says which connection would take it.
+    assert page.eval("document.querySelector('.model-list button').textContent") == f"Use “{CLAUDE}”B"
     assert page.eval(HEADINGS) == []
     assert page.eval("document.querySelectorAll('.model-list .star').length") == 0
     page.eval("document.querySelector('.models input').value = 'private-model'; "
@@ -359,3 +380,30 @@ def test_safe_discovery_errors_keep_manual_model_entry(
     assert client.hub.controller(page.eval("view.session")).agent.cfg["model"] == "private-model"
     assert page.eval("view.state.model_calls") == 0
     assert not page.exceptions
+
+
+def test_persistent_is_an_explicit_choice_only_on_the_supported_model(client, chrome_page, monkeypatch):
+    from browser_ui import click, review_screenshots
+    from freehand import session
+
+    model = "gpt-6.3-astra"
+    session.save_setting("model", model)
+    session.save_setting("auth", "api_key")
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: [model, "gpt-6.2-astra", "gpt-6.2-sol"])
+    page = chrome_page
+    sid = wb.create(client)
+    start(page, client, sid)
+    assert model in picker(page)
+    assert page.eval("effortNow()") == "high"
+    assert page.eval("document.querySelector('.efforts .seg button:last-child').textContent") == "Persistent"
+    click(page, ".efforts .seg button:last-child")
+    page.wait_for("effortNow() === 'persistent'")
+    picker(page)
+    page.wait_for("document.querySelector('.efforts .on')?.textContent === 'Persistent'")
+    assert "24 hours" in page.eval("document.querySelector('.efforts').textContent")
+    assert page.eval("new Set([...document.querySelectorAll('.efforts button')].map(b => b.offsetTop)).size") == 1
+    review_screenshots(page, "native-persistent")
+    choose(page, "gpt-6.2-astra")
+    page.wait_for("!document.querySelector('.efforts').textContent.includes('Persistent')")
+    assert page.eval("effortNow()") == "high"
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0

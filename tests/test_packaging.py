@@ -235,3 +235,33 @@ def test_windows_update_respects_installer_without_replacing_a_running_exe(tmp_p
         assert "upgrade" not in message and "file:///" not in message
     assert expected[installer] in message
     assert "--force-reinstall" not in message
+
+
+@pytest.mark.parametrize("platform,frozen,library_path,expected", [
+    ("linux", True, "/bundle/_internal", None),
+    ("linux", True, "/bundle/_internal:/user/lib:relative", "/user/lib:relative"),
+    ("linux", True, "/bundle/_internal:/bundle/_internal-backup", "/bundle/_internal-backup"),
+    ("linux", True, "/user/lib", "/user/lib"),
+    ("linux", False, "/bundle/_internal", "/bundle/_internal"),
+    ("darwin", True, "/bundle/_internal", "/bundle/_internal"),
+])
+@pytest.mark.parametrize("mode", ["__terminal__", "__acp_mcp__", "models"])
+def test_desktop_children_use_system_libraries(monkeypatch, platform, frozen, library_path, expected, mode):
+    from freehand import terminal_child
+
+    entry = Path(__file__).resolve().parents[1] / "desktop" / "bundle_entry.py"
+    monkeypatch.setattr(os, "environ", {"LD_LIBRARY_PATH": library_path})
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", "/bundle/_internal", raising=False)
+    monkeypatch.setattr(sys, "argv", ["freehand", mode])
+
+    def check_child():
+        assert os.environ.get("LD_LIBRARY_PATH") == expected
+        raise SystemExit(0)
+
+    target = {"__terminal__": terminal_child, "__acp_mcp__": acp_mcp}.get(mode, cli)
+    monkeypatch.setattr(target, "main", check_child)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(entry), run_name="__main__")
+    assert stopped.value.code == 0
