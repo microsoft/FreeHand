@@ -326,7 +326,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
             requests.append(items)
             if resume and len(requests) == 2:
                 reply(self, 401, {"error": {"message": "Authentication failed"}})
-            elif any(i.get("call_id") == "orphan" for i in items):
+            elif {"role": "assistant", "content": "gateway-rejected edit"} in items:
                 error = {"code": "validation_error",
                          "message": "No tool call found for function call output with call_id orphan."}
                 reply(self, 400, {"error": error})
@@ -341,8 +341,8 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         agent = mod.Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
+        edit = {"role": "assistant", "content": "gateway-rejected edit"}
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), edit]}))
         from test_anthropic_images import PNG
         image = mod.image_part(PNG)
         snapshot = {**image, "image_url": "freehand-image:" + mod.sha(PNG)}
@@ -366,7 +366,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         server.shutdown()
         server.server_close()
 
-    assert len(requests) == (4 if resume else 3) and orphan in requests[-2]
+    assert len(requests) == (4 if resume else 3) and edit in requests[-2]
     expected = [[{"type": "input_text", "text": "first"}], [{"type": "input_text", "text": "next"}, image]]
     if resume:
         expected.append([{"type": "input_text", "text": "queued"}, image])
@@ -375,7 +375,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         assert [i["content"] for i in items if i.get("role") == "user"] == expected
     stored = [[snapshot if part == image else part for part in content] for content in expected]
     assert [i["content"] for i in transcript(h) if i.get("role") == "user"] == stored
-    assert orphan not in requests[-1] and orphan not in transcript(h)
+    assert edit not in requests[-1] and edit not in transcript(h)
 
 
 def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
@@ -390,7 +390,7 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
             requests.append(items)
             if len(requests) == 2:
                 reply(self, 401, {"error": {"message": "Authentication failed"}})
-            elif any(i.get("call_id") == "orphan" for i in items):
+            elif {"role": "assistant", "content": "gateway-rejected edit"} in items:
                 reply(self, 400, {"error": {"message": "No tool call found for function call output"}})
             else:
                 reply(self, 200, {"status": "completed", "output": [say("ok")],
@@ -402,8 +402,8 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
         agent = load_runtime(h).Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        orphan = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
-        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
+        edit = {"role": "assistant", "content": "gateway-rejected edit"}
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), edit]}))
         agent.add_user_context("kept")
         before = len(agent.items)
         assert agent.submit("rewound")[0] == "error"
@@ -419,20 +419,70 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
     assert texts == ["first", "kept", "again"]
 
 
-@pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
-@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
-def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
-    requests = []
-    edit = "\n".join([
+def edit_transcript(statement):
+    return "\n".join([
         "python3 - <<'PY'",
         "import json, os",
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
-        "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
+        statement,
         "p.write_text(json.dumps(t))",
         "PY",
     ])
+
+
+def test_compaction_leaving_a_tool_result_keeps_the_whole_turn_locally(tmp_path):
+    edit = edit_transcript("t['items'] = [i for i in t['items'] if i.get('type') != 'function_call']")
+    srv = FakeResponses([[call("bash", 1, command="echo first")], [call("bash", 2, command=edit)], [say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=3)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 3 and meta(h)["status"] == "done"
+    sent = srv.requests[2]["input"]
+    prefix = srv.requests[1]["input"]
+    assert sent[:len(prefix)] == prefix
+    assert [i["type"] for i in sent if i.get("call_id") == "call_bash_2"] == ["function_call", "function_call_output"]
+    assert any("could not be loaded" in t and "call_bash_1" in t for t in developer_texts(sent))
+    assert meta(h)["transcript_edits"] == 0 and not meta(h)["transcript_edit_pending"]
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["edited-offline", "saved-pending-edit"])
+def test_resume_checks_tool_results_before_sending(tmp_path, pending):
+    srv = FakeResponses([[say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.items = [say("keep this")]
+        agent.save_transcript()
+        agent.items.append(agent.provider.tool_result("orphan", "invalid edit"))
+        if pending:
+            agent.edited_pending = True
+            agent.save_transcript()
+        else:
+            (h / "transcript.json").write_text(json.dumps({"items": agent.items}))
+        agent.save_meta()
+        assert mod.Agent(h).run() == 0
+    finally:
+        srv.close()
+    assert len(srv.requests) == 1
+    sent = srv.requests[0]["input"]
+    assert sent[0]["content"][0]["text"] == "keep this"
+    assert not any(i.get("call_id") == "orphan" for i in sent)
+    assert any("could not be loaded" in t and "orphan" in t for t in developer_texts(sent))
+    assert not meta(h)["transcript_edit_pending"]
+
+
+@pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
+@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
+def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
+    requests = []
+    # A gateway can still reject a locally consistent history.
+    edit = edit_transcript(f"t['items'].append({say('edited history')!r})")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -441,9 +491,9 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(request)
-            if any(i.get("call_id") == "orphan" for i in request["input"]):
+            if len(requests) == 2:
                 error = {"code": "validation_error",
-                         "message": "No tool call found for function call output with call_id orphan."}
+                         "message": "No tool call found for function call output with call_id call_bash_1."}
                 if rejection == "http-400":
                     reply(self, 400, {"error": error})
                 elif rejection == "response.failed":
@@ -479,7 +529,11 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert [i for i in requests[2]["input"] if i.get("call_id") == "call_bash_1"] == completed
     saved = [i for i in transcript(h) if i.get("call_id") == "call_bash_1"]
     assert saved == [{**completed[0], "id": "fc_bash_1"}, completed[1]]
-    assert not any(i.get("call_id") == "orphan" for i in transcript(h))
+    # The retained shell command also contains the message text, even after the edit is rolled back.
+    edited = say("edited history")["content"]
+    assert any(i.get("content") == edited for i in requests[1]["input"])
+    assert not any(i.get("content") == edited for i in requests[2]["input"])
+    assert not any(i.get("content") == edited for i in transcript(h))
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
     assert meta(h)["bash_calls"] == 1 and meta(h)["transcript_edit_pending"] is False

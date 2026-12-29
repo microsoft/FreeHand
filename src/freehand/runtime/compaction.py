@@ -157,7 +157,10 @@ def calls_and_results(item: dict[str, Any]) -> tuple[list[str], list[str]]:
     if item.get("role") == "tool":
         results.append(item.get("tool_call_id"))
     calls.extend(c.get("id") for c in item.get("tool_calls") or [])
-    for block in item.get("content") or []:
+    content = item.get("content")
+    if not isinstance(content, list):
+        return calls, results
+    for block in content:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_use":

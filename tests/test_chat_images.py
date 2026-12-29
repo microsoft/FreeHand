@@ -231,23 +231,20 @@ def test_422_content_schema_rejection_reverts_only_a_pending_edit(tmp_path, reje
     assert "HTTP 422" in json.dumps(srv.requests[-1]["messages"])
 
 
-def test_422_missing_tool_call_id_restores_last_accepted_transcript(tmp_path):
+def test_missing_tool_call_id_is_rejected_locally(tmp_path):
     additions = [{"role": "tool", "content": "result without an id"}]
     edit = {"tool_calls": [("bash", {"command": edit_command(additions)})]}
-    rejection = ("Failed to deserialize the JSON body into the target type: messages[121]: "
-                 "missing field `tool_call_id` at line 1 column 153954")
-    error = ("error", 422, {"error": {"message": rejection}})
-    srv = FakeChat([edit, error, {"content": "recovered"}])
+    srv = FakeChat([edit, {"content": "recovered"}])
     try:
-        h = make_session(tmp_path, srv.url, provider="openai-chat", model="fake", auth="none", max_turns=5)
+        h = make_session(tmp_path, srv.url, provider="openai-chat", model="fake", auth="none")
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    assert len(srv.requests) == 3 and meta(h)["finish_summary"] == "recovered"
-    assert not meta(h)["transcript_edit_pending"]
-    assert not any(item.get("role") == "tool" and not item.get("tool_call_id") for item in transcript(h))
-    assert len([e for e in journal(h) if e["kind"] == "transcript_revert"]) == 1
-    assert "HTTP 422" in json.dumps(srv.requests[-1]["messages"])
+    assert len(srv.requests) == 2 and meta(h)["finish_summary"] == "recovered"
+    sent = srv.requests[-1]["messages"]
+    assert not any(item.get("role") == "tool" and not item.get("tool_call_id") for item in sent)
+    assert "tool result needs a non-empty call ID" in json.dumps(sent)
+    assert not any(e["kind"] in ("transcript_edit", "transcript_revert") for e in journal(h))
 
 
 @pytest.mark.parametrize("message,reverted", [
@@ -257,6 +254,7 @@ def test_422_missing_tool_call_id_restores_last_accepted_transcript(tmp_path):
     ("missing field `url`", False),
     ("messages[1]: unknown variant `input_text`, expected one of `text`, `image_url`, `file`", True),
     (MISSING_URL, True),
+    ("messages[121]: missing field `tool_call_id` at line 1 column 153954", True),
 ])
 def test_422_recovery_is_bounded_and_unrelated_errors_do_not_revert(tmp_path, message, reverted):
     additions = messages(NATIVE)
