@@ -212,3 +212,22 @@ def test_english_keeps_browser_region(client, chrome_page):
     page.eval("freehandLanguage('ja')")
     assert page.eval('when(1600000000)') == page.eval(
         "new Date(1600000000000).toLocaleDateString('ja', {month:'short', day:'numeric'})")
+
+
+def test_invalid_connection_region_shows_localized_example(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('de')")
+    page.wait_for("document.documentElement.lang === 'de'")
+    page.eval("$('settings').click()")
+    tile = "document.querySelector('#dialog .service-tile[data-service=bedrock]')"
+    page.wait_for(f"Boolean({tile})")
+    page.eval(f"{tile}.click()")
+    region = "document.querySelector('#dialog input[aria-label=Region]')"
+    page.wait_for(f"Boolean({region})")
+    page.eval(f"""(() => {{
+        {region}.value = 'nowhere';
+        [...dialog.querySelectorAll('button.ink')].find(b => b.textContent === 'Verbindung hinzufügen').click();
+    }})()""")
+    page.wait_for("$('notice').textContent.includes('Gib eine Region wie us-east-1 ein.')")
+    assert page.eval(f"{region}.value") == 'nowhere'

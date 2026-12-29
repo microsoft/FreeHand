@@ -491,7 +491,10 @@ export default {
   "Endpoint & gateway": "Кінцева точка та шлюз",
   "Endpoint and authentication": "Кінцева точка й автентифікація",
   "Endpoint key": "Ключ кінцевої точки",
-  "Enter $1.": "Введіть $1.",
+  "Enter a region name like us-east-1.": "Введіть назву регіону, наприклад us-east-1.",
+  "Enter a resource name like my-resource.": "Введіть назву ресурсу, наприклад my-resource.",
+  "Enter a Google Cloud project ID like my-project.":
+    "Введіть ідентифікатор проєкту Google Cloud, наприклад my-project.",
   "Enter code $1 on GitHub.": "Введіть код $1 на GitHub.",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops":
     "Enter — надіслати для наступного кроку · Ctrl+Enter — у чергу · Esc — зупинити",

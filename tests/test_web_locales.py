@@ -61,3 +61,15 @@ def test_translate_missing_keys_without_overwriting_on_bad_input(tmp_path):
     text = 'Hallo $1, ' + 'sehr ' * 35 + 'gut!'
     subprocess.run(command + ['apply', 'de'], input=json.dumps({'Hello $1': text}).encode(), check=True)
     assert locales['catalog'](pack) == {'Hello $1': text}
+
+
+def test_connection_examples_match_the_address_fields():
+    from freehand import session
+
+    web = locales['WEB']
+    for path in [web / 'i18n.js', *web.glob('locale-*.js')]:
+        catalog = locales['catalog'](path)
+        for pattern, description in session.PLACES.values():
+            example = description.split()[-1]
+            assert pattern.fullmatch(example)
+            assert example in catalog[f'Enter {description}.'], (path.name, description)

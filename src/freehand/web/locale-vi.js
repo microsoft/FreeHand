@@ -491,7 +491,9 @@ export default {
   "Endpoint & gateway": "Điểm cuối và cổng kết nối",
   "Endpoint and authentication": "Điểm cuối và xác thực",
   "Endpoint key": "Khóa điểm cuối",
-  "Enter $1.": "Nhập $1.",
+  "Enter a region name like us-east-1.": "Nhập tên vùng như us-east-1.",
+  "Enter a resource name like my-resource.": "Nhập tên tài nguyên như my-resource.",
+  "Enter a Google Cloud project ID like my-project.": "Nhập mã dự án Google Cloud như my-project.",
   "Enter code $1 on GitHub.": "Nhập mã $1 trên GitHub.",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops":
     "Enter gửi cho bước tiếp theo · Ctrl+Enter đưa vào hàng đợi · Esc dừng",

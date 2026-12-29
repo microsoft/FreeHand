@@ -489,7 +489,9 @@ export default {
   "Endpoint & gateway": "Uç nokta ve ağ geçidi",
   "Endpoint and authentication": "Uç nokta ve kimlik doğrulama",
   "Endpoint key": "Uç nokta anahtarı",
-  "Enter $1.": "$1 girin.",
+  "Enter a region name like us-east-1.": "us-east-1 gibi bir bölge adı girin.",
+  "Enter a resource name like my-resource.": "my-resource gibi bir kaynak adı girin.",
+  "Enter a Google Cloud project ID like my-project.": "my-project gibi bir Google Cloud proje kimliği girin.",
   "Enter code $1 on GitHub.": "GitHub’da $1 kodunu girin.",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops":
     "Enter sonraki adım için gönderir · Ctrl+Enter sıraya ekler · Esc durdurur",

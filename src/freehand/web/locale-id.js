@@ -490,7 +490,9 @@ export default {
   "Endpoint & gateway": "Endpoint & gateway",
   "Endpoint and authentication": "Endpoint dan autentikasi",
   "Endpoint key": "Kunci endpoint",
-  "Enter $1.": "Masukkan $1.",
+  "Enter a region name like us-east-1.": "Masukkan nama wilayah seperti us-east-1.",
+  "Enter a resource name like my-resource.": "Masukkan nama sumber daya seperti my-resource.",
+  "Enter a Google Cloud project ID like my-project.": "Masukkan ID project Google Cloud seperti my-project.",
   "Enter code $1 on GitHub.": "Masukkan kode $1 di GitHub.",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops":
     "Enter: kirim untuk langkah berikutnya · Ctrl+Enter: masukkan ke antrean · Esc: hentikan",

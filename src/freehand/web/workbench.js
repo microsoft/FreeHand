@@ -1816,7 +1816,7 @@
             || "my-resource");
           box.setAttribute("aria-label", title);
           rows.push(card(title, hint, box));
-          return { place, spec, title, box };
+          return { place, spec, box };
         });
         const deployment = preset.deployment ? textBox(config.model || "", "text", config.model || "") : null;
         if (deployment) {
@@ -1849,9 +1849,9 @@
           for (const [k, node] of Object.entries(fieldsOf)) config[k] = node.value.trim() || config[k] || null;
           if (places.length) {
             let address = preset.address;
-            for (const { place, spec, title, box } of places) {
+            for (const { place, spec, box } of places) {
               const value = box.value.trim();
-              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr("Enter $1.", title));
+              if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) throw new Error(tr(`Enter ${spec.what}.`));
               address = address.replace(`{${place}}`, value);
             }
             config.api_base = address;

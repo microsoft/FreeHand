@@ -496,7 +496,9 @@ export default {
   "Endpoint & gateway": "Endpoint y puerta de enlace",
   "Endpoint and authentication": "Endpoint y autenticación",
   "Endpoint key": "Clave del endpoint",
-  "Enter $1.": "Introduce $1.",
+  "Enter a region name like us-east-1.": "Introduce un nombre de región como us-east-1.",
+  "Enter a resource name like my-resource.": "Introduce un nombre de recurso como my-resource.",
+  "Enter a Google Cloud project ID like my-project.": "Introduce un ID de proyecto de Google Cloud como my-project.",
   "Enter code $1 on GitHub.": "Introduce el código $1 en GitHub.",
   "Enter sends for the next step · Ctrl+Enter queues · Esc stops":
     "Enter envía para el siguiente paso · Ctrl+Enter encola · Esc detiene",
