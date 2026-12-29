@@ -341,6 +341,10 @@ def test_copy_web_link_keeps_the_address_and_does_not_open_it(preview):
     click(page, '#log .web-copy')
     page.wait_for("copies[0].classList.contains('copied')")
     assert page.eval('copied') == url and not page.eval('window.opened')
+    assert page.eval("copies[0].getAttribute('aria-label')") == 'Link copied'
+    assert page.eval("copies[0].querySelector('.link-confirmation')?.checkVisibility()")
+    assert page.eval("copies[0].querySelector('.link-confirmation').dataset.label") == 'Link copied'
+    assert page.eval("!log.textContent.includes('Link copied')")
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 1, 'y': 1})
     page.wait_for("copies[0].title === 'Copy link address' && getComputedStyle(copies[0]).opacity === '0'")
     page.eval('links[1].focus()')
@@ -353,6 +357,11 @@ def test_copy_web_link_keeps_the_address_and_does_not_open_it(preview):
     assert page.eval("copies[0].getAttribute('aria-label')") == '复制链接地址'
     page.call('Emulation.setTouchEmulationEnabled', {'enabled': True})
     page.wait_for("getComputedStyle(copies[0]).position === 'static'")
+    before = page.eval('links[1].getBoundingClientRect().toJSON()')
+    click(page, '#log .web-copy')
+    page.wait_for("copies[0].getAttribute('aria-label') === '链接已复制'")
+    assert page.eval('links[1].getBoundingClientRect().toJSON()') == before
+    assert page.eval("copies[0].querySelector('.link-confirmation').getBoundingClientRect().width > 50")
     click(page, '#log a.web-link')
     assert page.eval('window.opened')
 
@@ -371,3 +380,5 @@ def test_link_copy_stays_reachable_in_a_scrollable_table_header(preview):
     })()''')
     click(page, '#drawer th .web-copy')
     assert page.eval('window.copied') == 'https://github.com'
+    assert page.eval("document.querySelector('#drawer .link-confirmation').getBoundingClientRect().left >= "
+                     "document.querySelector('#drawer .table').getBoundingClientRect().left - 1")

@@ -380,6 +380,7 @@ export default {
   "Copy diagnostics": "Tanılama bilgilerini kopyala",
   "Copy image": "Görseli kopyala",
   "Copy its path": "Yolunu kopyala",
+  "Link copied": "Bağlantı kopyalandı",
   "Copy link address": "Bağlantı adresini kopyala",
   "Copy path": "Yolu kopyala",
   "Copy reply": "Yanıtı kopyala",

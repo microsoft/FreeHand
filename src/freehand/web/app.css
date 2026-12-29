@@ -1190,7 +1190,15 @@ a, .file-open { color: var(--link); }
 .file-more, .web-copy { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
   opacity: 0; pointer-events: none; transition: opacity .12s; background: var(--raised); box-shadow: var(--shadow); }
 /* A table's scrolling viewport clips anything above its header. */
-th .web-copy { position: static; transform: none; }
+th .web-copy { position: relative; transform: none; }
+.link-confirmation { position: absolute; right: 0; top: 0; display: inline-flex; align-items: center; gap: 3px;
+  width: max-content; min-height: 19px; padding: 0 6px; pointer-events: none; white-space: nowrap;
+  border-radius: var(--radius-s); background: var(--raised); box-shadow: var(--shadow);
+  font: 500 var(--text-s)/1.4 var(--sans);
+  animation: link-confirm .14s ease-out; }
+/* Keep the confirmation out of the reply's selectable and searchable text. */
+.link-confirmation::after { content: attr(data-label); color: var(--ink); }
+@keyframes link-confirm { from { clip-path: inset(0 0 0 calc(100% - 22px)); } to { clip-path: inset(0); } }
 .file-link:is(:hover, :focus-within) .file-more, .web-ref:is(:hover, :has(:focus-visible)) .web-copy {
   opacity: 1; pointer-events: auto; }
 .act, .code-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px;
@@ -1346,6 +1354,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 @media (hover: none), (pointer: coarse) {
   .file-more, .web-copy, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
   .file-more, .web-copy { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
+  .web-copy.copied { position: relative; }
+  .web-copy .link-confirmation { top: auto; bottom: calc(100% - 4px); }
+  .web-copy .link-confirmation .i { display: none; }
+  th .web-copy .link-confirmation { top: 0; bottom: auto; }
   .act, .code-bar button, .file-more, .web-copy { min-height: 32px; min-width: 32px; }
 }
 

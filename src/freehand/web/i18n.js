@@ -335,6 +335,7 @@
     "Copy diagnostics": "复制诊断信息",
     "Copy image": "复制图片",
     "Copy its path": "复制路径",
+    "Link copied": "链接已复制",
     "Copy link address": "复制链接地址",
     "Copy path": "复制路径",
     "Copy reply": "复制回复",

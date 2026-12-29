@@ -387,8 +387,14 @@ async function copy(text, said = "copied", button = null) {
       clearTimeout(button._copyTimer);
       button.replaceChildren(icon("check"));
       button.classList.add("copied");
-      button.title = "Copied";
-      button.setAttribute("aria-label", "Copied");
+      if (button.matches(".web-copy")) {
+        button.removeAttribute("title");
+        button.setAttribute("aria-label", said);
+        showLinkConfirmation(button, said);
+      } else {
+        button.title = "Copied";
+        button.setAttribute("aria-label", "Copied");
+      }
       button._copyTimer = setTimeout(() => {
         const [html, title, label] = button._copyOriginal;
         button.innerHTML = html;
@@ -1869,6 +1875,20 @@ function showPictures(pictures, at) {
   }, "picture").finally(() => cleanup());
 }
 
+function showLinkConfirmation(button, text) {
+  const badge = el("span", "link-confirmation");
+  badge.dataset.label = text;
+  badge.setAttribute("aria-hidden", "true");
+  badge.append(icon("check"));
+  button.append(badge);
+  // Short links at the start of a line may not have enough room to expand to the left.
+  const viewport = button.closest(".table, #log, #drawer-body");
+  if (!viewport) return;
+  const bounds = viewport.getBoundingClientRect();
+  const left = badge.getBoundingClientRect().left;
+  if (left < bounds.left) badge.style.right = `${left - bounds.left}px`;
+}
+
 function bindMarkdown(node) {
   // Keep the button outside the anchor so copying never follows the link, even for a linked image.
   for (const link of node.querySelectorAll("a.web-link")) {
@@ -1877,7 +1897,9 @@ function bindMarkdown(node) {
     button.title = "Copy link address";
     button.setAttribute("aria-label", button.title);
     button.append(icon("copy"));
-    button.addEventListener("click", () => copy(link.getAttribute("href"), freehandI18n.translate("Copied"), button));
+    button.addEventListener("click", () => {
+      copy(link.getAttribute("href"), freehandI18n.translate("Link copied"), button);
+    });
     link.replaceWith(wrap);
     wrap.append(link, button);
   }

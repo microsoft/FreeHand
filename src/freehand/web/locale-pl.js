@@ -383,6 +383,7 @@ export default {
   "Copy diagnostics": "Kopiuj dane diagnostyczne",
   "Copy image": "Kopiuj obraz",
   "Copy its path": "Kopiuj ścieżkę",
+  "Link copied": "Skopiowano link",
   "Copy link address": "Kopiuj adres linku",
   "Copy path": "Kopiuj ścieżkę",
   "Copy reply": "Kopiuj odpowiedź",
