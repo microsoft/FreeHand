@@ -494,10 +494,11 @@ In the terminal, browser and desktop app the model can call `request_user_input`
 To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
 or set [`"request_user_input": false`](config.md#questions-from-the-model).
 By default the tool returns immediately so independent work can continue. Answer above the message input. In
-the terminal the question opens in place of the input as soon as it arrives, or once you pause if you are typing,
-and your draft stays as it is. Its choices are numbered and the first is highlighted: Enter, the number, or one
-click on a choice answers, and the last row is the one to type an answer of your own on. Several questions have
-a tab each and end on a page that lists your answers, where Enter sends them; one question is sent at once.
+the terminal the question opens as a card in place of the input as soon as it arrives, or once you pause if you
+are typing, and your draft stays as it is. Its choices are numbered and the first is highlighted: Enter, the
+number, or one click on a choice answers, and the last row is the one to type an answer of your own on. Several
+questions have a mark each in the card's frame (click one to go to it) and end on a page that lists your answers,
+where Enter sends them; one question is sent at once.
 Esc declines the request; F2 goes back to your draft and returns to the question.
 Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering

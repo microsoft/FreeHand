@@ -30,7 +30,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operator_decorator, vi_register_names
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -1275,7 +1275,8 @@ class InputArea:
         questions, drafts = request["questions"], self._drafts(request)
         opened = self.question is not None
         at = self.at if opened else min(self.at, len(questions) - 1)
-        width = max(self._width() - 4, 16)
+        total = max(self._width(), 24)
+        width = total - 8                                          # the frame, and the margin inside it
         typed = [d.strip() for d in drafts]
         click = self._click
 
@@ -1286,21 +1287,34 @@ class InputArea:
         def show(index: int) -> None:
             self._show_question(index) if self.question else enter(index)
 
+        anywhere = click(enter)
+
+        def card(body: list[Any]) -> list[Any]:
+            """The frame around *body*. Open, its last row and lower edge are drawn by what stands below it."""
+            several = len(questions) > 1
+            name = ("Review your answers" if at == len(questions)
+                    else f"Question {at + 1} of {len(questions)}" if several else "Question")
+            dots = [(("class:accent", "●") if i == at else ("class:ok", "✔") if text else ("class:rule", "○"), i)
+                    for i, text in enumerate(typed)] if several else []
+            if get_cwidth(name) + 2 * len(dots) + 10 > total:
+                dots = []
+            fill = total - get_cwidth(name) - 2 * len(dots) - 9
+            framed: list[Any] = [("class:rule", "╭─ "), ("class:accent", "◆ "), ("class:accent.bold", name),
+                                 ("class:rule", " " + "─" * max(fill, 0) + " ")]
+            framed += [(style, mark + " ", click(lambda i=i: show(i))) for (style, mark), i in dots]
+            framed.append(("class:rule", "─╮"))
+            framed += [("", "\n")] + self._framed([("", "\n")] + body, total)
+            if not opened:
+                hint = f"{key_label(self.answer_key)} to answer" + (" · or click a choice" if listed else "")
+                framed += [("", "\n")] + self._framed([("", "")], total) + [("", "\n")] + self._edge(
+                    [("class:dim", fit(hint, total - 6))], total)
+                framed = [frag if len(frag) == 3 else (*frag, anywhere) for frag in framed]
+            return framed
+
         out: list[Any] = []
-        if len(questions) > 1:
-            tabs = [f" Q{i + 1}{' ✔' if text else ''} " for i, text in enumerate(typed)] + [" Submit "]
-            if get_cwidth("".join(tabs)) + len(tabs) + 2 <= width:
-                for i, tab in enumerate(tabs):
-                    done = i < len(typed) and typed[i]
-                    style = ("class:accent reverse bold" if i == at and opened else "class:accent bold" if i == at
-                             else "class:ok" if done else "class:dim")
-                    out += [("", "  " if not i else " "), (style, tab, click(lambda i=i: show(i)))]
-            else:                                                  # a narrow terminal has no room for the tabs
-                page = "Submit" if at == len(questions) else f"Question {at + 1} of {len(questions)}"
-                out.append(("class:accent.bold", "  " + page))
-            out.append(("", "\n\n"))
+        listed: list[str] = []
         if at == len(questions):
-            return out + self._review(questions, typed, width)
+            return card(self._review(questions, typed, width))
         q = questions[at]
         lines = [line for part in str(q["title"]).splitlines() for line in wrap(part, width)] or [""]
         if not opened and len(lines) > 3:                          # in passing it is a notice, not the whole card
@@ -1322,7 +1336,7 @@ class InputArea:
             if chosen:
                 out.append(("class:ok", " ✔", point))
         if opened:
-            return out + ([("", "\n")] if not options else [])     # the row to type on comes next, in its own window
+            return card(out + ([("", "\n")] if not options else []))   # the row to type on comes next
         if listed and len(listed) < len(options):
             out.append(("class:dim", f"\n    +{len(options) - len(listed)} more"))
         if listed or not options:
@@ -1332,53 +1346,69 @@ class InputArea:
             out += [("class:dim", ("\n" if options else "\n\n") + "    " + number, point),
                     ("" if own else "class:dim", fit(own or self._own_label(options), width - 6), point)]
             out += [("class:ok", " ✔", point)] if own else []
-        used = f"{key_label(self.answer_key)} to answer"
-        out.append(("class:dim", "\n\n  " + (used + " · or click a choice" if listed else used)))
-        anywhere = click(enter)
-        return [frag if len(frag) == 3 else (*frag, anywhere) for frag in out]
+        return card(out)
+
+    @staticmethod
+    def _framed(frags: list[Any], total: int) -> list[Any]:
+        """Each line of *frags* between the two sides of the frame, *total* cells wide."""
+        rows: list[list[Any]] = [[]]
+        for style, text, *rest in frags:
+            for n, part in enumerate(text.split("\n")):
+                if n:
+                    rows.append([])
+                if part:
+                    rows[-1].append((style, part, *rest))
+        out: list[Any] = []
+        for n, row in enumerate(rows):
+            used = sum(get_cwidth(text) for _, text, *_ in row)
+            out += [("", "\n")] if n else []
+            out += [("class:rule", "│"), *row, ("", " " * max(total - 2 - used, 0)), ("class:rule", "│")]
+        return out
+
+    @staticmethod
+    def _edge(frags: list[Any], total: int) -> list[Any]:
+        """The lower edge of the frame, with *frags* set in it."""
+        used = sum(get_cwidth(text) for _, text, *_ in frags)
+        return [("class:rule", "╰─ "), *frags, ("class:rule", " " + "─" * max(total - used - 5, 0) + "╯")]
 
     @staticmethod
     def _own_label(options: list[str]) -> str:
         return "Type something else" if options else "Type your answer"
 
     def _review(self, questions: list[dict[str, Any]], typed: list[str], width: int) -> list[Any]:
-        out: list[Any] = [("class:title", "  Review your answers\n")]
+        out: list[Any] = []
         for i, (q, text) in enumerate(zip(questions, typed)):
             back = self._click(lambda i=i: self._show_question(i))
             title = " ".join(str(q["title"]).split())
-            out += [("class:accent" if text else "class:warn", "\n  ● ", back), ("", fit(title, width - 2), back),
-                    ("class:dim", "\n    → ", back),
-                    ("" if text else "class:warn", fit(text or "not answered yet", width - 4), back)]
-        ready = all(typed)
-        out.append(("class:title" if ready else "class:warn",
-                    "\n\n  " + ("Ready to submit your answers?" if ready else "Some questions have no answer yet.")
-                    + "\n"))
+            out += [("class:dim", "  " + fit(title, width), back),
+                    ("class:ok" if text else "class:warn", "\n  → ", back),
+                    ("" if text else "class:warn", fit(text or "not answered yet", width - 4), back), ("", "\n\n")]
         for row, label in enumerate(("Submit answers", "Cancel")):
             sel = row == self.submit_row
-            style = "class:suggest.selected" if sel else ""
             point = self._click(lambda row=row: self._digit(row + 1))
-            out += [("class:suggest.mark", "\n  ❯ " if sel else "\n    ", point),
-                    (style or "class:dim", f"{row + 1}. ", point), (style, label, point)]
+            out += [("class:suggest.mark", ("\n" if row else "") + ("  ❯ " if sel else "    "), point),
+                    ("class:suggest.selected" if sel else "", label, point)]
         return out
 
     def _question_foot(self) -> list[Any]:
-        """What the keys do, under the open dialog. The two that act can be clicked as well."""
+        """The lower edge of the open dialog, with what the keys do set in it. The two that act can be clicked."""
         if not self.question:
             return []
-        width = max(self._width() - 4, 16)
-        several = len(self.answers) > 1
-        keys: list[tuple[tuple[str, str], Callable[[], None] | None]] = [
-            (("enter to confirm", "enter") if self._typing_row() else ("enter to select", "enter"), self._confirm),
-            (("↑/↓ to navigate", "↑/↓"), None)]
-        if several:
-            keys.append((("←/→ to switch", "←/→"), None))
-        keys.append((("esc to cancel", "esc"), lambda: self._reply(None)))
-        size = 0 if get_cwidth(" · ".join(labels[0] for labels, _ in keys)) <= width else 1
-        out: list[Any] = [("", "\n  ")]
-        for n, (labels, action) in enumerate(keys):
-            out += [("class:dim", " · ")] if n else []
-            out.append(("class:dim", labels[size], self._click(action)) if action else ("class:dim", labels[size]))
-        return out
+        total = max(self._width(), 24)
+        typing = self._typing_row()
+        # on the row to type on, the arrows to the sides move within the text
+        switch = [("tab" if typing else "←→", "question")] if len(self.answers) > 1 else []
+        act, move, leave = ("enter", "confirm" if typing else "select"), ("↑↓", "move"), ("esc", "skip all")
+        actions: dict[str, Callable[[], None]] = {"enter": self._confirm, "esc": lambda: self._reply(None)}
+        for keys in ([act, move, *switch, leave], [act, *switch, leave], [act, leave], [(act[0], ""), (leave[0], "")]):
+            if sum(get_cwidth(f"{key} {label}".strip()) for key, label in keys) + 3 * (len(keys) - 1) <= total - 6:
+                break
+        hints: list[Any] = []
+        for n, (key, label) in enumerate(keys):
+            hints += [("class:dim", " · ")] if n else []
+            hint = [("class:key", key), ("class:dim", f" {label}" if label else "")]
+            hints += [(*frag, self._click(actions[key])) for frag in hint] if key in actions else hint
+        return self._framed([("", "")], total) + [("", "\n")] + self._edge(hints, total)
 
     def _bindings(self) -> KeyBindings:
         kb = KeyBindings()
@@ -1766,8 +1796,10 @@ class InputArea:
             ConditionalProcessor(AfterInput(lambda: [("class:ok", " ✔")]), filter=Condition(
                 lambda: bool(self.answer.text.strip()) and not self._typing_row()))])
         self.card = FormattedTextControl(self._question_text, focusable=True, show_cursor=False)
+        side = lambda: Window(FormattedTextControl([("class:rule", "│")]), width=1, height=1)     # noqa: E731
         dialog = HSplit([Window(self.card, dont_extend_height=True, wrap_lines=True),
-                         ConditionalContainer(Window(own, height=1, get_line_prefix=own_prefix),
+                         ConditionalContainer(VSplit([side(), Window(own, height=1, get_line_prefix=own_prefix),
+                                                      side()], height=1),
                                               filter=Condition(lambda: not self._reviewing())),
                          Window(FormattedTextControl(self._question_foot), dont_extend_height=True)])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
@@ -1780,11 +1812,11 @@ class InputArea:
                                         wrap_lines=True),
                                  filter=Condition(lambda: bool(self._pending_questions())) & ~answering),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
-            Window(char="─", height=1, style=rule),
+            ConditionalContainer(Window(char="─", height=1, style=rule), filter=~answering),   # its frame is enough
             ConditionalContainer(self.input_window, filter=~finding & ~answering),
             ConditionalContainer(dialog, filter=answering),
             ConditionalContainer(self.find_window, filter=finding),
-            Window(char="─", height=1, style=rule),
+            ConditionalContainer(Window(char="─", height=1, style=rule), filter=~answering),
             ConditionalContainer(Window(FormattedTextControl(self._menu), dont_extend_height=True),
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),

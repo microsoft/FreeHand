@@ -187,21 +187,21 @@ def test_terminal_card_lists_the_choices_once_it_is_left(tmp_path, isolated_home
         drv.send("my draft")
         wait_until(lambda: prompt.buffer.text == "my draft")
         numbered = [f"{n}. {text}" for n, text in enumerate(many[0]["options"], 1)]
-        assert rows(prompt) == ["Which target?", *numbered, "7. Type something else",
+        assert rows(prompt) == ["◆ Question", "Which target?", *numbered, "7. Type something else",
                                 "F2 to answer · or click a choice"]
         assert "❯" not in plain(prompt._question_text())    # nothing is highlighted while the keys go to the draft
         assert prompt.question is None and prompt.app.layout.has_focus(prompt.buffer)
 
         monkeypatch.setattr(tui, "_rows", lambda app: 20)   # a short window lists the first few, and says so
-        assert rows(prompt) == ["Which target?", *numbered[:3], "+3 more", "7. Type something else",
+        assert rows(prompt) == ["◆ Question", "Which target?", *numbered[:3], "+3 more", "7. Type something else",
                                 "F2 to answer · or click a choice"]
         monkeypatch.setattr(tui, "_rows", lambda app: 12)   # and one too short for that keeps to the question
-        assert rows(prompt) == ["Which target?", "F2 to answer"]
+        assert rows(prompt) == ["◆ Question", "Which target?", "F2 to answer"]
 
         drv.send("\x1bOQ")
         wait_until(lambda: prompt.question, timeout=3)
-        assert rows(prompt) == ["Which target?", "❯ 1. one", *numbered[1:]]     # open, it lists them all
-        assert plain(prompt._question_foot()).strip() == "enter to select · ↑/↓ to navigate · esc to cancel"
+        assert rows(prompt) == ["◆ Question", "Which target?", "❯ 1. one", *numbered[1:]]   # open: all of them
+        assert "╰─ enter select · ↑↓ move · esc skip all ─" in plain(prompt._question_foot())
         drv.send("\r")                                      # one question has no page to confirm on
         drv.wait_idle(5)
         assert result(srv)["answers"] == [{"question": "Which target?", "answer": "one"}]
@@ -217,14 +217,14 @@ def test_terminal_highlight_is_not_an_answer_until_enter_or_its_number(tmp_path,
     try:
         drv = answering(tmp_path, srv)
         prompt, request = drv.app.prompt, drv.app.questions.snapshot()[0]
-        assert rows(prompt) == ["Q1   Q2   Submit", "Export format?", "❯ 1. CSV", "2. JSON"]
+        assert rows(prompt) == ["◆ Question 1 of 2 ● ○", "Export format?", "❯ 1. CSV", "2. JSON"]
         drv.send("\x1b[B")
         shown(drv, 0, "", row=1)
         assert not drv.app.questions.snapshot()[0].get("draft")     # moving the highlight leaves the request untouched
         drv.send("\r")
         shown(drv, 1, "")
         assert prompt.answers == ["JSON", ""] and drv.app.questions.snapshot()[0]["id"] == request["id"]
-        assert rows(prompt) == ["Q1 ✔   Q2   Submit", "File name?"]
+        assert rows(prompt) == ["◆ Question 2 of 2 ✔ ●", "File name?"]
         drv.send("\x1b[D")
         shown(drv, 0, "JSON", row=1)                       # the answer is ticked, and under the highlight
         drv.send("\x1b[A")
@@ -236,7 +236,7 @@ def test_terminal_highlight_is_not_an_answer_until_enter_or_its_number(tmp_path,
         drv.send("\x1b[A")                                 # Up from the first choice: the row to type on
         shown(drv, 0, "JSON", row=2)
         assert prompt.app.layout.has_focus(prompt.answer)
-        assert "enter to confirm" in plain(prompt._question_foot())
+        assert "enter confirm" in plain(prompt._question_foot())
         drv.send("custom")                                 # typing there is an answer of its own
         shown(drv, 0, "custom", row=2)
         drv.send("\x7f" * len("custom"))
@@ -255,9 +255,8 @@ def test_terminal_highlight_is_not_an_answer_until_enter_or_its_number(tmp_path,
         assert prompt.answers == ["JSON", ""]
         drv.send("report.csv\r")
         reviewing(drv)
-        assert rows(prompt) == ["Q1 ✔   Q2 ✔   Submit", "Review your answers", "● Export format?", "→ JSON",
-                                "● File name?", "→ report.csv", "Ready to submit your answers?",
-                                "❯ 1. Submit answers", "2. Cancel"]
+        assert rows(prompt) == ["◆ Review your answers ✔ ✔", "Export format?", "→ JSON", "File name?",
+                                "→ report.csv", "❯ Submit answers", "Cancel"]
         assert len(srv.requests) == 1                      # nothing is sent before this page
         drv.send("\r")
         drv.wait_idle(5)
@@ -283,7 +282,7 @@ def test_terminal_questions_can_be_answered_with_the_mouse(tmp_path, isolated_ho
         click(drv, "JSON")                                 # one click on a choice is the answer, from the draft too
         shown(drv, 1, "")
         assert prompt.answers == ["JSON", ""] and prompt.app.layout.has_focus(prompt.answer)
-        click(drv, " Q1 ✔ ")                               # the tabs move between the questions
+        click(drv, "✔ ")                                   # the marks in the frame move between the questions
         assert prompt.at == 0 and prompt.focus[0] == 1
         click(drv, "CSV")                                  # and another click changes the answer
         shown(drv, 1, "")
@@ -306,9 +305,8 @@ def test_terminal_questions_can_be_answered_with_the_mouse(tmp_path, isolated_ho
                                           {"question": "File name?", "answer": "report.csv"}]
         assert prompt.buffer.text == "my draft"
 
-        drv.send("\x15Again\r")
-        wait_until(lambda: len(srv.requests) == 3 or drv.app.questions.snapshot(), timeout=5)
-        drv.send("\x03")
+        drv.send("\x15")                                   # Ctrl-D quits on an empty input only
+        wait_until(lambda: not prompt.buffer.text, timeout=3)
         drv.quit()
     finally:
         srv.close()
@@ -344,7 +342,7 @@ def test_terminal_declines_the_whole_request(tmp_path, isolated_home, how):
         else:
             drv.send("\t")
             reviewing(drv)
-            assert "Some questions have no answer yet." in rows(prompt) and "→ not answered yet" in rows(prompt)
+            assert rows(prompt)[0] == "◆ Review your answers ✔ ○" and "→ not answered yet" in rows(prompt)
             drv.send("\x1b[B\r" if how == "cancel row" else "2")
         drv.wait_idle(5)
         assert result(srv)["status"] == "skipped" and prompt.question is None
@@ -446,8 +444,10 @@ def plain(frags):
 
 
 def rows(prompt):
-    """The dialog as the lines it draws, without the space around them."""
-    return [line.strip() for line in plain(prompt._question_text()).splitlines() if line.strip()]
+    """The dialog as the lines it draws, without its frame and the space around them."""
+    lines = [" ".join(line.strip("╭╮╰╯│─ ").replace("─", " ").split()) for line in
+             plain(prompt._question_text()).splitlines()]
+    return [line for line in lines if line]
 
 
 def click(drv, label, kind=MouseEventType.MOUSE_UP):
