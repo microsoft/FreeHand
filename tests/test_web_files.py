@@ -492,3 +492,9 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+
+
+def test_reply_file_rejects_named_home_before_lookup(client):
+    sid = client.request('/api/sessions', {})[1]['id']
+    status, _ = client.request(f'/api/sessions/{sid}/file-info?path=~other/notes.md')
+    assert status == 400

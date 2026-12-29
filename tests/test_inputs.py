@@ -447,3 +447,13 @@ def test_find_images_handles_multi_extension_and_apostrophe_edge_cases(tmp_path)
     ]
     assert problems == []
     assert inputs.find_images(r"foo\\ bar.png", tmp_path) == ([], [])
+
+
+def test_directory_picker_only_expands_own_home(tmp_path, monkeypatch):
+    project = tmp_path / 'project'
+    project.mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    with pytest.raises(ValueError, match='only your own home directory'):
+        session.set_additional_directory(project, project, '~other/docs')
+    assert session.set_additional_directory(project, project, '~/') == [tmp_path.resolve()]
