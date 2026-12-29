@@ -302,6 +302,8 @@ export default {
   "Close terminal…": "Закрити термінал…",
   "Close the sidebar": "Закрити бічну панель",
   "Close this terminal": "Закрити цей термінал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Після закриття вікна Freehand згортається в трей. Вихід також зупиняє локальну службу.",
   "Codex CLI was not installed.": "Codex CLI не встановлено.",
   "Collapse queued message": "Згорнути повідомлення в черзі",
   "Comfortable": "Вільно",

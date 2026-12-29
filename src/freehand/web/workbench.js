@@ -2740,6 +2740,12 @@
       }
       if (desktop?.checkUpdates) help.push(card(tr("Updates"), "", button(tr("Check for updates"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
+      if (desktop?.platform === "win32" && desktop.quitFreehand) {
+        const quit = button(tr("Quit Freehand completely"), () => desktop.quitFreehand());
+        quit.title = "Ctrl+Q";
+        help.push(card(tr("Application"), tr("Closing the window hides Freehand in the tray. "
+          + "Quitting also stops the local service."), quit));
+      }
       const config = card(tr("Configuration"), data.config_ok ? "" : data.config_error,
         value(data.config_ok ? tr("Valid") : tr("Invalid")));
       if (!data.config_ok) config.append(button(tr("Back up and reset…"), async () => {

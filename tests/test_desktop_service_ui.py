@@ -81,9 +81,11 @@ def test_full_quit_in_about(client, chrome_page, platform):
     page.eval("freehandLanguage('zh'); void openSettings('about')")
     page.wait_for("!!document.querySelector('.settings-more .card button')")
     assert not page.eval("!!document.querySelector('.about-hero button')")
-    button = "document.querySelector('.settings-more + .settings-actions:last-child button')"
+    assert not page.eval("!!document.querySelector('.settings-more + .settings-actions')")
+    button = "document.querySelector('.settings-more .card:last-child button[title=\"Ctrl+Q\"]')"
     if platform == "win32":
         page.wait_for(f"{button}?.textContent === '完全退出 Freehand'")
+        assert page.eval(f"{button}.closest('.card').querySelector('.what span').textContent.includes('托盘')")
         page.set_viewport(420, 600)
         page.wait_for(f"{button}.getBoundingClientRect().right <= innerWidth")
         page.eval(f"{button}.click()")

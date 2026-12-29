@@ -266,6 +266,8 @@ export default {
   "Close terminal…": "關閉終端…",
   "Close the sidebar": "關閉側欄",
   "Close this terminal": "關閉此終端",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "關閉視窗後，Freehand 仍會在系統匣執行。完全結束會停止本機服務。",
   "Codex CLI was not installed.": "Codex CLI 未能安裝。",
   "Collapse queued message": "收起排隊訊息",
   "Comfortable": "舒適",

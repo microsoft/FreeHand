@@ -315,6 +315,8 @@ export default {
   "Close terminal…": "Fermer le terminal…",
   "Close the sidebar": "Fermer la barre latérale",
   "Close this terminal": "Fermer ce terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Fermer la fenêtre réduit Freehand dans la zone de notification. Quitter arrête aussi le service local.",
   "Codex CLI was not installed.": "Codex CLI n’a pas été installé.",
   "Collapse queued message": "Réduire le message en attente",
   "Comfortable": "Confortable",

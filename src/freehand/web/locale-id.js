@@ -304,6 +304,8 @@ export default {
   "Close terminal…": "Tutup terminal…",
   "Close the sidebar": "Tutup bilah samping",
   "Close this terminal": "Tutup terminal ini",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Menutup jendela menyembunyikan Freehand di baki sistem. Keluar juga menghentikan layanan lokal.",
   "Codex CLI was not installed.": "Codex CLI tidak terinstal.",
   "Collapse queued message": "Ciutkan pesan dalam antrean",
   "Comfortable": "Nyaman",

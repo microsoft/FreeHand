@@ -302,6 +302,8 @@ export default {
   "Close terminal…": "Terminali kapat…",
   "Close the sidebar": "Kenar çubuğunu kapat",
   "Close this terminal": "Bu terminali kapat",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Pencereyi kapatınca Freehand sistem tepsisine küçülür. Çıkış yaptığınızda yerel hizmet de durur.",
   "Codex CLI was not installed.": "Codex CLI yüklenmedi.",
   "Collapse queued message": "Kuyruktaki mesajı daralt",
   "Comfortable": "Rahat",

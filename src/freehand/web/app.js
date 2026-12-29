@@ -7273,15 +7273,6 @@ async function openSettings(tab = null, adding = null) {
         if (tab === "skills") pane.prepend(more); else pane.append(more);
         window.freehandWorkbench.render(extra, more);
       }
-      if (tab === "about" && desktop?.platform === "win32" && desktop.quitFreehand) {
-        const actions = el("div", "settings-actions");
-        const quit = el("button", "btn", "Quit Freehand completely");
-        quit.type = "button";
-        quit.title = "Ctrl+Q";
-        quit.addEventListener("click", () => desktop.quitFreehand());
-        actions.append(quit);
-        pane.append(actions);
-      }
     };
     for (const [id, label] of TABS) {
       if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));

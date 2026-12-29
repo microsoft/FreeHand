@@ -276,6 +276,8 @@ export default {
   "Close terminal…": "ターミナルを閉じる…",
   "Close the sidebar": "サイドバーを閉じる",
   "Close this terminal": "このターミナルを閉じる",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "ウィンドウを閉じると Freehand はトレイに格納されます。完全に終了するとローカルサービスも停止します。",
   "Codex CLI was not installed.": "Codex CLI はインストールされませんでした。",
   "Collapse queued message": "キュー内のメッセージを折りたたむ",
   "Comfortable": "ゆったり",
