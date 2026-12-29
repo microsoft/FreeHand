@@ -1934,22 +1934,24 @@ dialog.settings .card.svc { gap: 14px; min-height: 60px; }
    text's colour, a monogram where there is no logo */
 :is(dialog.settings, .setup) .svc-mark { flex: none; display: inline-grid; place-items: center; width: 28px;
   height: 28px; font-size: var(--text-xl); font-weight: 600; line-height: 1; color: var(--ink); }
-.connection-glyph { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff;
-  font-size: 16px; font-weight: 650; line-height: 1; box-shadow: inset 0 1px 0 #ffffff30, inset 0 0 0 1px #0000000d; }
-.connection-glyph.pair { font-size: 12px; }
+.connection-glyph { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-m);
+  color: #fff; font-size: var(--text-xl); font-weight: 650; line-height: 1;
+  box-shadow: inset 0 1px 0 #ffffff30, inset 0 0 0 1px #0000000d; }
+.connection-glyph.pair { font-size: var(--text-s); }
 dialog.settings :is(.connection-icons, .icon-palette) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .connection-icons .icon-palette { flex: none; max-width: 100%; }
 dialog.settings .connection-icons .btn { height: 32px; padding: 0 9px; color: var(--muted); }
 dialog.settings .connection-icons .btn[aria-pressed=true] { background: var(--fill-strong); color: var(--ink); }
 dialog.settings .card.conn-sub .connection-icons input[type=text] { width: 42px;
   height: 32px; padding: 0 4px; text-align: center; }
-.connection-icons :is(.icon-swatch, input[type=color]) { width: 24px; height: 24px; cursor: pointer; border-radius: 7px;
+.connection-icons :is(.icon-swatch, input[type=color]) { width: 24px; height: 24px; cursor: pointer;
+  border-radius: calc((var(--radius-s) + var(--radius-m)) / 2);
   border: 0; padding: 0; box-shadow: inset 0 0 0 1px #ffffff26; }
 .connection-icons .icon-swatch[aria-pressed=true] { outline: 1.5px solid var(--ink); outline-offset: 2px; }
 dialog.settings .card.conn-sub .connection-icons input[type=color] { max-width: 24px;
   background: conic-gradient(#f45, #fc4, #2d9, #0cf, #95f, #f45); }
 .connection-icons input[type=color]::-webkit-color-swatch-wrapper { padding: 4px; }
-.connection-icons input[type=color]::-webkit-color-swatch { border: 1px solid white; border-radius: 4px; }
+.connection-icons input[type=color]::-webkit-color-swatch { border: 1px solid white; border-radius: var(--radius-xs); }
 :is(dialog.settings, .setup) .svc-mark .model-logo { width: 24px; height: 24px; margin: 0; }
 dialog.settings .card .what .svc-line { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; }
 dialog.settings .card .what .svc-line > span { display: inline-flex; margin: 0; min-width: 0; }
