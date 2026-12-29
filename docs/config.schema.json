@@ -253,7 +253,8 @@
       }
     },
     "bash_timeout_s": {
-      "description": "Default shell command timeout in seconds.", "type": "number", "minimum": 0, "default": 120
+      "description": "Default shell command timeout in seconds.", "type": "number",
+      "minimum": 1, "maximum": 86400, "default": 120
     },
     "shell_environment_policy": {
       "description": "Environment passed to subprocesses.", "type": "object",

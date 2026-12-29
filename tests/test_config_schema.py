@@ -33,3 +33,10 @@ def test_documented_sidebar_settings_match_the_editor_and_server():
     for item in limits.values():
         assert item["type"] == "integer"
         assert (item["minimum"], item["default"], item["maximum"]) == (1, 8, server.MAX_LISTED)
+
+
+def test_bash_timeout_schema_matches_runtime_bounds():
+    schema = json.loads((DOCS / "config.schema.json").read_text(encoding="utf-8"))
+    timeout = schema["properties"]["bash_timeout_s"]
+    assert timeout["minimum"] == 1
+    assert timeout["maximum"] == 86400
