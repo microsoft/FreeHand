@@ -51,7 +51,7 @@
       "additionalProperties": false,
       "properties": {
         "answer": {
-          "description": "Opens a pending question: a function key other than F3, or Ctrl with a letter.",
+          "description": "Leaves a pending question and returns to it: a function key other than F3, or Ctrl-letter.",
           "type": "string", "default": "f2",
           "pattern": "^([Ff]([124-9]|1[0-9]|2[0-4])|([Cc]trl|[Cc]ontrol|[Cc])[-+][ABE-GKLN-Zabe-gkln-z])$"
         }

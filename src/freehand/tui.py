@@ -597,6 +597,19 @@ class LogConsole:
             self.log.splice(self.starts[n], "".join(texts), whole=n == 0 and not preserve_view)
 
 
+class TypingRow(BufferControl):
+    """The row of a question to type an answer on: a click on it moves the highlight there."""
+
+    def __init__(self, on_click: Callable[[], None], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.on_click = on_click
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> Any:
+        if mouse_event.event_type == MouseEventType.MOUSE_UP:
+            self.on_click()
+        return super().mouse_handler(mouse_event)
+
+
 class LogControl(UIControl):
     def __init__(self, log: ScreenLog) -> None:
         self.log = log
@@ -846,6 +859,7 @@ class InputArea:
         # The highlighted row of each question: one of its choices, or the line to type on, which comes after them.
         # It is where Enter would land and not an answer: only Enter, or typing, puts something in `answers`.
         self.focus: list[int] = []
+        self.submit_row = 0                     # on the page that sends several answers: Submit, or Cancel
         self.left: str | None = None           # the request the person went back to the draft from
         self.typed_at = 0.0                    # when the draft last changed to something
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
@@ -1096,13 +1110,14 @@ class InputArea:
         return box.snapshot() if box else []
 
     def _choices(self, index: int | None = None) -> list[str]:
-        return self.question["questions"][self.at if index is None else index].get("options", [])
+        questions, index = self.question["questions"], self.at if index is None else index
+        return questions[index].get("options", []) if index < len(questions) else []
 
     def _drafted(self) -> None:
         self.host.questions.draft(self.question["id"], any(text.strip() for text in self.answers))
 
     def _answer_changed(self) -> None:
-        if self.question:
+        if self.question and not self._reviewing():
             text = self.answer.text
             if text:
                 self.focus[self.at] = len(self._choices())         # typing is an answer of its own
@@ -1134,11 +1149,36 @@ class InputArea:
         self.left = self.question["id"]
         self._close_question()
 
+    def _reviewing(self) -> bool:
+        """On the page after the last of several questions, which lists the answers and sends them."""
+        return bool(self.question) and self.at >= len(self.answers)
+
+    def _typing_row(self) -> bool:
+        return bool(self.question) and not self._reviewing() and self.focus[self.at] == len(self._choices())
+
+    def _focus_row(self) -> None:
+        """Keys go to the row to type on while it is the highlighted one, and to the list otherwise, where a letter
+        does nothing and a digit picks."""
+        self.app.layout.focus(self.answer if self._typing_row() else self.card)
+
+    def _to_row(self, row: int) -> None:
+        self.focus[self.at] = row
+        self._focus_row()
+
     def _pick(self, row: int) -> None:
-        """A click on a choice is the answer, as Enter on it is."""
-        if self.question:
-            self.focus[self.at] = row
-            self._confirm()
+        """A click or a digit on a choice is the answer, as Enter on it is; on the row to type on it goes there."""
+        if self.question and not self._reviewing():
+            self._to_row(row)
+            if row < len(self._choices()):
+                self._confirm()
+
+    def _digit(self, number: int) -> None:
+        if self._reviewing():
+            if number in (1, 2):
+                self.submit_row = number - 1
+                self._confirm()
+        elif number <= len(self._choices()) + 1:
+            self._pick(number - 1)
 
     def _row(self, request: dict[str, Any], index: int) -> int:
         """Where the highlight starts on a question: on its answer, or on the first choice while it has none."""
@@ -1158,33 +1198,45 @@ class InputArea:
         self.question = request
         self._drafts(request)
         self._show_question(self.at if index is None else index)
-        if row is not None:
-            self.focus[self.at] = row
-        self.app.layout.focus(self.answer)
+        if row is not None and not self._reviewing():
+            self._to_row(row)
 
     def _show_question(self, index: int) -> None:
         self.at = index
-        text = self.answers[index]
-        if text.strip():                       # an answered question comes back with the highlight on its answer
-            self.focus[index] = self._row(self.question, index)
-        own = "" if text in self._choices() else text
-        self.answer.document = Document(own, len(own))
+        if self._reviewing():
+            self.submit_row = 0
+        else:
+            text = self.answers[index]
+            if text.strip():                   # an answered question comes back with the highlight on its answer
+                self.focus[index] = self._row(self.question, index)
+            own = "" if text in self._choices() else text
+            self.answer.document = Document(own, len(own))
+        self._focus_row()
 
     def _confirm(self) -> None:
-        """Enter: the highlighted choice, or what is typed, answers this question. Then the next one without an
-        answer comes up, the earlier ones last, and the reply goes once none is left."""
+        """Enter: the highlighted choice, or what is typed, answers this question and the next one comes up. One
+        question is sent at once; several end on a page that lists the answers, where Enter sends them."""
+        if self._reviewing():
+            self._reply(None) if self.submit_row else self._send_answers()
+            return
         choices, row = self._choices(), self.focus[self.at]
         if row < len(choices):
             self.answers[self.at] = choices[row]
             self.answer.document = Document("")
             self._drafted()
         elif not self.answer.text.strip():
-            self.flash("Choose or type an answer; F3 skips the request")
+            self.flash("Type an answer, or press esc to cancel")
             return
-        count = len(self.answers)
-        left = [i % count for i in range(self.at + 1, self.at + count) if not self.answers[i % count].strip()]
-        if left:
-            self._show_question(left[0])
+        if len(self.answers) == 1:
+            self._send_answers()
+        else:
+            self._show_question(self.at + 1)
+
+    def _send_answers(self) -> None:
+        missing = [i for i, text in enumerate(self.answers) if not text.strip()]
+        if missing:
+            self.flash("Answer every question first, or press esc to cancel")
+            self._show_question(missing[0])
         else:
             self._reply([a.strip() for a in self.answers])
 
@@ -1202,24 +1254,30 @@ class InputArea:
         rows = _rows(self.app)
         return 6 if rows >= 24 else 3 if rows >= 16 else 0
 
+    @staticmethod
+    def _click(action: Callable[[], None]) -> Callable[[MouseEvent], Any]:
+        def handler(event: MouseEvent) -> Any:
+            if event.event_type != MouseEventType.MOUSE_UP:
+                return NotImplemented
+            action()
+            return None
+        return handler
+
     def _question_text(self) -> list[Any]:
+        """The request as a dialog: a tab for each of several questions and one for sending them, the question, and
+        its choices by number. Open, it stands where the input does and the row below it is the one to type on.
+        Left for the draft, or waiting for a pause in the typing, it is the same card above the input with nothing
+        highlighted: a click on a choice answers, a click anywhere else opens it."""
         pending = self._pending_questions()
         if not pending:
             return []
         request = self.question or pending[0]
         questions, drafts = request["questions"], self._drafts(request)
-        q, width = questions[self.at], max(self._width() - 4, 16)
-        typed = [d.strip() for d in drafts]
         opened = self.question is not None
-        key = key_label(self.answer_key)
-
-        def click(action: Callable[[], None]) -> Callable[[MouseEvent], Any]:
-            def handler(event: MouseEvent) -> Any:
-                if event.event_type != MouseEventType.MOUSE_UP:
-                    return NotImplemented
-                action()
-                return None
-            return handler
+        at = self.at if opened else min(self.at, len(questions) - 1)
+        width = max(self._width() - 4, 16)
+        typed = [d.strip() for d in drafts]
+        click = self._click
 
         def enter(index: int | None = None, row: int | None = None) -> None:
             if self.finding is None:                               # a click does what the key would: nothing there
@@ -1228,68 +1286,98 @@ class InputArea:
         def show(index: int) -> None:
             self._show_question(index) if self.question else enter(index)
 
-        # The activity line above already says when the model waits for this; the card only says what it is.
-        out: list[Any] = [("class:accent.bold", " ◆ Question for you")]
+        out: list[Any] = []
         if len(questions) > 1:
-            cells = [f" {i + 1}{' ✓' if text else ''} " for i, text in enumerate(typed)]
-            if get_cwidth("".join(cells)) + 18 <= width:           # which are answered, and which one this is
-                out.append(("", "  "))
-                out += [("class:suggest.selected class:band" if i == self.at else "class:ok" if typed[i]
-                         else "class:dim", cell, click(lambda i=i: show(i))) for i, cell in enumerate(cells)]
-            else:
-                out.append(("class:dim", f"  {self.at + 1} of {len(questions)}"))
-        if not opened:                                             # in a narrow terminal the way in is cut short
-            used = get_cwidth("".join(frag[1] for frag in out))
-            out += [("class:dim", hint) for hint in (f" · {key} to answer", f" · {key}")
-                    if used + len(hint) <= width + 3][:1]
+            tabs = [f" Q{i + 1}{' ✔' if text else ''} " for i, text in enumerate(typed)] + [" Submit "]
+            if get_cwidth("".join(tabs)) + len(tabs) + 2 <= width:
+                for i, tab in enumerate(tabs):
+                    done = i < len(typed) and typed[i]
+                    style = ("class:accent reverse bold" if i == at and opened else "class:accent bold" if i == at
+                             else "class:ok" if done else "class:dim")
+                    out += [("", "  " if not i else " "), (style, tab, click(lambda i=i: show(i)))]
+            else:                                                  # a narrow terminal has no room for the tabs
+                page = "Submit" if at == len(questions) else f"Question {at + 1} of {len(questions)}"
+                out.append(("class:accent.bold", "  " + page))
+            out.append(("", "\n\n"))
+        if at == len(questions):
+            return out + self._review(questions, typed, width)
+        q = questions[at]
         lines = [line for part in str(q["title"]).splitlines() for line in wrap(part, width)] or [""]
         if not opened and len(lines) > 3:                          # in passing it is a notice, not the whole card
             lines = lines[:2] + [fit(lines[2] + " …", width)]
-        out += [("class:title", "\n   " + line) for line in lines]
+        out.append(("class:title", "\n".join("  " + line for line in lines)))
         options = q.get("options", [])
-        if not opened:
-            # The card of a request that was left, or that waits for a pause in the typing: a line for each choice
-            # and none highlighted, since no key goes to them. A click on a choice answers, anywhere else opens.
-            listed = options[:self._passing_rows()]
-            for i, text in enumerate(listed):
-                chosen = drafts[self.at] == text
-                pick = click(lambda i=i: (enter(row=i), self._pick(i)))
-                out += [("class:ok" if chosen else "", "\n   ✓ " if chosen else "\n     ", pick),
-                        ("class:suggest", fit(text, width - 2), pick)]
-            if listed and len(listed) < len(options):
-                out.append(("class:dim", f"\n     +{len(options) - len(listed)} more · {key} shows them"))
-            anywhere = click(enter)
-            return [frag if len(frag) == 3 else (*frag, anywhere) for frag in out]
-        if options:
+        listed = options if opened else options[:self._passing_rows()]
+        if listed:
             out.append(("", "\n"))
-        for i, text in enumerate(options):
-            # The band is where Enter lands; the tick is the answer given. They part when the highlight moves on.
-            sel, chosen = i == self.focus[self.at], drafts[self.at] == text
-            band = " class:band" if sel else ""
-            first, *more = wrap(text, width - 2)
-            style = ("class:suggest.selected" if sel else "class:suggest") + band
-            mark = (("class:ok" + band, "   ✓ ") if chosen else ("class:suggest.mark" + band, "   ❯ ") if sel
-                    else ("", "     "))
-            point = click(lambda i=i: self._pick(i))
-            out += [("", "\n"), (*mark, point), (style, pad(first, width - 2), point)]
-            out += [(style, "\n" + pad("     " + line, width + 3), point) for line in more]
-        left = [i for i, text in enumerate(typed) if not text and i != self.at]
-        # each key in full, shorter and shortest: the longest line that fits is the one shown
-        keys = [(("←→ question", "←→", "←→"), None) if len(questions) > 1 else None,
-                (("↑↓ choose or type your own", "↑↓ or type", "↑↓") if options
-                 else ("type your answer", "type", "type"), None),
-                (("enter next",) * 3 if left else ("enter send",) * 3, self._confirm),
-                (("f3 skip all" if len(questions) > 1 else "f3 skip", "f3 skip", "f3 skip"), lambda: self._reply(None)),
-                (("esc back", "esc", "esc"), self._leave_question)]
-        keys = [entry for entry in keys if entry]
-        hints = [" · ".join(labels[i] for labels, _ in keys) for i in (0, 1, 2)]
-        size = next((i for i, hint in enumerate(hints) if get_cwidth(hint) <= width), None)
-        if size is None:
-            return out + [("class:dim", "\n\n   " + fit(hints[-1], width))]
-        out.append(("class:dim", "\n\n   "))
-        for n, (labels, action) in enumerate(keys):                # the keys that act can be clicked as well
+        for i, text in enumerate(listed):
+            sel, chosen = opened and i == self.focus[at], drafts[at] == text
+            number = f"{i + 1}. "
+            first, *more = wrap(text, max(width - len(number) - 2, 8))
+            style = "class:suggest.selected" if sel else ""
+            point = click(lambda i=i: self._pick(i) if self.question else (enter(row=i), self._pick(i)))
+            out += [("class:suggest.mark", "\n  ❯ " if sel else "\n    ", point),
+                    (style or "class:dim", number, point), (style, first, point)]
+            out += [(style, "\n" + " " * (4 + len(number)) + line, point) for line in more]
+            if chosen:
+                out.append(("class:ok", " ✔", point))
+        if opened:
+            return out + ([("", "\n")] if not options else [])     # the row to type on comes next, in its own window
+        if listed and len(listed) < len(options):
+            out.append(("class:dim", f"\n    +{len(options) - len(listed)} more"))
+        if listed or not options:
+            own = "" if drafts[at] in options else typed[at]
+            number = f"{len(options) + 1}. " if options else ""
+            point = click(lambda: enter(row=len(options)))
+            out += [("class:dim", ("\n" if options else "\n\n") + "    " + number, point),
+                    ("" if own else "class:dim", fit(own or self._own_label(options), width - 6), point)]
+            out += [("class:ok", " ✔", point)] if own else []
+        used = f"{key_label(self.answer_key)} to answer"
+        out.append(("class:dim", "\n\n  " + (used + " · or click a choice" if listed else used)))
+        anywhere = click(enter)
+        return [frag if len(frag) == 3 else (*frag, anywhere) for frag in out]
+
+    @staticmethod
+    def _own_label(options: list[str]) -> str:
+        return "Type something else" if options else "Type your answer"
+
+    def _review(self, questions: list[dict[str, Any]], typed: list[str], width: int) -> list[Any]:
+        out: list[Any] = [("class:title", "  Review your answers\n")]
+        for i, (q, text) in enumerate(zip(questions, typed)):
+            back = self._click(lambda i=i: self._show_question(i))
+            title = " ".join(str(q["title"]).split())
+            out += [("class:accent" if text else "class:warn", "\n  ● ", back), ("", fit(title, width - 2), back),
+                    ("class:dim", "\n    → ", back),
+                    ("" if text else "class:warn", fit(text or "not answered yet", width - 4), back)]
+        ready = all(typed)
+        out.append(("class:title" if ready else "class:warn",
+                    "\n\n  " + ("Ready to submit your answers?" if ready else "Some questions have no answer yet.")
+                    + "\n"))
+        for row, label in enumerate(("Submit answers", "Cancel")):
+            sel = row == self.submit_row
+            style = "class:suggest.selected" if sel else ""
+            point = self._click(lambda row=row: self._digit(row + 1))
+            out += [("class:suggest.mark", "\n  ❯ " if sel else "\n    ", point),
+                    (style or "class:dim", f"{row + 1}. ", point), (style, label, point)]
+        return out
+
+    def _question_foot(self) -> list[Any]:
+        """What the keys do, under the open dialog. The two that act can be clicked as well."""
+        if not self.question:
+            return []
+        width = max(self._width() - 4, 16)
+        several = len(self.answers) > 1
+        keys: list[tuple[tuple[str, str], Callable[[], None] | None]] = [
+            (("enter to confirm", "enter") if self._typing_row() else ("enter to select", "enter"), self._confirm),
+            (("↑/↓ to navigate", "↑/↓"), None)]
+        if several:
+            keys.append((("←/→ to switch", "←/→"), None))
+        keys.append((("esc to cancel", "esc"), lambda: self._reply(None)))
+        size = 0 if get_cwidth(" · ".join(labels[0] for labels, _ in keys)) <= width else 1
+        out: list[Any] = [("", "\n  ")]
+        for n, (labels, action) in enumerate(keys):
             out += [("class:dim", " · ")] if n else []
-            out.append(("class:dim", labels[size], click(action)) if action else ("class:dim", labels[size]))
+            out.append(("class:dim", labels[size], self._click(action)) if action else ("class:dim", labels[size]))
         return out
 
     def _bindings(self) -> KeyBindings:
@@ -1307,22 +1395,30 @@ class InputArea:
         def _(event: Any) -> None:
             self._open_question(self._pending_questions()[0])
 
-        @kb.add("escape", filter=answering, eager=True)
+        # The answer key goes back to the draft and leaves the request on its card; Esc declines it.
         @kb.add(*self.answer_key, filter=answering)
         def _(event: Any) -> None:
             self._leave_question()
 
+        @kb.add("escape", filter=answering, eager=True)
+        @kb.add("f3", filter=answering)
+        def _(event: Any) -> None:
+            self._reply(None)
+
         @kb.add("up", filter=answering)
         @kb.add("down", filter=answering)
         def _(event: Any) -> None:
-            rows = len(self._choices()) + 1                        # the choices, then the line to type on
             step = 1 if event.key_sequence[0].key == Keys.Down else -1
-            self.focus[self.at] = (self.focus[self.at] + step) % rows
+            if self._reviewing():
+                self.submit_row = (self.submit_row + step) % 2
+            else:
+                self._to_row((self.focus[self.at] + step) % (len(self._choices()) + 1))
 
-        # An arrow moves between the questions unless it has somewhere to go in what the person typed; Tab always
+        # An arrow moves between the questions unless it has somewhere to go in what the person types; Tab always
         # moves, as it does between the lists of a picker.
-        at_start = Condition(lambda: self.answer.cursor_position == 0)
-        at_end = Condition(lambda: self.answer.cursor_position == len(self.answer.text))
+        listing = Condition(lambda: not self._typing_row())
+        at_start = listing | Condition(lambda: self.answer.cursor_position == 0)
+        at_end = listing | Condition(lambda: self.answer.cursor_position == len(self.answer.text))
 
         @kb.add("left", filter=answering & at_start)
         @kb.add("s-tab", filter=answering)
@@ -1330,17 +1426,19 @@ class InputArea:
         @kb.add("tab", filter=answering)
         def _(event: Any) -> None:
             step = 1 if event.key_sequence[0].key in (Keys.Right, Keys.Tab) else -1
-            index = self.at + step
-            if 0 <= index < len(self.answers):
+            index, pages = self.at + step, len(self.answers) + (len(self.answers) > 1)
+            if 0 <= index < pages:
                 self._show_question(index)
 
         @kb.add("enter", filter=answering)
         def _(event: Any) -> None:
             self._confirm()
 
-        @kb.add("f3", filter=answering)
+        # On the list a digit is the choice with that number; nothing else is typed there.
+        @kb.add(Keys.Any, filter=answering & listing)
         def _(event: Any) -> None:
-            self._reply(None)
+            if event.data in "123456789" and len(event.data) == 1:
+                self._digit(int(event.data))
         operator = create_operator_decorator(kb)
 
         def token_operator(action: str, registered: bool) -> None:
@@ -1617,7 +1715,9 @@ class InputArea:
         @kb.add(Keys.BracketedPaste)
         def _(event: Any) -> None:
             if self.question:
-                self.answer.insert_text(event.data.replace("\n", " "))
+                if not self._reviewing():                          # what is pasted is an answer typed in its row
+                    self.answer.insert_text(event.data.replace("\n", " "))
+                    self._focus_row()
                 return
             if self.finding:
                 self.find.insert_text(event.data.replace("\n", " "))
@@ -1650,14 +1750,26 @@ class InputArea:
                                                                       ("class:dim", "search: ")])
         finding = Condition(lambda: self.finding is not None)
         answering = Condition(lambda: self.question is not None)
-        def answer_placeholder() -> Fragments:
-            choices = self.question and self.question["questions"][self.at].get("options")
-            return [("class:placeholder", "Choose above, or type your own answer" if choices else "Type your answer")]
+        def own_label() -> Fragments:
+            return [("class:placeholder", self._own_label(self._choices()))] if self.question else []
 
-        answer = Window(BufferControl(buffer=self.answer, input_processors=[ConditionalProcessor(
-            AfterInput(answer_placeholder), filter=Condition(lambda: not self.answer.text))]), height=1,
-                        get_line_prefix=lambda line, wrap: [("class:accent.bold" if self.question and self.focus[
-                            self.at] == len(self._choices()) else "class:dim", " › ")])
+        def own_prefix(line: int, wrap: int) -> Fragments:
+            if not self.question or self._reviewing():
+                return []
+            sel, count = self._typing_row(), len(self._choices())
+            return [("class:suggest.mark", "  ❯ " if sel else "    "),
+                    ("class:suggest.selected" if sel else "class:dim", f"{count + 1}. " if count else "")]
+
+        # The row to type on is the last of the list. It shows a cursor only while it holds the keys.
+        own = TypingRow(lambda: self._to_row(len(self._choices())), buffer=self.answer, input_processors=[
+            ConditionalProcessor(AfterInput(own_label), filter=Condition(lambda: not self.answer.text)),
+            ConditionalProcessor(AfterInput(lambda: [("class:ok", " ✔")]), filter=Condition(
+                lambda: bool(self.answer.text.strip()) and not self._typing_row()))])
+        self.card = FormattedTextControl(self._question_text, focusable=True, show_cursor=False)
+        dialog = HSplit([Window(self.card, dont_extend_height=True, wrap_lines=True),
+                         ConditionalContainer(Window(own, height=1, get_line_prefix=own_prefix),
+                                              filter=Condition(lambda: not self._reviewing())),
+                         Window(FormattedTextControl(self._question_foot), dont_extend_height=True)])
         rule = lambda: "class:rule.shell" if self.shell_mode() else "class:rule"     # noqa: E731
         return HSplit([
             Window(FormattedTextControl(lambda: [("class:rule", " ┆")] if self.host.busy else []), height=1),
@@ -1665,11 +1777,12 @@ class InputArea:
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._question_text), dont_extend_height=True,
-                                        wrap_lines=True), filter=Condition(lambda: bool(self._pending_questions()))),
+                                        wrap_lines=True),
+                                 filter=Condition(lambda: bool(self._pending_questions())) & ~answering),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
             Window(char="─", height=1, style=rule),
             ConditionalContainer(self.input_window, filter=~finding & ~answering),
-            ConditionalContainer(answer, filter=answering),
+            ConditionalContainer(dialog, filter=answering),
             ConditionalContainer(self.find_window, filter=finding),
             Window(char="─", height=1, style=rule),
             ConditionalContainer(Window(FormattedTextControl(self._menu), dont_extend_height=True),
@@ -1744,7 +1857,7 @@ class InputArea:
 
     def _hints(self) -> Fragments:
         if self.question:
-            return [("class:dim", "esc returns to your message")]
+            return [("class:dim", f"{key_label(self.answer_key)} returns to your message")]
         if self.finding:
             which, count = self.found
             got = (f"{which} of {count}" if count else "no match") if self.find.text else "type to search"
