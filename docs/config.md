@@ -436,6 +436,12 @@ Freehand waits for a hook's own command; processes the hook starts in the backgr
 Redirect such a process's output (`cmd > /dev/null 2>&1 &`, or to a log file): otherwise what it prints is kept in a
 hidden temporary file until it exits.
 
+`post_bash` hooks receive `exit_code`, `killed`, `duration_s`, `output_path` and `output` in the JSON event on stdin.
+If a `post_bash` hook exits `0` and writes a JSON object with a string `output` field (`{"output": "..."}`) to stdout,
+Freehand sends that replacement text to the model instead of the raw output, while keeping the full raw log at
+`output_path` and appending the exit code or timeout footer itself. If the hook fails, times out, or writes anything
+else (such as plain log text from an observational hook), the previous or raw output is kept unchanged.
+
 See [Trust and permissions](usage.md#trust-and-permissions).
 
 ### Interface

@@ -26,6 +26,7 @@ import errno
 import getpass
 import hashlib
 import http.client
+import inspect
 import json
 import os
 import random
@@ -741,6 +742,18 @@ PERSISTENT_UNAVAILABLE = "Persistent requires a supported model and an OpenAI Re
 DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
 
 
+def _call_post_bash(hook: Callable[..., Any], cmd: str, rc: int, dur: float,
+                    killed: bool, output_path: str, text: str) -> Any:
+    """Invoke a 6-arg output-capable hook, keeping legacy 3-arg callables working."""
+    try:
+        params = list(inspect.signature(hook).parameters.values())
+    except (TypeError, ValueError):
+        return hook(cmd, rc, dur, killed, output_path, text)
+    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or len(params) >= 6:
+        return hook(cmd, rc, dur, killed, output_path, text)
+    return hook(cmd, rc, dur)
+
+
 class Agent:
     # Session metadata can retain an older version after an upgrade.
     user_agent = f"freehand/{VERSION}"
@@ -802,7 +815,7 @@ class Agent:
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
         self.headless_checkpoint: Callable[[str, int], Any] | None = None
         self.pre_bash_hook: Callable[[str], str | None] | None = None
-        self.post_bash_hook: Callable[[str, int, float], Any] | None = None
+        self.post_bash_hook: Callable[..., Any] | None = None
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
         try:
@@ -1762,11 +1775,6 @@ class Agent:
                     self._proc = None
         self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
         dur = now() - t1
-        if self.post_bash_hook:
-            try:
-                self.post_bash_hook(cmd, rc, dur)
-            except Exception:  # noqa: BLE001
-                pass
         size = outfile.stat().st_size
         with open(outfile, "rb") as f:
             if size <= 4_000_000:
@@ -1780,6 +1788,13 @@ class Agent:
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
+        if self.post_bash_hook:
+            try:
+                replaced = _call_post_bash(self.post_bash_hook, cmd, rc, dur, killed, str(outfile), text)
+                if isinstance(replaced, str):
+                    text = replaced
+            except Exception:  # noqa: BLE001
+                pass
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
