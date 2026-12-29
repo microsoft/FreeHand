@@ -47,6 +47,7 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter, usercommands
+from freehand.style import colour_depth
 from freehand.runtime import osutil
 
 Fragments = list[tuple[str, str]]
@@ -842,6 +843,7 @@ class InputArea:
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
                                before_render=lambda _: self._sync_question(),
                                full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
+                               color_depth=colour_depth(),
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
@@ -1832,7 +1834,7 @@ def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output:
                       focused_element=focus),
         key_bindings=kb, style=style, erase_when_done=log is None, full_screen=log is not None,
         mouse_support=Condition(lambda: log is not None and mouse_capture[0]), refresh_interval=refresh,
-        input=input, output=output)
+        input=input, output=output, color_depth=colour_depth())
     if log is not None:
         hold_screen(app)
     app.ttimeoutlen = 0.05

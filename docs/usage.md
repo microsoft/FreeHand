@@ -121,6 +121,10 @@ With `auto`, supported terminals notify Freehand when their appearance changes. 
 startup; run `/theme auto` again to request a fresh background reading. Explicit `light` and `dark` selections stay
 fixed. If the terminal does not answer a fresh query, the current palette stays in use.
 
+Colours are drawn exactly where the terminal says it draws them all (`COLORTERM=truecolor` or `24bit`), and as the
+nearest of 256 otherwise. `PROMPT_TOOLKIT_COLOR_DEPTH` (`DEPTH_24_BIT`, `DEPTH_8_BIT`) overrides that, and `NO_COLOR`
+turns colour off.
+
 A word after `/` that is no command is not sent to the model: Freehand says so and offers the closest one.
 
 A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify": "system"` (macOS notification) or
