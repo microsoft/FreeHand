@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from rich import box
 from rich._loop import loop_first
@@ -38,6 +38,7 @@ from rich.markdown import (
 )
 from rich.padding import Padding
 from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -365,25 +366,40 @@ class Md(Markdown):
     elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
 
-    def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
-        # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
+    def __init__(self, text: str, code_theme: Any = "ansi_dark", *, log: tui.ScreenLog | None = None) -> None:
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
         for token in self.parsed:
-            self._say_once(token.children or [])
+            self._links(token.children or [], log)
 
     inlines = Markdown.inlines | {"link"}
 
     @staticmethod
-    def _say_once(tokens: list[Any]) -> None:
-        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
+    def _links(tokens: list[Any], log: tui.ScreenLog | None) -> None:
         for i, token in enumerate(tokens):
             if token.type != "link_open":
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
             words = "".join(t.content for t in tokens[i + 1:end])
-            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+            href = str(token.attrs.get("href", ""))
+            if words and log and log.hyperlinks and _https(href):
+                # Rich wraps the styled label. Only a local reference passes through the ANSI log.
+                label = Text(words, style="markdown.link")
+                label.stylize(Style(link=log.link_id(href)))
+                token.type, token.content = "text", label
+                del tokens[i + 1:end + 1]
+            elif words and unquote(href).removeprefix("mailto:") == words:
                 for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
                     t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
+
+
+def _https(href: str) -> bool:
+    if not href.isascii() or not href.isprintable() or " " in href or "\\" in href:
+        return False
+    try:
+        url = urlsplit(href)
+        return url.scheme == "https" and bool(url.hostname)
+    except ValueError:
+        return False
 
 
 class Deferred:
@@ -859,7 +875,9 @@ class Renderer:
             mark = Text(BRANCH, style="rule")
             if mark_style:
                 mark.append("✓ ", style=mark_style)
-        self.c.print(Deferred(lambda: gutter(self.c, mark, Md(text, self.syntax), rest)), no_wrap=True, crop=False)
+        log = self.c.file if isinstance(self.c.file, tui.ScreenLog) else None
+        self.c.print(Deferred(lambda: gutter(self.c, mark, Md(text, self.syntax, log=log), rest)),
+                     no_wrap=True, crop=False)
         self.last_kind = "reply"
 
     def write(self, text: str, kind: str) -> None:
@@ -1416,8 +1434,9 @@ class Interactive:
         self.log: tui.ScreenLog | None = None
         self.logc: tui.LogConsole | None = None
         if console is None and sys.stdout.isatty() and sys.stdin.isatty():
-            self.log = tui.ScreenLog(on_change=lambda: self.refresh())
             probe = Console()
+            links = tui.supports_links() and bool(probe.color_system) and not probe.legacy_windows
+            self.log = tui.ScreenLog(on_change=lambda: self.refresh(), hyperlinks=links)
             console = Console(file=self.log, force_terminal=True, color_system=probe.color_system,  # type: ignore[arg-type]
                               width=probe.width, highlight=False)
             self.logc = tui.LogConsole(console, self.log)   # keeps every print, to draw the log again
@@ -1870,7 +1889,7 @@ class Interactive:
                 # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
                 # alternate screen it went with it, and nothing of the session was left to scroll back to or find
                 for line in self.log.lines[-SCROLLBACK_LINES:]:
-                    sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
+                    sys.stdout.write(self.log.scrollback_line(line) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
             self.end_session()

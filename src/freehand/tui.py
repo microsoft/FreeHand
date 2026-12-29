@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import sys
 import textwrap
 import threading
@@ -58,6 +59,8 @@ SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
 MENU_ROWS = 8
 OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+RICH_LINK = re.compile(r"\x1b\]8;id=[^;]*;([0-9a-f]+)\x1b\\")
+LINK_TAG = re.compile(r"\[link:([0-9a-f]+)\]")
 # Shift-, Ctrl- and Alt-Enter as terminals that tell them apart send them (CSI u, xterm's modifyOtherKeys): insert a
 # new line. prompt_toolkit reads the xterm ones as a plain Enter, which sent a half-written message.
 for _mod in "235":
@@ -148,11 +151,66 @@ def _clip_fragments(frags: Fragments, width: int) -> Fragments:
     return out
 
 
-def hold_screen(app: Application[Any]) -> None:
+def supports_links() -> bool:
+    """Unknown terminals and multiplexers keep the visible address."""
+    env = os.environ
+    term = env.get("TERM", "")
+    if term.startswith(("dumb", "screen", "tmux")) or env.get("TMUX"):
+        return False
+    vte = env.get("VTE_VERSION", "")
+    return (env.get("TERM_PROGRAM") in {"vscode", "iTerm.app", "WezTerm", "ghostty"}
+            or bool(env.get("WT_SESSION")) or term in {"xterm-kitty", "xterm-ghostty"}
+            or (vte.isdecimal() and int(vte) >= 5000))
+
+
+class _LinkOutput:
+    """prompt_toolkit can repaint just one cell in a link. Each repainted cell supplies its own
+    destination, but adjacent writes share one OSC 8 sequence. Never leave a link open between frames."""
+
+    def __init__(self, output: Any, links: dict[str, str]) -> None:
+        self.output, self.links = output, links
+        self.active = self.pending = ""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.output, name)
+
+    def write_raw(self, data: str) -> None:
+        if data.startswith("[link:"):
+            tag = LINK_TAG.fullmatch(data)
+            self.pending = tag[1] if tag else ""
+        else:
+            self.output.write_raw(data)
+
+    def write(self, data: str) -> None:
+        if self.active != self.pending:
+            self._close()
+            if href := self.links.get(self.pending):
+                self.active = self.pending
+                self.output.write_raw(f"\x1b]8;id={self.active};{href}\x1b\\")
+        self.pending = ""
+        self.output.write(data)
+
+    def _close(self) -> None:
+        if self.active:
+            self.output.write_raw("\x1b]8;;\x1b\\")
+            self.active = ""
+
+    def reset_attributes(self) -> None:
+        self._close()
+        self.output.reset_attributes()
+
+    def flush(self) -> None:
+        self._close()
+        self.output.flush()
+
+
+def hold_screen(app: Application[Any], log: ScreenLog) -> None:
     """Keep the alternate screen when `app` ends: the session's apps run one after another on one fixed screen,
     and the host leaves it once, at the end. Erasing goes to the top left by absolute position: after a resize the
     terminal may have moved the cursor, and prompt_toolkit's relative moves would then draw everything askew."""
     renderer = app.renderer
+    if log.hyperlinks:
+        renderer.output = _LinkOutput(renderer.output, log.links)  # type: ignore[assignment]
     reset, render = renderer.reset, renderer.render
 
     def render_unless_done(app: Any, layout: Any, is_done: bool = False) -> None:
@@ -183,7 +241,10 @@ class ScreenLog:
     above the input shows the newest lines, or earlier ones while scrolled back (wheel, PgUp/PgDn). Dragging over
     it selects text, copied when the button is released."""
 
-    def __init__(self, on_change: Callable[[], None] = lambda: None) -> None:
+    def __init__(self, on_change: Callable[[], None] = lambda: None, *, hyperlinks: bool = False) -> None:
+        self.hyperlinks = hyperlinks
+        self.links: dict[str, str] = {}
+        self._link_ids: dict[str, str] = {}
         self.lines: list[str] = [""]
         self.offset = 0                        # lines scrolled back from the newest
         self.page = 10
@@ -201,6 +262,28 @@ class ScreenLog:
         self.found: Pos | None = None          # the match moved to last
         self.marks: Callable[[], list[int]] = lambda: []   # the lines your messages start on (LogConsole)
         self._pressed = (0.0, (-1, -1))        # the last press, to tell a double click
+
+    def link_id(self, href: str) -> str:
+        if href not in self._link_ids:
+            key = secrets.token_hex(12)
+            self.links[key] = href
+            self._link_ids[href] = key
+        return self._link_ids[href]
+
+    def scrollback_line(self, line: str) -> str:
+        """On exit the log goes straight to the terminal, bypassing the full-screen renderer."""
+        active = False
+
+        def resolve(match: re.Match[str]) -> str:
+            nonlocal active
+            close = "\x1b]8;;\x1b\\" if active else ""
+            link = RICH_LINK.fullmatch(match[0])
+            href = self.links.get(link[1]) if link else None
+            active = bool(href)
+            return close + (f"\x1b]8;id={link[1]};{href}\x1b\\" if link and href else "")
+
+        text = OSC.sub(resolve, MARKS.sub("", line.rsplit("\r", 1)[-1]))
+        return text + ("\x1b]8;;\x1b\\" if active else "")
 
     # a file for rich's Console
     def write(self, text: str) -> int:
@@ -346,8 +429,18 @@ class ScreenLog:
         if line not in self._parsed:
             if len(self._parsed) > 5000:
                 self._parsed.clear()
-            text = OSC.sub("", line.rsplit("\r", 1)[-1])     # prompt_toolkit's ANSI reads no OSC: its words stay
-            frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
+            text = line.rsplit("\r", 1)[-1]
+            frags: Fragments = []
+            start, tag = 0, ""
+            for match in OSC.finditer(text):
+                chunk = ANSI(text[start:match.start()])
+                frags.extend((st + tag, t) for st, t, *_ in to_formatted_text(chunk) if "[ZeroWidthEscape]" not in st)
+                # Accept only opaque IDs issued by the Markdown renderer, never a raw OSC destination.
+                link = RICH_LINK.fullmatch(match.group())
+                tag = f" [link:{link[1]}]" if link and link[1] in self.links else ""
+                start = match.end()
+            tail = ANSI(text[start:])
+            frags.extend((st, t) for st, t, *_ in to_formatted_text(tail) if "[ZeroWidthEscape]" not in st)
             plain = "".join(t for _, t in frags)
             end = plain.rstrip()
             join = " " if end.endswith(WRAP_SPACE) else "" if end.endswith(WRAP_JOIN) else None
@@ -520,6 +613,8 @@ class LogConsole:
         with self.lock:
             self.blocks, self.starts = [], []
             self.log.splice(0, "", whole=True)
+            self.log.links.clear()
+            self.log._link_ids.clear()
 
     def mark(self) -> int:
         """The print the next one will be, for drop_from."""
@@ -579,13 +674,35 @@ class LogConsole:
 class LogControl(UIControl):
     def __init__(self, log: ScreenLog) -> None:
         self.log = log
+        self.link_cells: dict[Pos, str] = {}
 
     def create_content(self, width: int, height: int) -> UIContent:
         if width != self.log.width:
             self.log.width = width
             self.log.on_width(width)
         lines = self.log.view(height)
-        return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
+        self.link_cells.clear()
+
+        def get_line(i: int) -> Fragments:
+            if not self.log.links:
+                return lines[i]
+            out: Fragments = []
+            col = 0
+            for style, text in lines[i]:
+                # Keep the ID in the style too: identical labels with different URLs must repaint.
+                if "[link:" in style and (tag := LINK_TAG.search(style)):
+                    for ch in text:
+                        self.link_cells[i, col] = tag[1]
+                        if get_cwidth(ch):
+                            out.append(("[ZeroWidthEscape]", tag[0]))
+                        out.append((style, ch))
+                        col += 1
+                else:
+                    out.append((style, text))
+                    col += len(text)
+            return out
+
+        return UIContent(get_line=get_line, line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
@@ -593,6 +710,12 @@ class LogControl(UIControl):
             self.log.scroll(3)
         elif kind == MouseEventType.SCROLL_DOWN:
             self.log.scroll(-3)
+        elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.RIGHT:
+            # The mouse position indexes characters in the last frame, including wrapped continuations.
+            key = self.link_cells.get((at.y, at.x), "")
+            if not (href := self.log.links.get(key)):
+                return NotImplemented
+            self.log.on_copy(href)
         elif kind == MouseEventType.MOUSE_DOWN and mouse_event.button == MouseButton.LEFT:
             self.log.press(at.y, self._cell(at))
         elif kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT:
@@ -845,7 +968,7 @@ class InputArea:
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
-            hold_screen(self.app)
+            hold_screen(self.app, log)
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
@@ -1834,7 +1957,7 @@ def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output:
         mouse_support=Condition(lambda: log is not None and mouse_capture[0]), refresh_interval=refresh,
         input=input, output=output)
     if log is not None:
-        hold_screen(app)
+        hold_screen(app, log)
     app.ttimeoutlen = 0.05
     return app
 
