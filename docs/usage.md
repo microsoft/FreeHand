@@ -382,6 +382,12 @@ files larger than 10 MiB and rebuildable folders (`node_modules`, `.venv`, `venv
 A file that grows past the limit stops being captured. Undo does not truncate it to an earlier, smaller version.
 Keep your own backups for these files.
 
+**Putting overwritten files back.** If you choose **Revert anyway**, Freehand keeps a copy of the files it
+replaces. **Put them back** restores those saved versions, not just the lines you lost. In the terminal, the
+next `/undo` can offer the same recovery. If you edit an affected file after the rewind, restoring that copy
+can overwrite your newer work. To keep both versions, copy your current files elsewhere or commit your edits
+before restoring, then compare the versions. Saving in your editor alone is not a backup.
+
 A turn can capture up to 100 MiB of changed regular file contents across its start and end, before compression.
 The initial scan can count the whole folder, except unchanged files borrowed from a project's Git history.
 If the limit is exceeded or disk space is low, Freehand skips the file checkpoint rather than offering a partial
