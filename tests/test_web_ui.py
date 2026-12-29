@@ -64,6 +64,72 @@ def test_preview_is_readonly_capped_authenticated_and_root_restricted(client):
     assert client.request(prefix + "image.png")[1]["kind"] == "image"
 
 
+def _drag_text(page, start, end):
+    page.eval("getSelection().removeAllRanges()")
+    for kind, (x, y) in (("mousePressed", start), ("mouseMoved", end), ("mouseReleased", end)):
+        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left",
+                                               "buttons": int(kind != "mouseReleased"), "clickCount": 1})
+    return page.eval("getSelection().toString()")
+
+
+def _row_edges(page, selector):
+    return page.eval("""(async () => {
+        await document.fonts.ready;
+        const table = document.querySelector(%s);
+        return [...table.rows].map(row => {
+            const r = row.getBoundingClientRect(), y = r.top + r.height / 2;
+            return [[r.left - 12, y], [r.right + 12, y]];
+        });
+    })()""" % json.dumps(selector))
+
+
+def test_table_selection_from_either_margin_tracks_the_row(page):
+    table = "| 场景 | 操作 |\n| --- | --- |\n| 第一行 | A |\n| 外部 PR | 检查 |\n| 第三行 | C |"
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(table)}))")
+    _, (above, _), (left, right), (_, below) = _row_edges(page, ".say table")
+    first_end = page.eval("""(() => {
+        const range = document.createRange();
+        range.selectNodeContents(log.querySelector('tbody tr:nth-child(2) td'));
+        return range.getBoundingClientRect().right;
+    })()""")
+    assert _drag_text(page, left, (first_end, left[1])) == "外部 PR"
+    assert _drag_text(page, left, right) == "外部 PR\t检查"
+    assert _drag_text(page, right, left) == "外部 PR\t检查"
+    assert _drag_text(page, left, below) == "外部 PR\t检查\n第三行\tC"
+    assert _drag_text(page, right, above) == "第一行\tA\n外部 PR\t检查"
+
+
+@pytest.mark.parametrize("name,source,expected", [
+    ("rows.csv", "Name,Value\none,A\ntwo,B\nthree,C\n", "3\ttwo\tB"),
+    ("rows.md", "|Name|Value|\n|---|---|\n|one|A|\n|two|B|\n|three|C|", "two\tB"),
+])
+def test_table_selection_in_file_preview(client, chrome_page, name, source, expected):
+    page = chrome_page
+    sid = client.request("/api/sessions", {})[1]["id"]
+    (client.hub.cwd / name).write_text(source)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.eval(f"openSession({json.dumps(sid)})")
+    page.eval(f"previewFile(view.session, {json.dumps(name)})")
+    page.wait_for("Boolean(document.querySelector('.file-preview td'))")
+    # The drawer slides in from the right, moving the row under the pointer.
+    page.eval("Promise.all($('drawer').getAnimations().map(a => a.finished)).then(() => true)")
+    left, right = _row_edges(page, ".file-preview table")[2]
+    assert _drag_text(page, right, left) == expected
+    assert page.eval("((p) => p.scrollWidth <= p.clientWidth)(document.querySelector('.file-preview'))")
+
+
+def test_table_selection_in_context_drawer(page):
+    page.eval("""view.session = 'demo';
+        const fetchData = api;
+        api = (path, body) => path.endsWith('/context') ? Promise.resolve({
+            items: ['one', 'two', 'three'].map(preview => ({kind: 'user', tokens: 3, preview}))
+        }) : fetchData(path, body);
+        showContext()""")
+    page.wait_for("Boolean(document.querySelector('.items td'))")
+    left, right = _row_edges(page, ".items")[1]
+    assert _drag_text(page, left, right) == "You\t3\ttwo"
+
+
 def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns(page):
     table = "| Sender | Summary |\n| --- | --- |\n| Microsoft Teams | Example " + "message " * 40 + "|"
     page.eval(f"log.replaceChildren(sayNode({json.dumps(table)}))")
@@ -90,6 +156,64 @@ def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_co
     pointer("mouseMoved", sender + 1)
     pointer("mouseReleased", sender + 1)
     assert page.eval("getSelection().toString()").split() == ["Microsoft", "Teams", "Example"]
+
+
+def test_markdown_task_checks_and_wrapped_text(page):
+    source = "- [x] Done\n- [ ] " + "Pending " * 30
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    marks, starts = page.eval("""(() => {
+      const boxes = [...log.querySelectorAll('li.task > .box')];
+      const range = document.createRange();
+      range.selectNodeContents(boxes[1].nextSibling);
+      return [boxes.map(box => getComputedStyle(box).maskImage !== 'none'),
+              [...range.getClientRects()].map(rect => rect.left)];
+    })()""")
+    assert marks == [True, False]
+    assert len(starts) > 1 and len(set(starts)) == 1
+
+
+def test_markdown_fence_preview_source_and_copy_while_streaming(page):
+    page.call('Emulation.setDeviceMetricsOverride', dict(width=375, height=812, deviceScaleFactor=1, mobile=True))
+    body = '## Release notes\n\nA **change** to `example()` with <tag> & ' + 'details ' * 60
+    start = '```markdown\n' + body
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(start)}, 'say final'))")
+    assert page.eval("log.querySelector('h2')?.innerText") == 'Release notes'
+    assert page.eval("log.querySelector('strong').innerText") == 'change'
+    assert page.eval("[...log.querySelectorAll('.code-bar, .md-preview')].every(n => n.scrollWidth <= n.clientWidth)")
+    assert not page.eval("!!log.querySelector('tag') || log.querySelector('[data-wrap]').checkVisibility()")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("Object.defineProperty(navigator, 'clipboard', {configurable:true, "
+              "value:{writeText: async t => {window.copiedText=t}}})")
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body
+    page.eval("log.querySelector('[data-md-view=source]').click()")
+    assert page.eval("log.querySelector('pre').checkVisibility() && !log.querySelector('h2').checkVisibility()")
+    assert page.eval("log.querySelector('pre').scrollWidth <= log.querySelector('pre').clientWidth")
+    page.eval("log.querySelector('[data-wrap]').click(); log.querySelector('[data-wrap]').focus()")
+    end = '\n\n- Done'
+    finished = start + end + '\n```'
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(finished)})")
+    assert page.eval("document.activeElement.hasAttribute('data-wrap')")
+    assert page.eval("log.querySelector('pre').scrollWidth > log.querySelector('pre').clientWidth")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body + end
+    page.eval("log.querySelector('[data-md-view=preview]').click()")
+    assert page.eval("log.querySelector('li').innerText") == 'Done'
+    assert not page.eval("log.querySelector('pre').checkVisibility()")
+
+
+def test_markdown_preview_keeps_nested_code_independent(page):
+    body = '## Example\n\n```js\nconst x = 1;\n```\n\n```md\n# Literal\n```'
+    source = '````MD\n' + body + '\n````'
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    assert page.eval("log.querySelectorAll('[data-md-view=preview]').length") == 1
+    page.eval("log.querySelector('.md-preview [data-wrap]').click()")
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(source)} + '\\nmore')")
+    assert page.eval("Array.from(log.querySelectorAll('pre'), p => getComputedStyle(p).whiteSpace)") == [
+        'pre-wrap', 'pre-wrap', 'pre']
+    assert page.eval("log.querySelector('.md-preview .t-k').textContent") == 'const'
+    assert not page.eval("!!log.querySelector('h1')")
 
 
 def test_code_toolbar_preserves_wrap_focus_scroll_selection_and_original_copy(page):
@@ -220,8 +344,8 @@ def test_slow_attachment_survives_switch_away_and_back_before_completion(page):
 
 def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.eval("view.overview.projects = [{name:'Garden',path:'/garden',sessions:[{id:'one',title:'Plant trees'}]}]; "
-              "window.realApi=api; window.queries=[]; api=(url,body) => url.startsWith('/api/search') "
-              "? new Promise(resolve=>queries.push({url,resolve})) : realApi(url,body); commandPalette()")
+              "window.realApi=api; window.queries=[]; api=(url,body,signal) => url.startsWith('/api/search') "
+              "? new Promise(resolve=>queries.push({url,resolve,signal})) : realApi(url,body); commandPalette()")
     page.wait_for("document.activeElement.classList.contains('palette-search')")
     assert page.eval("[...document.querySelectorAll('.palette .model-heading')].map(n=>n.textContent)") \
         == ["Sessions", "Projects", "Actions"]
@@ -229,6 +353,7 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     page.wait_for("queries.length===1")
     page.eval("document.activeElement.value='second'; document.activeElement.dispatchEvent(new Event('input'))")
     page.wait_for("queries.length===2")
+    assert page.eval("queries[0].signal?.aborted && !queries[1].signal.aborted")
     page.eval("queries[1].resolve({hits:[{id:'two',title:'Second result'}],projects:[]}); "
               "queries[0].resolve({hits:[{id:'one',title:'Stale result'}],projects:[]})")
     page.wait_for("document.querySelector('.palette-results').textContent.includes('Second result')")
@@ -243,7 +368,25 @@ def test_palette_keyboard_groups_search_race_and_no_model_command(page):
     assert page.eval("view.session") is None  # /new uses the existing UI action; nothing is sent to a model
 
 
+def test_closing_either_search_aborts_the_pending_fetch(page):
+    page.eval("window.realFetch=fetch; window.pendingSearch=[]; fetch=(path,opts) => "
+              "String(path).startsWith('/api/search?') ? new Promise(() => pendingSearch.push(opts.signal)) "
+              ": realFetch(path,opts); commandPalette()")
+    page.wait_for("document.activeElement.matches('.palette-search')")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===1")
+    e2e._press(page, "Escape", 27)
+    page.wait_for("pendingSearch[0].aborted")
+    page.eval("search(true)")
+    page.call("Input.insertText", {"text": "record"})
+    page.wait_for("pendingSearch.length===2")
+    page.eval("search(false)")
+    assert page.eval("pendingSearch[1].aborted")
+
+
 def test_model_favorites_keep_effort_and_custom_names(page):
+    # Replacing prefetchModels cannot stop a request already in flight from replacing the fixture list.
+    page.wait_for("!view.modelsLoading")
     page.eval("view.models=['alpha','beta','gamma']; prefetchModels=async()=>{}; chooseModel('beta')")
     page.eval("pickModelAndEffort()")
     assert page.eval("!document.querySelector('.model-heading')")

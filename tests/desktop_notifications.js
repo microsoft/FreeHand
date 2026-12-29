@@ -7,7 +7,19 @@ const root = path.join(__dirname, "..", "desktop");
 const platform = process.argv[2];
 assert.ok(["darwin", "linux", "win32"].includes(platform));
 const badges = [], listeners = new Map(), sent = [], notices = [];
-let window, desktop;
+const renderer = new EventEmitter();
+let window, desktop, tray, quits = 0;
+const handlers = new Map(), dialogs = [], calls = [];
+class FakeTray extends EventEmitter {
+  constructor(icon) { super(); tray = this; this.icon = icon; }
+  setToolTip(text) { this.tip = text; }
+  setContextMenu(menu) {
+    if (FakeTray.unavailable) throw new Error("No tray");
+    this.menu = menu;
+  }
+  displayBalloon(options) { assert.ok(!this.balloon); this.balloon = options; }
+  destroy() { this.destroyed = true; }
+}
 
 class FakeWindow extends EventEmitter {
   constructor(options = {}) {
@@ -18,7 +30,10 @@ class FakeWindow extends EventEmitter {
     this.minimized = false;
     this.flashes = [];
     this.webContents = new EventEmitter();
-    this.webContents.send = (...args) => sent.push([this, ...args]);
+    this.webContents.send = (channel, ...args) => {
+      sent.push([this, channel, ...args]);
+      if (this === window) renderer.emit(channel, {}, ...args);
+    };
     this.visible = false;
     this.bounds = null;
     this.webContents.setWindowOpenHandler = () => {};
@@ -26,8 +41,14 @@ class FakeWindow extends EventEmitter {
   isFocused() { return this.focused; }
   isMinimized() { return this.minimized; }
   restore() { this.minimized = false; }
-  show() {}
+  show() { this.visible = true; }
+  isFullScreen() { return true; }
+  setEnabled(value) { this.enabled = value; }
   focus() { this.focused = true; this.emit("focus"); }
+  setIcon(image) {
+    assert.equal(platform, "win32");
+    badges.push(image);
+  }
   flashFrame(value) { this.flashes.push(value); }
   loadURL() {}
   loadFile(file) { this.file = file; }
@@ -50,15 +71,22 @@ const screen = {
 
 const app = {
   isPackaged: true, getPath: () => "/unused",
-  requestSingleInstanceLock: () => false, quit() {},
+  requestSingleInstanceLock: () => false, getLocale: () => "en-US", quit() { quits++; },
   ...(platform === "darwin" ? { dock: { setBadge: (value) => badges.push(value) } } : {}),
 };
 const context = vm.createContext({
   __dirname: root, URL, process: { env: {}, platform },
   require(name) {
     if (name === "electron") return {
-      app, BrowserWindow: FakeWindow, screen,
-      ipcMain: { on: (channel, handler) => listeners.set(channel, handler), handle() {} },
+      app, BrowserWindow: FakeWindow, screen, Tray: FakeTray,
+      Menu: { buildFromTemplate: (items) => items },
+      dialog: { showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return { response: 0 }; } },
+      nativeImage: {
+        createFromPath: (file) => ({ resize: () => ({ toDataURL: () => file }) }),
+        createFromDataURL: (url) => url,
+      },
+      ipcMain: { on: (channel, handler) => listeners.set(channel, handler),
+                 handle: (channel, handler) => handlers.set(channel, handler) },
     };
     if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
     if (name === "node:path" || name === "node:os") return require(name);
@@ -74,11 +102,39 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(path.join(root, "main.js"), "utf8"), context, { timeout: 1000 });
 vm.runInNewContext(fs.readFileSync(path.join(root, "preload.js"), "utf8"), {
   process: { platform },
+  Image: class {
+    set src(value) { this.file = value; this.onload(); }
+  },
+  document: { createElement(tag) {
+    assert.equal(tag, "canvas");
+    let label, corner, size;
+    const canvas = {
+      getContext: () => ({
+        drawImage(image, x, y, width) {
+          assert.equal(image.file, window.options.icon);
+          size = width;
+          corner = [x + width, y];
+        },
+        arc(x, y, radius) {
+          assert.equal(radius / size, 15 / 64, "match the Dock badge diameter relative to the artwork");
+          assert.deepEqual([corner[0] - x, y - corner[1]], [size * 9 / 64, size * 8 / 64],
+            "the badge sits mostly inside the artwork with a small overhang on both edges");
+          assert.ok(x + radius > corner[0] && y - radius < corner[1]);
+          assert.ok(x + radius <= canvas.width && y >= radius, "the full badge must fit inside the bitmap");
+        },
+        save() {}, restore() {}, fill() {}, fillText(text) { label = text; },
+      }),
+      toDataURL: () => `data:image/png;base64,${label}`,
+    };
+    return canvas;
+  } },
   require(name) {
     assert.equal(name, "electron");
     return {
       contextBridge: { exposeInMainWorld: (_, value) => { desktop = value; } }, webUtils: {},
-      ipcRenderer: { send(channel, ...args) {
+      ipcRenderer: { on: renderer.on.bind(renderer), invoke: (channel) => handlers.get(channel)({
+        sender: window.webContents, senderFrame: { url: "http://127.0.0.1:8123/" },
+      }), send(channel, ...args) {
         listeners.get(channel)({ sender: window?.webContents,
           senderFrame: { url: "http://127.0.0.1:8123/" } }, ...args);
       } },
@@ -90,28 +146,40 @@ desktop.attention();
 desktop.focus();
 assert.deepEqual(badges, [], "no window means no notification badge");
 vm.runInContext("createWindow('http://127.0.0.1:8123/')", context, { timeout: 1000 });
-for (let count = 1; count <= 12; count++) {
+function checkAttention(count) {
+  if (platform === "win32") {
+    assert.deepEqual(window.flashes, [], "Windows should only show a badge, never flash the taskbar");
+    const label = count > 99 ? "99+" : String(count);
+    assert.equal(badges.at(-1), count ? `data:image/png;base64,${label}` : window.options.icon);
+  } else if (app.dock) {
+    assert.equal(badges.at(-1), count ? String(count) : "", "the Dock shows the full count or no badge");
+  } else {
+    assert.equal(window.flashes.at(-1), Boolean(count), "keep Linux taskbar attention behavior");
+  }
+}
+for (let count = 1; count <= 100; count++) {
   desktop.attention();
-  if (app.dock) assert.equal(badges.at(-1), String(count), "show the count, including multiple digits, not a dot");
-  else assert.equal(window.flashes.at(-1), true, "keep other platforms' taskbar attention behavior");
+  checkAttention(count);
 }
 window.focus();
-if (app.dock) assert.equal(badges.at(-1), "", "returning to the app clears the badge instead of showing zero");
-assert.equal(window.flashes.at(-1), false);
+checkAttention(0);
 const badgeCalls = badges.length, flashCalls = window.flashes.length;
 desktop.attention();
 assert.equal(badges.length, badgeCalls, "foreground completions must not add unseen notifications");
 assert.equal(window.flashes.length, flashCalls);
 window.focused = false;
 desktop.attention();
-if (app.dock) assert.equal(badges.at(-1), "1", "a later background completion starts a fresh count");
-else assert.equal(window.flashes.at(-1), true);
+checkAttention(1); // A later background completion starts a fresh count.
+if (platform === "win32") {
+  // A previous drawing arrived after the window regained and lost focus.
+  renderer.emit("taskbar-badge", {}, 100, window.options.icon);
+  checkAttention(1);
+}
 window.minimized = true;
 desktop.focus();
 assert.equal(window.minimized, false, "clicking a notification restores the minimized app");
 assert.equal(window.isFocused(), true);
-if (app.dock) assert.equal(badges.at(-1), "");
-assert.equal(window.flashes.at(-1), false);
+checkAttention(0);
 // Freehand's own notice: a card in the corner, never taking focus, that opens its session when clicked.
 (async () => {
   const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -192,13 +260,70 @@ assert.equal(window.flashes.at(-1), false);
   assert.equal(card.visible, false);
   assert.equal(card.isDestroyed(), false, "between notices the window only hides");
 
+if (platform === "win32") {
+  assert.equal(tray?.tip, "Freehand");
+  assert.equal(tray.icon, window.options.icon);
+  assert.equal(tray.menu.at(-1).label, "Quit Freehand completely");
+  let prevented = 0;
+  window.emit("close", { preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.equal(window.visible, false);
+  assert.ok(tray.balloon);
+  window.minimized = true;
+  tray.emit("click");
+  assert.ok(window.visible && !window.minimized && window.focused);
+  window.emit("close", { preventDefault() {} });
+  assert.ok(!window.visible);
+  tray.menu[0].click();
+  assert.ok(window.visible);
+  await assert.rejects(async () => handlers.get("quit-freehand")(foreign), /Untrusted/);
+  quits = 0;
+  let busy = true, save = true, refused = false;
+  context.service = async (route, data) => {
+    calls.push(route);
+    if (route === "/api/ping") return { busy };
+    assert.equal(data.only_if_idle, true);
+    if (refused) throw new Error("Busy");
+    return { ok: true };
+  };
+  vm.runInContext("callService = service", context);
+  window.webContents.executeJavaScript = async () => { calls.push("save"); return save; };
+  await tray.menu.at(-1).click();
+  assert.deepEqual(calls.splice(0), ["/api/ping"]);
+  busy = false; save = false;
+  await desktop.quitFreehand();
+  assert.ok(!calls.splice(0).includes("/api/shutdown"));
+  save = true; refused = true;
+  await desktop.quitFreehand();
+  assert.ok(calls.splice(0).includes("/api/shutdown"));
+  assert.equal(dialogs.length, 3);
+  assert.equal(quits, 0);
+  assert.ok(window.enabled);
+  refused = false;
+  await Promise.all([desktop.quitFreehand(), tray.menu.at(-1).click()]);
+  assert.deepEqual(calls, ["/api/ping", "save", "/api/shutdown"]);
+  assert.equal(quits, 1);
+  app.isQuitting = true;
+  window.emit("close", { preventDefault() { prevented++; } });
+  assert.equal(prevented, 1, "real quit must not hide again");
+} else {
+  assert.equal(tray, undefined);
+  assert.equal(desktop.quitFreehand, undefined);
+}
 window.emit("closed");
+if (platform === "win32") {
+  assert.ok(tray.destroyed);
+  FakeTray.unavailable = true;
+  app.isQuitting = false;
+  vm.runInContext("quittingFully = false", context);
+}
 assert.equal(card.isDestroyed(), true,
   "a hidden notice window must not outlive the app's window: it would keep the app running, unseen (#317)");
 vm.runInContext("createWindow('http://127.0.0.1:8123/')", context, { timeout: 1000 });
 window.focused = false;
 desktop.notify("After reopening", "The model is done.", "s6", {});
 assert.equal(notices.length, 2, "a window opened later gets a notice window of its own");
+window.emit("close", { preventDefault() { assert.fail("Closing without a tray must not hide the window"); } });
 window.emit("closed");
 assert.equal(notices[1].isDestroyed(), true);
 const finalBadges = badges.length, finalFlashes = window.flashes.length;

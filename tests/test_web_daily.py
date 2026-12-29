@@ -38,12 +38,18 @@ def hold_requests(page, condition):
               "return dailyApi(path, body); }")
 
 
+def hold_settings(page):
+    # Startup reads /api/settings after the session stream connects. Never intercept it as a dialog request.
+    page.wait_for("Object.hasOwn(view, 'notify')")
+    hold_requests(page, "path.startsWith('/api/settings') && !body")
+
+
 def terminal_requests(page):
     hold_requests(page, "path.startsWith('/api/workbench/terminal')")
 
 
 def test_settings_responds_immediately_and_can_cancel_a_slow_open(daily):
-    hold_requests(daily, "path.startsWith('/api/settings') && !body")
+    hold_settings(daily)
     click(daily, "#settings")
     assert daily.eval("dialog.open && dialog.classList.contains('settings')")
     assert daily.eval("dialog.textContent.includes('Loading')")
@@ -53,7 +59,7 @@ def test_settings_responds_immediately_and_can_cancel_a_slow_open(daily):
 
 
 def test_settings_failed_load_retries_in_place(daily):
-    hold_requests(daily, "path.startsWith('/api/settings') && !body")
+    hold_settings(daily)
     click(daily, "#settings")
     daily.eval("held[0].reject(new Error('Settings temporarily unavailable'))")
     daily.wait_for("dialog.open && Boolean(dialog.querySelector('.settings-retry'))", timeout=3)
@@ -67,7 +73,7 @@ def test_settings_failed_load_retries_in_place(daily):
 
 
 def test_late_settings_open_cannot_replace_the_latest_page(daily):
-    hold_requests(daily, "path.startsWith('/api/settings') && !body")
+    hold_settings(daily)
     daily.eval("void openSettings('account'); void openSettings('about')")
     daily.eval("held[1].resume()")
     daily.wait_for("Boolean(dialog.querySelector('[data-tab=about].on'))")
@@ -301,16 +307,21 @@ def test_terminal_failure_offers_retry_without_losing_the_draft(daily):
 
 @pytest.mark.parametrize("action", ["send", "retry"])
 def test_late_send_acknowledgement_cannot_restore_an_already_finished_spinner(daily, action):
-    hold_requests(daily, "path.endsWith('/message')")
+    hold_requests(daily, "path.endsWith('/message') || path.endsWith('/resume')")
     if action == "send":
         key(daily, "Enter")
     else:
-        daily.eval("window.withHeldMessages = api; api = (path, body) => path.endsWith('/rewind') "
-                   "? Promise.resolve({history:[],state:{...view.state},pictures:[]}) : withHeldMessages(path, body); "
-                   "void tryAgain(0, 'Try again')")
+        daily.eval("show({type:'user',text:'Try again',n:0}); "
+                   "show({type:'turn_end',status:'error',turn:3,summary:'Offline'}); "
+                   "show({type:'idle',state:{...view.state,busy:false}})")
+        click(daily, ".receipt .again")
     daily.wait_for("held.length === 1")
-    daily.eval("show({type:'user',text:'Try again',n:0}); "
-               "show({type:'idle', state:{...view.state, busy:false, stopping:false}}); "
+    if action == "retry":
+        assert daily.eval("held[0].path.endsWith('/resume') && held[0].body.turn === 3")
+        daily.eval("show({type:'turn_resume'})")
+    else:
+        daily.eval("show({type:'user',text:'Try again',n:0})")
+    daily.eval("show({type:'idle', state:{...view.state, busy:false, stopping:false}}); "
                "held[0].resolve({result:'started'})")
     daily.wait_for("!view.sending")
     assert daily.eval("!view.state.busy && !$('send').classList.contains('stop')")

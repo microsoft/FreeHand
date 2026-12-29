@@ -54,14 +54,17 @@ def test_settings_reject_non_booleans(client, value):
 def test_current_session_can_enable_disable_and_resume_without_rewriting_prompt_file(client, tmp_path):
     sid, c = create(client, tmp_path)
     prompt = (c.dir / "prompt.md").read_text()
+    config = (c.dir / "config.json").read_bytes()
     for value in (True, False):
         status, result = client.request(f"/api/sessions/{sid}/config", {"key": "progress_updates", "value": value})
         assert status == 200 and result["state"]["progress_updates"] is value
         assert (progress.PROMPT in c.agent.prompt) is value
         assert (c.dir / "prompt.md").read_text() == prompt
         assert session.read_settings()["progress_updates"] is value
-        assert json.loads((c.dir / "config.json").read_text())["progress_updates"] is value
-        c.agent.start()
+        assert (c.dir / "config.json").read_bytes() == config
+        c.closed = True
+        del client.hub.controllers[sid]
+        c = client.hub.controller(sid)
         assert (progress.PROMPT in c.agent.prompt) is value
     assert client.request(f"/api/sessions/{sid}/config", {"key": "progress_updates", "value": 1})[0] == 409
 
@@ -72,9 +75,9 @@ def test_busy_session_defers_prompt_change_until_the_turn_ends(client, tmp_path)
     with c.lock:
         c.busy = True
     status, result = client.request(f"/api/sessions/{sid}/config", {"key": "progress_updates", "value": False})
-    assert status == 200 and result["state"]["pending"]["progress_updates"] is False
+    assert status == 200 and result["state"]["progress_updates"] is True and not result["state"]["pending"]
     assert c.agent.prompt == original and c.state()["progress_updates"] is True
-    assert session.read_settings().get("progress_updates") is None
+    assert session.read_settings()["progress_updates"] is False
     with c.lock:
         c.busy = False
     assert c.apply_pending() is None

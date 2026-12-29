@@ -50,7 +50,39 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Usage | Aggregates local session tokens and costs by model and period, with unknown-price indicators and custom budgets. Not a provider billing or subscription-balance API. |
 | Activity | Lists running, failed/stopped and unread conversations with open, stop and mark-read actions. Never retries tasks automatically. |
 | Trash and recovery | Lists deleted sessions, restores them, or permanently deletes them after typing the session ID. Deleting a conversation does not delete workspace files. |
-| Personalization | English and Simplified Chinese interface labels, font size, font family, density and remappable shortcuts synced with the desktop menu. Model output, diagnostics and Git output are not translated. |
+| Personalization | 16 languages, fonts, density and remappable shortcuts synced with the desktop menu. |
+
+## Interface languages
+
+Web and desktop share the same language preference in **Settings → Appearance**. The first visit uses the first
+supported browser preference, falling back to English. An explicit choice takes precedence on later visits. English
+keeps the browser's regional date and time conventions, including its 12- or 24-hour clock.
+
+The available languages are English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French,
+German, Brazilian Portuguese, Russian, Italian, Turkish, Vietnamese, Indonesian, Polish and Ukrainian. Changing the
+interface does not translate prompts, conversations, filenames, code, diagnostics or Git output.
+
+### Adding or changing labels
+
+1. Add the English key and Simplified Chinese translation to `zh` in `src/freehand/web/i18n.js`. Use complete
+   sentences and numbered placeholders (`$1`, `$2`, …). In the component, use `tr("Open in $1", editorName)`
+   rather than embedding a second language or building a sentence from fragments. Do not translate user data.
+2. Export missing keys for each `src/freehand/web/locale-*.js` language, fill in the JSON values and import them.
+   For example, from the repository root:
+
+   ```sh
+   uv run python scripts/web_locales.py export de > /tmp/freehand-de.json
+   # Translate the empty values, preserving placeholders, newlines and trailing spaces.
+   uv run python scripts/web_locales.py apply de < /tmp/freehand-de.json
+   uv run python scripts/web_locales.py check
+   uv run pytest -q tests/test_web_locales.py tests/test_web_languages.py --require-browser
+   ```
+
+   These steps work offline. The importer merges reviewed translations, removes obsolete keys and rejects
+   incomplete or malformed packs before writing. It does not call a model or require any credentials.
+3. Check the control in the running UI, including after switching languages. A static check covers the source
+   catalog and common literal UI calls, not arbitrary JavaScript or text outside the translated regions. Add a
+   browser test for new rendering paths. Never pass an entire conversation or code block through the translator.
 
 ## Files and context boundaries
 
@@ -84,6 +116,11 @@ files untouched:
 - If another conversation overlapped in the same folder, one-click undo is refused because edits cannot be reliably
   attributed; use a worktree when working in parallel.
 - Older snapshots without an end boundary are also refused in the browser; the terminal restores them whole.
+
+**Revert this file…** in Changes is different: it restores the **entire file** to its state before your last
+message. This discards later edits, including your own. For a new file, the confirmation warns that it will be
+deleted. Use **Put them back** in the notification to recover the version just replaced. A file that changed again
+is not overwritten, and a folder is never replaced with a file by this action.
 
 Conversation-only rewind leaves files untouched. Directory snapshots cannot identify arbitrary external editors or
 provide filesystem-level transactions.

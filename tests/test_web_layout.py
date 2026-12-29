@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -58,8 +60,8 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
 
     page = chrome_page
     sid, other = wb.create(client, True), wb.create(client, True)
-    for key, title in ((sid, "Review notes"), (other, "Prepare slides")):
-        record(client.hub.controller(key).dir, title, 1)
+    record(client.hub.controller(sid).dir, "Review notes", 1)
+    record(client.hub.controller(other).dir, "Prepare slides", 2)
     start(page, client, sid)
     row = f"document.querySelector('[data-menu=\"session:{sid}\"]').closest('.row')"
     page.eval("$('more').click()")
@@ -81,9 +83,12 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     assert page.eval(f"!{row}.classList.contains('unread') && $('inbox').classList.contains('quiet-nav')")
     page.eval(f"document.querySelector('[data-menu=\"session:{other}\"]').closest('.row').click()")
     page.wait_for(f"view.session === {other!r}")
+    order = "[...document.querySelectorAll('#conversation-list .row .name')].map(n => n.textContent)"
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.querySelector('button').click()")
     menu_item(page, "Mark as unread")
-    assert page.eval(f"{row}.matches('.unread') && {row} === document.querySelector('#conversation-list .row')")
+    assert page.eval(f"{row}.matches('.unread')")
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.click()")
     page.wait_for(f"view.session === {sid!r} && !{row}.matches('.unread')")
     assert page.eval("$('inbox').classList.contains('quiet-nav')")
@@ -131,7 +136,7 @@ def test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard(client, chrome
                                 "return {outline: s.outlineStyle, color: s.outlineColor, "
                                 "background: s.backgroundColor, border: s.borderTopColor} })()")
 
-    for theme, neutral in [("light", "rgb(113, 113, 122)"), ("dark", "rgb(155, 155, 164)")]:
+    for theme, neutral in [("light", "rgb(92, 92, 101)"), ("dark", "rgb(164, 164, 173)")]:
         chrome_page.eval(f"applyTheme({json.dumps(theme)})")
         click_control(chrome_page, "#input")
         chrome_page.call("Input.insertText", {"text": "draft"})
@@ -472,3 +477,113 @@ def test_sidebar_resize_handle_hover_shows_only_a_thin_line(client, chrome_page)
                              "getComputedStyle(h, '::after').width]})()")
     assert style == ["rgba(0, 0, 0, 0)", "1px"]
     assert not chrome_page.exceptions
+
+
+def test_the_composer_keeps_to_the_column_of_the_text_at_every_width(client, chrome_page):
+    start(chrome_page, client, wb.create(client))
+    chrome_page.eval("show({type:'user', n:0, text:'Hi'}); show({type:'text', delta:'A reply. '.repeat(60)}); "
+                     "show({type:'turn_end', status:'done'})")
+    chrome_page.wait_for("Boolean(log.querySelector('.say'))")
+    for width in (1440, 900, 390):
+        chrome_page.set_viewport(width, 844)
+        edges = chrome_page.eval("[log.querySelector('.say'), $('composer')].map(n => n.getBoundingClientRect())"
+                                 ".map(b => [Math.round(b.left), Math.round(b.right)])")
+        assert edges[0] == edges[1], width
+        assert edges[1][0] + edges[1][1] == width or width > 760        # a phone's margins are the same on both sides
+    assert not chrome_page.exceptions
+
+
+def test_grey_words_can_be_read_on_every_surface_of_both_themes():
+    css = (Path(__file__).parents[1] / "src/freehand/web/app.css").read_text(encoding="utf-8")
+
+    def light(colour):
+        parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = [c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in parts]
+        return .2126 * r + .7152 * g + .0722 * b
+
+    blocks = [css[css.index(start):] for start in (":root {", "@media (prefers-color-scheme: dark)",
+                                                   ':root[data-theme="dark"] {')]
+    for block in blocks:
+        colour = {name: re.search(rf"--{name}: (#[0-9a-f]{{6}})", block).group(1)
+                  for name in ("bg", "side", "raised", "muted", "faint")}
+        for words in ("muted", "faint"):
+            for ground in ("bg", "side", "raised"):
+                dim, bright = sorted((light(colour[words]), light(colour[ground])))
+                assert (bright + .05) / (dim + .05) >= 4.5, (words, ground, colour)
+
+
+def test_type_and_corners_come_from_one_scale():
+    web = Path(__file__).parents[1] / "src/freehand/web"
+    for sheet in sorted(web.glob("*.css")):
+        css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+        assert re.findall(r"font-size: *[\d.]+px|font: (?:[a-z\d]+ )*[\d.]+px", css) == [], sheet.name
+        corners = re.findall(r"border(?:-\w+-\w+)?-radius: ([^;}]+)", css)
+        # up to 3px is the shape of a small mark (a bar, a legend's square), not a corner
+        assert [c for c in corners if any(float(n) > 3 for n in re.findall(r"([\d.]+)px", c))] == [], sheet.name
+
+
+def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_page):
+    sid = wb.create(client)
+    cwd = client.hub.cwd
+    branch = "feature/" + "-".join(["checkout-redesign-with-new-rounding"] * 3)
+    folders = ["src", "components-for-the-storefront-checkout-" * 3 + "end"]
+    path = "/".join(folders + ["apply_discount.py"])
+    wb.git(cwd, "init", "-b", branch)
+    (cwd / path).parent.mkdir(parents=True)
+    (cwd / path).write_text("rate = 1\n")
+    wb.git(cwd, "add", ".")
+    wb.git(cwd, "commit", "-m", "Initial")
+    (cwd / path).write_text("rate = 2\n")
+    start(chrome_page, client, sid)
+    chrome_page.set_viewport(1280, 800)
+    chrome_page.eval("freehandPanels.refresh({pr:false})")
+    chrome_page.eval("freehandPanels.openPanel('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .file-base'))")
+    chrome_page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")     # its narrowest
+    chrome_page.wait_for("Math.round($('drawer').getBoundingClientRect().width) === 340")
+    # The entrance transform moves the controls past the viewport without changing the drawer's width.
+    chrome_page.wait_for("!$('drawer').getAnimations().some(a => a.animationName === 'drawer-in')")
+    cut = "((n) => n.scrollWidth > n.clientWidth)"
+    look = chrome_page.eval(f"""(() => {{
+      const row = document.querySelector('.git-files .file-name'), q = (css) => row.querySelector(css);
+      const head = document.querySelector('.git-branch b'), chip = document.querySelector('#composer .chip.branch');
+      return {{base: q('.file-base').textContent, dir: q('.file-dir').textContent, hint: row.title,
+        folders: {cut}(q('.file-dir')), name: {cut}(q('.file-base')),
+        heading: [{cut}(head), head.title], chip: [{cut}(chip.querySelector('span')), chip.title.split('\\n')[0]],
+        close: $('drawer-close').getBoundingClientRect().right <= innerWidth,
+        tools: $('drawer-tools').getBoundingClientRect().right <= $('drawer-close').getBoundingClientRect().left}};
+    }})()""")
+    # a path gives up its folders, not the name that tells one row from the next; the whole of it is in the hint
+    assert (look["dir"] + look["base"], look["hint"]) == (path, path)
+    assert look["folders"] and not look["name"]
+    # the branch is cut with a mark wherever it is shown, and named in full in the hint
+    assert look["heading"] == [True, branch] and look["chip"] == [True, branch]
+    # the tabs give way before the panel's own controls leave the window
+    assert look["close"] and look["tools"]
+    # over the diff the path takes the lines it needs, and a name that fits on one is not broken in two
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer .d-file > summary > span'))")
+    head = chrome_page.eval("""(() => {
+      const span = document.querySelector('#drawer .d-file > summary > span'), icon = span.previousElementSibling;
+      const lines = (node) => { const r = document.createRange(); r.selectNodeContents(node);
+        return new Set([...r.getClientRects()].map((box) => Math.round(box.top))).size; };
+      const parts = [...span.childNodes].filter((n) => n.nodeType === 3);
+      return {text: span.textContent, lines: lines(span), name: lines(parts[parts.length - 1]), first: lines(parts[0]),
+        beside: Math.abs(icon.getBoundingClientRect().top - span.getClientRects()[0].top) < 6};
+    })()""")
+    assert head["text"] == path and head["lines"] > 1
+    assert (head["first"], head["name"], head["beside"]) == (1, 1, True)
+    chrome_page.eval("freehandPanels.openPanel('files')")
+    for name in folders:
+        chrome_page.wait_for("[...document.querySelectorAll('.file-row .file-name')]"
+                             f".some(b => b.textContent === {json.dumps(name)})")
+        chrome_page.eval("[...document.querySelectorAll('.file-row .file-name')]"
+                         f".find(b => b.textContent === {json.dumps(name)}).click()")
+    chrome_page.wait_for(f"document.querySelector('.wb-breadcrumb .crumb:disabled')?.textContent === "
+                         f"{json.dumps(folders[-1])}")
+    # the folder being looked at is longer than the panel: it ends in a mark, inside the row
+    assert chrome_page.eval(f"""(() => {{
+      const here = document.querySelector('.wb-breadcrumb .crumb:disabled'), bar = here.parentElement;
+      return {cut}(here) && here.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+    }})()""")
+    assert not chrome_page.exceptions
+

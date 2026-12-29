@@ -1,23 +1,22 @@
 /* Suggestions are not drafts. Only accepting one writes to the editor; nothing here ever sends a message. */
 (() => {
   const hint = $("next-question"), words = $("next-question-text");
-  const placeholder = input.placeholder;
   // Already-submitted attempts kept across in-app conversation switches, keyed by session id.
   const kept = new Map();
-  let job = null, navigating = false;
+  let job = null, navigating = false, inComposition = false;
 
   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
   const empty = () => !input.value && !attachments();
   const current = (item) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
-  const restorable = () => job?.accepted && !job.dismissed && current(job) && !attachments();
+  // Editing only hides an already-paid-for suggestion; pending requests still get cancelled.
+  const restorable = (item = job) => item?.text && !item.dismissed && current(item) && !attachments();
   const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
-    && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
+    && !atWork(view.state) && !inComposition && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide = () => {
     hint.hidden = true;
-    input.placeholder = placeholder;
     input.removeAttribute("aria-describedby");
   };
   const remember = (item) => {
@@ -34,7 +33,6 @@
     words.textContent = item.text;
     words.title = item.text;
     hint.hidden = false;
-    input.placeholder = "";
     input.setAttribute("aria-describedby", "next-question-text");
   };
   const display = (result, item = job) => {
@@ -118,7 +116,7 @@
       if (job) { cancel(); return; }
       const saved = view.session ? kept.get(view.session) : null;
       if (!saved || !view.state) return;
-      if (saved.accepted && !saved.dismissed && current(saved) && !attachments()) {
+      if (restorable(saved)) {
         job = saved;
         hide();
         return;
@@ -156,7 +154,7 @@
     const item = job = {
       session: view.session, turn: view.state.suggestion_turn,
       dismissed: false, requested: false, status: "waiting", text: "",
-      accepted: false, left: false, timer: null, inFlight: null,
+      left: false, timer: null, inFlight: null,
     };
     item.timer = setTimeout(() => {
       item.timer = null;
@@ -172,9 +170,14 @@
   const pageHide = () => {
     navigating = true;
     hide();
-    // Preserve page-close and reload behavior: cancel pending work, keep finished cached results.
-    if (!job?.text) cancel();
-    if (job) { clearTimeout(job.timer); job.timer = null; }
+    if (job) clearTimeout(job.timer);
+    // A detached session no longer receives events. Only the server knows if its attempt finished meanwhile.
+    for (const item of new Set([...kept.values(), job])) {
+      if (!item?.requested || item.dismissed || item.text || (!item.inFlight && item.status !== "pending")) continue;
+      item.dismissed = true;
+      api(`/api/sessions/${item.session}/suggestion`, {turn: item.turn, cancel: true, pending_only: true},
+          undefined, {keepalive: true}).catch(() => {});
+    }
     job = null;
     kept.clear();
   };
@@ -196,11 +199,7 @@
   const resume = () => { navigating = false; sync(); };
   const accept = () => {
     if (hint.hidden || !job?.text || !matches(job) || job.dismissed) return false;
-    const text = job.text;
-    // Acceptance is not dismissal: clearing this draft may restore the same already-paid-for suggestion.
-    job.accepted = true;
-    hide();
-    setInput(text);
+    setInput(job.text);
     grow();
     return true;
   };
@@ -212,7 +211,8 @@
     } else if (!empty()) cancel();
   };
   window.freehandSuggestions = {sync, cancel, accept, display, draftChanged, editing, leave, resume, forget};
-  input.addEventListener("compositionstart", cancel);
+  input.addEventListener("compositionstart", () => { inComposition = true; editing(); });
+  input.addEventListener("compositionend", () => { inComposition = false; draftChanged(); });
   addEventListener("freehand-state", sync);
   addEventListener("pagehide", pageHide);
   addEventListener("pageshow", resume);

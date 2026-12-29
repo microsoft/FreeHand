@@ -141,7 +141,8 @@ def test_setting_defaults_scopes_and_boolean_validation(client, tmp_path):
         assert client.request(f"/api/sessions/{sid}/config", {"key": "next_question", "value": value})[0] == 409
     first.busy = True
     assert client.request(f"/api/sessions/{sid}/config", {"key": "next_question", "value": True})[0] == 200
-    assert first.pending == {"next_question": True} and not first.state()["next_question"]
+    assert not first.pending and not first.state()["next_question"]
+    assert session.read_settings()["next_question"] is True
     first.busy = False
     first.apply_pending()
     assert first.state()["next_question"] is True and session.read_settings()["next_question"] is True
@@ -226,6 +227,27 @@ def test_reopened_controller_preserves_completed_turn_and_cached_prediction(clie
     finally:
         reopened.closed = True
         reopened.suggestions.cancel()
+
+
+def test_pagehide_preserves_a_suggestion_that_finished_while_away(client, tmp_path):
+    sid, controller = create(client, tmp_path)
+    controller.configure("next_question", True)
+    controller.emit({"type": "turn_end", "status": "replied", "summary": "done"})
+    turn = controller.state()["suggestion_turn"]
+    path = f"/api/sessions/{sid}/suggestion"
+    unload = {"turn": turn, "cancel": True, "pending_only": True}
+    cached = {"turn": turn, "status": "ready", "text": "Run the tests"}
+    controller.suggestions.save(cached)
+    assert client.request(path, unload)[1] == cached
+    assert controller.suggestions.saved == cached
+    # An explicit dismissal still wins, and a pending request must stop even without an active tab.
+    assert client.request(path, {"turn": turn, "cancel": True})[1]["status"] == "cancelled"
+    controller.suggestions.save({"turn": turn, "status": "pending", "text": ""})
+    controller.suggestions.stop = threading.Event()
+    assert client.request(path, {**unload, "turn": "stale"})[1]["status"] == "stale"
+    assert not controller.suggestions.stop.is_set()
+    assert client.request(path, unload)[1]["status"] == "cancelled"
+    assert controller.suggestions.stop.is_set()
 
 
 def test_inflight_suggestion_status_check_does_not_start_second_model_call(tmp_path, monkeypatch):

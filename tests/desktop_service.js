@@ -67,12 +67,17 @@ function harness(first) {
     },
     require(name) {
       if (name === "electron") return {
-        app: { isPackaged: true, getPath: () => "/unused", requestSingleInstanceLock: () => false, quit() {} },
+        app: { isPackaged: true, getVersion: () => "0.2.0", getPath: () => "/unused",
+          requestSingleInstanceLock: () => false, quit() {} },
+        Menu: { buildFromTemplate: items => ({ popup({ window }) {
+          assert.equal(window, h.window);
+          h.menu = Array.from(items, item => item.role ? [item.role, item.enabled !== false] : item.type);
+        } }) },
         BrowserWindow: FakeWindow, ipcMain: { on() {}, handle() {} },
       };
       if (name === "node:fs") return { readFileSync(file) {
         assert.equal(file, "/unused/state.json");
-        return JSON.stringify({ session: "#session/s1" });
+        return JSON.stringify({ session: "#session/s1", automaticUpdates: h.auto });
       } };
       if (name === "node:os") return { homedir: () => "/home" };
       if (name === "node:path") return path.posix;      // the paths below are POSIX ones wherever the test runs
@@ -111,6 +116,12 @@ function harness(first) {
     context.setTimeout = setImmediate;
     return context.smokeFrame({ capturePage, executeJavaScript });
   };
+  h.saveForUpdate = () => context.updateOptions().saveDrafts();
+  h.updateMode = () => vm.runInContext(`(() => {
+    checkUpdates = () => "ask";
+    startBackgroundUpdates = () => "download";
+    return checkAfterLaunch();
+  })()`, context);
   h.launch = () => context.launchWithRecovery();
   h.restart = () => context.restartService(false);
   h.state = () => vm.runInContext("({address, allowedOrigin, serviceStale, restarting})", context);
@@ -120,6 +131,43 @@ function harness(first) {
 }
 
 async function check() {
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    h.flush = async () => false;
+    await assert.rejects(h.saveForUpdate(), /draft/i);
+    h.flush = async () => true;
+    await h.saveForUpdate();
+    for (const value of [undefined, null, false, "true", 1, true]) {
+      h.auto = value;
+      const mode = value === undefined || value === true ? "download" : "ask";
+      assert.equal(h.updateMode(), mode, "default on; respect explicit opt-out and reject malformed preferences");
+    }
+  }
+  {
+    const h = harness({ url: NEW });
+    await h.launch();
+    const rightClick = (isEditable, selectionText, flags) => {
+      h.menu = null;
+      const editFlags = { canUndo: false, canRedo: false, canCut: false, canCopy: false,
+        canPaste: false, canSelectAll: false, ...flags };
+      h.window.webContents.emit("context-menu", {}, { isEditable, selectionText, editFlags });
+      return h.menu;
+    };
+    assert.deepEqual(rightClick(true, "", { canPaste: true }), [
+      ["undo", false], ["redo", false], "separator", ["cut", false], ["copy", false],
+      ["paste", true], "separator", ["selectAll", false],
+    ]);
+    const selected = { canUndo: true, canCut: true, canCopy: true, canSelectAll: true };
+    assert.deepEqual(rightClick(true, "draft", selected), [
+      ["undo", true], ["redo", false], "separator", ["cut", true], ["copy", true],
+      ["paste", false], "separator", ["selectAll", true],
+    ]);
+    assert.deepEqual(rightClick(false, "reply", { canCopy: true }), [["copy", true]]);
+    assert.equal(rightClick(false, "reply", {}), null);
+    assert.equal(rightClick(false, "", { canCopy: true }), null);
+  }
+
   {
     const h = harness();
     const blank = { resize: () => ({ toBitmap: () => Buffer.from([15, 15, 17, 255, 15, 15, 17, 255]) }) };

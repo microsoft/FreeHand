@@ -11,8 +11,16 @@ import uuid
 import urllib.error
 
 from freehand import session
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
+
+
+def valid_icon(icon: Any) -> bool:
+    if not isinstance(icon, dict) or icon.keys() != {"text", "color"}:
+        return False
+    text, color = icon["text"], icon["color"]
+    return (isinstance(text, str) and 1 <= len(text) <= 2 and text.strip() == text and text.isprintable()
+            and isinstance(color, str) and bool(re.fullmatch(r"#[0-9a-fA-F]{6}", color)))
 
 
 def config_of(settings: dict) -> dict:
@@ -137,6 +145,7 @@ def overview() -> dict:
     presets = [service_preset(name, spec) for name, spec in session.SERVICES.items()]
     items = [{"id": cid, "name": p["name"], "config": p["config"], "credential": credential(p["config"]),
               "default_model": session.DEFAULT_MODELS.get(p["config"].get("provider") or providers.RESPONSES),
+              "icon": p.get("icon") if valid_icon(p.get("icon")) else None,
               "models": p.get("models") if isinstance(p.get("models"), list) else None}
              for cid, p in data["connections"].items()]
     presets[:0] = [
@@ -227,7 +236,7 @@ def saved_models(cfg: dict) -> list[str] | None:
 
 def mutate(request: dict) -> dict:
     operation = request.get("operation", "save")
-    require(operation in ("save", "activate", "delete", "models"), "Unknown connection operation.")
+    require(operation in ("save", "activate", "delete", "models", "icon"), "Unknown connection operation.")
     for flag in ("default", "remove_key", "confirm"):
         require(flag not in request or type(request[flag]) is bool, f"{flag} must be true or false.")
     cid = request.get("id")
@@ -243,8 +252,11 @@ def mutate(request: dict) -> dict:
                 "Use GitHub Copilot sign-in instead of saving an API key.")
         require(not (key and request.get("remove_key")), "Choose either replacing or removing the key.")
     models = clean_models(request.get("models")) if operation == "models" else None
-    if operation == "models":
+    if operation in ("models", "icon"):
         require(cid is not None, "Choose a connection.")
+    if operation == "icon":
+        require("icon" in request and (request["icon"] is None or valid_icon(request["icon"])),
+                "Choose one or two characters and a background color.")
     check_required = False
     with session._settings_lock():
         data = materialize(session.read_settings())
@@ -279,6 +291,8 @@ def mutate(request: dict) -> dict:
             # a rename or model save keeps a saved list; any other hand-edited value is dropped here
             if previous and isinstance(previous.get("models"), list) and previous["models"]:
                 profile["models"] = list(previous["models"])
+            if previous and valid_icon(previous.get("icon")):
+                profile["icon"] = previous["icon"]
             profiles[cid] = profile
             if request.get("default") is True:
                 activate(data, cid)
@@ -288,14 +302,19 @@ def mutate(request: dict) -> dict:
             if request.get("model") is not None:
                 # A pick from the grouped picker for a connection without a default model: only the model is
                 # set on the stored profile, never a config snapshot from the client (edits made elsewhere survive).
-                require(isinstance(request["model"], str) and 0 < len(request["model"].strip()) <= 200,
-                        "Choose a model (1–200 characters).")
+                models = clean_models([request["model"]])
+                require(bool(models), "Choose a model (1–1000 characters).")
                 config = deepcopy(config)
-                config["model"] = request["model"].strip()
+                config["model"] = models[0]
                 profiles[cid]["config"] = config
             require(config.get("model") or session.DEFAULT_MODELS.get(config.get("provider") or providers.RESPONSES),
                     "Choose a default model before using this connection for new conversations.")
             activate(data, cid)
+        elif operation == "icon":
+            if request["icon"] is None:
+                profiles[cid].pop("icon", None)
+            else:
+                profiles[cid]["icon"] = request["icon"]
         elif operation == "models":
             # Saving none removes the key: with a list and without one are the only two states.
             if models:
@@ -338,6 +357,61 @@ def picker_config(cid: str | None, cwd: Path) -> dict:
         cfg.update(session.gateway_route(str(config.get("model") or session.DEFAULT_MODEL), gw))
     cfg["connection_id"] = cid
     return cfg
+
+
+def session_route(cid: Any, model: Any, cwd: Path, effort: Any = None) -> tuple[dict, list[str]]:
+    """What moves a running session to saved connection *cid* with *model*: the settings a new session there would
+    get, and the connection settings to drop because that connection does not set them. The session keeps its
+    reasoning *effort* where the model takes it."""
+    cfg = picker_config(cid, cwd)
+    profile = materialize(session.read_settings())["connections"][cid]
+    names = clean_models([model])
+    require(bool(names), "Choose a model (1–1000 characters).")
+    # A compatible endpoint may run without a key; every other service fails its first call when not signed in.
+    require(cfg.get("provider") == providers.CHAT or credential(profile["config"])["ready"],
+            f"Sign in to {profile['name']} in Settings before using its models.", 409)
+    cfg["model"] = names[0]
+    if cfg.get("gateway"):
+        cfg.update(session.gateway_route(names[0], cfg["gateway"]))
+    cfg["model_defaults"] = {k: cfg.get(k) for k in ("reasoning_effort", "context_window", "max_output_tokens",
+                                                     "image_max_bytes", "request_extra", "service_tier")}
+    if effort and not cfg.get("model_options"):
+        cfg["reasoning_effort"] = effort
+    cfg.update(session.model_changes(cfg, names[0]))
+    # Persistent, say, is one service's mode: what the session had becomes the nearest level this model takes.
+    cfg["reasoning_effort"] = session.fit_effort(cfg.get("reasoning_effort"), session.model_efforts(cfg, names[0]))
+    keys = (*session.CONNECTION_SETTINGS, "accounts", "model_defaults", "connection_id")
+    return {k: cfg[k] for k in keys if cfg.get(k) is not None}, [k for k in keys if cfg.get(k) is None]
+
+
+def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
+    """Point a running session at another saved connection, between turns. Another API format converts the
+    transcript, as a gateway's /model switch does. The same format only changes where requests go: reasoning the new
+    service rejects is removed by the runtime's own recovery. Returns whether the transcript was converted."""
+    before, provider = agent.cfg.get("connection_id"), changes["provider"]
+    converted = provider != agent.provider.name
+    if converted:
+        agent.switch_api(changes["model"], provider,
+                         **{k: v for k, v in changes.items() if k not in ("model", "provider")})
+    else:
+        if hasattr(agent.provider, "close"):
+            agent.provider.close()                       # a connection kept open belongs to the old address
+        agent.provider = providers.get(provider)
+        agent.cfg.update(changes)
+        agent.request_ends = []                          # cache points of the old service
+        agent._last_wire, agent._keepalive_off = None, False
+    for key in removed:
+        agent.cfg.pop(key, None)
+    agent.journal("connection_switch", model=changes["model"], before=before, after=changes["connection_id"])
+    return converted
+
+
+def write_session_route(path: Path, changes: dict, removed: list[str]) -> None:
+    cfg = json.loads(osutil.read_text(path))
+    cfg.update(changes)
+    for key in removed:
+        cfg.pop(key, None)
+    session._atomic_write_json(path, cfg)
 
 
 def models(request: dict, cwd: Path) -> dict:

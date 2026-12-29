@@ -49,7 +49,7 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 ## ニュース
 
 - **[2026.12]** 🪟 **Windows ネイティブ対応のプレビューを開始しました。** WSL なしで CLI、ウェブ版、デスクトップ版（x64）を利用できます。
-  [ソースからのビルド手順](docs/windows.md)をご覧ください。
+  [インストール手順](docs/windows.md)をご覧ください。
 - **[2026.12]** ⭐ Freehand にスターを付けてくださった皆さん、ありがとうございます！[Stargazers ページ](https://microsoft.github.io/FreeHand/stargazers/)で全員をご覧いただけます。
 - **[2026.12]** 📄 [Freehand の論文](https://arxiv.org/abs/2612.02442) を公開し、`freehand-ai` を [PyPI](https://pypi.org/project/freehand-ai/) でオープンソース化しました。
 
@@ -59,11 +59,12 @@ Codex、Claude Code、Gemini CLI、OpenCode、Pi、DeepSeek Harness と比較し
 デスクトップ版は macOS（Apple Silicon と Intel）、Linux x64、Windows x64 向けです。
 詳しくは [desktop/README.md](desktop/README.md) を参照してください。
 
-**ネイティブ Windows:** PyPI で公開済みの 0.1.6 は Windows 非対応です。
+**ネイティブ Windows（プレビュー版）:** Freehand 0.2.0 以降が必要です。
 
-- **デスクトップ版：** [Windows x64 版をソースからビルド](#windows-x64)します。CLI を別途インストールする必要はありません。
+- **デスクトップ版：** [Windows x64 版をインストール](#windows-x64)します。CLI を別途インストールする必要はありません。
 - **CLI とウェブ版：** [Git for Windows](https://git-scm.com/download/win) と [uv](https://docs.astral.sh/uv/) をインストールし、
-  PowerShell でリポジトリのルートから `.\install.ps1` を実行します。次に `freehand doctor` で Git Bash を確認してください。
+  PowerShell で `uv tool install --python 3.12 freehand-ai` を実行します。次に `freehand doctor` で Git Bash を確認してください。
+  ソースからインストールする場合は、リポジトリのルートで `.\install.ps1` を実行します。
 
 更新方法と制限事項については [Windows ガイド](docs/windows.md) を参照してください。
 
@@ -116,19 +117,10 @@ freehand web              # the same sessions in a browser window
 
 #### Windows x64
 
-Windows プレビュー版はソースからビルドします。[Git for Windows](https://git-scm.com/download/win)、
-[uv](https://docs.astral.sh/uv/)、[Node.js](https://nodejs.org/) 22.12 以降をインストールし、
-リポジトリのルートで PowerShell を開いて次のコマンドを実行してください。
-
-```powershell
-uv sync --locked
-cd desktop
-npm ci
-npm run dist
-```
-
-`desktop\dist` 内の `Freehand-Beta-Setup-*.exe` をダブルクリックしてインストールし、スタートメニューから **Freehand** を開きます。
-このインストーラーは未署名で、CLI も含まれています。インストールせずに試すには、最後の `npm run dist` の代わりに `npm start` を実行してください。
+[Git for Windows](https://git-scm.com/download/win) をインストールしてから、[GitHub Releases](https://github.com/microsoft/FreeHand/releases) の
+`Freehand-Setup-*.exe` をダウンロードして実行し、スタートメニューから **Freehand** を開きます。CLI も含まれています。
+プレビュー版のインストーラーは未署名です。SmartScreen にブロックされた場合は、`SHA256SUMS-desktop.txt` でファイルを確認してから
+**詳細情報**、**実行** の順に選択してください。[ソースからビルド](docs/windows.md#build-the-desktop-app)することもできます。
 
 #### macOS と Linux
 
