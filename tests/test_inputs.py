@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import subprocess
+import zlib
 
 import pytest
 from prompt_toolkit.document import Document
@@ -156,6 +158,47 @@ def test_a_native_windows_path_names_an_image(tmp_path, quote):
     assert [p for p, _ in images] == [path] and problems == []
     assert inputs.image_path(spelling, tmp_path) == path
     assert inputs.image_path(r"Pictures\shot.png", tmp_path) == path     # relative, as Explorer's address bar shows
+
+
+@pytest.fixture
+def wayland_clipboard(monkeypatch):
+    offers = {}
+
+    def run(args, **kwargs):
+        if args == ["wl-paste", "--list-types"]:
+            return subprocess.CompletedProcess(args, 0, "\n".join(offers))
+        assert args[:2] == ["wl-paste", "--type"]
+        return subprocess.CompletedProcess(args, 0, offers[args[2]])
+
+    monkeypatch.setattr(inputs.sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: name if name == "wl-paste" else None)
+    monkeypatch.setattr(inputs.subprocess, "run", run)
+    return offers
+
+
+def test_wayland_clipboard_prefers_png(wayland_clipboard):
+    wayland_clipboard.update({"image/bmp": b"unused", "image/png": PNG})
+    assert inputs.clipboard_image() == PNG
+
+
+@pytest.mark.parametrize("bits,height,masks", [(24, 2, b""), (32, -2, b""),
+                                               (32, 2, struct.pack("<III", 0xff0000, 0xff00, 0xff))])
+def test_wayland_bmp_screenshot(wayland_clipboard, bits, height, masks):
+    # One red pixel above one blue pixel. The fourth byte is padding (24-bit) or reserved (32-bit).
+    red, blue = b"\x00\x00\xff\x00", b"\xff\x00\x00\x00"
+    offset = 54 + len(masks)
+    header = struct.pack("<2sI4xIIiiHHII16x", b"BM", offset + 8, offset, 40, 1, height, 1, bits, 3 if masks else 0, 8)
+    wayland_clipboard["image/bmp"] = header + masks + (blue + red if height > 0 else red + blue)
+    png = inputs.clipboard_image()
+    assert png and png.startswith(PNG[:8])
+    assert struct.unpack_from(">IIBB", png, 16) == (1, 2, 8, 2)
+    assert zlib.decompress(png[png.index(b"IDAT") + 4:]) == b"\x00\xff\x00\x00\x00\x00\x00\xff"
+
+
+def test_wayland_rejects_truncated_bmp(wayland_clipboard):
+    wayland_clipboard["image/bmp"] = struct.pack("<2sI4xIIiiHH20x", b"BM", 54, 54, 40, 10000, 10000, 1, 32)
+    assert inputs.clipboard_image() is None
 
 
 @pytest.fixture
