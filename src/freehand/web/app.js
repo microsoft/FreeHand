@@ -387,8 +387,14 @@ async function copy(text, said = "copied", button = null) {
       clearTimeout(button._copyTimer);
       button.replaceChildren(icon("check"));
       button.classList.add("copied");
-      button.title = "Copied";
-      button.setAttribute("aria-label", "Copied");
+      if (button.matches(".web-copy")) {
+        button.removeAttribute("title");
+        button.setAttribute("aria-label", said);
+        showLinkConfirmation(button, said);
+      } else {
+        button.title = "Copied";
+        button.setAttribute("aria-label", "Copied");
+      }
       button._copyTimer = setTimeout(() => {
         const [html, title, label] = button._copyOriginal;
         button.innerHTML = html;
@@ -1887,6 +1893,37 @@ function showPictures(pictures, at) {
   }, "picture").finally(() => cleanup());
 }
 
+function showLinkConfirmation(button, text) {
+  const badge = el("span", "link-confirmation");
+  badge.dataset.label = text;
+  badge.setAttribute("aria-hidden", "true");
+  badge.append(icon("check"));
+  button.append(badge);
+  // Short links at the start of a line may not have enough room to expand to the left.
+  const viewport = button.closest(".table, #log, #drawer-body");
+  if (!viewport) return;
+  const bounds = viewport.getBoundingClientRect();
+  const left = badge.getBoundingClientRect().left;
+  if (left < bounds.left) badge.style.right = `${left - bounds.left}px`;
+}
+
+function bindMarkdown(node) {
+  // Keep the button outside the anchor so copying never follows the link, even for a linked image.
+  for (const link of node.querySelectorAll("a.web-link")) {
+    const wrap = el("span", "web-ref"), button = el("button", "web-copy");
+    button.type = "button";
+    button.title = "Copy link address";
+    button.setAttribute("aria-label", button.title);
+    button.append(icon("copy"));
+    button.addEventListener("click", () => {
+      copy(link.getAttribute("href"), freehandI18n.translate("Link copied"), button);
+    });
+    link.replaceWith(wrap);
+    wrap.append(link, button);
+  }
+  bindReplyImages(node);
+}
+
 function bindReplyImages(node) {
   for (const img of node.querySelectorAll("img.md-img")) {
     if (!view.session) { img.replaceWith(img.alt || img.dataset.path); continue; }
@@ -2613,7 +2650,7 @@ function renderMarkdown(node, text) {
   if (changed) node.append(changed);
   if (foot) node.append(foot);
   if (focus?.isConnected) focus.focus({ preventScroll: true });
-  bindReplyImages(node);
+  bindMarkdown(node);
 }
 
 // Keep a character at the same screen height when wrapping changes, not merely the old scrollTop in pixels.
@@ -2855,7 +2892,7 @@ function drawFilePreview() {
       const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
       if (md && !tab.source) {
         body.innerHTML = markdown(tab.data.text);
-        bindReplyImages(body);
+        bindMarkdown(body);
       } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop());
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
@@ -7962,7 +7999,7 @@ function findTextRanges(query, scope) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
         text += node.data;
-      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
+      } else if (node.matches?.(".web-icon, .web-copy, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
         continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);

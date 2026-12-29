@@ -335,6 +335,8 @@
     "Copy diagnostics": "复制诊断信息",
     "Copy image": "复制图片",
     "Copy its path": "复制路径",
+    "Link copied": "链接已复制",
+    "Copy link address": "复制链接地址",
     "Copy path": "复制路径",
     "Copy reply": "复制回复",
     "Copy saved": "副本已保存",
@@ -1788,7 +1790,7 @@
   const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
     + ".file-name,.commit-row,.palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,"
     + "#next-question-text,.raw,.receipt .said:not(.builtin)";
-  const roots = ".code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+  const roots = ".web-ref,.code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,#log details.work > summary,#log .turn > summary,#log .step.asked > summary,"
     + "#log .retry-status,"
     + "#log .note,#log .asked-skipped,"
@@ -1806,7 +1808,7 @@
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools,.web-copy")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));

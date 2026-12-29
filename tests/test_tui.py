@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 
+import pytest
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.screen import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -125,6 +126,70 @@ def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
     r = ui.Renderer(Console(file=buf, width=100))
     r.replay(cut)
     assert "not kept in the log" in buf.getvalue()
+
+
+def test_a_paste_without_text_attaches_the_clipboard_image_or_says_why_not(tmp_path, monkeypatch):
+    """Cmd+V on a copied screenshot: VS Code's terminal pastes the clipboard's text, which is none (#1249)."""
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+    messages = []
+    monkeypatch.setattr(app, "flash", messages.append)
+    monkeypatch.setattr(ui.sys, "platform", "darwin")
+    monkeypatch.setattr(inputs, "clipboard_image", lambda: PNG)
+    assert app.on_paste("") == "[Image #1] " and app.images[1] == ("clipboard", PNG) and not messages
+
+    monkeypatch.setattr(inputs, "clipboard_image", lambda: None)
+    assert app.on_paste("") == "" and len(app.images) == 1
+    assert messages == ["Nothing to paste: no text or image on the clipboard"]          # Cmd+V is what they pressed
+    assert app.on_paste(" ") == " " and len(messages) == 1                              # a pasted space is text
+
+    def broken():
+        raise inputs.ClipboardError("osascript did not answer")
+    monkeypatch.setattr(inputs, "clipboard_image", broken)
+    assert app.on_paste("") == "" and "no image could be read (osascript did not answer)" in messages[-1]
+    assert app.paste_image() is None and messages[-1] == "Could not read the clipboard (osascript did not answer)"
+
+
+def test_an_empty_paste_in_the_terminal_puts_the_image_in_the_input(tmp_path, monkeypatch):
+    from repl_driver import Driver, wait_until
+    monkeypatch.setattr(inputs, "clipboard_image", lambda: PNG)
+    srv = FakeResponses([[say("unused")]])
+    session.save_setting("api_base", srv.url)
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        prompt = drv.app.prompt
+        drv.send("look at \x1b[200~\x1b[201~")
+        wait_until(lambda: prompt.buffer.text == "look at [Image #1] ")
+        monkeypatch.setattr(inputs, "clipboard_image", lambda: None)
+        drv.send("\x1b[200~\x1b[201~")
+        wait_until(lambda: prompt.flash_text.startswith("Nothing to paste"))
+        assert prompt.buffer.text == "look at [Image #1] "
+        drv.send("\x15")                                                                # Ctrl-D quits on an empty input
+        wait_until(lambda: not prompt.buffer.text)
+    finally:
+        drv.quit()
+
+
+def test_a_clipboard_that_cannot_be_read_is_not_an_empty_one(monkeypatch):
+    def slow(args, **kw):
+        raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+
+    def absent(args, **kw):
+        raise FileNotFoundError(2, "No such file or directory", args[0])
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", slow)
+    with pytest.raises(inputs.ClipboardError, match="osascript did not answer"):
+        inputs.clipboard_image()
+    monkeypatch.setattr(subprocess, "run", absent)
+    with pytest.raises(inputs.ClipboardError, match="osascript"):
+        inputs.clipboard_image()
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: None)
+    with pytest.raises(inputs.ClipboardError, match="xclip"):
+        inputs.clipboard_image()
+    monkeypatch.setattr(inputs.shutil, "which", lambda name: "/usr/bin/xclip" if name == "xclip" else None)
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, "TARGETS\n", ""))
+    assert inputs.clipboard_image() is None                                             # read, and no image on it
 
 
 def test_no_image_hint_does_not_suggest_mac_shortcuts_on_windows(monkeypatch):

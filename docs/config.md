@@ -445,6 +445,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `theme` | `dark`, `light`, `auto` | asked of the terminal | written by `/theme`; `auto` asks the terminal at every start |
 | `editor_mode` | `emacs`, `vim` | `emacs` | the input's keys; written by `/vim` |
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
+| `keys` | `{"answer": "f4"}` | `{"answer": "f2"}` | terminal only: the key that leaves a pending question for your draft and returns to it, a function key (not F3) or Ctrl with a letter such as `ctrl-y` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
 | `web_projects` | object | none | added and hidden folders and custom [project names](#sidebar-lists) |

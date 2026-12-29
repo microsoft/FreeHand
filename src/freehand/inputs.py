@@ -326,9 +326,14 @@ def find_images(text: str, cwd: Path, max_bytes: int = attachments.OUTPUT_MAX, *
     return images, problems
 
 
+class ClipboardError(Exception):
+    """The clipboard could not be read at all, which is not the same as holding no image."""
+
+
 def clipboard_image() -> bytes | None:
-    """The image on the clipboard as PNG bytes, or None. macOS reads it with osascript (PNG, or TIFF converted with
-    sips); Linux with wl-paste on Wayland or xclip on X11; Windows with PowerShell."""
+    """The image on the clipboard as PNG bytes, or None when it holds none. macOS reads it with osascript (PNG, or
+    TIFF converted with sips); Linux with wl-paste on Wayland or xclip on X11; Windows with PowerShell. Raises
+    ClipboardError when the reader is missing, fails to start or does not answer."""
     try:
         if sys.platform == "win32":
             with tempfile.TemporaryDirectory() as tmp:
@@ -362,15 +367,19 @@ def clipboard_image() -> bytes | None:
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
                 return subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout or None
+            return None
         if shutil.which("xclip"):
             targets = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"], capture_output=True,
                                      text=True, timeout=5).stdout
             if "image/png" in targets.split():
                 return subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True,
                                       timeout=5).stdout or None
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return None
+            return None
+    except subprocess.TimeoutExpired as exc:
+        raise ClipboardError(f"{Path(str(exc.cmd[0])).name} did not answer") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClipboardError(str(exc) or type(exc).__name__) from exc
+    raise ClipboardError("install wl-clipboard (Wayland) or xclip (X11)")
 
 
 def image_path(text: str, cwd: Path) -> Path | None:

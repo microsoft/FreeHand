@@ -1615,7 +1615,7 @@ class Interactive:
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
-        if not self.stopping:
+        if not self.stopping and not (self.prompt and self.prompt.question):   # there Esc is the dialog's
             parts.append("esc to interrupt")
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
@@ -1719,16 +1719,27 @@ class Interactive:
             text = text.replace(f"[Image #{n}]", shlex.quote(path))
         return re.sub(r"\[Image #\d+\] ?", "", text)
 
-    def paste_image(self) -> str | None:
-        data = inputs.clipboard_image()
+    def paste_image(self, pasted: bool = False) -> str | None:
+        """Ctrl-V, or (*pasted*) a paste that brought no text. Every way out says something: a key that seems to do
+        nothing cannot be told from one the terminal never passed on."""
+        try:
+            data = inputs.clipboard_image()
+        except inputs.ClipboardError as exc:
+            self.flash(f"Nothing to paste: no text on the clipboard, and no image could be read ({exc})" if pasted
+                       else f"Could not read the clipboard ({exc})")
+            return None
         if not data:
-            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
-            self.flash("No image on the clipboard" + hint)
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" and not pasted else ""
+            self.flash(("Nothing to paste: no text or image on the clipboard" if pasted else
+                        "No image on the clipboard") + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
 
     def on_paste(self, data: str) -> str:
+        if not data:
+            # The terminal's own paste key (Cmd+V) sends the clipboard's text, and a copied screenshot has none.
+            return self.paste_image(pasted=True) or ""
         path = inputs.image_path(data, self.cwd)
         if path:
             token = self.add_image(attachments.read(path), path.name)
@@ -1769,10 +1780,15 @@ class Interactive:
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
+        keys = settings.get("keys") if isinstance(settings.get("keys"), dict) else {}
+        answer_key = tui.parse_key(keys.get("answer", tui.ANSWER_KEY[0]))
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
-                             vim=settings.get("editor_mode") == "vim")
+                             vim=settings.get("editor_mode") == "vim", answer_key=answer_key or tui.ANSWER_KEY)
+        if answer_key is None:
+            area.flash('"keys": {"answer": …} in the config is not a function key or Ctrl with a letter: F2 answers',
+                       10.0)
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area

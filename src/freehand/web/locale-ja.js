@@ -350,6 +350,8 @@ export default {
   "Copy diagnostics": "診断情報をコピー",
   "Copy image": "画像をコピー",
   "Copy its path": "パスをコピー",
+  "Link copied": "リンクをコピーしました",
+  "Copy link address": "リンクのアドレスをコピー",
   "Copy path": "パスをコピー",
   "Copy reply": "返信をコピー",
   "Copy saved": "コピーを保存しました",

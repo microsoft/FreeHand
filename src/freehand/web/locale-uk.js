@@ -380,6 +380,8 @@ export default {
   "Copy diagnostics": "Копіювати діагностичні дані",
   "Copy image": "Копіювати зображення",
   "Copy its path": "Копіювати шлях",
+  "Link copied": "Посилання скопійовано",
+  "Copy link address": "Копіювати адресу посилання",
   "Copy path": "Копіювати шлях",
   "Copy reply": "Копіювати відповідь",
   "Copy saved": "Копію збережено",
