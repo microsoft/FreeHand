@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -1014,8 +1015,28 @@ def copy_journal(src: Path, new: Path) -> None:
         return
     target = new / "log" / "journal.jsonl"
     target.parent.mkdir(parents=True, exist_ok=True)
+    source_outputs = (src / "log" / "outputs").resolve()
+    target_outputs = new / "log" / "outputs"
+    lines = []
+    for line in data[:end].splitlines(keepends=True):
+        try:
+            record = json.loads(line)
+            output = record.get("output") if isinstance(record, dict) else None
+            relative = Path(output).resolve().relative_to(source_outputs) if isinstance(output, str) else None
+        except (ValueError, OSError):
+            relative = None
+        if relative is not None:
+            source = source_outputs / relative
+            if source.is_file():
+                target_outputs.mkdir(parents=True, exist_ok=True)
+                destination = target_outputs / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+                record["output"] = str(destination)
+                line = (json.dumps(record, ensure_ascii=False) + "\n").encode()
+        lines.append(line)
     tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_bytes(data[:end])
+    tmp.write_bytes(b"".join(lines))
     os.replace(tmp, target)
 
 
@@ -1025,8 +1046,6 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     the journal it is shown from (with a rewind of every message from number *rewind_users* on), the message
     records (or *messages*), the images and the file snapshots; titled "… (branch)". *d* is left as it is, and so
     are the files in the folder: both sessions work on them. (/fork in the terminal, `--resume ID --fork`.)"""
-    import shutil
-
     from freehand.runtime.agent import Agent
     if items is None:
         items = _transcript_items(d)

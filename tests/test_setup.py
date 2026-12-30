@@ -12,7 +12,7 @@ import pytest
 
 from fakes import FakeResponses, call, meta, say, transcript
 from repl_driver import Driver, wait_until
-from freehand import cli, session
+from freehand import cli, export, session
 from freehand.runtime import auth, providers
 
 
@@ -387,6 +387,25 @@ def test_print_mode_fork_copies_only_whole_journal_lines(tmp_path, monkeypatch, 
     assert any(r.get("kind") == "user" and r.get("text") == "second task" for r in records)
     assert not any("written by another turn" in line for line in lines)
     assert not any(name.endswith(".tmp") for name in (p.name for p in (branch / "log").iterdir()))
+
+
+def test_fork_keeps_bash_output_when_original_is_deleted(tmp_path):
+    original = session.create(tmp_path, interactive=True)
+    output = original / "log" / "outputs" / "t001_c1.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("$ echo BRANCH_OUTPUT_734\nBRANCH_OUTPUT_734\n", encoding="utf-8")
+    (original / "log" / "journal.jsonl").write_text(
+        json.dumps({"kind": "tool_call", "tool": "bash", "args": json.dumps({"command": "echo BRANCH_OUTPUT_734"})})
+        + "\n"
+        + json.dumps({"kind": "tool_result", "tool": "bash", "output": str(output), "exit_code": 0})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    branch = session.fork(original)
+    output.unlink()
+    entry = next(export.timeline(branch))
+    assert export.bash_output(entry) == "BRANCH_OUTPUT_734\n"
 
 
 @pytest.mark.parametrize("previous_calls", [1, 2, 3])
