@@ -56,7 +56,7 @@ def test_search_does_not_replay_tools_or_read_noninteractive_transcripts(tmp_pat
     other = conversation(tmp_path, "", interactive=False)
     append(other, {"kind": "user", "text": "hidden"})
     log = conversation(tmp_path, "Project notes")
-    append(log, {"kind": "user", "text": "<context>hidden</context>\nvisible"},
+    append(log, {"kind": "user", "text": "<context>\n<environment>hidden</environment>\n</context>\nvisible"},
            {"kind": "tool_call", "tool": "bash", "args": json.dumps({"command": "hidden"})},
            {"kind": "tool_result", "tool": "bash", "text": "hidden"},
            {"kind": "reasoning", "text": "hidden"}, {"kind": "user", "context_only": True, "text": "hidden"})

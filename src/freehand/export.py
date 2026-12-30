@@ -64,7 +64,8 @@ def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:
 def user_text(text: str) -> str:
     """A message as the person wrote it: without the project context Freehand put before the first one (only there;
     a "</context>" inside a pasted text stays)."""
-    if text.startswith("<context>"):
+    # Only the generated preamble starts this way. A follow-up can open with literal <context> tags of its own.
+    if text.startswith("<context>\n<environment>"):
         text = text.split("</context>", 1)[1] if "</context>" in text else ""
     return text.strip()
 
