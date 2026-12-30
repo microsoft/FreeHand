@@ -1887,7 +1887,6 @@ class Interactive:
         available = updates.notice()
         if available:
             self.renderer.notice(available)
-        updates.check_later()
         self.refresh_models_later()
         session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
@@ -1896,7 +1895,9 @@ class Interactive:
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        stop_updates = threading.Event()
         try:
+            updates.check_later(stop=stop_updates)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -1908,6 +1909,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            stop_updates.set()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which

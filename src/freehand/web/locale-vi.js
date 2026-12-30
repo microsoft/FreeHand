@@ -237,6 +237,26 @@ export default {
       + "authentication for a local server."]:
     "Chế độ tự động ưu tiên ChatGPT khi dùng điểm cuối của chính OpenAI. Dùng khóa API cho các dịch "
       + "vụ tương thích hoặc chọn không xác thực cho máy chủ cục bộ.",
+  "Notify only": "Chỉ thông báo",
+  "Install on quit": "Cài đặt khi thoát",
+  "Check for updates without downloading them.": "Kiểm tra bản cập nhật mà không tải xuống.",
+  "Freehand $1 downloaded": "Đã tải Freehand $1",
+  "Freehand $1 is available": "Đã có Freehand $1",
+  "Install and restart": "Cài đặt và khởi động lại",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Đã bật cập nhật tự động. Freehand có thể lưu công việc và khởi động lại ngay cả khi chạy nền.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Khởi động lại sau khi lưu công việc. Khi cửa sổ ở phía trước, bạn có 30 giây để hoãn.",
+  "Only check when I ask.": "Chỉ kiểm tra khi tôi yêu cầu.",
+  "Freehand $1 will restart in $2 s": "Khởi động lại để cài Freehand $1 sau $2 giây",
+  "Later": "Để sau",
+  "Waiting for work to finish. Freehand will retry automatically.": "Freehand sẽ tự thử lại khi công việc hoàn tất.",
+  "Close integrated terminals to update without interrupting them.":
+    "Đóng các terminal tích hợp để không làm gián đoạn chúng khi cập nhật.",
+  "Finish editing or save your drafts before restarting.":
+    "Hoàn tất chỉnh sửa hoặc lưu bản nháp trước khi khởi động lại.",
+  "Postponed for 6 hours. You can update now.": "Đã hoãn 6 giờ. Bạn có thể cập nhật ngay.",
+  "Could not install the update. Try again later.": "Không cài được bản cập nhật. Hãy thử lại sau.",
   "Automatic updates": "Cập nhật tự động",
   "Available": "Có sẵn",
   "Available models": "Mô hình có sẵn",

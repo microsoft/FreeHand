@@ -211,6 +211,24 @@ export default {
   ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]:
     "「自動」では、OpenAI 公式エンドポイントで ChatGPT を優先します。互換サービスでは API キーを、ローカルサーバーでは認証なしを選択してください。",
+  "Notify only": "通知のみ",
+  "Install on quit": "終了時にインストール",
+  "Check for updates without downloading them.": "更新を確認しますが、ダウンロードはしません。",
+  "Freehand $1 downloaded": "Freehand $1 をダウンロードしました",
+  "Freehand $1 is available": "Freehand $1 が利用可能です",
+  "Install and restart": "インストールして再起動",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "自動更新が有効です。バックグラウンドでも Freehand が作業内容を保存して再起動することがあります。",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "作業を保存して再起動します。前面にあるときは 30 秒以内に延期できます。",
+  "Only check when I ask.": "手動でのみ更新を確認します。",
+  "Freehand $1 will restart in $2 s": "あと $2 秒で再起動し Freehand $1 に更新します",
+  "Later": "後で",
+  "Waiting for work to finish. Freehand will retry automatically.": "作業が完了すると Freehand が自動的に再試行します。",
+  "Close integrated terminals to update without interrupting them.": "更新で中断しないように統合ターミナルを閉じてください。",
+  "Finish editing or save your drafts before restarting.": "編集を終えるか下書きを保存してから再起動してください。",
+  "Postponed for 6 hours. You can update now.": "6 時間延期しました。今すぐ更新することもできます。",
+  "Could not install the update. Try again later.": "更新できませんでした。後で再試行してください。",
   "Automatic updates": "自動更新",
   "Available": "利用可能",
   "Available models": "利用可能なモデル",

@@ -28,6 +28,7 @@ const ICONS = {
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  upgrade: "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18M12 16V8m-4 4 4-4 4 4",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
@@ -268,7 +269,7 @@ function clearOfComposer(page) {
 }
 
 // *mark* "done": a finished session's notice, led by the same check as its notification
-function toast(text, action = null, mark = null) {
+function toast(text, action = null, mark = null, persistent = false) {
   const host = toastHost, node = el("div", "toast");
   if (mark === "done") {
     const badge = el("span", "toast-mark");
@@ -285,7 +286,7 @@ function toast(text, action = null, mark = null) {
     node.classList.add("out");
     setTimeout(() => node.remove(), 200);
   };
-  const arm = () => { pause(); timer = setTimeout(leave, action ? 6000 : 3000); };
+  const arm = () => { if (persistent) return; pause(); timer = setTimeout(leave, action ? 6000 : 3000); };
   node.addEventListener("pointerenter", pause);
   node.addEventListener("pointerleave", arm);
   node.addEventListener("focusin", pause);
@@ -609,6 +610,13 @@ function popMenu(anchor, rows, cls = "", point = null) {
 // ---- dialogs ------------------------------------------------------------------------------------------------------
 const dialog = $("dialog");
 let dialogResolve = null;
+// Reading settings is safe. A transient editor or an unfinished attachment is not.
+dialog.addEventListener("input", event => {
+  if (!dialog.classList.contains("settings")) return;
+  if (event.target.matches?.("textarea, input:is(:not([type]),[type=text],[type=url],[type=password],[type=number])")) {
+    event.target.dataset.pendingEdit = "true";
+  }
+});
 // A dismissal is a click on the backdrop, not a drag that happens to end there.
 function dismissOnOutside(box, done) {
   let down = null;
@@ -3749,6 +3757,7 @@ function noticeFinished(data) {
   const before = view.busyIds;
   view.busyIds = busy;
   if (!before) return;
+  if ([...before].some(id => !busy.has(id))) window.freehandDesktop?.workFinished?.();
   for (const id of before) {
     const row = rows.find((r) => r.id === id);
     if (!busy.has(id) && row && id !== view.session) ended(id, row.title, "The model is done.");
@@ -4641,7 +4650,54 @@ function saveDrafts({ accepted } = {}) {
       ? { ...all, [pending.key]: [...items, ...(all[pending.key] || [])] } : all;
     saveAttachments("freehand.draftImages", withPending(draftImages, pending?.images), accepted);
     saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
-  } catch { /* full or private */ }
+    return true;
+  } catch { return false; }
+}
+function canSaveForUpdate() {
+  return !!view.overview && !view.state?.busy && !view.sending && !view.waiting.length &&
+    !attachmentReads.length && !firstSendDraft &&
+    !view.editing && !$("title").isContentEditable && !document.querySelector(
+      'dialog[open]:not(.settings), dialog[open].stacked, dialog[open] [data-pending-edit]');
+}
+async function prepareDesktopUpdate() {
+  if (!canSaveForUpdate()) return false;
+  keepDraft();
+  return window.freehandWorkbench.saveCommitDrafts() && saveDrafts() && await window.freehandStorage.flush()
+    && canSaveForUpdate();
+}
+
+// Count only time in a responsive page. Missing a warning (sleep, navigation, a stopped renderer) is not consent.
+let cancelUpdateNotice;
+function confirmDesktopUpdate(version) {
+  cancelUpdateNotice?.();
+  const { tr } = freehandI18n;
+  return new Promise(resolve => {
+    const end = Date.now() + 30000;
+    const label = n => tr("Freehand $1 will restart in $2 s", version, String(n));
+    const node = toast(label(30), [tr("Later"), () => finish("later")], null, true);
+    node.classList.add("update-countdown");
+    const message = node.querySelector(".toast-message");
+    const install = el("button", "", tr("Install and restart"));
+    install.type = "button";
+    install.onclick = () => finish("now");
+    node.append(install);
+    placeToasts();
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (!node.isConnected || now - last > 3000 || now < last || !canSaveForUpdate()) return finish("cancel");
+      last = now;
+      if (now >= end) return finish("timeout");
+      message.textContent = label(Math.ceil((end - now) / 1000));
+    }, 500);
+    function finish(answer) {
+      clearInterval(timer);
+      node.remove();
+      cancelUpdateNotice = null;
+      resolve(answer);
+    }
+    cancelUpdateNotice = () => finish("cancel");
+  });
 }
 function syncAttachments(name, before, stored) {
   const all = name === "freehand.draftImages" ? draftImages : draftFiles;
@@ -7391,7 +7447,9 @@ async function openSettings(tab = null, adding = null) {
         words.append(el("b", "", `Freehand ${data.version}`),
                      el("span", "", "Give the model a freehand!"));
         hero.append(mark, words);
-        pane.append(hero, el("h3", "", "Where things are"));
+        pane.append(hero);
+        if (desktop?.updateSettings) pane.append(window.freehandWorkbench.updateControls());
+        pane.append(el("h3", "", "Where things are"));
         for (const [label, path] of [["Settings", data.paths.config], ["Conversations", data.paths.sessions]]) {
           const button = el("button", "btn", "Copy path");
           button.type = "button";
@@ -8172,7 +8230,29 @@ document.addEventListener("keydown", (event) => {
 });
 
 if (desktop && desktop.onCommand) {                   // the application menu's items
+  let pendingUpdate;
+  const announceUpdate = () => {
+    if (!pendingUpdate || !document.hasFocus() || dialog.open) return;
+    const { tr } = freehandI18n;
+    const { version, ready } = pendingUpdate;
+    pendingUpdate = null;
+    toast(ready ? tr("Freehand $1 downloaded", version) : tr("Freehand $1 is available", version),
+      [tr("Updates"), () => openSettings("about")]);
+  };
+  window.addEventListener("focus", announceUpdate);
+  dialog.addEventListener("close", announceUpdate);
   desktop.onCommand((name, value) => {
+    if (name === "cancel-update") return cancelUpdateNotice?.();
+    if (name === "update-status" || name === "update-ready" || name === "update-available") {
+      if (name === "update-status") pendingUpdate = null;
+      const settings = dialog.open && dialog.querySelector(".update-controls");
+      if (settings) settings.refresh();
+      else window.freehandWorkbench?.refreshUpdate();
+      if (settings || name === "update-status") return;
+      pendingUpdate = { version: value, ready: name === "update-ready" };
+      announceUpdate();
+      return;
+    }
     if (dialog.open) {
       if (name === "settings" && dialog.classList.contains("settings")
           && !document.querySelector("dialog.stacked[open]")) dialog.focus();

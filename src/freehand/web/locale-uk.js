@@ -232,6 +232,27 @@ export default {
       + "authentication for a local server."]:
     "В автоматичному режимі для власної кінцевої точки OpenAI перевага надається ChatGPT. Для "
       + "сумісних сервісів використовуйте ключ API, а для локального сервера можна вимкнути автентифікацію.",
+  "Notify only": "Лише сповіщати",
+  "Install on quit": "Установити під час виходу",
+  "Check for updates without downloading them.": "Перевіряти оновлення без завантаження.",
+  "Freehand $1 downloaded": "Freehand $1 завантажено",
+  "Freehand $1 is available": "Доступна версія Freehand $1",
+  "Install and restart": "Установити й перезапустити",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Автооновлення ввімкнено. Freehand може зберегти вашу роботу й перезапуститися навіть у фоновому режимі.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Перезапуск після збереження роботи. В активному вікні є 30 секунд, щоб відкласти його.",
+  "Only check when I ask.": "Перевіряти лише за запитом.",
+  "Freehand $1 will restart in $2 s": "Перезапуск для встановлення Freehand $1 через $2 с",
+  "Later": "Пізніше",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Freehand повторить спробу після завершення роботи.",
+  "Close integrated terminals to update without interrupting them.":
+    "Закрийте вбудовані термінали, щоб не перервати їх оновленням.",
+  "Finish editing or save your drafts before restarting.":
+    "Завершіть редагування або збережіть чернетки перед перезапуском.",
+  "Postponed for 6 hours. You can update now.": "Відкладено на 6 годин. Можна оновити зараз.",
+  "Could not install the update. Try again later.": "Не вдалося встановити оновлення. Спробуйте пізніше.",
   "Automatic updates": "Автоматичні оновлення",
   "Available": "Доступно",
   "Available models": "Доступні моделі",

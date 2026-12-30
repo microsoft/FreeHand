@@ -122,15 +122,19 @@ function keepServer(bin) {
   let misses = 0, checking = false;
   setInterval(async () => {
     if (!address || !win || restarting || checking || applyingUpdate || quittingFully) return;
+    checkIfDue();
     checking = true;
     try {
       let replace = false;
       const url = new URL(address);
       try {
-        const reply = await fetch(`${url.origin}/api/ping`,
+        const monitor = shouldRetryUpdate();
+        const reply = await fetch(`${url.origin}/api/ping${monitor ? "?update=1" : ""}`,
           { headers: { Authorization: `Bearer ${url.searchParams.get("token")}` }, signal: AbortSignal.timeout(5000) });
         misses = reply.ok ? 0 : misses + 1;
-        if (reply.ok && serviceStale) replace = (await reply.json()).busy === false;
+        const health = reply.ok && (serviceStale || monitor) ? await reply.json() : null;
+        replace = serviceStale && health?.busy === false;
+        if (monitor) considerUpdate(health);
       } catch {
         misses += 1;
       }
@@ -316,7 +320,7 @@ async function quitFreehand() {
     return;
   }
   // A queued installer must not try to save drafts or stop the same service twice.
-  try { await backgroundUpdates?.apply({ serviceStopped: true }); }
+  try { if (backgroundUpdates && installOnQuit()) await backgroundUpdates.apply({ serviceStopped: true }); }
   finally { app.quit(); }
 }
 
@@ -409,7 +413,7 @@ function createWindow(url) {
     const reveal = () => {
       if (shown || !win || win.isDestroyed()) return;
       shown = true;
-      win.show();
+      revealAfterUpdate();
     };
     win.once("ready-to-show", reveal);
     // a page that failed to load, or never drew, still gets its window
@@ -440,7 +444,7 @@ function createWindow(url) {
       }
       return;
     }
-    if (!backgroundUpdates?.ready()) return;
+    if (!backgroundUpdates?.ready() || !installOnQuit()) return;
     event.preventDefault();
     applyingUpdate = true;
     win.setEnabled(false);
@@ -497,6 +501,25 @@ ipcMain.on("taskbar-badge", (event, count, png) => {
   win.setIcon(nativeImage.createFromDataURL(png));
 });
 
+// Take the snapshot before Electron adds its lock and Chromium preferences. An absent update key alone
+// is ambiguous: older builds never wrote it for people who kept the default.
+function emptyProfile() {
+  if (DEVELOPMENT || SMOKE) return false;
+  try { return fs.readdirSync(app.getPath("userData")).length === 0; }
+  catch (error) { return error.code === "ENOENT"; }
+}
+const newProfile = emptyProfile();
+let updateIntro = false;
+function initializeUpdates() {
+  if (!newProfile || !canRestartForUpdate()) return;
+  try {
+    fs.mkdirSync(path.dirname(statePath()), { recursive: true });
+    const defaults = { updateMode: "auto", automaticUpdates: true };
+    fs.writeFileSync(statePath(), JSON.stringify(defaults) + "\n", { flag: "wx", mode: 0o600 });
+    updateIntro = true;
+  } catch { /* Never overwrite an existing profile or infer restart permission after a failed write. */ }
+}
+
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
 // reporting nothing, as if it had passed (and bring the open app's window forward).
 if (SMOKE) {
@@ -512,6 +535,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
+    require("electron").powerMonitor?.on("resume", cancelCountdown);
     buildMenu();
     await launchWithRecovery();
   });
@@ -570,6 +594,7 @@ async function restartService(stop = true, bin = serviceBin) {
   }
 }
 async function launchWithRecovery() {
+  initializeUpdates();
   let error = "";
   while (true) {
     serviceBin = findFreehand();
@@ -581,7 +606,7 @@ async function launchWithRecovery() {
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
-        if (!DEVELOPMENT && !SMOKE) setTimeout(checkAfterLaunch, 15000);
+        if (!DEVELOPMENT && !SMOKE) setTimeout(checkIfDue, 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
@@ -620,6 +645,7 @@ ipcMain.handle("save-as", async (event, name) => {
 });
 ipcMain.handle("restart-service", async (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
+  if (applyingUpdate) throw new Error("Update in progress");
   await restartService(true);
   return { ok: true };
 });
@@ -649,24 +675,210 @@ function automaticUpdates() {
   const value = readState().automaticUpdates;
   return value === undefined || value === true;
 }
-function checkAfterLaunch() {
-  if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
-  return automaticUpdates() ? startBackgroundUpdates() : checkUpdates();
+// An old preference to install at quit is not permission to restart an open app.
+function canRestartForUpdate() {
+  return !DEVELOPMENT && !SMOKE && (process.platform === "win32" ||
+    (process.platform === "linux" && path.isAbsolute(process.env.APPIMAGE || "")));
 }
-function startBackgroundUpdates() {
-  if (DEVELOPMENT || SMOKE || installedUpdates || !automaticUpdates()) return;
-  const options = updateOptions();
-  if (options.platform === "darwin" && options.macSigned) return checkUpdates();
+function updateMode() {
+  const state = readState();
+  if (state.updateMode === "off") return "off";
+  if (state.automaticUpdates !== undefined && state.automaticUpdates !== true) return "notify";
+  if (canRestartForUpdate() && state.updateMode !== "auto") return "quit";
+  return "auto";
+}
+const installOnQuit = () => automaticUpdates() && updateMode() !== "off";
+let availableVersion = "", held = "", later = null, countdown = null;
+function setHold(reason) {
+  if (held === reason) return;
+  held = reason;
+  if (reason && reason !== "later") tell("update-ready", backgroundUpdates.version());
+  else tell("update-status");
+}
+function cancelCountdown() {
+  if (countdown) tell("cancel-update");
+  countdown = null;
+}
+function canStartUpdate() {
+  return canRestartForUpdate() && win && !win.isDestroyed() && !serviceStale && !restarting && !quittingFully
+    && !applyingUpdate && !checkingUpdates && backgroundUpdates?.ready() && automaticUpdates();
+}
+function shouldRetryUpdate() {
+  return canStartUpdate() && !countdown && updateMode() === "auto" &&
+    !(later?.version === backgroundUpdates.version() && later.until > Date.now());
+}
+function foreground() {
+  return win.isFocused() && win.isVisible() && !win.isMinimized();
+}
+async function askRenderer(script, seconds) {
+  let timer;
+  try {
+    return await Promise.race([win.webContents.executeJavaScript(script),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), seconds * 1000); })]);
+  } finally { clearTimeout(timer); }
+}
+
+// Receiving the download and finishing a turn are both reasons to retry. The heartbeat covers missed events.
+async function considerUpdate(health) {
+  if (!shouldRetryUpdate()) return;
+  const attempt = { version: backgroundUpdates.version() };
+  countdown = attempt;
+  try {
+    health ??= await callService("/api/ping?update=1");
+    if (countdown !== attempt) return;
+    if (health.busy !== false || !health.update_ticket) return setHold(health.update_blocked || "work");
+    if (await askRenderer("canSaveForUpdate()", 5) !== true) return setHold("draft");
+    if (countdown !== attempt) return;
+    setHold("");
+    const warn = foreground();
+    if (warn) {
+      // No countdown in a stalled, removed or reloaded page may silently authorize a restart.
+      const answer = await askRenderer(`confirmDesktopUpdate(${JSON.stringify(attempt.version)})`, 40);
+      if (countdown !== attempt) return;
+      if (answer === "later") {
+        later = { version: attempt.version, until: Date.now() + UPDATE_INTERVAL };
+        return setHold("later");
+      }
+      if (answer !== "now" && answer !== "timeout") return;
+    }
+    if (countdown === attempt && attempt.version === backgroundUpdates.version()) {
+      await restartForUpdate({ ticket: health.update_ticket, warn, version: attempt.version });
+    }
+  } catch {
+    if (countdown === attempt) setHold("work");
+  } finally {
+    if (countdown === attempt) cancelCountdown();
+  }
+}
+
+async function restartForUpdate(attempt = null) {
+  if (!canStartUpdate()) return false;
+  if (!attempt) cancelCountdown();
+  applyingUpdate = true;
+  let stopped = false, committed = false, blocker = "work";
+  try {
+    const health = attempt || await callService("/api/ping?update=1");
+    const ticket = health.ticket || health.update_ticket;
+    if (!ticket) {
+      setHold(health.update_blocked || "work");
+      return false;
+    }
+    blocker = "install";
+    await backgroundUpdates.installAndRestart(async (version) => {
+      const valid = () => !restarting && !quittingFully && automaticUpdates() && (!attempt ||
+        (version === attempt.version && updateMode() === "auto" && (attempt.warn || !foreground())));
+      blocker = "work";
+      if (!valid()) throw new Error("Activity resumed");
+      win.setEnabled(false);
+      blocker = "draft";
+      if (await askRenderer("prepareDesktopUpdate()", 30) !== true || !valid()) throw new Error("Not safe to restart");
+      const resume = { version, at: Date.now(), hidden: Boolean(tray && !win.isVisible() && !win.isMinimized()),
+        minimized: win.isMinimized(), maximized: win.isMaximized(), inactive: !foreground() };
+      remember({ resume, bounds: win.getNormalBounds(), session: new URL(win.webContents.getURL()).hash });
+      if (readState().resume?.at !== resume.at) throw new Error("Could not save window state");
+      blocker = "work";
+      const response = await callService("/api/shutdown", { only_if_idle: true, update_ticket: ticket });
+      if (response.ok !== true) throw new Error("Shutdown refused");
+      stopped = true;
+      blocker = "install";
+      if (!valid()) throw new Error("Activity resumed");
+    }, () => {
+      // NSIS reopens the app itself. Electron's default Linux executable lives on the old, temporary mount.
+      app.relaunch({ execPath: process.env.APPIMAGE, args: ["--updated"] });
+    });
+    committed = true;
+    quittingFully = true;
+    app.quit();
+    return true;
+  } catch {
+    setHold(blocker);
+    if (blocker === "install") later = { version: backgroundUpdates.version(), until: Date.now() + UPDATE_INTERVAL };
+    // A refused shutdown leaves the original page intact. A failed handoff must bring its service back.
+    if (stopped) {
+      try { await restartService(false); } catch { /* keepServer retries on the next heartbeat */ }
+    }
+    return false;
+  } finally {
+    if (!committed) {
+      applyingUpdate = false;
+      remember({ resume: null });
+      if (win && !win.isDestroyed()) win.setEnabled(true);
+    }
+  }
+}
+
+function revealAfterUpdate() {
+  const { resume } = readState();
+  if (resume) remember({ resume: null });
+  if (!resume || !process.argv.includes("--updated") || resume.version !== app.getVersion()
+      || Date.now() - resume.at > 600_000) return win.show();
+  if (resume.hidden && tray) return;
+  if (resume.maximized) win.maximize();
+  if (resume.minimized) return win.minimize();
+  if (resume.inactive) win.showInactive();
+  else win.show();
+}
+
+ipcMain.handle("update-settings", (event, mode) => {
+  assertTrusted(event);
+  const restart = canRestartForUpdate();
+  if (mode !== undefined) {
+    if (applyingUpdate || quittingFully || !["auto", "notify", "off"].includes(mode)) {
+      throw new Error("Invalid update preference");
+    }
+    const previous = updateMode();
+    remember({ updateMode: mode, automaticUpdates: mode === "auto" });
+    if (readState().updateMode !== mode) throw new Error("Could not save update preference");
+    updateIntro = false;
+    cancelCountdown();
+    later = null;
+    held = availableVersion = "";
+    if (mode !== "auto") backgroundUpdates?.clear();
+    if (previous === "quit" && mode === "auto" && backgroundUpdates?.ready()) considerUpdate();
+    else if (mode !== "off" && !DEVELOPMENT && !SMOKE) checkUpdates(true);
+  }
+  const native = installedUpdates?.version?.();
+  const version = native || backgroundUpdates?.version?.() || "";
+  const intro = updateIntro;
+  updateIntro = false;
+  return { mode: updateMode(), restart, held, available: availableVersion, version, native: Boolean(native), intro };
+});
+ipcMain.on("work-finished", event => { if (trusted(event)) considerUpdate(); });
+ipcMain.handle("install-update", (event) => {
+  assertTrusted(event);
+  if (process.platform === "linux" && !canRestartForUpdate() && backgroundUpdates?.ready()
+      && !checkingUpdates && !serviceStale && installOnQuit()) return quitFreehand();
+  return restartForUpdate();
+});
+
+const UPDATE_INTERVAL = 6 * 60 * 60 * 1000;
+let lastUpdateCheck = null, checkingUpdates = false;
+
+// The service heartbeat also runs in the tray. Use wall time so the first tick after sleep catches up once.
+function checkIfDue() {
+  if (DEVELOPMENT || SMOKE || !win || win.isDestroyed() || restarting || applyingUpdate || quittingFully) return;
+  if (updateMode() === "off") return;
+  const elapsed = Date.now() - lastUpdateCheck;
+  if (lastUpdateCheck !== null && elapsed >= 0 && elapsed < UPDATE_INTERVAL) return;
+  return checkUpdates(true);
+}
+
+function startBackgroundUpdates(options) {
   backgroundUpdates ??= require("./background-updates").createBackground({ ...options,
     directory: path.join(app.getPath("userData"), "updates"),
-    enabled: () => !installedUpdates && !restarting && automaticUpdates(),
+    enabled: () => !restarting && automaticUpdates(),
     reveal: (file) => shell.showItemInFolder(file),
-    showMac: async (version) => {
-      if (!win || win.isDestroyed()) return false;
-      const answer = await dialog.showMessageBox(win, { type: "info", message: `Freehand ${version} downloaded`,
-        detail: "Quit Freehand, then open the disk image and drag Freehand to Applications to finish installing.",
-        buttons: ["Show in Finder", "Later"], cancelId: 1 });
-      return answer.response === 0;
+    onCurrent: () => {
+      cancelCountdown();
+      held = availableVersion = "";
+      tell("update-status");
+    },
+    onReady: (version) => {
+      cancelCountdown();
+      later = null;
+      held = "";
+      if (!canRestartForUpdate() || updateMode() !== "auto") tell("update-ready", version);
+      else tell("update-status");
     },
   });
   return backgroundUpdates.check();
@@ -676,27 +888,57 @@ ipcMain.handle("automatic-updates", (event, value) => {
   assertTrusted(event);
   if (value !== undefined) {
     if (typeof value !== "boolean") throw new Error("Invalid update preference");
-    remember({ automaticUpdates: value });
+    if (applyingUpdate) throw new Error("Update in progress");
+    remember({ automaticUpdates: value, updateMode: null });
     if (automaticUpdates() !== value) throw new Error("Could not save update preference");
-    if (value) startBackgroundUpdates(); else backgroundUpdates?.clear();
+    if (value && !DEVELOPMENT && !SMOKE) checkUpdates(true);
+    else backgroundUpdates?.clear();
   }
   return automaticUpdates();
 });
 
-async function checkUpdates() {
+async function checkUpdates(scheduled = false) {
   if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
-  if (await backgroundUpdates?.showDownloaded()) return { message: "Open the downloaded disk image to install." };
-  if (backgroundUpdates?.ready()) return { message: "Update downloaded. Quit Freehand when idle to install it." };
+  if (checkingUpdates || applyingUpdate || quittingFully) return { message: "An update check is already in progress." };
+  checkingUpdates = true;
+  lastUpdateCheck = Date.now();
+  try {
+    return await runUpdateCheck(scheduled);
+  } finally {
+    checkingUpdates = false;
+    if (scheduled) considerUpdate();
+    else tell("update-status");
+  }
+}
+
+async function runUpdateCheck(scheduled) {
+  const options = updateOptions();
+  if (scheduled) {
+    // A native download awaits explicit confirmation. Never start another installer alongside it.
+    if (installedUpdates?.ready()) return;
+    if (automaticUpdates() && !(options.platform === "darwin" && options.macSigned)) {
+      return startBackgroundUpdates(options);
+    }
+  } else {
+    if (await backgroundUpdates?.showDownloaded()) return { message: "Open the downloaded disk image to install." };
+    if (backgroundUpdates?.ready()) return { message: canRestartForUpdate()
+      ? "Update downloaded. Open Settings → About to install it." : "Update downloaded. Quit when idle to install." };
+  }
   if (!installedUpdates) {
     const { createUpdates, prepareMacInstall } = require("./updates");
-    installedUpdates = createUpdates({ ...updateOptions(),
+    installedUpdates = createUpdates({ ...options,
+      onAvailable: (version, scheduled) => {
+        if (scheduled && updateMode() === "off") return;
+        availableVersion = version;
+        if (scheduled) tell(version ? "update-available" : "update-status", version);
+      },
       getUpdater: () => require("electron-updater").autoUpdater,
       showDialog: (options) => dialog.showMessageBox(win, options), openExternal: (url) => shell.openExternal(url),
       prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
       recoverService: () => restartService(false),
     });
   }
-  return installedUpdates();
+  return installedUpdates({ scheduled });
 }
 ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");

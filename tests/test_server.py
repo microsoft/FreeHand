@@ -2230,3 +2230,48 @@ def test_cache_pressure_during_a_request_does_not_replace_its_controller(client,
     assert results[0][0] == 200
     hub.create(None)
     wait_until(lambda: reading.closed, what="release after the handler returns")
+
+
+def test_desktop_update_rechecks_work_and_rejects_new_turns_after_shutdown(client, monkeypatch):
+    hub = client.hub
+    stopped = []
+    hub.on_shutdown = lambda: stopped.append(True)
+
+    def ticket():
+        return client.request("/api/ping?update=1")[1]["update_ticket"]
+
+    def stop(value):
+        return client.request("/api/shutdown", {"update_ticket": value})[0]
+
+    first = ticket()
+    assert first
+    with hub.using_service():
+        assert ticket() is None
+        assert stop(first) == 409
+    assert stop(first) == 409  # the short task has already finished
+    current = ticket()
+    with monkeypatch.context() as patch:
+        patch.setattr(hub.workbench, "terminals_running", lambda: True)
+        assert stop(current) == 409
+        assert client.request("/api/ping?update=1")[1]["update_blocked"] == "terminal"
+    assert ticket() == current  # No new work. A previous veto does not consume the ticket.
+    assert client.request("/api/workbench/state", {"changes": {}})[0] == 200
+    assert not stopped and stop(current) == 200
+    assert client.request("/api/sessions", {"no_project": True})[0] == 409
+    assert stop(current) == 409 and stopped == [True]
+
+
+def test_update_blocks_queued_work_but_not_browser_subscriptions_or_external_agents(client):
+    sid = client.request("/api/sessions", {"no_project": True})[1]["id"]
+    c = client.hub.controller(sid)
+    c.queued.append("waiting")
+    assert client.hub.update_status() == (None, "work")
+    c.queued.clear()
+    ticket, _ = client.hub.update_status()
+    assert ticket
+    client.events(sid, [])
+    c.elsewhere = True
+    assert client.hub.update_status() == (ticket, "")
+    c.busy = True
+    assert client.hub.update_status() == (None, "work")
+    c.busy = False

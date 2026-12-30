@@ -427,8 +427,11 @@ when the working directory is your home directory.
 
 ## Updates
 
-At the start of an interactive terminal session, at most once a day, Freehand asks PyPI in the background for the
-latest release. **New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
+Interactive terminals check PyPI in the background at startup and during long sessions. Terminals sharing a
+Freehand home make at most one request every 24 hours, even if several are open. A check never interrupts the
+current session to announce or install a new version. The standalone web interface does not check separately.
+
+**New default `install.sh` installations on macOS and Linux update automatically.** Freehand installs
 that release's matching GitHub tag in a separate directory, checks `freehand --version`, then switches the launcher
 for future sessions. Running sessions keep their version. An installation failure leaves the current launcher in
 place. An explicit `freehand update` still installs from GitHub `main`.

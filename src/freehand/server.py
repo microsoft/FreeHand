@@ -36,6 +36,7 @@ import time
 import urllib.parse
 import zlib
 from collections import Counter, OrderedDict
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -381,6 +382,10 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
+        self.update_lock = threading.Lock()
+        self.update_epoch = time.monotonic_ns()
+        self.update_users = 0
+        self.updating = False
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
     def issue_ticket(self, scope: str, held: str = "") -> str:
@@ -413,6 +418,41 @@ class Hub:
     def busy(self) -> bool:
         with self.lock:
             return any(c.busy for c in self.controllers.values())
+
+    @contextmanager
+    def using_service(self, *, activity: bool = True):
+        # Admit a request or commit to the installer, never both. Do not serialize unrelated turns or I/O.
+        with self.update_lock:
+            if self.updating:
+                raise ApiError(409, "Freehand is restarting for an update.")
+            self.update_users += 1
+            if activity:
+                self.update_epoch += 1
+        try:
+            yield
+        finally:
+            with self.update_lock:
+                self.update_users -= 1
+
+    def update_status(self, stop: str | None = None) -> tuple[str | None, str]:
+        """Only work owned by this service can be interrupted by replacing it."""
+        with self.update_lock:
+            if self.updating or self.update_users:
+                return None, "work"
+            if self.workbench.terminals_running():
+                return None, "terminal"
+            for state in (self.signin, self._chatgpt_signin):
+                if state and not (state.get("done") or state.get("error")):
+                    return None, "work"
+            with self.lock:
+                if any(c.busy or c.queued or c.waiting for c in self.controllers.values()):
+                    return None, "work"
+            ticket = str(self.update_epoch)
+            if stop is not None:
+                if stop != ticket:
+                    return None, "work"
+                self.updating = True
+            return ticket, ""
 
     def idle_for(self) -> float:
         """How long nothing has run and no page has been open (0 while either)."""
@@ -1204,8 +1244,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, body, "application/pdf", {"Content-Disposition": "inline",
                        "Content-Security-Policy": "sandbox; frame-ancestors 'self'"})
         elif parts == ["api", "ping"]:              # desktop heartbeat and build replacement safety
-            self.json({"build": hub.build, "version": __version__,
-                       "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()})
+            status = {"build": hub.build, "version": __version__,
+                      "busy": hub.busy() or hub.workbench.terminals_running(), "pid": os.getpid()}
+            if query.get("update") == "1":
+                status["update_ticket"], status["update_blocked"] = hub.update_status()
+            self.json(status)
         elif parts == ["api", "state"]:
             limit = int(query["projects"]) if str(query.get("projects") or "").isdigit() else MAX_LISTED
             every = [p for p in str(query.get("all") or "").split("\n") if p]
@@ -1446,7 +1489,18 @@ class Handler(BaseHTTPRequestHandler):
             self._discard_refused_body()
             return
         try:
-            self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
+            parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+            data = self.body()
+            if parts == ["api", "shutdown"] and "update_ticket" in data:
+                if not self.hub.on_shutdown or not self.hub.update_status(stop=str(data["update_ticket"]))[0]:
+                    raise ApiError(409, "Freehand is in use.")
+                self.hub.on_shutdown()
+                self.json({"ok": True})
+                return
+            # Flushing the desktop's own drafts is necessary even as the last step of a restart.
+            passive = parts in (["api", "workbench", "state"], ["api", "model-icons"])
+            with self.hub.using_service(activity=not passive):
+                self.json(self.post(parts, data))
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True

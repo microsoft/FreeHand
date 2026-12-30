@@ -71,12 +71,12 @@ def newer() -> str | None:
     return latest if found and current and found > current else None
 
 
-def check_later() -> threading.Thread | None:
-    """Ask for the latest release in the background, at most once a day. The next start shows what it finds."""
-    if not enabled() or _checked_today(_state()):
+def check_later(*, stop: threading.Event | None = None) -> threading.Thread | None:
+    """Check once, or keep checking daily until the interactive session ends."""
+    if not enabled() or (stop is None and _checked_today(_state())):
         return None
 
-    def work() -> None:
+    def check() -> None:
         try:
             if not _claim_check():
                 return
@@ -96,6 +96,17 @@ def check_later() -> threading.Thread | None:
                             pip_updates.start(latest)
         except Exception:  # noqa: BLE001  (offline, or an index that answers something else: the next day asks again)
             pass
+
+    def work() -> None:
+        check()
+        # A full-day monotonic wait can miss time spent asleep. The shared timestamp and lock, not this
+        # wake-up interval, decide when one of the running terminals can contact PyPI again.
+        while stop is not None and not stop.wait(15 * 60):
+            if not enabled():
+                return
+            if not _checked_today(_state()):
+                check()
+
     thread = threading.Thread(target=work, name="freehand-update-check", daemon=True)
     thread.start()
     return thread

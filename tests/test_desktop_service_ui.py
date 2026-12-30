@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from browser_ui import review_screenshots
+from freehand import workbench_state
 from test_no_project import record
 import test_web_e2e as e2e
 from test_web_workbench import start
@@ -92,4 +93,218 @@ def test_full_quit_in_about(client, chrome_page, platform):
         assert page.eval("window.quitRequested")
     else:
         assert not page.eval(f"!!{button}")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('platform,language', [('win32', 'zh'), ('linux', 'en'), ('darwin', 'zh')])
+def test_desktop_update_controls(client, chrome_page, platform, language):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+        const platform = %s;
+        window.preference = platform === 'darwin' ? 'auto' : 'quit';
+        window.freehandDesktop = { platform, onCommand: fn => window.command = fn,
+          updateSettings: async mode => {
+            if (window.refuse) throw new Error('preference unavailable');
+            if (mode) window.preference = mode;
+            return {mode: window.preference, restart: platform !== 'darwin',
+                    version: window.download, held: window.held};
+          },
+          installUpdate: async () => { window.installed = true; return false; },
+          checkUpdates: async () => { window.revealed = true; return {message: 'ok'}; } };
+    ''' % json.dumps(platform)})
+    start(page, client, wb.create(client))
+    page.set_viewport(1100, 810)
+    page.eval(f"freehandLanguage({json.dumps(language)})")
+    # The desktop's own event stream must not veto every restart.
+    page.wait_for("fetch('/api/ping?update=1', {headers: window.freehandAuthHeaders()})"
+                  ".then(r => r.json()).then(s => !!s.update_ticket)")
+    if platform == 'darwin':
+        page.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
+        page.eval("window.download = '0.2.3'; window.command('update-ready', window.download)")
+        page.wait_for("document.querySelector('.toast')?.innerText.includes('0.2.3')")
+        assert not page.eval('dialog.open || window.revealed')
+        page.eval("document.querySelector('.toast button').click()")
+    else:
+        page.eval("void openSettings('about')")
+    picker = "document.querySelector('dialog[open] .update-controls select')"
+    page.wait_for(f'!!{picker}')
+    modes = page.eval(f'Array.from({picker}.options).filter(o => !o.disabled).map(o => o.value)')
+    assert modes == ['auto', 'notify', 'off']
+    if platform != 'darwin':
+        change = f"{picker}.value = 'auto'; {picker}.dispatchEvent(new Event('change'))"
+        page.eval(f'window.refuse = true; {change}')
+        page.wait_for(f"!{picker}.disabled && {picker}.value === 'quit'")
+        page.eval(f'window.refuse = false; {change}')
+        page.wait_for(f"!{picker}.disabled && {picker}.value === 'auto'")
+        assert page.eval("document.querySelector('#update-policy-detail').textContent.includes('30')")
+        page.eval("window.held = 'terminal'")
+    page.eval("window.download = '0.2.3'; window.command('update-ready', window.download)")
+    page.wait_for("document.querySelector('.update-controls').innerText.includes('0.2.3')")
+    page.eval("document.querySelectorAll('.toast').forEach(node => node.remove())")
+    if platform != 'darwin':
+        hint = '终端' if language == 'zh' else 'terminal'
+        page.wait_for(f"document.querySelector('.update-controls').innerText.includes('{hint}')")
+    review_screenshots(page, 'update-' + platform)
+    button = "document.querySelector('.update-controls button')"
+    page.set_viewport(420, 690)
+    for control in (picker, button):
+        page.wait_for(f'{control}.getBoundingClientRect().right <= innerWidth')
+    page.eval(f'{button}.click()')
+    page.wait_for('window.revealed' if platform == 'darwin' else 'window.installed')
+    assert not page.exceptions
+
+
+def test_update_persists_composer_and_refuses_transient_edits(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval('input.value = "Still writing"; input.dispatchEvent(new Event("input"))')
+    assert page.eval('prepareDesktopUpdate()') is True
+    assert page.eval('JSON.parse(localStorage["freehand.drafts"])[draftKey()]') == 'Still writing'
+    page.eval('void openSettings("about")')
+    page.wait_for('dialog.open')
+    assert page.eval('prepareDesktopUpdate()') is True  # reading settings is safe
+    page.eval("const field = document.createElement('input'); dialog.append(field);"
+              "field.dispatchEvent(new Event('input', {bubbles: true}))")
+    assert page.eval('prepareDesktopUpdate()') is False
+    page.eval('field.remove(); attachmentReads.push({})')
+    assert page.eval('prepareDesktopUpdate()') is False
+    assert not page.exceptions
+
+
+def test_foreground_update_countdown(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(1024, 720)
+    page.eval("freehandLanguage('zh'); void openSettings('about')")
+    page.wait_for('dialog.open && canSaveForUpdate()')
+    prompt = "window.answer = null; void confirmDesktopUpdate('0.2.3').then(answer => window.answer = answer)"
+    page.eval(prompt)
+    page.wait_for("document.querySelector('.update-countdown')?.innerText.includes('0.2.3')")
+    review_screenshots(page, 'countdown')
+    page.eval("document.querySelector('.update-countdown button').click()")
+    page.wait_for("window.answer === 'later' && !document.querySelector('.update-countdown')")
+    page.eval(prompt)
+    page.eval("document.querySelector('.update-countdown button:last-child').click()")
+    page.wait_for("window.answer === 'now'")
+    page.eval("window.finished = 0; window.freehandDesktop = {workFinished: () => ++window.finished};"
+              "const report = busy => noticeFinished({projects: [{sessions: [{id: view.session, busy}]}]});"
+              "report(true); report(false); report(false)")
+    assert page.eval("window.finished") == 1
+    page.eval("window.clock = Date.now(); Date.now = () => window.clock;"
+              "const original = window.setInterval; window.setInterval = fn => { window.advance = fn; return 0; }")
+    page.eval(prompt)
+    page.eval("window.clock += 31000; advance()")
+    page.wait_for("window.answer === 'cancel'")  # no timer tick while asleep
+    page.eval(prompt)
+    page.eval("for (let i = 0; i < 30; ++i) { window.clock += 1000; advance(); } window.setInterval = original")
+    page.wait_for("window.answer === 'timeout'")
+    assert not page.exceptions
+
+
+def test_commit_draft_survives_update_reload(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    wb.git(client.hub.cwd, 'init', '-b', 'main')
+    (client.hub.cwd / 'change.txt').write_text('demo')
+    start(page, client, sid)
+    for first in (True, False):
+        page.eval("freehandWorkbench.open('git')")
+        field = "document.querySelector('.git-message input')"
+        page.wait_for(f'!!{field}')
+        if first:
+            page.eval(f"{field}.value = 'Draft commit'; {field}.dispatchEvent(new Event('input'))")
+            assert page.eval('prepareDesktopUpdate()') is True
+            stored = json.loads(workbench_state.read()['freehand.commitDrafts'])
+            assert 'Draft commit' in stored.values()
+            page.eval('window.previousPage = true; location.reload()')
+            page.wait_for('!window.previousPage && !!window.freehandWorkbench && !!view.state')
+        else:
+            assert page.eval(f'{field}.value') == 'Draft commit'
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('platform,action', [('win32', 'install'), ('linux', 'install'), ('darwin', 'finder')])
+def test_update_shortcut_follows_desktop_state(client, chrome_page, platform, action):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+      window.update = {mode: 'notify', restart: %s, available: '', version: ''};
+      window.freehandDesktop = { platform: %s, onCommand: fn => window.command = fn,
+        updateSettings: async () => ({...window.update}),
+        installUpdate: async () => { window.action = 'install'; return true; },
+        checkUpdates: async () => { window.action = window.update.version ? 'finder' : 'check';
+                                    return {message: 'ok'}; } };
+    ''' % (json.dumps(platform != 'darwin'), json.dumps(platform))})
+    start(page, client, wb.create(client))
+    page.set_viewport(420, 700)
+    shown = "!!document.querySelector('#head-update:not([hidden])')"
+    assert not page.eval(shown)
+    page.eval("window.update.available = '0.2.3'; command('update-available', '0.2.3')")
+    page.wait_for(shown)
+    page.eval("$('head-update').click()")
+    item = "document.querySelector('.update-menu [role=menuitem]')"
+    page.wait_for(f'!!{item}')
+    assert not page.eval('window.action')
+    page.eval(f'{item}.click()')
+    page.wait_for("window.action === 'check'")
+    page.eval("window.update.version = '0.2.3'; window.update.held = 'later'; command('update-status')")
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("$('head-update').title.includes('已下载')")
+    assert page.eval("$('head-update').getBoundingClientRect().right <= $('more').getBoundingClientRect().left")
+    page.eval("$('head-update').click()")
+    page.wait_for("document.querySelector('.update-menu')?.innerText.includes('0.2.3')")
+    assert page.eval("document.querySelector('.update-menu').getBoundingClientRect().right <= innerWidth")
+    assert page.eval("window.action === 'check'")
+    page.eval(f'{item}.click()')
+    page.wait_for(f"window.action === '{action}'")
+    page.eval("$('head-update').click(); window.update = {}; command('update-status')")
+    page.wait_for(f"!({shown}) && !document.querySelector('.update-menu')")
+    assert not page.exceptions
+
+
+def test_update_shortcut_restores_download_without_notification(client, chrome_page):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+      window.freehandDesktop = {platform: 'darwin',
+        updateSettings: async () => ({mode: 'auto', restart: false, version: '0.2.3'}),
+        checkUpdates: async () => { window.revealed = true; return {message: 'ok'}; }};
+    '''})
+    start(page, client, wb.create(client))
+    page.wait_for("$('head-update')?.title.includes('0.2.3')")
+    page.eval("$('head-update').click()")
+    page.wait_for("document.querySelector('.update-menu')?.innerText.includes('Finder')")
+    assert not page.eval('window.revealed')
+    page.eval("document.querySelector('.update-menu button').click()")
+    page.wait_for('window.revealed')
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('lang', ['zh-CN', 'en-US'])
+def test_first_desktop_update_notice(client, chrome_page, lang):
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+        Object.defineProperty(navigator, 'languages', {value: [%s]});
+        window.freehandDesktop = {platform: 'win32', updateSettings: async () => {
+          const intro = !window.seen;
+          window.seen = true;
+          return {intro, mode: 'auto', restart: true};
+        }};
+    ''' % json.dumps(lang)})
+    start(page, client, wb.create(client))
+    page.set_viewport(1024, 720)
+    intro = "document.querySelector('.update-intro')"
+    phrase = '后台' if lang == 'zh-CN' else 'background'
+    page.wait_for(f"{intro}?.textContent.includes('{phrase}')")
+    assert page.eval(f"{intro}.getBoundingClientRect().top >= $('log').getBoundingClientRect().bottom")
+    review_screenshots(page, 'intro-' + lang)
+    assert not page.eval("!!$('head-update')")
+    page.set_viewport(390, 740)
+    assert page.eval(f"{intro}.getBoundingClientRect().right <= innerWidth")
+    if lang == 'zh-CN':
+        page.eval(f"{intro}.querySelector('button').click()")
+        page.wait_for("document.querySelector('.update-controls select')?.value === 'auto'")
+    else:
+        page.eval(f"{intro}.querySelector('button:last-child').click()")
+        assert not page.eval('dialog.open')
+    page.eval('freehandWorkbench.refreshUpdate().then(() => true)')
+    assert not page.eval(f"!!{intro}")
     assert not page.exceptions
