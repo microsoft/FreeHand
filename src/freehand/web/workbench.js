@@ -2912,7 +2912,7 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  // Both entry points act on the same desktop snapshot. Opening the menu never starts an install.
+  // The header shortcut and About must describe and run the same action.
   function updateAction(state, refresh) {
     const ready = state.version;
     const label = ready ? tr("Freehand $1 downloaded", ready) : state.available
@@ -2974,24 +2974,34 @@
     }
     if (request !== updateRequest) return state;
     let trigger = $("head-update");
-    if (trigger && view.menuFrom === trigger) closeMenus();
     if (!state.version && !state.available) {
-      trigger?.remove();
+      trigger?.parentElement.remove();
       return state;
     }
     const { label, caption, reason, run } = updateAction(state, refreshUpdate);
     if (!trigger) {
+      const shortcut = el("div", "update-shortcut");
       trigger = el("button");
       trigger.type = "button";
       trigger.id = "head-update";
-      trigger.setAttribute("aria-haspopup", "menu");
-      $("more").before(trigger);
+      const tip = el("div");
+      tip.id = "head-update-tip";
+      tip.setAttribute("role", "tooltip");
+      trigger.setAttribute("aria-describedby", tip.id);
+      shortcut.append(trigger, tip);
+      $("more").before(shortcut);
     }
     trigger.replaceChildren(icon("upgrade"), el("span", "", tr("Updates")));
-    trigger.title = label;
-    trigger.setAttribute("aria-label", `${tr("Updates")}: ${label}`);
-    const rows = [label, ...(reason ? [reason] : []), [caption, guard(run)]];
-    trigger.onclick = () => popMenu(trigger, rows, "update-menu");
+    trigger.setAttribute("aria-label", `${tr("Updates")}: ${caption}`);
+    const tip = $("head-update-tip");
+    tip.replaceChildren(el("strong", "", caption), el("div", "", label));
+    if (reason) tip.append(el("div", "", reason));
+    trigger.onclick = guard(async event => {
+      // The first click can turn Download into Install before the second click lands.
+      if (event.detail > 1) return;
+      trigger.disabled = true;
+      try { await run(); } finally { trigger.disabled = false; }
+    });
     return state;
   }
   const refreshUpdate = () => desktop?.updateSettings && readUpdate().catch(() => {});

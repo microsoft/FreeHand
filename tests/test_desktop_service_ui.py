@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_ui import review_screenshots
+from browser_ui import click, key, review_screenshots
 from freehand import workbench_state
 from test_no_project import record
 import test_web_e2e as e2e
@@ -223,6 +223,15 @@ def test_commit_draft_survives_update_reload(client, chrome_page):
     assert not page.exceptions
 
 
+def hover_update(page):
+    x, y = page.eval("((r) => [r.x + r.width/2, r.y + r.height/2])($('head-update').getBoundingClientRect())")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    page.wait_for("$('head-update').matches(':hover')")
+    assert page.eval("$('head-update-tip')?.checkVisibility() && !$('head-update').hasAttribute('aria-haspopup')")
+    assert page.eval("!$('head-update-tip').querySelector('button, a, [role=menuitem]')")
+    assert page.eval("((r) => r.x >= 0 && r.right <= innerWidth)($('head-update-tip').getBoundingClientRect())")
+
+
 @pytest.mark.parametrize('platform,action', [('win32', 'install'), ('linux', 'install'), ('darwin', 'finder')])
 def test_update_shortcut_follows_desktop_state(client, chrome_page, platform, action):
     page = chrome_page
@@ -240,24 +249,27 @@ def test_update_shortcut_follows_desktop_state(client, chrome_page, platform, ac
     assert not page.eval(shown)
     page.eval("window.update.available = '0.2.3'; command('update-available', '0.2.3')")
     page.wait_for(shown)
-    page.eval("$('head-update').click()")
-    item = "document.querySelector('.update-menu [role=menuitem]')"
-    page.wait_for(f'!!{item}')
+    hover_update(page)
+    assert page.eval("$('head-update-tip').innerText.includes('Download')")
     assert not page.eval('window.action')
-    page.eval(f'{item}.click()')
+    click(page, '#head-update')
     page.wait_for("window.action === 'check'")
     page.eval("window.update.version = '0.2.3'; window.update.held = 'later'; command('update-status')")
     page.eval("freehandLanguage('zh')")
-    page.wait_for("$('head-update').title.includes('已下载')")
+    page.wait_for("$('head-update-tip').textContent.includes('已下载')")
     assert page.eval("$('head-update').getBoundingClientRect().right <= $('more').getBoundingClientRect().left")
-    page.eval("$('head-update').click()")
-    page.wait_for("document.querySelector('.update-menu')?.innerText.includes('0.2.3')")
-    assert page.eval("document.querySelector('.update-menu').getBoundingClientRect().right <= innerWidth")
+    hover_update(page)
+    hint = page.eval("$('head-update-tip').innerText")
+    assert '0.2.3' in hint and '6' in hint and ('Finder' if platform == 'darwin' else '安装并重启') in hint
+    # A fast download can change the action between the two clicks of a double-click.
+    page.eval("$('head-update').dispatchEvent(new MouseEvent('click', {detail: 2}))")
     assert page.eval("window.action === 'check'")
-    page.eval(f'{item}.click()')
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 5, "y": 5})
+    page.wait_for("!$('head-update-tip').checkVisibility()")
+    click(page, '#head-update')
     page.wait_for(f"window.action === '{action}'")
-    page.eval("$('head-update').click(); window.update = {}; command('update-status')")
-    page.wait_for(f"!({shown}) && !document.querySelector('.update-menu')")
+    page.eval("window.update = {}; command('update-status')")
+    page.wait_for(f"!({shown}) && !$('head-update-tip')")
     assert not page.exceptions
 
 
@@ -269,11 +281,13 @@ def test_update_shortcut_restores_download_without_notification(client, chrome_p
         checkUpdates: async () => { window.revealed = true; return {message: 'ok'}; }};
     '''})
     start(page, client, wb.create(client))
-    page.wait_for("$('head-update')?.title.includes('0.2.3')")
-    page.eval("$('head-update').click()")
-    page.wait_for("document.querySelector('.update-menu')?.innerText.includes('Finder')")
+    page.wait_for("$('head-update-tip')?.textContent.includes('0.2.3')")
+    page.eval("$('more').focus()")
+    key(page, 'Tab', modifiers=8)
+    page.wait_for("document.activeElement === $('head-update') && $('head-update-tip').checkVisibility()")
+    assert page.eval("$('head-update-tip').innerText.includes('Finder')")
     assert not page.eval('window.revealed')
-    page.eval("document.querySelector('.update-menu button').click()")
+    key(page, 'Enter')
     page.wait_for('window.revealed')
     assert not page.exceptions
 

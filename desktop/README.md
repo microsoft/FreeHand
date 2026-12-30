@@ -187,8 +187,9 @@ New Windows and AppImage profiles start on **Automatic**. The first window expla
 in the background and links to **Settings → About → Automatic updates**. Upgrading or reinstalling with an
 existing profile keeps its policy, including **Install on quit**. An unreadable profile never enables restarts.
 
-When an update is available, the **Updates** button at the top right lets you download it or act on a pending
-installer, even after choosing **Later**. Opening the menu does not restart the app.
+When an update is available, hover over **Updates** at the top right or focus it with the keyboard to see the
+version and action. Click once to perform that action, even after choosing **Later**. On Windows and AppImage,
+clicking with a verified download requests **Install and restart** immediately, subject to the work and save checks.
 
 - **Automatic** downloads in the background. Windows and AppImage try to restart when the download is verified.
   In the foreground, a 30-second warning lets you **Install and restart** or choose **Later** (six hours for
