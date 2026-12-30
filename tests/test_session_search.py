@@ -71,6 +71,14 @@ def test_search_does_not_replay_tools_or_read_noninteractive_transcripts(tmp_pat
     assert hub.search("visible")[0]["line"] == "visible"
 
 
+def test_search_keeps_literal_context_tags_in_follow_up_messages(tmp_path):
+    log = conversation(tmp_path, "XML sample")
+    append(log, {"kind": "user", "text": "<context>\n<environment>test</environment>\n</context>\nFirst"},
+           {"kind": "assistant", "text": "Okay"},
+           {"kind": "user", "text": "<context>IMPORTANT_XML_EXAMPLE</context>\nExplain this"})
+    assert server.Hub(tmp_path).search("IMPORTANT_XML_EXAMPLE")
+
+
 def test_append_reads_only_the_tail_then_rewind_removes_the_right_turn(tmp_path, monkeypatch):
     log = conversation(tmp_path, "Meeting")
     append(log, {"kind": "user", "text": "First question"}, {"kind": "assistant", "text": "First answer"})

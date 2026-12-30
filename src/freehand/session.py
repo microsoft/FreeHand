@@ -1213,13 +1213,15 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
     open_console = False
     from freehand import export
     known = export._known_calls(d)
+    strip_context = True
     for ev in export.after_rewinds(export.journal(d)):
         kind = ev.get("kind")
         if open_console and kind in ("user", "assistant", "tool_call", "transcript_edit", "interrupt"):
             out += [fence, ""]
             open_console = False
         if kind == "user" and not ev.get("context_only"):
-            text = export.user_text(str(ev.get("text", "")))
+            text = export.user_text(str(ev.get("text", "")), strip_context=strip_context)
+            strip_context = False
             out += ["## You" + (" (queued while the model worked)" if ev.get("queued") else ""), "", text, ""]
         elif kind == "user":
             out += ["## You (shared)", "", f"{fence}text", str(ev.get("text", "")), fence, ""]

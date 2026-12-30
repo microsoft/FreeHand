@@ -61,10 +61,10 @@ def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"_truncated": raw}
 
 
-def user_text(text: str) -> str:
+def user_text(text: str, *, strip_context: bool = True) -> str:
     """A message as the person wrote it: without the project context Freehand put before the first one (only there;
     a "</context>" inside a pasted text stays)."""
-    if text.startswith("<context>"):
+    if strip_context and text.startswith("<context>"):
         text = text.split("</context>", 1)[1] if "</context>" in text else ""
     return text.strip()
 
@@ -131,7 +131,7 @@ def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before.
     Pass the number of images preceding this page as image_offset to include attachment paths."""
-    entries = _timeline(d, journal(d) if events is None else events)
+    entries = _timeline(d, journal(d) if events is None else events, strip_first_context=first == 0)
     if image_offset is not None:
         entries = _with_pictures(d, entries, image_offset)
     yield from after_rewinds(entries, first)
@@ -155,7 +155,7 @@ def after_rewinds(entries: Iterable[dict[str, Any]], first: int = 0) -> Iterator
     yield from out
 
 
-def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+def _timeline(d: Path, events: Iterable[dict[str, Any]], *, strip_first_context: bool = True) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
     # Only old, clipped entries need a (potentially large) transcript to recover the missing text.
     known = None
@@ -171,8 +171,9 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
             if ev.get("context_only"):
                 yield {"kind": "shared", "text": text, "images": images}
             else:
-                yield {"kind": "user", "text": user_text(text), "queued": bool(ev.get("queued")),
+                yield {"kind": "user", "text": user_text(text, strip_context=strip_first_context), "queued": bool(ev.get("queued")),
                        "images": images, "ts": ev.get("ts")}
+                strip_first_context = False
         elif kind == "assistant":
             text = str(ev.get("text", ""))
             if len(text) == OLD_TEXT_CUT and known is None:

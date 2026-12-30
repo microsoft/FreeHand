@@ -135,7 +135,7 @@ class HistoryIndex:
                 continue
             if ev.get("kind") == "user":
                 if not ev.get("queued") and not ev.get("context_only"):
-                    preview = export.user_text(str(ev.get("text", "")))[:240]
+                    preview = export.user_text(str(ev.get("text", "")), strip_context=not self.turns)[:240]
                     self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
                 self.images += int(ev.get("images") or 0)
             elif ev.get("kind") == "rewind":

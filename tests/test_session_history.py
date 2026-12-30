@@ -103,6 +103,18 @@ def test_pages_count_all_original_image_slots_across_a_rewind(tmp_path):
     assert older['history'] + recent['history'] == control.history(tmp_path)
 
 
+def test_paged_history_preserves_context_tags_in_follow_up(tmp_path):
+    index = control.HistoryIndex()
+    index.TURNS = 1
+    (tmp_path / 'log').mkdir()
+    append(tmp_path, dict(kind='user', text='<context>\n<environment>test</environment>\n</context>\nFirst'),
+           dict(kind='user', text='<context>LITERAL_XML</context>\nFollow up'))
+    recent = index.page(tmp_path)
+    older = index.page(tmp_path, recent['older'])
+    assert recent['history'][0]['text'] == '<context>LITERAL_XML</context>\nFollow up'
+    assert older['history'][0]['text'] == 'First'
+
+
 def test_only_visible_tool_outputs_are_read(client, tmp_path, monkeypatch):
     d = session.create(None, interactive=True)
     (d / 'log').mkdir(exist_ok=True)

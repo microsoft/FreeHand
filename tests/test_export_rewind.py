@@ -72,6 +72,21 @@ def test_rewind_to_start_discards_all_previous_turns(tmp_path):
         assert "Discarded" not in text and "New conversation" in text
 
 
+def test_literal_context_tags_are_preserved_after_initial_context(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    agent.journal("user", text="<context>\n<environment>test</environment>\n</context>\nFirst")
+    agent.journal("assistant", text="Okay")
+    literal = "<context>IMPORTANT_XML_EXAMPLE</context>\nExplain this"
+    agent.journal("user", text=literal)
+    agent.journal("rewind", users=1)
+    agent.journal("user", text=literal)
+
+    assert [e["text"] for e in control.history(d) if e["type"] == "user"] == ["First", literal]
+    assert literal in session.export_markdown(d)
+    assert "IMPORTANT_XML_EXAMPLE" in export.export_html(d)
+
+
 def test_html_shows_what_the_person_sent_as_a_bubble_on_the_right_and_links_in_a_colour_of_the_theme(tmp_path):
     d = session.create(tmp_path, interactive=True)
     agent = Agent(d)
