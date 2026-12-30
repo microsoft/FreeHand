@@ -157,28 +157,44 @@ PRICING: dict[str, dict[str, Any]] = {
 }
 
 
+def catalog_pricing(model: str, models: dict[str, Any]) -> dict[str, Any] | None:
+    """Prefer the service's exact price, then the longest matching name in the synced catalog."""
+    def candidates() -> Iterator[str]:
+        yield model
+        name = _model_slug(model)
+        # A new model may not be in PRICING yet. Probe suffixes instead of scanning the catalog for each model.
+        while name:
+            yield name
+            yield name.lower()
+            name = name.partition("-")[2]
+        yield base_model(model)  # Keep recognizing family names even without a separating hyphen.
+
+    for key in candidates():
+        entry = models.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
+            return entry["pricing"]
+    return None
+
+
 def cached_pricing(model: str) -> dict[str, Any] | None:
     """Per-token pricing from models.json (populated by `freehand models --sync`), when not in PRICING."""
     try:
         data = json.loads(_osutil.read_text((_auth.home() / "models.json")))
         models = data.get("models") if isinstance(data, dict) else None
-        if not isinstance(models, dict):
-            return None
-        bm = base_model(model)
-        for key in (model, bm, bm.lower()):
-            entry = models.get(key)
-            if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                return entry["pricing"]
+        return catalog_pricing(model, models) if isinstance(models, dict) else None
     except (OSError, ValueError):
-        pass
-    return None
+        return None
+
+
+def _model_slug(model: Any) -> str:
+    name = str(model or "").split("@", 1)[0]
+    return name.rsplit("/", 1)[-1].split(":", 1)[0]
 
 
 def base_model(model: Any) -> str:
     """The model's own name without a gateway or provider prefix, for the built-in tables: gw-gpt-6-astra ->
     gpt-6-astra, deepseek/deepseek-reasoner -> deepseek-reasoner, my-gateway-claude-opus-5-5 -> claude-opus-5-5."""
-    name = str(model or "").split("@", 1)[0]
-    slug = name.rsplit("/", 1)[-1].split(":", 1)[0]
+    slug = _model_slug(model)
     low = slug.lower()
     if low in PRICING:
         return low

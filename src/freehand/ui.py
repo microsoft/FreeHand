@@ -47,7 +47,8 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+                                    image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -3567,14 +3568,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result
