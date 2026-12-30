@@ -545,8 +545,11 @@ class _Store:
         own = {path.parent.name + path.name for path in objects.glob("[0-9a-f][0-9a-f]/*")}
         for index in objects.glob("pack/pack-*.idx"):
             with index.open("rb") as stream:
-                out = subprocess.run(self._command("show-index"), stdin=stream, capture_output=True, text=True,
-                                     timeout=TIMEOUT_S)
+                try:
+                    out = subprocess.run(self._command("show-index"), stdin=stream, capture_output=True,
+                                         text=True, timeout=TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    raise SnapshotTimeout("Reading the snapshot pack index timed out.") from None
             if out.returncode != 0:
                 raise SnapshotError(out.stderr.strip()[:500])
             own.update(row.split()[1] for row in out.stdout.splitlines())

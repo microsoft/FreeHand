@@ -65,7 +65,12 @@ def test_undo_restores_a_file_the_project_staged_and_then_pruned(store):
     notes = stage_and_unstage(store)
     turn(store)
     prune(store)
-    turn(store, notes_txt=b"agent\n", new_txt=b"agent\n")
+    start = store.checkpoint("turn")
+    assert start, store.disabled
+    notes.write_bytes(b"agent\n")
+    (store.workdir / "new.txt").write_bytes(b"agent\n")
+    # Generating a patch would read the missing blob before undo gets a chance to restore it.
+    store.finish(start, store._commit("now"))
     assert store.undo(require_end=True)[1] == [("A", "new.txt"), ("M", "notes.txt")]
     assert notes.read_bytes() == b"my own notes\n" and not (store.workdir / "new.txt").exists()
 
@@ -80,6 +85,25 @@ def test_maintenance_does_not_give_up_a_copy_the_project_has_too(store, monkeypa
     assert len(marks(store)) == 1
     prune(store)
     assert store._git("show", store.entries()[0]["commit"] + ":notes.txt") == "my own notes\n"
+
+
+def test_maintenance_skips_gc_when_reading_a_pack_index_times_out(store, monkeypatch):
+    stage_and_unstage(store)
+    turn(store)
+    kept = marks(store)
+    assert kept
+    run = subprocess.run
+
+    def slow_index(command, *args, **kwargs):
+        if "show-index" in command:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        assert "gc" not in command
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", slow_index)
+    report = snapshot_gc.maintain(store.git_dir)
+    assert any("skipped snapshot maintenance" in action and "timed out" in action for action in report)
+    assert marks(store) == kept
 
 
 def test_a_kept_copy_goes_with_its_last_checkpoint(store, monkeypatch):
