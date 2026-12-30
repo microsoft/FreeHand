@@ -948,7 +948,9 @@ class _SidebarEntry:
                  None if self.header.get("title") else _stamp(d / "transcript.json"))
         if files != self.files:
             summary = _details(d, self.header.copy())
-            summary.pop("meta")       # the sidebar needs the turn count, not the full run metadata
+            # Activity needs progress from other windows, but not the full run metadata.
+            meta = summary.pop("meta")
+            summary["progress"] = {k: meta[k] for k in ("status", "model_calls", "bash_calls") if k in meta}
             self.summary, self.files = summary, files
         return self.summary
 

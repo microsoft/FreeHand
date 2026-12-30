@@ -513,6 +513,44 @@ def test_activity_waits_for_first_load_and_switches_tabs_without_another_request
     page.wait_for("taskRequests === 3 && !document.querySelector('.workbench .wb-error')")
 
 
+def test_activity_shows_known_work_before_history_and_expands_long_lists(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    sid = create(client)
+    record(client.hub.controller(sid).dir, "Focus")
+    run = client.hub.controller(create(client))
+    record(run.dir, "Running now", 2)
+    run.busy = True
+    try:
+        start(page, client, sid)
+        page.wait_for("document.querySelector('#inbox .running').textContent === '1'")
+        page.eval("""const fetchOriginal = window.fetch;
+            const historyRows = Array.from({length: 5000}, (_, i) => ({id: `job-${i}`, updated: 1,
+                busy: false, title: `Job ${i}`, seen: 2, status: 'done'}));
+            window.fetch = (url, ...args) => {
+                if (!String(url).includes('/workbench/tasks')) return fetchOriginal(url, ...args);
+                return new Promise(resolve => window.finishHistory = () => resolve(new Response(
+                    JSON.stringify({items: historyRows}))))
+            };
+            void freehandWorkbench.open('tasks')""")
+        page.wait_for("Boolean(window.finishHistory)")
+        assert page.eval("document.querySelector('.act-card .act-title')?.textContent") == "Running now"
+        page.eval("void finishHistory()")
+        page.wait_for("Boolean(document.querySelector('.act-empty'))")
+        page.eval("document.querySelector('.act-tabs [data-filter=all]').click()")
+        count = "document.querySelectorAll('.act-card').length"
+        first = page.eval(count)
+        assert 0 < first <= 100
+        page.eval("document.querySelector('.act-more').click()")
+        assert first < page.eval(count) <= 2 * first
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        assert page.eval(count) == 0
+        assert page.eval("document.querySelector('.act-more').hidden")
+    finally:
+        run.busy = False
+
+
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
     import time
     from test_no_project import record

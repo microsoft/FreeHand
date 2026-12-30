@@ -435,6 +435,35 @@ def test_activity_skips_headless_histories_but_usage_still_counts_them(client, m
     assert {r["id"] for r in get(client, "usage")[1]["items"]} == {batch.name, chat.name}
 
 
+def test_activity_refresh_reuses_unchanged_files_and_observes_external_edits(client, monkeypatch):
+    from test_no_project import record
+
+    chat = session.create(client.hub.cwd, interactive=True)
+    record(chat, "Build")
+    state = chat / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "meta.json").write_text('{"turn":1,"status":"done"}')
+    (state / "workbench.json").write_text('{"outcome":"replied"}')
+    assert get(client, "tasks")[1]["items"][0]["status"] == "replied"
+    reads = []
+    read = session.osutil.read_text
+
+    def track(path):
+        if chat in path.parents:
+            reads.append(path.name)
+        return read(path)
+
+    monkeypatch.setattr(session.osutil, "read_text", track)
+    assert get(client, "tasks")[1]["items"][0]["status"] == "replied"
+    assert not reads
+    (state / "workbench.json").write_text('{"outcome":"error","summary":"failed build"}')
+    (chat / "config.json").write_text('{"model":"changed"}')
+    row, = get(client, "tasks")[1]["items"]
+    assert (row["status"], row["summary"], row["model"]) == ("error", "failed build", "changed")
+    (state / "meta.json").write_text('{"turn":2,"status":"running"}')
+    assert get(client, "tasks")[1]["items"][0]["status"] == "interrupted"
+
+
 def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
     from test_no_project import record
     sid = create(client, True)
