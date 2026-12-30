@@ -147,8 +147,8 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     return run(cwd, [*GIT, *READ_ONLY, *no_filters(names), *args], timeout)
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
-    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
+def related_worktree_root(cwd: Path, path: Path) -> Path | None:
+    """Return the live, registered sibling worktree containing a resolved reply file, if any."""
     def identity(folder: Path) -> tuple[Path, Path] | None:
         lines = git(folder, "rev-parse", "--show-toplevel", "--git-common-dir", timeout=2).splitlines()
         if len(lines) != 2 or not all(lines):
@@ -159,7 +159,7 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
         listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
         # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
         if not listing.endswith("\0\0"):
-            return False
+            return None
         for block in listing.split("\0\0"):
             fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
             raw = fields.get("worktree")
@@ -172,10 +172,10 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
             if not source or root == source[0]:
                 continue
             # A stale registration or a replaced/symlinked directory is not an authorization.
-            return identity(root) == (root, source[1])
+            return root if identity(root) == (root, source[1]) else None
     except (WorkbenchError, OSError, ValueError, RuntimeError):
-        return False
-    return False
+        return None
+    return None
 
 
 def git_root(cwd: Path) -> Path:

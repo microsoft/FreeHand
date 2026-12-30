@@ -38,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session, session_search,
                       snapshots, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
@@ -154,6 +154,17 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
         raise ApiError(404, "This file could not be found or read.") from None
 
 
+def _checked_reply_file(root: Path, path: Path) -> Path | None:
+    # Recheck the canonical path from the authorized root, without following any further links.
+    try:
+        checked = safepath.check_within(root, path)
+    except safepath.OutsideRoot:
+        return None
+    if checked == path and not osutil.is_link(checked) and checked.is_file():
+        return checked
+    return None
+
+
 def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access", "menu", "reveal"] = "access",
                        location: Path | None = None) -> Path:
     """Prefer the working directory, even when a reply image or document also exists in the session."""
@@ -161,11 +172,16 @@ def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access"
     folder = c.dir.resolve()
     roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     path = Path(os.path.realpath(workdir / source))
-    allowed = any(path.is_relative_to(root) for root in roots) or workbench.in_related_worktree(workdir, path)
-    if purpose == "reveal" and path == location:
-        allowed = True
-    if allowed and path.is_file():
-        return path
+    root = next((r for r in roots if path.is_relative_to(r)), None)
+    if root is None:
+        root = workbench.related_worktree_root(workdir, path)
+    if root is None and purpose == "reveal" and location is not None and path == location:
+        # Only the explicitly named file can be revealed outside the normal roots.
+        root = location.parent
+    if root is not None:
+        checked = _checked_reply_file(root, path)
+        if checked is not None:
+            return checked
     if not source.anchor:
         # Treat ../<this session>/ as a label, not as permission to walk up to the sessions directory.
         parts = source.parts
@@ -173,9 +189,10 @@ def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access"
             parts = parts[2:]
         if parts and all(part != ".." and not Path(part).anchor for part in parts):
             candidate = Path(os.path.realpath(folder.joinpath(*parts)))
-            if candidate.is_relative_to(folder) and candidate.is_file():
-                return candidate
-    if not allowed:
+            checked = _checked_reply_file(folder, candidate)
+            if checked is not None:
+                return checked
+    if root is None:
         # Never reveal a symlink target or return file metadata for an external menu.
         extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
         raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
