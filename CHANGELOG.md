@@ -6,7 +6,7 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.2.2] - 2027-01-01
+## [0.2.2] - 2026-12-30
 
 ### Added
 - Choose from 16 languages in **Settings → Appearance** in the browser or desktop app. On first use, Freehand
