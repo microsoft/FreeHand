@@ -1413,16 +1413,12 @@ class Controller:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
         cannot put an unrelated file of the machine on the page."""
-        from freehand import workbench
         from freehand.runtime.agent import image_mime
-        from freehand.server import ApiError
-        workdir = Path(self.agent.cfg.get("workdir") or self.cwd).expanduser().resolve()
-        path = Path(raw.removeprefix("file://")).expanduser()
-        path = (path if path.is_absolute() else workdir / path).resolve()
-        roots = {workdir.resolve(), self.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
-        if (not path.is_file() or (not any(path == r or r in path.parents for r in roots)
-                                  and not workbench.in_related_worktree(workdir, path))):
-            raise ApiError(404, "No such image here.")
+        from freehand.server import ApiError, resolve_reply_file
+        try:
+            path = resolve_reply_file(self, Path(raw.removeprefix("file://")).expanduser())
+        except (ApiError, OSError, RuntimeError, ValueError):
+            raise ApiError(404, "No such image here.") from None
         if path.stat().st_size > self.IMAGE_FILE_MAX:
             raise ApiError(413, "The image is too large to show.")
         data = path.read_bytes()

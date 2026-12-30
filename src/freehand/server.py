@@ -142,28 +142,41 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
     raw = urllib.parse.unquote(raw)
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
-    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = session.local_path(raw)
         # Keep only explicitly named locations: an absolute path or a path under the current user's home.
         own_home = raw.startswith(("~/", "~" + os.sep))
         location = path if path.is_absolute() and (own_home or not raw.startswith("~")) else None
-        path = (path if path.is_absolute() else workdir / path).resolve()
-        if (not any(path == r or r in path.parents for r in roots)
-                and not workbench.in_related_worktree(workdir, path)):
-            # Never reveal a symlink target or return file metadata for an external menu.
-            if purpose != "reveal" or path != location:
-                extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
-                raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                               "and the session or temporary directories.", **extra)
-        if not path.is_file():
-            raise ApiError(404, "This file no longer exists, or is not a regular file.")
-        return path
+        return resolve_reply_file(c, path, purpose=purpose, location=location)
     except ValueError:
         raise ApiError(400, "That is not a local file path.") from None
     except (OSError, RuntimeError):
         raise ApiError(404, "This file could not be found or read.") from None
+
+
+def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access", "menu", "reveal"] = "access",
+                       location: Path | None = None) -> Path:
+    """Prefer the working directory, even when a reply image or document also exists in the session."""
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    folder = c.dir.resolve()
+    roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    path = (workdir / source).resolve()
+    allowed = any(path == r or r in path.parents for r in roots) or workbench.in_related_worktree(workdir, path)
+    if purpose == "reveal" and path == location:
+        allowed = True
+    if allowed and path.is_file():
+        return path
+    if not source.anchor:
+        # Replies can link relative to their own session. Never use that base to reach a different root.
+        candidate = (folder / source).resolve()
+        if folder in candidate.parents and candidate.is_file():
+            return candidate
+    if not allowed:
+        # Never reveal a symlink target or return file metadata for an external menu.
+        extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
+        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                       "and the session or temporary directories.", **extra)
+    raise ApiError(404, "This file no longer exists, or is not a regular file.")
 
 
 def linked_file_info(path: Path) -> dict[str, Any]:
