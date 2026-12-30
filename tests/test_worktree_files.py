@@ -234,6 +234,8 @@ def test_external_reveal_only_uses_the_file_manager(project, tmp_path, launches,
     archive.touch()
     commands = {"darwin": ["/usr/bin/open", "-R", str(archive)],
                 "win32": f'explorer.exe /select,"{archive}"', "linux": ["xdg-open", str(archive.parent)]}
+    check = Mock(wraps=server.safepath.check_within)
+    monkeypatch.setattr(server.safepath, "check_within", check)
     info = Mock(wraps=server.linked_file_info)
     opener = Mock(wraps=server.linked_file_action)
     run = Mock(wraps=server.run_file_command)
@@ -252,6 +254,8 @@ def test_external_reveal_only_uses_the_file_manager(project, tmp_path, launches,
     monkeypatch.setattr(server, "run_file_command", run)
     at = f"/api/sessions/{sid}/file-action"
     assert client.request(at, {"path": str(archive), "action": "reveal"})[0] == 200
+    # An explicit external filename never makes its parent a trusted directory.
+    assert all(call.args[0] != archive.parent for call in check.call_args_list)
     info.assert_not_called()
     opener.assert_not_called()
     run.assert_called_once_with(archive, "reveal")

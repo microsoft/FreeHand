@@ -27,6 +27,7 @@ import secrets
 import select
 import socket
 import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -179,9 +180,6 @@ def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access"
     root = next((r for r in roots if path.is_relative_to(r)), None)
     if root is None:
         root = workbench.related_worktree_root(workdir, path)
-    if root is None and purpose == "reveal" and location is not None and path == location:
-        # Only the explicitly named file can be revealed outside the normal roots.
-        root = location.parent
     if root is not None:
         checked = _checked_reply_file(root, path)
         if checked is not None:
@@ -197,6 +195,15 @@ def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access"
             if checked is not None:
                 return checked
     if root is None:
+        if purpose == "reveal" and location is not None and path == location:
+            # Verify every component of this exact local filename. Its parent is not an authorized root.
+            anchors = (f"{d}:\\" for d in string.ascii_uppercase) if os.name == "nt" else ("/",)
+            for anchor in anchors:
+                if location.anchor.upper() == anchor:
+                    exact = _checked_reply_file(Path(anchor), location)
+                    if exact is not None:
+                        return exact
+                    break
         # Never reveal a symlink target or return file metadata for an external menu.
         extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
         raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
