@@ -501,6 +501,14 @@ def test_grey_words_can_be_read_on_every_surface_of_both_themes():
         r, g, b = [c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in parts]
         return .2126 * r + .7152 * g + .0722 * b
 
+    # The always-active New conversation row sits on the pressed background; its
+    # shortcut kbd uses muted, which has to stay readable there in both themes.
+    assert re.search(r"\.new kbd\s*\{[^}]*var\(--muted\)", css)
+
+    def composite(rgba, bg):
+        r, g, b, alpha = rgba
+        return [round(channel * alpha + bg[i] * (1 - alpha)) for i, channel in enumerate((r, g, b))]
+
     blocks = [css[css.index(start):] for start in (":root {", "@media (prefers-color-scheme: dark)",
                                                    ':root[data-theme="dark"] {')]
     for block in blocks:
@@ -510,6 +518,11 @@ def test_grey_words_can_be_read_on_every_surface_of_both_themes():
             for ground in ("bg", "side", "raised"):
                 dim, bright = sorted((light(colour[words]), light(colour[ground])))
                 assert (bright + .05) / (dim + .05) >= 4.5, (words, ground, colour)
+        press = [float(x) for x in re.search(r"--press: rgba\(([^)]+)\)", block).group(1).split(",")]
+        side = [int(colour["side"][i:i + 2], 16) for i in (1, 3, 5)]
+        press_bg = "#" + "".join(hex(x)[2:].zfill(2) for x in composite(press, side))
+        dim, bright = sorted((light(colour["muted"]), light(press_bg)))
+        assert (bright + .05) / (dim + .05) >= 4.5, ("new kbd on press", colour, press_bg)
 
 
 def test_type_and_corners_come_from_one_scale():

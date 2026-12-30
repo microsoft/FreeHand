@@ -184,6 +184,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .new { font-weight: 500; background: var(--press); color: var(--ink); }
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
 .primary-nav kbd { margin-left: auto; color: var(--faint); font-size: var(--text-xs); }
+.new kbd { color: var(--muted); }
 .primary-nav .i { width: 16px; height: 16px; color: var(--muted); }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 #inbox > span:first-of-type { margin-right: auto; }
