@@ -452,7 +452,7 @@ one manual upgrade to gain this behavior. Shared system packages, Git and local
 source installs stay manual. If an update is still available at the next start, the terminal shows:
 
 ```
-Freehand 0.2.1 is available: freehand update
+Freehand 0.2.2 is available: freehand update
 ```
 
 `"update_check": false` or `FREEHAND_NO_UPDATE_CHECK=1` disables checking, notices and automatic installation.

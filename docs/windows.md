@@ -101,8 +101,10 @@ To install from a checkout instead, run `.\install.ps1` in its root.
   interactive sessions exit. For a manual upgrade, run `freehand update` for the PowerShell command, then close
   running sessions before upgrading. For a checkout, pull the changes and repeat `.\install.ps1`.
 - **Desktop updates:** To upgrade from 0.2.0, quit Freehand and run the new installer. Starting with 0.2.1,
-  installed previews download updates by default and try to install them when you quit. Running tasks, open
-  terminals or a failed draft save defer installation. Windows may block unsigned installers. For notices only,
+  installed previews download updates by default and try to install them when you quit.
+  Starting with 0.2.2, closing the window hides it in the tray. To install a pending update, choose
+  [Quit Freehand completely](#close-or-quit) instead. Running tasks, open terminals or a failed draft save defer
+  installation. Windows may block unsigned installers. For notices only,
   turn off **Settings → About → Automatic updates**. If you built Desktop locally, rebuild it.
 
 ## Stopping a command
