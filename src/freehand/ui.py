@@ -231,7 +231,7 @@ def key_text(env: str) -> str:
         env and providers.api_key(env) else ""
 
 
-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
+PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot", "Claude Code")  # subscriptions, not per-token API billing
 
 
 def service_text(cfg: dict[str, Any], kind: str = "") -> str:
@@ -243,6 +243,10 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     except Exception:  # noqa: BLE001  a provider this version does not know
         own = ""
+    if provider == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        prof, _ = claude.split_profile_model(cfg.get("model"))
+        return f"Claude Code ({prof['id']})" if prof is not None else "Claude Code"
     if provider == providers.COPILOT:
         return "GitHub Copilot"
     if base and own and base != own:
@@ -278,6 +282,13 @@ def plan_text(agent: Agent) -> str:
         key = key_text(env)
         return (f"Anthropic API{via} · {key}" if key else f"Anthropic API · {unnamed}" if unnamed
                 else "Anthropic API · no key: freehand login anthropic")
+    if provider == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        prof, _ = claude.split_profile_model(agent.cfg.get("model"))
+        if prof is not None:
+            who = prof["email"] or prof["label"]
+            return f"Claude Code subscription ({who})"
+        return "Claude Code subscription (Claude Agent SDK)"
     if provider == providers.COPILOT:
         return "Using GitHub Copilot subscription (official SDK)"
     if provider == "openai-chat":
@@ -979,7 +990,9 @@ class Renderer:
         elif kind == "stream":
             self.retrying, self.heard = None, True
             event, d = data["event"], data["data"]
-            if event == "response.output_text.delta":
+            if event == "response.generation.progress":
+                self.stream_chars += d.get("chars", 0)
+            elif event == "response.output_text.delta":
                 self.settle()
                 self.stream_chars += len(d.get("delta", ""))
                 self.write(d.get("delta", ""), "text")
@@ -2953,7 +2966,8 @@ class Interactive:
                 ("Paste an OpenAI API key", "kept in auth.json, never shown"),
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
                 ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server"),
-                ("Continue with GitHub Copilot", "your Copilot subscription; requires the optional official SDK")]
+                ("Continue with GitHub Copilot", "your Copilot subscription; requires the optional official SDK"),
+                ("Use Claude Code subscription", "verify an existing `claude auth login` and use for new sessions")]
         pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False,
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
@@ -2977,7 +2991,10 @@ class Interactive:
                      "that serves several model families. `freehand login --key-env NAME` saves its key.\n"
                      f"How to: docs/gateway.md · {GATEWAY_DOC}")
             return not missing
-        if pick == 4:
+        if pick == 5:
+            if cli.login_claude(default=True):
+                return not missing
+        elif pick == 4:
             import argparse
             from freehand.runtime import copilot
             # The question `freehand login copilot` asks, put before any device code is shown.
@@ -3519,8 +3536,13 @@ def models_key(cfg: dict[str, Any]) -> tuple[str, ...]:
     if gw:
         return ("gateway", str(gw.get("api_base") or ""), str(gw.get("api_key_env") or ""),
                 json.dumps(gw, sort_keys=True))
-    return (str(cfg.get("provider") or "openai-responses"), str(cfg.get("api_base") or ""),
-            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto"))
+    prov = str(cfg.get("provider") or "openai-responses")
+    extra: tuple[str, ...] = ()
+    if prov == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        extra = (claude.profiles_stamp(),)
+    return (prov, str(cfg.get("api_base") or ""),
+            str(cfg.get("api_key_env") or ""), str(cfg.get("auth") or "auto")) + extra
 
 
 def models_scope(cfg: dict[str, Any]) -> str:
@@ -3633,6 +3655,9 @@ def warm_models(cfg: dict[str, Any]) -> None:
 
 def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     provider = str(cfg.get("provider") or "openai-responses")
+    if provider == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        return claude.models()
     if provider == providers.COPILOT:
         from freehand.runtime import copilot
         result = copilot.invoke("models")

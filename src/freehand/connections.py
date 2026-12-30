@@ -28,6 +28,10 @@ def config_of(settings: dict) -> dict:
 
 
 def label(config: dict) -> str:
+    if config.get("provider") == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        prof, _ = claude.split_profile_model(config.get("model"))
+        return f"Claude Code ({prof['id']})" if prof is not None else "Claude Code"
     if config.get("provider") == providers.COPILOT:
         return "GitHub Copilot"
     if config.get("gateway"):
@@ -99,6 +103,14 @@ def switch_provider(settings: dict, name: str, extra: dict) -> tuple[dict, list[
 
 def credential(config: dict) -> dict:
     prov = providers.get(config.get("provider") or providers.RESPONSES)
+    if prov.name == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        prof, _ = claude.split_profile_model(config.get("model"))
+        if prof is not None:
+            who = prof["email"] or prof["label"]
+            return {"source": f"Claude Code ({who})", "variable": "",
+                    "ready": not claude.profile_problem(prof["id"], config), "saved": False}
+        return {"source": "Claude Code", "variable": "", "ready": not claude.problem(config), "saved": False}
     if prov.name == providers.COPILOT:
         from freehand.runtime import copilot
         return {"source": "sign-in" if copilot.ready() else "", "variable": "COPILOT_GITHUB_TOKEN",
@@ -171,6 +183,9 @@ def validate(config: Any) -> dict:
     config.setdefault("provider", providers.RESPONSES)
     require(config.get("auth") != "none" or config["provider"] != providers.ANTHROPIC,
             "Anthropic Messages currently requires an API key; use an API-key connection.")
+    if config["provider"] == providers.CLAUDE_AGENT:
+        from freehand.runtime import claude
+        require(claude.valid(config), claude.CONFIG_ERROR)
     if config["provider"] == providers.COPILOT:
         require(config.get("auth") in (None, "auto") and not config.get("gateway")
                 and not config.get("request_extra") and not config.get("max_output_tokens")
@@ -272,6 +287,8 @@ def mutate(request: dict) -> dict:
                 name = profiles[cid]["name"]
                 changes = {k: v for k, v in preset.items() if current.get(k) == config.get(k)}
                 config = validate({**current, **changes})
+            require(not (key or request.get("remove_key")) or config["provider"] != providers.CLAUDE_AGENT,
+                    "Use Claude Code sign-in instead of saving an API key.")
             require(not (key or request.get("remove_key")) or config["provider"] != providers.COPILOT,
                     "Use GitHub Copilot sign-in instead of saving an API key.")
             if cid == data["active_connection"] or request.get("default") is True:
