@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from freehand import server, session
+from freehand.session_search import _stamp
 
 
 def conversation(folder, title, asked=1, interactive=True):
@@ -21,6 +22,22 @@ def append(log, *entries):
     with log.open("a", encoding="utf-8") as out:
         for e in entries:
             out.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+
+def test_search_rebuilds_stale_projection_when_version_bumps(tmp_path):
+    log = conversation(tmp_path, "Notes")
+    append(log, {"kind": "user", "text": "<context>\n<environment>x</environment>\n</context>\nneedle"})
+    hub = server.Hub(tmp_path)
+    needle = "needle"
+    assert hub.search(needle)
+    with contextlib.closing(sqlite3.connect(hub.search_index.path)) as db:
+        sid = log.parents[1].name
+        stamp = json.dumps(_stamp(str(log)))
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('projection', ?)", ("1",))
+        db.execute("INSERT OR REPLACE INTO journals VALUES (?, ?)", (sid, stamp))
+        db.execute("DELETE FROM messages WHERE sid=?", (sid,))
+        db.execute("INSERT INTO messages VALUES (?, ?, ?)", (sid, "wrong", b"wrong"))
+    assert hub.search(needle)[0]["line"] == needle
 
 
 def test_search_reuses_unchanged_history_across_queries_and_restarts(tmp_path, monkeypatch):

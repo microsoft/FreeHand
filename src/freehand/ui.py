@@ -3795,7 +3795,7 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 def _headless_record(snaps: Snapshots, text: str) -> str | None:
     """Checkpoint the files before a headless turn."""
-    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    label = (export.user_text(text, initial=True).strip().splitlines() or ["headless task"])[0][:80]
     return snaps.checkpoint(label)
 
 
@@ -3807,7 +3807,7 @@ def _headless_message(session_dir: Path, text: str, at: int, commit: str | None,
     except (FileNotFoundError, ValueError):
         records = []
     records = records if isinstance(records, list) else []
-    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    records.append({"items": at, "commit": commit, "text": export.user_text(text, initial=True)[:4000], "time": when})
     session._atomic_write_json(session_dir / "messages.json", records)
 
 

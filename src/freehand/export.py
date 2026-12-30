@@ -61,11 +61,16 @@ def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"_truncated": raw}
 
 
-def user_text(text: str) -> str:
-    """A message as the person wrote it: without the project context Freehand put before the first one (only there;
-    a "</context>" inside a pasted text stays)."""
-    # Only the generated preamble starts this way. A follow-up can open with literal <context> tags of its own.
-    if text.startswith("<context>\n<environment>"):
+_MCP_REFRESH = "<context>\nMCP connections have been refreshed for this session."
+
+
+def user_text(text: str, *, initial: bool = False) -> str:
+    """A message as the person wrote it: without generated context Freehand put before the first turn (only there;
+    a "</context>" inside pasted text stays). ACP session reload prepends an MCP refresh block on any turn."""
+    while text.startswith(_MCP_REFRESH):
+        text = text.split("</context>", 1)[1] if "</context>" in text else ""
+        text = text.lstrip("\n")
+    if initial and text.startswith("<context>\n<environment>"):
         text = text.split("</context>", 1)[1] if "</context>" in text else ""
     return text.strip()
 
@@ -160,19 +165,25 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
     pending: dict[str, Any] | None = None
     # Only old, clipped entries need a (potentially large) transcript to recover the missing text.
     known = None
+    user_turn = 0
     for ev in events:
         kind = ev.get("kind")
         if kind in ("user", "interrupt", "assistant", "rewind") and pending:   # a tool call that never got a result
             pending["stopped"] = kind == "interrupt"
             yield pending
             pending = None
+        if kind == "rewind":
+            user_turn = max(0, int(ev.get("users") or 0))
         if kind == "user":
             text = str(ev.get("text", ""))
             images = int(ev.get("images") or 0)
             if ev.get("context_only"):
                 yield {"kind": "shared", "text": text, "images": images}
             else:
-                yield {"kind": "user", "text": user_text(text), "queued": bool(ev.get("queued")),
+                initial = user_turn == 0 and not ev.get("queued")
+                if not ev.get("queued"):
+                    user_turn += 1
+                yield {"kind": "user", "text": user_text(text, initial=initial), "queued": bool(ev.get("queued")),
                        "images": images, "ts": ev.get("ts")}
         elif kind == "assistant":
             text = str(ev.get("text", ""))

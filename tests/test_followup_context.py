@@ -6,6 +6,11 @@ from freehand import control, export, server, session
 
 PREAMBLE = "<context>\n<environment>test</environment>\n</context>\n\n"
 FOLLOW_UP = "<context>IMPORTANT_XML_EXAMPLE</context>\nExplain this"
+FOLLOW_UP_ENV = "<context>\n<environment>XML</environment>\n</context>\nExplain this"
+MCP_REFRESH = (
+    "<context>\nMCP connections have been refreshed for this session. "
+    "The current server list replaces the earlier list.\nNo MCP servers.\n</context>"
+)
 
 
 def write_journal(folder, *events):
@@ -48,3 +53,42 @@ def test_followup_literal_context_stays_in_history_exports_and_search(tmp_path):
         out.write(json.dumps({"kind": "user", "text": FOLLOW_UP}) + "\n")
     assert [event["text"] for event in control.history(d) if event["type"] == "user"] == ["First question", FOLLOW_UP]
     assert FOLLOW_UP.splitlines()[0] in log.read_text(encoding="utf-8")
+
+
+def test_followup_literal_environment_context_is_not_stripped(tmp_path):
+    d, _ = write_journal(
+        tmp_path,
+        {"kind": "user", "text": PREAMBLE + "First question"},
+        {"kind": "assistant", "text": "Sure"},
+        {"kind": "user", "text": FOLLOW_UP_ENV},
+    )
+    asked = [event["text"] for event in control.history(d) if event["type"] == "user"]
+    assert asked == ["First question", FOLLOW_UP_ENV]
+    assert FOLLOW_UP_ENV in session.export_markdown(d)
+
+
+def test_mcp_refresh_preamble_is_hidden_after_reload(tmp_path):
+    reload = MCP_REFRESH + "\n\nContinue where we left off"
+    d, _ = write_journal(
+        tmp_path,
+        {"kind": "user", "text": PREAMBLE + "First question"},
+        {"kind": "assistant", "text": "Sure"},
+        {"kind": "user", "text": reload},
+    )
+    asked = [event["text"] for event in control.history(d) if event["type"] == "user"]
+    assert asked == ["First question", "Continue where we left off"]
+    assert "MCP connections have been refreshed" not in session.export_markdown(d)
+    assert "MCP connections have been refreshed" not in export.export_html(d)
+
+
+def test_environment_preamble_stripped_again_after_rewind_to_start(tmp_path):
+    d, _ = write_journal(
+        tmp_path,
+        {"kind": "user", "text": PREAMBLE + "First question"},
+        {"kind": "assistant", "text": "Sure"},
+        {"kind": "user", "text": FOLLOW_UP_ENV},
+        {"kind": "rewind", "users": 0},
+        {"kind": "user", "text": PREAMBLE + "Replacement"},
+    )
+    asked = [event["text"] for event in control.history(d) if event["type"] == "user"]
+    assert asked == ["Replacement"]

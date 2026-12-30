@@ -16,6 +16,9 @@ from freehand.runtime import auth
 Session = dict[str, Any]
 Snapshot = tuple[list[Session], dict[str, str]]
 
+# Raised when message text projected into search.sqlite3 changes; forces one full rebuild per session.
+_PROJECTION_VERSION = 2
+
 
 def _stamp(path: str) -> tuple[int, ...]:
     try:
@@ -55,9 +58,16 @@ def _messages(d: Path, offset: int, size: int) -> tuple[list[str], int, bool]:
 def _refresh(db: sqlite3.Connection, found: list[Session]) -> None:
     db.execute("PRAGMA secure_delete=ON")
     db.execute("BEGIN IMMEDIATE")
+    db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS journals (sid TEXT PRIMARY KEY, stamp TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS messages (sid TEXT, body TEXT, folded BLOB)")
     db.execute("CREATE INDEX IF NOT EXISTS by_session ON messages(sid)")
+    ver = str(_PROJECTION_VERSION)
+    row = db.execute("SELECT value FROM meta WHERE key='projection'").fetchone()
+    if not row or row[0] != ver:
+        db.execute("DELETE FROM messages")
+        db.execute("DELETE FROM journals")
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('projection', ?)", (ver,))
     known = dict(db.execute("SELECT sid, stamp FROM journals"))
     for s in found:
         sid, d = s["id"], s["path"]
