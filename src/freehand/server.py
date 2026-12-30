@@ -160,17 +160,21 @@ def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access"
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
     folder = c.dir.resolve()
     roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
-    path = (workdir / source).resolve()
-    allowed = any(path == r or r in path.parents for r in roots) or workbench.in_related_worktree(workdir, path)
+    path = Path(os.path.realpath(workdir / source))
+    allowed = any(path.is_relative_to(root) for root in roots) or workbench.in_related_worktree(workdir, path)
     if purpose == "reveal" and path == location:
         allowed = True
     if allowed and path.is_file():
         return path
     if not source.anchor:
-        # Replies can link relative to their own session. Never use that base to reach a different root.
-        candidate = (folder / source).resolve()
-        if folder in candidate.parents and candidate.is_file():
-            return candidate
+        # Treat ../<this session>/ as a label, not as permission to walk up to the sessions directory.
+        parts = source.parts
+        if parts[:2] == ("..", folder.name):
+            parts = parts[2:]
+        if parts and all(part != ".." and not Path(part).anchor for part in parts):
+            candidate = Path(os.path.realpath(folder.joinpath(*parts)))
+            if candidate.is_relative_to(folder) and candidate.is_file():
+                return candidate
     if not allowed:
         # Never reveal a symlink target or return file metadata for an external menu.
         extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}

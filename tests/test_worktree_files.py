@@ -113,6 +113,20 @@ def test_session_relative_media_and_project_precedence(project):
     assert client.request(endpoint(sid, "file", "reports/chart.png"))[0] == 404
 
 
+def test_session_fallback_only_accepts_plain_descendants_or_the_current_session_prefix(project):
+    client, sid = project
+    folder = client.hub.controller(sid).dir
+    reports = folder / "reports"
+    reports.mkdir()
+    (reports / "report.md").write_bytes(b"Session report")
+    for prefix in ("", f"../{sid}/"):
+        link = prefix + "reports/report.md"
+        assert client.raw(endpoint(sid, "download", link))[1] == b"Session report"
+        for parent in ("..", "%2E%2E"):
+            link = prefix + f"reports/{parent}/reports/report.md"
+            assert client.request(endpoint(sid, "file-preview", link))[0] == 404
+
+
 def test_session_fallback_never_leaves_this_session_or_guesses_by_name(project, launches):
     client, sid = project
     folder = client.hub.controller(sid).dir
