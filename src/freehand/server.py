@@ -26,6 +26,7 @@ import re
 import secrets
 import select
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -158,9 +159,12 @@ def _checked_reply_file(root: Path, path: Path) -> Path | None:
     # Recheck the canonical path from the authorized root, without following any further links.
     try:
         checked = safepath.check_within(root, path)
-    except safepath.OutsideRoot:
+        if checked != path:
+            return None
+        info = checked.lstat()
+    except (safepath.OutsideRoot, FileNotFoundError, NotADirectoryError):
         return None
-    if checked == path and not osutil.is_link(checked) and checked.is_file():
+    if stat.S_ISREG(info.st_mode) and not getattr(info, "st_reparse_tag", 0):
         return checked
     return None
 
