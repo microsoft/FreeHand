@@ -408,6 +408,33 @@ def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
         c.busy = False
 
 
+def test_activity_skips_headless_histories_but_usage_still_counts_them(client, monkeypatch):
+    batch = session.create(client.hub.cwd, interactive=False)
+    chat = session.create(None, interactive=True)
+    for d in (batch, chat):
+        (d / ".state").mkdir(exist_ok=True)
+        (d / ".state/meta.json").write_text('{"turn": 1, "status": "running", "model_calls": 7}')
+        (d / "transcript.json").write_text('[{"role":"user","content":"first message"}]')
+    reads = []
+    read = session.osutil.read_text
+
+    def track(path):
+        reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(session.osutil, "read_text", track)
+    rows = get(client, "tasks")[1]["items"]
+    assert [r["id"] for r in rows] == [chat.name]
+    assert rows[0]["status"] == "interrupted"
+    assert not any(batch in p.parents and p.name != "session.json" for p in reads)
+    reads.clear()
+    monkeypatch.setattr(workbench, "locked", lambda path: True)
+    row, = get(client, "tasks")[1]["items"]
+    assert row["busy"] and row["steps"] == 7
+    assert not any(p.name == "transcript.json" for p in reads)
+    assert {r["id"] for r in get(client, "usage")[1]["items"]} == {batch.name, chat.name}
+
+
 def test_app_inbox_keeps_outcomes_and_usage_is_local(client):
     from test_no_project import record
     sid = create(client, True)

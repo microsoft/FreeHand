@@ -409,7 +409,7 @@ class Hub:
             return self.controllers[sid]
 
     def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
-        # Activity and usage need all runs and their metadata. Sidebar lists need only matching summaries.
+        # Usage needs every run. Activity and the sidebar can skip headless histories before reading details.
         found = self.sidebar_index.read(include) if include else session.all_sessions()
         known = {s["id"] for s in found}
         with self.lock:                     # a first message being set up (snapshot, files) is not on disk yet

@@ -52,6 +52,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Trash and recovery | Lists deleted sessions, restores them, or permanently deletes them after typing the session ID. Deleting a conversation does not delete workspace files. |
 | Personalization | 16 languages, fonts, density and remappable shortcuts synced with the desktop menu. |
 
+**Activity** shows interactive conversations only, including in **All**. A new headless run (`freehand -p`)
+still counts toward **Usage** and is available through `freehand sessions --all` and `freehand --resume`.
+
 ## Interface languages
 
 Web and desktop share the same language preference in **Settings → Appearance**. The first visit uses the first

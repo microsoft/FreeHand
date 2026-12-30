@@ -478,9 +478,12 @@ class Workbench:
             from freehand import ui                 # here, not at the top: ui is heavy and imports half the package
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
-            for s in self.hub.listed_sessions():
+            # Filter before resolving missing titles: a headless job can have a large untitled transcript.
+            include = (lambda s: bool(s.get("interactive"))) if action == "tasks" else None
+            for s in self.hub.listed_sessions(include):
                 row = self.hub.row(s)
-                meta = s.get("meta") or {}
+                # Cached sidebar summaries omit run metadata, including externally started turns.
+                meta = s["meta"] if "meta" in s else read_json(s["path"] / ".state" / "meta.json")
                 row["busy"] = row["busy"] or locked(s["path"])
                 ended = read_json(s["path"] / ".state" / "workbench.json")
                 outcome = ended.get("outcome")

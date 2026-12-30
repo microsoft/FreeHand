@@ -912,7 +912,6 @@
       const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed"));
       all.type = "button";
       bar.append(tabs, all);
-      body.replaceChildren(bar, list);
       const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
@@ -956,7 +955,7 @@
           : tr("$1 marked as reviewed", ids.length), [tr("Undo"), () => {
           for (const [id, at] of before) unmarkSeen(id, at);
           drawSessions();
-          load().catch(() => {});
+          draw();
         }]);
       };
       const make = (s) => {
@@ -1064,6 +1063,7 @@
         if (first || (filter === "answers" && !answers)) {
           filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
         }
+        if (first) body.replaceChildren(bar, list);
         first = false;
         draw();
       };
@@ -1095,7 +1095,7 @@
           for (const card of cards.values()) card.remove();
           cards.clear();
           list.replaceChildren();
-          load().catch(() => {});
+          draw();
         });
         tabs.append(tab);
       }
@@ -1104,7 +1104,8 @@
       if (!active(body)) return;
       // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
       addEventListener("freehand-read-change", draw);
-      let tick = 0;
+      const problem = text("", "wb-error");
+      let tick = 0, refreshing = false;
       const timer = setInterval(() => {
         if (!active(body)) {
           removeEventListener("freehand-read-change", draw);
@@ -1115,7 +1116,14 @@
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
         }
-        if (++tick % 3 === 0) load().catch(() => {});
+        if (++tick % 3 === 0 && !refreshing) {
+          refreshing = true;
+          load().then(() => problem.remove()).catch((error) => {
+            if (!active(body)) return;
+            problem.textContent = error.message;
+            bar.after(problem);
+          }).finally(() => { refreshing = false; });
+        }
       }, 1000);
     },
     async workspaces(body) {
