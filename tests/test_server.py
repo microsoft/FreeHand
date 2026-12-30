@@ -1008,6 +1008,9 @@ def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(p
         assert opened["state"]["title"] == "Plans (branch)" and opened["state"]["cwd"] == str(project.hub.cwd)
         assert (session.sessions_dir() / sid / "transcript.json").read_text() == before   # the source is untouched
 
+        child = session.sessions_dir() / made["id"]
+        meta = json.loads((child / ".state" / "meta.json").read_text())
+        assert meta["turn"] == 3 and session.reported_usage(meta)["turn"] == 0
         branch = f"/api/sessions/{made['id']}"
         project.request(branch + "/message", {"text": "another way"})
         wait_until(lambda: len(srv.requests) == 4, what="the branch's turn")

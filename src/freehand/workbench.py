@@ -481,6 +481,9 @@ class Workbench:
             for s in self.hub.listed_sessions():
                 row = self.hub.row(s)
                 meta = s.get("meta") or {}
+                if action == "usage":
+                    meta = session.reported_usage(meta)
+                    row["calls"] = meta.get("turn", row["calls"])
                 row["busy"] = row["busy"] or locked(s["path"])
                 ended = read_json(s["path"] / ".state" / "workbench.json")
                 outcome = ended.get("outcome")

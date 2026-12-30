@@ -71,7 +71,7 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
     for s in session.all_sessions():
         if s["updated"] < since:
             continue
-        m = s.get("meta") or {}
+        m = session.reported_usage(s.get("meta") or {})
         try:
             model = json.loads(osutil.read_text((s["path"] / "config.json"))).get("model")
         except (OSError, ValueError):

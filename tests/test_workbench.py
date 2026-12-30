@@ -502,3 +502,40 @@ def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure
     assert get(client, "git", sid) == (200, {"repo": False})
     git(client.hub.cwd, "init", "-b", "main")
     assert get(client, "git", sid)[1]["branch"] == "main"
+
+
+def test_fork_usage_counts_only_new_work_without_discarding_inherited_budget(client):
+    from freehand import stats
+    from test_no_project import record
+
+    sid = create(client)
+    parent = client.hub.controller(sid).dir
+    record(parent, "parent")
+    state = parent / ".state" / "meta.json"
+    state.parent.mkdir(exist_ok=True)
+    base = dict(turn=37, model_calls=37, input_tokens=1000, cached_tokens=800,
+                output_tokens=100, cost_usd=1.5, cost_known=True)
+    state.write_text(json.dumps(base))
+    child = session.fork(parent)
+
+    def report():
+        return {r["id"]: r for r in get(client, "usage")[1]["items"]}
+
+    assert report()[child.name]["input"] == 0
+    child_state = child / ".state" / "meta.json"
+    m = json.loads(child_state.read_text())
+    assert m["turn"] == 37 and m["cost_usd"] == base["cost_usd"]
+    m.update(turn=38, model_calls=39, input_tokens=1030, cached_tokens=810, output_tokens=108, cost_usd=1.6)
+    child_state.write_text(json.dumps(m))
+    nested = session.fork(child)
+    rows = report()
+    assert rows[nested.name]["cost"] == rows[nested.name]["input"] == 0
+    assert rows[child.name]["calls"] == 1
+    assert rows[sid]["input"] == 1000
+    assert (rows[child.name]["input"], rows[child.name]["output"], rows[child.name]["cost"]) == (30, 8, .1)
+    by = {}
+    stats.freehand(0, by)
+    total, = by.values()
+    assert (total.calls, total.input, total.cached, total.output) == (39, 1030, 810, 108)
+    assert total.cost == pytest.approx(1.6)
+    assert json.loads(child_state.read_text()) == m and json.loads(state.read_text()) == base

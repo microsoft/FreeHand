@@ -1000,6 +1000,28 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+_USAGE_FIELDS = ("turn", "model_calls", "input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens",
+                 "reasoning_tokens", "cost_usd")
+
+
+def branch_meta(meta: dict) -> dict:
+    # Budgets and turn IDs stay cumulative, but reports must not charge the same work to every branch.
+    base = {key: meta.get(key, 0) for key in _USAGE_FIELDS}
+    return {**meta, "inherited_usage": base, "status": "idle", "finish_summary": None}
+
+
+def reported_usage(meta: dict) -> dict:
+    base = meta.get("inherited_usage")
+    if not isinstance(base, dict):
+        return meta
+    own = dict(meta)
+    for key in _USAGE_FIELDS:
+        raw, inherited = meta.get(key), base.get(key)
+        if type(raw) in (int, float) and type(inherited) in (int, float) and 0 <= inherited <= raw:
+            own[key] = round(raw - inherited, 6) if key == "cost_usd" else raw - inherited
+    return own
+
+
 def copy_journal(src: Path, new: Path) -> None:
     """*src*'s journal into *new*, whole lines only and written in one step: another process may be appending to
     it, and a trailing line caught mid-write would otherwise join the next record written here onto itself."""
@@ -1055,7 +1077,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
             messages = []
     _atomic_write_json(new / "messages.json", messages)
     (new / ".state").mkdir(exist_ok=True)
-    meta = {**meta, "status": "idle", "finish_summary": None}
+    meta = branch_meta(meta)
     _atomic_write_json(new / ".state" / "meta.json", meta)
     copy = Agent(new)                               # writes the transcript with its hash and last good copy
     copy.log_to_stderr = False
