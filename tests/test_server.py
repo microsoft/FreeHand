@@ -2275,3 +2275,57 @@ def test_update_blocks_queued_work_but_not_browser_subscriptions_or_external_age
     c.busy = True
     assert client.hub.update_status() == (None, "work")
     c.busy = False
+
+
+def test_update_distinguishes_finished_work_from_a_pending_reply(client, monkeypatch):
+    # The client can receive the entire response before the handler returns from writing it.
+    hub = client.hub
+    sent = threading.Event()
+    release = threading.Event()
+    stopped = threading.Event()
+    hub.on_shutdown = stopped.set
+    respond = server.Handler.json
+
+    def slow_return(handler, *args, **kwargs):
+        respond(handler, *args, **kwargs)
+        if handler.path == "/api/sessions":
+            sent.set()
+            release.wait(10)
+
+    monkeypatch.setattr(server.Handler, "json", slow_return)
+    try:
+        assert client.request("/api/sessions", {"no_project": True})[0] == 200
+        assert sent.wait(5)
+        ticket = hub.update_status()[0]
+        assert ticket
+        # An unresponsive writer must not be cut off just because a ticket was issued.
+        assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 409
+        assert not stopped.is_set()
+    finally:
+        release.set()
+    assert client.request("/api/shutdown", {"update_ticket": ticket})[0] == 200
+    assert stopped.is_set()
+
+
+@pytest.mark.parametrize("new_work", [False, True])
+def test_update_rechecks_activity_when_the_last_reply_drains(client, monkeypatch, new_work):
+    hub = client.hub
+    ticket = hub.update_status()[0]
+    waiting = threading.Event()
+    wait = hub.update_lock.wait
+    result = []
+
+    def signal_wait(timeout):
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(hub.update_lock, "wait", signal_wait)
+    with hub.pending_reply():
+        shutdown = threading.Thread(target=lambda: result.append(hub.update_status(stop=ticket)))
+        shutdown.start()
+        assert waiting.wait(5)
+        if new_work:
+            with hub.using_service():  # A short turn can finish before the last writer returns.
+                pass
+    shutdown.join(5)
+    assert result == [(None, "work") if new_work else (ticket, "")]

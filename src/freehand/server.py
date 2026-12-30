@@ -382,7 +382,8 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.html_previews = HTMLPreviews()
-        self.update_lock = threading.Lock()
+        self.update_lock = threading.Condition()
+        self.pending_replies = 0
         self.update_epoch = time.monotonic_ns()
         self.update_users = 0
         self.updating = False
@@ -434,9 +435,27 @@ class Hub:
             with self.update_lock:
                 self.update_users -= 1
 
+    @contextmanager
+    def pending_reply(self):
+        # Reserve the reply before starting work so shutdown cannot slip between the two.
+        with self.update_lock:
+            self.pending_replies += 1
+        try:
+            yield
+        finally:
+            with self.update_lock:
+                self.pending_replies -= 1
+                if not self.pending_replies:
+                    self.update_lock.notify_all()
+
     def update_status(self, stop: str | None = None) -> tuple[str | None, str]:
         """Only work owned by this service can be interrupted by replacing it."""
         with self.update_lock:
+            # The client may already have read a reply whose writer has not returned. Only shutdown
+            # needs to drain those writes. Waiting releases the lock, so recheck all work and the ticket.
+            if stop is not None and self.pending_replies and not self.update_users:
+                if not self.update_lock.wait_for(lambda: not self.pending_replies, timeout=1):
+                    return None, "work"
             if self.updating or self.update_users:
                 return None, "work"
             if self.workbench.terminals_running():
@@ -1499,8 +1518,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # Flushing the desktop's own drafts is necessary even as the last step of a restart.
             passive = parts in (["api", "workbench", "state"], ["api", "model-icons"])
-            with self.hub.using_service(activity=not passive):
-                self.json(self.post(parts, data))
+            with self.hub.pending_reply():
+                with self.hub.using_service(activity=not passive):
+                    payload = self.post(parts, data)
+                self.json(payload)
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True
