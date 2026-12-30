@@ -125,3 +125,9 @@ def test_catalog_recovers_on_the_next_request_after_an_access_error(monkeypatch)
         busy.setattr(osutil, 'read_text', deny)
         assert not modelicons.icon_for('claude')
     assert modelicons.icon_for('claude')
+
+
+def test_numbered_brand_keeps_internal_digits_and_only_strips_the_suffix():
+    data = {'icons': ['demo2lab'], 'heads': ['demo2lab']}
+    assert modelicons.icon_for('demo2lab12345', data) == 'demo2lab'
+    assert modelicons.icon_for('demo2lab12345x', data) == ''

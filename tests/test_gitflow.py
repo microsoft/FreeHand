@@ -287,3 +287,22 @@ def test_file_recovery_never_replaces_a_new_directory(client):
     (path / "mine.txt").write_text("keep")
     assert client.request(base + "/put-back", {"recovery": recovery})[0] == 409
     assert (path / "mine.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("push_default, into", [(None, "feature"), ("upstream", "main")])
+def test_a_branch_started_from_origin_main_is_not_pushed_onto_main(tmp_path, push_default, into):
+    work, remote = tmp_path / "work", tmp_path / "remote.git"
+    work.mkdir()
+    repo(work, remote)
+    git(work, "switch", "-c", "feature", "--track", "origin/main")
+    if push_default:
+        git(work, "config", "push.default", push_default)
+    (work / "a.txt").write_text("two\n")
+    git(work, "commit", "-am", "feature work")
+    shown = gitflow.summary(work, pr=False)["push_to"]
+    assert shown == f"origin/{into}"
+    gitflow.push(work, expect=shown)
+    assert git(remote, "log", "-1", "--format=%s", into).strip() == "feature work"
+    assert git(work, "rev-parse", "--abbrev-ref", "@{upstream}").strip() == f"origin/{into}"
+    if into == "feature":
+        assert git(remote, "log", "-1", "--format=%s", "main").strip() == "initial"

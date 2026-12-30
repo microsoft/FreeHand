@@ -1,7 +1,7 @@
 {
   "name": "freehand-desktop",
   "productName": "Freehand",
-  "version": "0.1.6",
+  "version": "0.2.2",
   "description": "A local-first AI workbench with a bundled Freehand CLI.",
   "homepage": "https://github.com/microsoft/FreeHand",
   "license": "MIT",
@@ -34,6 +34,7 @@
       "notice-preload.js",
       "notice-sound.js",
       "build/icon-mac.png",
+      "background-updates.js",
       "updates.js"
     ],
     "mac": {
@@ -46,6 +47,32 @@
       "hardenedRuntime": true,
       "notarize": true,
       "entitlements": "build/entitlements.mac.plist"
+    },
+    "dmg": {
+      "title": "${productName}",
+      "icon": null,
+      "background": "build/dmg-background.tiff",
+      "iconSize": 128,
+      "iconTextSize": 13,
+      "contents": [
+        {
+          "x": 190,
+          "y": 205
+        },
+        {
+          "x": 450,
+          "y": 205,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 320,
+          "y": 620,
+          "type": "file",
+          "path": "build/dmg-background.tiff",
+          "name": ".background.tiff"
+        }
+      ]
     },
     "linux": {
       "icon": "build/icon.png",

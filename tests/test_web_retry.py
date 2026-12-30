@@ -18,6 +18,71 @@ def show(page, event):
     page.eval(f"show({json.dumps(event)})")
 
 
+def test_manual_retry_revives_only_the_last_fold_and_tracks_new_output(page):
+    history = [
+        {"type": "user", "n": 0, "at": 100, "text": "Check this"},
+        {"type": "tool", "name": "bash", "args": {"command": "echo first"}, "ok": True, "output": "first"},
+        {"type": "user", "queued": True, "at": 110, "text": "Also check the build"},
+        {"type": "tool", "name": "bash", "args": {"command": "echo build"}, "ok": True, "output": "build"},
+        {"type": "turn_end", "status": "error", "turn": 0, "at": 140, "summary": "Connection lost"},
+    ]
+    page.eval(f"drawHistory({json.dumps(history)})")
+    show(page, {"type": "hello", "state": {"busy": False, "project": None, "cwd": "/work", "queued": []}})
+    assert "Worked for 30s" in page.eval("log.innerText")
+    show(page, {"type": "turn_resume"})
+    show(page, {"type": "model_call", "turn": 2})
+    assert page.eval("[...log.querySelectorAll('.turn > summary > span:first-child')].map(n => n.textContent)") == [
+        "Worked for 10s", "Retrying…"]
+    assert not page.eval("Boolean(log.querySelector('.receipt.err'))")
+    assert page.eval("Boolean(view.turnStart && log.querySelector('.turn.live .took').textContent)")
+    page.eval("view.turnStart = Date.now() - 5000; tick()")
+    assert page.eval("log.querySelector('.turn.live .took').textContent") == "5s"
+    clock = page.eval("view.turnStart")
+    line = "log.querySelector('.turn.live .shimmer').textContent"
+    show(page, {"type": "retry_end"})
+    assert page.eval(line) == "Thinking"
+    show(page, {"type": "text", "delta": "Build passed", "buffered": True})
+    assert page.eval(line) == "Writing"
+    assert page.eval("view.turnStart") == clock
+    show(page, {"type": "turn_end", "status": "done", "at": 145})
+    assert not page.eval("Boolean(log.querySelector('.turn.live'))")
+    assert page.eval("log.querySelectorAll('.turn [data-kind=tool]').length") == 2
+    assert page.eval("log.querySelector('.say.final').innerText.includes('Build passed')")
+
+
+def test_manual_retry_survives_reload_and_can_fail_again_or_stop(page):
+    history = [{"type": "user", "n": 0, "text": "Check this"},
+               {"type": "tool", "name": "bash", "args": {"command": "echo ok"}, "ok": True, "output": "ok"},
+               {"type": "turn_end", "status": "error", "turn": 0, "summary": "Connection lost"},
+               {"type": "turn_resume"}]
+    page.eval(f"drawHistory({json.dumps(history)}, true); freehandLanguage('zh')")
+    show(page, {"type": "hello", "state": {"busy": True, "project": None, "cwd": "/work", "queued": []}})
+    assert page.eval("log.querySelectorAll('.turn.live').length") == 1
+    page.wait_for("log.querySelector('.turn.live .shimmer').textContent === '正在重试…'")
+    # The journal still ends at turn_resume when a response has begun but no text has arrived.
+    state = {"busy": True, "resuming": False, "project": None, "cwd": "/work", "queued": []}
+    page.eval(f"drawOpening({json.dumps({'history': history, 'state': state})})")
+    page.wait_for("log.querySelector('.turn.live .shimmer').textContent === '思考中'")
+    show(page, history[2])
+    assert page.eval("log.querySelectorAll('.receipt.err .again').length") == 1
+    assert not page.eval("Boolean(log.querySelector('.turn.live'))")
+    show(page, history[3])
+    show(page, {"type": "stopping"})
+    assert page.eval("log.querySelector('.turn.live .shimmer').dataset.label") == "Stopping…"
+    show(page, {"type": "turn_end", "status": "interrupted"})
+    assert not page.eval("Boolean(log.querySelector('.turn.live, .receipt.err'))")
+
+
+def test_manual_retry_button_shows_pending_request_and_recovers_on_rejection(page):
+    timeline.draw(page, [{"type": "user", "n": 0, "text": "Check this"},
+                         {"type": "turn_end", "status": "error", "turn": 0, "summary": "Connection lost"}])
+    page.eval("api = () => new Promise((_, reject) => window.rejectResume = reject); "
+              "log.querySelector('.again').click()")
+    assert page.eval("log.querySelector('.again:disabled').textContent") == "Retrying…"
+    page.eval("window.rejectResume(new Error('Offline'))")
+    page.wait_for("log.querySelector('.again:enabled')?.textContent === 'Try again'")
+
+
 def test_retry_removes_all_failed_blocks_and_preserves_completed_tools(page):
     begin(page)
     show(page, {"type": "tool_start", "name": "bash", "args": {"command": "echo checked"}})
@@ -32,6 +97,7 @@ def test_retry_removes_all_failed_blocks_and_preserves_completed_tools(page):
     show(page, {"type": "retry", "reason": "stream cut", "detail": "Unexpected end of stream",
                 "layer": "stream", "attempt": 1, "max_retries": 5, "wait_s": 10})
     page.wait_for("Boolean(log.querySelector('.retry-status'))")
+    assert page.eval("log.querySelector('.turn.live .shimmer').textContent") == "Retrying…"
     assert "Failed" not in page.eval("log.textContent")
     assert page.eval("log.querySelectorAll('[data-kind=tool]').length") == 1
     assert "1/5" in page.eval("log.querySelector('.retry-status').textContent")
@@ -53,8 +119,37 @@ def test_diagnostics_are_visible_escaped_and_countdown_does_not_duplicate(page):
     assert page.eval("log.querySelector('.retry-status button').textContent") == "Stop"
     page.eval("view.retry.until = Date.now()-1; drawRetry()")
     assert page.eval("log.querySelector('.retry-countdown').textContent") == "Retrying now"
+    # the retried request has answered with nothing said yet: the box holds its place until something is
     show(page, {"type": "retry_end"})
+    assert page.eval("Boolean(log.querySelector('.retry-status'))")
+    show(page, {"type": "text", "delta": "Recovered answer"})
     assert not page.eval("Boolean(log.querySelector('.retry-status'))")
+
+
+def test_a_retry_that_fails_again_at_once_keeps_one_box_in_place(page):
+    begin(page)
+    retry = {"type": "retry", "reason": "stream cut", "detail": "overloaded", "layer": "stream", "max_retries": 5}
+    show(page, {**retry, "attempt": 1, "wait_s": 0.2})
+    page.eval("window.firstBox = log.querySelector('.retry-status'); window.boxes = 0; "
+              "new MutationObserver((changes) => { for (const c of changes) for (const n of c.addedNodes) "
+              "if (n.classList?.contains('retry-status')) window.boxes += 1; }).observe(log, {childList: true})")
+    # a wait of a fraction of a second is not "in 1s"
+    assert page.eval("log.querySelector('.retry-countdown').textContent") == "Retrying now"
+    for attempt in (2, 3):
+        # the stream opens, which ends the retry for the service, and is cut again before it says anything
+        show(page, {"type": "retry_end"})
+        assert page.eval("log.querySelector('.retry-status') === window.firstBox")
+        show(page, {**retry, "attempt": attempt, "wait_s": 10})
+        assert page.eval("log.querySelector('.retry-status') === window.firstBox")
+        assert f"{attempt}/5" in page.eval("window.firstBox.textContent")
+        assert "overloaded" in page.eval("window.firstBox.querySelector('.diagnostic').textContent")
+    assert page.eval("window.boxes") == 0
+    # said once: the turn's own line does not repeat it
+    assert page.eval("log.textContent.split('Reconnecting').length - 1") == 1
+    # a retry that holds takes its box away, without waiting for the model to say something
+    show(page, {"type": "retry_end"})
+    assert page.eval("Boolean(log.querySelector('.retry-status'))")
+    page.wait_for("!log.querySelector('.retry-status') && !view.retry", timeout=6)
 
 
 def test_network_status_restores_from_hello_and_is_translated(page):
@@ -103,6 +198,23 @@ def test_terminal_failure_discards_unaccepted_streamed_blocks(page):
         show(page, {"type": "turn_end", "status": status, "summary": "The provider rejected the response."})
         assert "Unaccepted" not in page.eval("log.textContent")
         assert "The provider rejected the response." in page.eval("log.querySelector('.receipt').textContent")
+
+
+def test_manual_retry_ends_on_first_response_event_before_text(tmp_path):
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        c.busy = True
+        c.observe("turn_resume", {})
+        c.observe("model_call", {"turn": 2})
+        assert c.doing == {"kind": "retrying"} and c.state()["resuming"]
+        c.observe("stream", {"event": "response.created", "data": {}})
+        assert c.buffer[-1]["type"] == "retry_end"
+        assert c.doing == {"kind": "thinking"} and not c.state()["resuming"]
+        c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Hi"}})
+        assert c.doing == {"kind": "writing"}
+        assert sum(event["type"] == "retry_end" for event in c.buffer) == 1
+    finally:
+        c.closed = True
 
 
 def test_controller_snapshot_keeps_retry_until_progress_or_turn_end(tmp_path):

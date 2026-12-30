@@ -57,7 +57,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, "preload.js"), "utf8"), {
     return {
       contextBridge: { exposeInMainWorld: (_, value) => { bridge = value; } },
       webUtils: { getPathForFile(file) { if (!files.has(file)) throw Error("Not a File"); return files.get(file); } },
-      ipcRenderer: { invoke(channel, ...args) {
+      ipcRenderer: { on() {}, invoke(channel, ...args) {
         return handlers.get(channel)({ sender: window.webContents, senderFrame: { url: origin } }, ...args);
       } },
     };

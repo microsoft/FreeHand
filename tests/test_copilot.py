@@ -11,6 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+import freehand
 from freehand import cli, connections, copilot_bridge, session, ui
 from freehand.runtime import auth, copilot, providers
 from freehand.runtime.agent import Agent
@@ -309,6 +310,127 @@ def fake_process(monkeypatch, script):
         return real([sys.executable, "-u", "-c", script], **kwargs)
     monkeypatch.setattr(copilot.subprocess, "Popen", start)
     return seen
+
+
+real_available = copilot.available
+
+
+def packaged_app(monkeypatch, tmp_path, launcher, answer):
+    """A packaged app with one trusted `freehand` script; *answer* is what its interpreter reports."""
+    python = tmp_path / "tool env" / "python"
+    python.parent.mkdir()
+    python.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "freehand").write_text(launcher.format(python=python))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(copilot, "INSTALL_DIRS", (str(bin_dir),))
+    monkeypatch.setattr(copilot, "_checked", {})
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(copilot, "available", real_available)       # the autouse fixture says yes
+    checks = []
+
+    def run(command, **kwargs):
+        checks.append(command)
+        return subprocess.CompletedProcess(command, 0 if answer else 1, stdout=f"{answer}\n")
+
+    monkeypatch.setattr(copilot.subprocess, "run", run)
+    return str(python), checks
+
+
+@pytest.mark.parametrize("launcher", ["#!{python}\n", "#!/bin/sh\n'''exec' \"{python}\" \"$0\" \"$@\"\n"])
+def test_packaged_app_runs_the_adapter_on_the_installed_sdk(monkeypatch, tmp_path, launcher):
+    python, checks = packaged_app(monkeypatch, tmp_path, launcher, freehand.__version__)
+    assert copilot.available() and copilot.interpreter() == python
+    assert len(checks) == 1                             # a found installation is not asked again
+    started = []
+
+    def start(command, **kwargs):
+        started.append(command)
+        raise OSError
+
+    monkeypatch.setattr(copilot.subprocess, "Popen", start)
+    with pytest.raises(copilot.CopilotError, match="Could not start"):
+        copilot.Bridge().start()
+    assert started == [[python, "-I", "-u", "-c", copilot.pylaunch.BOOT, "freehand.copilot_bridge"]]
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ("", "Install Copilot support"),
+    ("0.0.1", "is version 0.0.1, but this app is .* uv tool upgrade freehand-ai"),
+    ("999.0.0", "is version 999.0.0, but this app is .* Update the desktop app"),
+])
+def test_packaged_app_without_a_matching_sdk_says_what_to_do(monkeypatch, tmp_path, answer, expected):
+    packaged_app(monkeypatch, tmp_path, "#!{python}\n", answer)
+    assert not copilot.available()
+    with pytest.raises(copilot.CopilotError, match=expected):
+        copilot.Bridge().start()
+
+
+def test_packaged_app_looks_past_an_installation_of_another_version(monkeypatch, tmp_path):
+    python, _ = packaged_app(monkeypatch, tmp_path, "#!{python}\n", freehand.__version__)
+    old = tmp_path / "old" / "python"
+    old.parent.mkdir()
+    old.write_text("")
+    (old.parent / "freehand").write_text(f"#!{old}\n")
+    monkeypatch.setattr(copilot, "INSTALL_DIRS", (str(old.parent), str(tmp_path / "bin")))
+    monkeypatch.setattr(copilot.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
+        command, 0, stdout="0.0.1" if command[0] == str(old) else freehand.__version__))
+    assert copilot.interpreter() == python
+
+
+def test_desktop_ignores_project_path_and_relative_interpreters(monkeypatch, tmp_path):
+    python, checks = packaged_app(monkeypatch, tmp_path, "#!{python}\n", freehand.__version__)
+    monkeypatch.setattr(copilot, "INSTALL_DIRS", ())
+    assert not copilot.available() and not checks  # even an absolute project directory can be on PATH
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(copilot, "INSTALL_DIRS", (str(tmp_path / "bin"),))
+    (tmp_path / "bin" / "freehand").write_text("#!tool env/python\n")
+    assert not copilot.available() and not checks
+    monkeypatch.setenv("FREEHAND_COPILOT_PYTHON", python)
+    assert copilot.interpreter() == python and not checks
+
+
+def test_desktop_shares_one_probe_budget_and_does_not_restart_for_hint(monkeypatch, tmp_path):
+    packaged_app(monkeypatch, tmp_path, "#!{python}\n", "")
+    now, timeouts = [100.0], []
+    monkeypatch.setattr(copilot.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(copilot, "installed_pythons", lambda: iter(["one", "two", "three"]))
+
+    def run(command, *, timeout, **kwargs):
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            now[0] += 2
+            return subprocess.CompletedProcess(command, 1, stdout="")
+        now[0] += timeout
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(copilot.subprocess, "run", run)
+    with pytest.raises(copilot.CopilotError, match="Install Copilot"):
+        copilot.Bridge().start()
+    assert timeouts == [5, 3]
+
+
+def test_packaged_app_notices_that_the_installation_changed(monkeypatch, tmp_path):
+    python, checks = packaged_app(monkeypatch, tmp_path, "#!{python}\n", freehand.__version__)
+    now = [1000.0]
+    monkeypatch.setattr(copilot.time, "monotonic", lambda: now[0])
+    assert copilot.interpreter() == python and copilot.interpreter() == python
+    assert len(checks) == 1
+    monkeypatch.setattr(copilot.subprocess, "run",
+                        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, stdout=""))
+    now[0] += copilot.RECHECK_SECONDS
+    assert copilot.interpreter() is None
+
+
+@pytest.mark.parametrize("original", [None, "/usr/lib/mine"])
+def test_packaged_app_does_not_pass_its_library_path_to_the_adapter(monkeypatch, original):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal")
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    if original:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    assert copilot.child_env().get("LD_LIBRARY_PATH") == original
 
 
 def test_adapter_protocol_reuses_process_and_scrubs_byok_environment(monkeypatch):

@@ -198,6 +198,40 @@ def test_invalid_connection_settings_do_not_partially_save(client, values):
     assert session.read_settings() == before
 
 
+@pytest.mark.parametrize("name, outcome", [("", "done"), ("東京 🌿 e\u0301" * 240, "done"), ("Lab", "declined"),
+                                          ("Other", "late_start")])
+def test_cancelled_signin_preserves_the_next_connection_form(client, chrome_page, monkeypatch, name, outcome):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    before = session.read_settings()
+    client.hub.signin = {"service": "chatgpt", "done": False}
+    monkeypatch.setattr(client.hub, "sign_in", lambda: client.hub.signin)
+    page.eval("void openSettings('account', 'chatgpt')")
+    page.wait_for("Boolean(document.querySelector('.models-simple button.ink'))")
+    if outcome == "late_start":
+        page.eval("""const request = window.fetch;
+            window.fetch = (url, ...args) => String(url).includes('/api/login')
+                ? new Promise(resolve => { window.resumeLogin = () => resolve(request(url, ...args)); })
+                : request(url, ...args)""")
+    page.eval("window.loginButton = document.querySelector('.models-simple button.ink'); loginButton.click()")
+    page.wait_for("!!window.resumeLogin" if outcome == "late_start" else "!!document.querySelector('.signin-notice')")
+    heading = "document.querySelector('.models-simple .section-head button')"
+    page.eval(f"{heading}.click()")  # Cancel
+    page.eval(f"{heading}.click()")  # Add connection
+    page.eval("document.querySelector('.service-tile[data-service=custom]').click()")
+    page.eval("window.nameBox = document.querySelector('.models-simple input[type=text]'); nameBox.focus()")
+    if name:
+        page.call("Input.insertText", {"text": name})
+    assert page.eval("nameBox.value") == name
+    client.hub.signin.update(error="declined" if outcome == "declined" else None, done=outcome != "declined")
+    if outcome == "late_start":
+        page.eval("resumeLogin()")
+    page.wait_for("!loginButton.disabled")
+    assert page.eval("nameBox.isConnected && nameBox.value") == name
+    assert not page.eval("Boolean(document.querySelector('.signin-notice'))")
+    assert session.read_settings() == before
+
+
 def test_empty_model_and_effort_restore_defaults_and_custom_chatgpt_auth_is_rejected(client, chrome_page):
     session.save_setting("model", "old-model")
     session.save_setting("reasoning_effort", "low")
@@ -435,6 +469,30 @@ def test_add_edit_discover_and_switch_independent_connections(client, chrome_pag
     assert not chrome_page.exceptions
 
 
+def test_finishing_connection_keeps_edits_saved_while_form_was_open(client, chrome_page, monkeypatch):
+    import test_connections as connections
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    cfg = {"provider": "anthropic", "auth": "api_key", "model": "old", "context_window": 32000}
+    cid = connections.add(client, "Work", cfg)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("void openSettings('account', 'anthropic')")
+    page.wait_for("Boolean(document.querySelector('.models-simple input[type=password]'))")
+    page.eval("document.querySelector('.models-simple .switch').click()")
+    # A second window saves the profile before the first window submits the Add connection form.
+    edited = dict(cfg, model="new", context_window=64000)
+    assert connections.post(client, id=cid, name="Work 東京", config=edited)[0] == 200
+    page.eval("document.querySelector('.models-simple .settings-actions button.ink').click()")
+    page.wait_for(f"document.querySelector('.model-conn.open')?.dataset.connection === {json.dumps(cid)}")
+    settings = session.read_settings()
+    saved = settings["connections"][cid]
+    assert saved["name"] == "Work 東京"
+    assert saved["config"]["model"] == "new" and saved["config"]["context_window"] == 64000
+    assert settings["active_connection"] == "current"
+    assert not page.exceptions
+
+
 def test_model_override_editor_roundtrips_and_removal_restores_connection_limits(client, chrome_page):
     start(chrome_page, client, wb.create(client))
     open_models(chrome_page)
@@ -544,3 +602,78 @@ def test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_
     assert chrome_page.eval("document.querySelector('[data-section=models] [aria-label=\"API key\"]').placeholder") \
         == "Leave empty to keep the saved key"
     assert not chrome_page.exceptions
+
+
+@pytest.mark.parametrize("same_service", [False, True])
+def test_preset_match_uses_service_not_display_name(client, chrome_page, same_service, monkeypatch):
+    import test_connections as connections
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    name = "Work 東京" if same_service else "Ollama (local)"
+    cid = connections.add(client, name, {"provider": "anthropic", "auth": "api_key", "model": "saved"})
+    before = session.read_settings()["connections"][cid]
+    page = chrome_page
+    start(page, client, wb.create(client))
+    service = "anthropic" if same_service else "ollama"
+    page.eval(f"void openSettings('account', '{service}')")
+    page.wait_for("Boolean(document.querySelector('.models-simple .switch'))")
+    page.eval("document.querySelector('.models-simple .switch').click(); "
+              "document.querySelector('.models-simple .settings-actions button.ink').click()")
+    page.wait_for("Boolean(document.querySelector('.model-conn.open'))")
+    selected = page.eval("document.querySelector('.model-conn.open').dataset.connection")
+    profiles = session.read_settings()["connections"]
+    if same_service:
+        assert selected == cid and profiles[cid]["name"] == name
+    else:
+        assert selected != cid and profiles[cid] == before
+        assert profiles[selected]["config"]["api_base"] == "http://localhost:11434/v1"
+    assert not page.exceptions
+
+
+def test_gateway_icon_is_generated_or_chosen_without_changing_the_model(client, chrome_page, monkeypatch):
+    import test_connections as connections
+
+    page = chrome_page
+    model = "copilot/gemini-flash"
+    monkeypatch.setattr(ui, "models_now", lambda *args: [model])
+    cid = connections.add(client, "LLM Proxy", {
+        "provider": "openai-chat", "model": model,
+        "gateway": {"api_base": "http://127.0.0.1:18765/v1", "api_key_env": "DEMO_GATEWAY_KEY"},
+    }, key="fixture-only", default=True)
+    start(page, client, wb.create(client))
+    assert page.eval("$('service').textContent") == "LLM Proxy"
+    row = f"document.querySelector('.model-conn[data-connection=\"{cid}\"]')"
+    mark = f"{row}.querySelector('.svc-mark').innerHTML"
+    page.eval("void openSettings('account')")
+    page.wait_for(f"Boolean({row})")
+    generated = page.eval(mark)
+    glyph = f"{row}.querySelector('.connection-glyph')"
+    assert page.eval(f"{glyph}.textContent") == "L"
+    assert page.eval(f"getComputedStyle({glyph}).color") == "rgb(255, 255, 255)"
+    assert page.eval(f"{glyph}.offsetWidth === {glyph}.offsetHeight && {glyph}.offsetWidth >= 24")
+    page.eval(f"{row}.click()")
+    page.wait_for("document.querySelector('.models-hero .model-logo') !== null")
+    hero = page.eval("document.querySelector('.models-hero .model-logo').outerHTML")
+    letters = "document.querySelector('.connection-icons input[type=text]')"
+    color = "document.querySelector('.connection-icons input[type=color]')"
+    page.eval(f"{letters}.value = 'LP'; {letters}.dispatchEvent(new Event('change'))")
+    page.eval("document.querySelector('.connection-icons [aria-label=Violet]').click()")
+    page.wait_for(f"{glyph}.textContent === 'LP' && {glyph}.style.backgroundColor === 'rgb(124, 58, 237)'")
+    page.eval(f"{color}.value = '#ffee88'; {color}.dispatchEvent(new Event('change'))")
+    page.wait_for(f"{glyph}.style.backgroundColor === 'rgb(255, 238, 136)'")
+    assert page.eval(f"getComputedStyle({glyph}).color") == "rgb(255, 255, 255)"
+    chosen = page.eval(mark)
+    assert chosen != generated
+    assert page.eval("document.querySelector('.models-hero .model-logo').outerHTML") == hero
+    page.eval("void openSettings('account', 'advanced')")
+    advanced = f"document.querySelector('.connection-row[data-connection=\"{cid}\"] .svc-mark')"
+    page.wait_for(f"Boolean({advanced})")
+    assert page.eval(f"{advanced}.innerHTML") == chosen
+    page.eval("void openSettings('account')")
+    page.wait_for(f"Boolean({row})")
+    assert page.eval(mark) == chosen
+    page.eval(f"if ({row}.ariaExpanded !== 'true') {row}.click()")
+    page.eval(f"{letters}.value = '代理'; {letters}.dispatchEvent(new Event('change'))")
+    page.wait_for(f"{glyph}.textContent === '代理'")
+    page.eval("document.querySelector('.connection-icons [aria-label=Auto]').click()")
+    page.wait_for(f"{mark} === {json.dumps(generated)}")

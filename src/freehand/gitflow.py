@@ -184,7 +184,12 @@ def push_plan(root: Path, upstream: Any = None) -> tuple[str, str, str, bool]:
         target = push_target(root, branch)
         require(target, "Git's configuration does not name one branch this push would update. Push from a terminal.",
                 409)
-        return branch, remote_name(target[0], remotes), target[1][len("refs/heads/"):], False
+        into = target[1][len("refs/heads/"):]
+        # A branch that tracks another name on its own remote starts tracking the one it is pushed to.
+        merge = _try(root, "config", "--get", f"branch.{branch}.merge")
+        track = (into == branch and merge != target[1]
+                 and target[0] == _try(root, "config", "--get", f"branch.{branch}.remote"))
+        return branch, remote_name(target[0], remotes), into, track
     return branch, remote_name("origin" if "origin" in remotes else remotes[0], remotes), branch, True
 
 

@@ -13,9 +13,10 @@ import pytest
 
 from fake_providers import FakeChat
 from fakes import FakeResponses, say
-from freehand import cli, connections, session, ui
+from freehand import cli, connections, control, session, ui
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent
+from repl_driver import wait_until
 
 OPENAI, ANTHROPIC, OTHER = "sk-openai-made-up", "sk-ant-made-up", "sk-other-made-up"
 
@@ -257,3 +258,51 @@ def test_model_discovery_rejects_an_invalid_selected_key(monkeypatch):
     with pytest.raises(auth.NeedLogin, match="OTHER_API_KEY") as error:
         ui._fetch_models({"provider": providers.CHAT, "api_key_env": "OTHER_API_KEY"})
     assert OTHER not in str(error.value)
+
+
+@pytest.mark.parametrize("mode", ["cli", "json", "workbench"])
+def test_rejected_key_diagnostics_keep_the_variable_name_not_its_value(tmp_path, keys, monkeypatch, capsys, mode):
+    monkeypatch.chdir(tmp_path)
+    srv = FakeChat([("error", 401, {"error": {"message": "Not accepted"}})])
+    try:
+        if mode == "workbench":
+            cfg = dict(provider="openai-chat", api_base=srv.url, model="fake", api_key_env="OTHER_API_KEY")
+            d = session.create(tmp_path, interactive=True, overrides=cfg)
+            controller = control.Controller(d, tmp_path)
+            try:
+                controller.send("hi")
+                wait_until(lambda: not controller.busy)
+            finally:
+                controller.closed = True
+            marker = json.loads((d / ".state" / "workbench.json").read_text(encoding="utf-8"))
+            assert marker["outcome"] == "error"
+            summary = marker["summary"]
+        else:
+            args = ["--provider", "openai-chat", "--model", "fake", "--api-base", srv.url,
+                    "--api-key-env", "OTHER_API_KEY", "-p", "hi"]
+            assert cli.main(args + (["--json"] if mode == "json" else [])) != 0
+            output = capsys.readouterr()
+            assert OTHER not in output.out + output.err
+            summary = json.loads(output.out.splitlines()[-1])["summary"] if mode == "json" else output.err
+            d = session.for_cwd(tmp_path, interactive_only=False)[0]["path"]
+        assert srv.headers[0]["authorization"] == f"Bearer {OTHER}"
+        assert "HTTP 401" in summary and "$OTHER_API_KEY" in summary
+        result = ".state/workbench.json" if mode == "workbench" else "log/result.md"
+        for filename in ("config.json", ".state/meta.json", result):
+            text = (d / filename).read_text(encoding="utf-8")
+            assert "OTHER_API_KEY" in text and OTHER not in text
+        assert OTHER not in summary
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("base", ["https://api.anthropic.com", "https://models.example"])
+def test_missing_model_listing_key_names_the_variable_not_another_key(base, keys, monkeypatch, capsys):
+    monkeypatch.setattr(session, "refresh_models", lambda *a, **kw: pytest.fail("unexpected model list request"))
+    monkeypatch.delenv("UNSET_MODEL_KEY", raising=False)
+    session.save_setting("provider", "anthropic")
+    session.save_setting("api_base", base)
+    session.save_setting("api_key_env", "UNSET_MODEL_KEY")
+    assert cli.cmd_models(argparse.Namespace(provider=None, sync=False)) == 1
+    output = capsys.readouterr()
+    assert "UNSET_MODEL_KEY" in output.err and ANTHROPIC not in output.out + output.err

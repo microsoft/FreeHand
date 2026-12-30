@@ -25,6 +25,7 @@ def click_at(page, x, y):
 def preview(page, files=None):
     page.eval("view.session = 'fixture'; window.answer = 'waiting'; "
               "void confirmRewind('fixture', 0).then(value => answer = value && value.what)")
+    click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
     data = files if files is not None else [
         {"path": "fig1_and_fig6_design_options.md", "status": "M", "added": 38, "deleted": 53},
@@ -36,6 +37,36 @@ def preview(page, files=None):
     page.wait_for("!dialog.querySelector('.rewind-confirm').disabled")
 
 
+def test_rewind_rows_keep_the_file_name_and_line_up_what_happens_to_each(page):
+    deep = "src/components/checkout/discounts/rounding/and/a/folder/that/goes/on/for/a/while/longer/than/the/dialog/"
+    page.set_viewport(420, 800)
+    hold_requests(page, "path.includes('/rewind-preview?')")
+    preview(page, [
+        {"path": deep + "apply_discount.py", "status": "M", "added": 12, "deleted": 3, "conflict": True},
+        {"path": "README.md", "status": "M", "added": 2, "deleted": 1031},
+        {"path": "docs/decision.md", "status": "A"},
+    ])
+    rows = page.eval("""[...dialog.querySelectorAll('.rewind-file')].map(row => {
+      const box = (css) => row.querySelector(css)?.getBoundingClientRect();
+      const dir = row.querySelector('.file-dir'), base = row.querySelector('.file-base');
+      return {right: Math.round(box('.rewind-effect').right), name: row.querySelector('.file-name').title,
+              lines: Math.round(box('.file-name').height / parseFloat(getComputedStyle(base).lineHeight)),
+              dirCut: dir.scrollWidth > dir.clientWidth, baseCut: base.scrollWidth > base.clientWidth,
+              under: !box('.rewind-conflict') || box('.rewind-conflict').top >= box('.file-name').bottom - 1};
+    })""")
+    # the folders give way, never the file's own name, and the whole path is a pointer away
+    assert [(r["lines"], r["dirCut"], r["baseCut"]) for r in rows] == [(1, True, False), (1, False, False),
+                                                                      (1, False, False)]
+    assert rows[0]["name"] == deep + "apply_discount.py"
+    # what happens to each file is one column, clear of the list's scrollbar; a word on the person's changes sits
+    # under the path instead of squeezing it
+    assert len({r["right"] for r in rows}) == 1 and all(r["under"] for r in rows)
+    assert page.eval("""(() => { const list = dialog.querySelector('.rewind-files').getBoundingClientRect();
+      return list.right - dialog.querySelector('.rewind-effect').getBoundingClientRect().right; })()""") >= 10
+    review_screenshots(page, "rewind-long-paths")
+    key(page, "Escape")
+
+
 @pytest.mark.parametrize("files", [True, False])
 def test_compact_rewind_confirmation_and_file_toggle(page, files):
     hold_requests(page, "path.includes('/rewind-preview?')")
@@ -43,6 +74,12 @@ def test_compact_rewind_confirmation_and_file_toggle(page, files):
     assert page.eval("dialog.querySelectorAll('.rewind-file').length") == 4
     assert page.eval("dialog.querySelector('[name=revert-files]').checked")
     assert page.eval("!dialog.querySelector('.choices') && dialog.textContent.includes('+38')")
+    # the checkbox and the filled button of every other page, not a blue of this dialog's own
+    assert page.eval("""(() => {
+      const css = (n) => getComputedStyle(n), box = dialog.querySelector('[name=revert-files]');
+      return [css(box).appearance, css(dialog.querySelector('.rewind-confirm')).backgroundColor
+        === css($('input')).color];
+    })()""") == ["none", True]
     for width, height in [(1440, 900), (390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert page.eval("dialog.scrollWidth === dialog.clientWidth && dialog.getBoundingClientRect().left >= 0")
@@ -59,6 +96,7 @@ def test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway(pag
     hold_requests(page, "path.includes('/rewind-preview?')")
     page.eval("view.session = 'fixture'; window.answer = 'waiting'; "
               "void confirmRewind('fixture', 0).then(value => answer = value)")
+    click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
     page.eval("held[0].resolve(" + json.dumps({"files": [
         {"path": "a.txt", "status": "M", "added": 1, "deleted": 1, "conflict": True},
@@ -99,6 +137,7 @@ def test_rewind_preview_failure_retry_and_late_result(page):
     hold_requests(page, "path.includes('/rewind-preview?')")
     page.eval("view.session = 'fixture'; window.answer = 'waiting'; "
               "void confirmRewind('fixture', 0).then(value => answer = value && value.what)")
+    click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
     assert page.eval("dialog.querySelector('.rewind-confirm').disabled")
     page.eval("held[0].reject(new Error('Preview unavailable'))")
@@ -190,6 +229,7 @@ def test_closing_parent_settles_its_nested_question(page):
 def test_preview_failure_and_retry_keep_the_explicit_conversation_only_choice(page):
     hold_requests(page, "path.includes('/rewind-preview?')")
     page.eval("view.session='fixture';void confirmRewind('fixture',0)")
+    click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
     page.eval("held[0].reject(Object.assign(new Error('The local service rejected the preview'),{httpStatus:500}))")
     page.wait_for("Boolean(dialog.querySelector('.rewind-status button'))")
@@ -208,9 +248,24 @@ def test_conversation_only_does_not_wait_for_a_file_preview(page):
     hold_requests(page, "path.includes('/rewind-preview?')")
     page.eval("view.session='fixture';window.answer='waiting';"
               "void confirmRewind('fixture',0).then(v=>answer=v&&v.what)")
+    click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
     click(page, '[name=revert-files]')
     click(page, '.rewind-confirm')
     page.wait_for("answer === 'conversation' && !dialog.open")
     page.eval("held[0].resolve({files:[{path:'late.txt',status:'A'}]})")
     assert page.eval("!dialog.open")
+
+
+def test_rewind_defaults_to_conversation_without_requesting_a_preview(page):
+    hold_requests(page, "path.includes('/rewind-preview?')")
+    page.eval("view.session='fixture';window.answer=null;void confirmRewind('fixture',0).then(v=>answer=v)")
+    page.wait_for("dialog.open")
+    assert page.eval("!dialog.querySelector('[name=revert-files]').checked && "
+                     "!dialog.querySelector('.rewind-confirm').disabled && "
+                     "dialog.querySelector('.rewind-status').hidden")
+    review_screenshots(page, 'rewind-conversation')
+    key(page, 'Enter')
+    page.wait_for("!dialog.open && answer !== null")
+    assert page.eval("answer") == {"what": "conversation", "force": False}
+    assert page.eval("held.length") == 0

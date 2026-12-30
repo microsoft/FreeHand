@@ -48,6 +48,31 @@ def test_read_only_migration_and_legacy_settings_are_preserved(client):
     assert session.new_config(client.hub.cwd, interactive=True)["model"] == "legacy"
 
 
+def test_finish_preset_preserves_newer_edits_including_fields_supplied_by_preset(client):
+    cfg = {"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"}
+    cid = add(client, "Work", cfg)
+    edited = dict(cfg, model="new", context_window=64000)
+    assert post(client, id=cid, name="Updated", config=edited)[0] == 200
+    assert post(client, id=cid, name="Work", config=cfg, preset={"model": "preset"}, default=True)[0] == 200
+    saved = session.read_settings()
+    assert saved["connections"][cid] == {"name": "Updated", "config": edited}
+    assert saved["active_connection"] == cid and saved["model"] == "new" and saved["context_window"] == 64000
+
+
+def test_finish_preset_rejects_replaced_or_deleted_target_before_saving_key(client):
+    cfg = {"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"}
+    cid = add(client, "Work", cfg)
+    stale = dict(id=cid, name="Work", config=cfg, preset=cfg, key="fixture-only-key", default=True)
+    assert post(client, id=cid, name="Updated", config=dict(cfg, api_key_env="NEW_KEY"))[0] == 200
+    before = session.read_settings()
+    assert post(client, **stale)[0] == 409
+    assert session.read_settings() == before
+    assert post(client, id=cid, operation="delete", confirm=True)[0] == 200
+    assert post(client, **stale)[0] == 404
+    assert cid not in session.read_settings()["connections"]
+    assert not auth.Store().api_keys()
+
+
 def test_same_model_in_two_connections_is_not_ambiguous(client):
     a = add(client, "A", {"provider": "openai-chat", "api_base": "https://a.example/v1", "model": "shared"},
             key="fake-a")
@@ -291,3 +316,21 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
 def test_send_reasoning_setting_reaches_new_sessions(client):
     session.save_setting("send_reasoning", True)
     assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+
+
+def test_connection_icon_is_optional_and_survives_profile_edits(client):
+    cid = add(client)
+    before = session.read_settings()
+    icon = {"text": "LP", "color": "#7744ee"}
+    for invalid in ("other", [], {}, {**icon, "color": "url(example)"}, {**icon, "text": "ABC"},
+                    {**icon, "text": "\n"}, {**icon, "text": 1}, {**icon, "other": 1}):
+        assert post(client, operation="icon", id=cid, icon=invalid)[0] == 400
+    assert session.read_settings() == before
+    status, result = post(client, operation="icon", id=cid, icon=icon)
+    assert status == 200 and not result["check_required"]
+    before["connections"][cid]["icon"] = icon
+    assert session.read_settings() == before
+    add(client, "Renamed", id=cid)
+    assert next(p for p in state(client)["items"] if p["id"] == cid)["icon"] == icon
+    assert post(client, operation="icon", id=cid, icon=None)[0] == 200
+    assert "icon" not in session.read_settings()["connections"][cid]

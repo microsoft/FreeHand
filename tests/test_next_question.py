@@ -141,7 +141,8 @@ def test_setting_defaults_scopes_and_boolean_validation(client, tmp_path):
         assert client.request(f"/api/sessions/{sid}/config", {"key": "next_question", "value": value})[0] == 409
     first.busy = True
     assert client.request(f"/api/sessions/{sid}/config", {"key": "next_question", "value": True})[0] == 200
-    assert first.pending == {"next_question": True} and not first.state()["next_question"]
+    assert not first.pending and not first.state()["next_question"]
+    assert session.read_settings()["next_question"] is True
     first.busy = False
     first.apply_pending()
     assert first.state()["next_question"] is True and session.read_settings()["next_question"] is True

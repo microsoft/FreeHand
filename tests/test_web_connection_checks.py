@@ -69,7 +69,7 @@ def test_late_check_cannot_replace_new_check_or_unsaved_draft(editor):
     settings.loaded(editor)
     editor.wait_for("checks.length === 2")
     editor.eval("checks[1].resolve({models:['new-model']})")
-    editor.wait_for(STATUS + ".includes('1 models found')")
+    editor.wait_for(STATUS + ".includes('1 model found')")
     editor.eval("checks[0].resolve({models:['old-one','old-two']})")
     settings.click(editor, "Load models")
     editor.wait_for("document.querySelector('[aria-label=\"Available models\"]')?.options.length === 2")
@@ -110,7 +110,7 @@ def test_timeout_is_nonblocking_and_late_success_does_not_clear_it(client, edito
     settings.click(editor, "Check again")
     editor.wait_for("checks.length === 2")
     editor.eval("checks[1].resolve({models:['recovered']})")
-    editor.wait_for(STATUS + ".includes('1 models found')")
+    editor.wait_for(STATUS + ".includes('1 model found')")
 
 
 def test_failed_check_is_inline_translated_and_does_not_undo_save(client, editor):
@@ -133,7 +133,7 @@ def test_simple_add_and_key_replacement_share_checks_without_duplicate_discovery
     editor.wait_for("checks.length === 1 && Boolean(document.querySelector('.model-conn.open'))")
     editor.wait_for(STATUS + ".includes('Checking connection')")
     editor.eval("checks[0].resolve({models:['deepseek-fixture']})")
-    editor.wait_for(STATUS + ".includes('1 models found')")
+    editor.wait_for(STATUS + ".includes('1 model found')")
     editor.wait_for("[...document.querySelectorAll('.conn-sub select option')]"
                     ".some(o => o.value === 'deepseek-fixture')")
     settings.click(editor, "Replace")
@@ -160,7 +160,7 @@ def test_first_model_does_not_replace_a_custom_model_draft(client, editor):
                 "const custom = document.querySelector('[aria-label=\"Model ID\"]'); "
                 "custom.value = 'unsaved-model'; custom.dispatchEvent(new Event('input',{bubbles:true}))")
     editor.eval("checks[0].resolve({models:['server-default']})")
-    editor.wait_for(STATUS + ".includes('1 models found')")
+    editor.wait_for(STATUS + ".includes('1 model found')")
     assert editor.eval("document.querySelector('[aria-label=\"Model ID\"]').value") == "unsaved-model"
     assert not editor.eval("document.querySelector('[aria-label=\"Model ID\"]').hidden")
     assert not session.read_settings()["connections"][cid]["config"].get("model")
